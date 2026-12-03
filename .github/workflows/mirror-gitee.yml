@@ -1,0 +1,55 @@
+name: GitHub to Gitee Mirror
+
+on:
+  push:
+    branches: [main]
+    tags: ['**']
+  schedule:
+    - cron: '17 3 * * *'
+      timezone: Asia/Singapore
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitee-mirror-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: github.repository == 'moluxuanji-lab/widetemp'
+    name: Sync main and tags to Gitee
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Push main and tags without rewriting Gitee history
+        shell: bash
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -Eeuo pipefail
+          if [[ -z "${GITEE_TOKEN:-}" ]]; then
+            echo "::error::GITEE_TOKEN is unavailable for this repository"
+            exit 1
+          fi
+
+          askpass="$(mktemp "${RUNNER_TEMP}/gitee-askpass.XXXXXX")"
+          trap 'rm -f "$askpass"' EXIT
+          cat > "$askpass" <<'ASKPASS'
+          #!/usr/bin/env bash
+          case "$1" in
+            Username*) printf '%s\n' oauth2 ;;
+            Password*) printf '%s\n' "$GITEE_TOKEN" ;;
+            *) exit 1 ;;
+          esac
+          ASKPASS
+          chmod 700 "$askpass"
+          export GIT_ASKPASS="$askpass"
+          git -c credential.helper= push --tags https://gitee.com/moluxuanji-lab/widetemp.git HEAD:refs/heads/main
