@@ -96,6 +96,26 @@ jobs:
           path: ${{ runner.temp }}/widetemp-windows-x64.zip
           if-no-files-found: error
 
+      - name: Run Modbus protocol and Qt loopback tests
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          $cxxCompiler = (Get-Command g++.exe -ErrorAction Stop).Source
+          $cCompiler = Join-Path (Split-Path $cxxCompiler) 'gcc.exe'
+          if (-not (Test-Path -LiteralPath $cCompiler -PathType Leaf)) {
+            throw "Missing MinGW C compiler next to g++.exe"
+          }
+          cmake -S 20260201_czxmhxt -B build/modbus-ci -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_COMPILER=$cCompiler" "-DCMAKE_CXX_COMPILER=$cxxCompiler" -DWIDETEMP_BUILD_MODBUS_TESTS=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          cmake --build build/modbus-ci --parallel --target modbus_uptime_protocol_test modbus_uptime_widget_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          foreach ($testName in 'modbus_uptime_protocol', 'modbus_uptime_widget') {
+            ctest --test-dir build/modbus-ci --output-on-failure --no-tests=error -R ('^' + $testName + '$')
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
   release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
