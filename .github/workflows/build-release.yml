@@ -71,6 +71,8 @@ jobs:
           version: '6.12.0'
           arch: win64_mingw
           tools: 'tools_mingw1510,qt.tools.win64_mingw1510'
+          # Qt 6.12 uses an archive layout added after aqtinstall 3.3.0.
+          aqtsource: git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4
       - name: Build and package desktop app
         shell: pwsh
         run: |
