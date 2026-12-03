@@ -3,7 +3,7 @@
 本仓库包含 STM32F407 应用固件、Bootloader 和 Windows Qt 上位机。
 
 项目自有代码采用 GPL-3.0-or-later。第三方代码沿用各自目录或源文件中标注的许可证和版权声明。
-Windows 上位机发布包使用 [Qt 6.8.3](https://download.qt.io/archive/qt/6.8/6.8.3/single/)。
+Windows 上位机发布包使用 [Qt 6.12.0](https://download.qt.io/official_releases/qt/6.12/6.12.0/single/)。
 
 向 `main` 推送或提交 Pull Request 会触发 GitHub Actions 构建。推送 `v*` 标签会在所有产物生成后创建 GitHub Release。
 
