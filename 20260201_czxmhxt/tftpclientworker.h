@@ -3,6 +3,8 @@
 
 #include <QObject>
 #include <QFile>
+#include <QSaveFile>
+#include <memory>
 #include <QHostAddress>
 #include <QUdpSocket>
 #include <QTimer>
@@ -51,7 +53,8 @@ private:
     //GET
     void sendReadRequest();
     void processDataPacket(const QByteArray& pkt);
-    void sendAck(quint16 block);
+    void sendAck(quint16 block, bool retry = true);
+    void failDownload(const QString &reason);
 
     void processErrorPacket(const QByteArray& pkt);
 
@@ -60,7 +63,9 @@ private:
     QHostAddress m_serverIp;
     quint16 m_serverPort = 69;
 
-    QFile m_file;
+    QFile m_file;                   // PUT source
+    std::unique_ptr<QSaveFile> m_downloadFile;
+    bool m_downloadCommitted = false;
     quint16 m_blockNumber = 0;       //PUT: 当前已发送block; GET: 当前已接收block
     QByteArray m_lastDatagram;       //超时重发
     QTimer m_timeoutTimer;

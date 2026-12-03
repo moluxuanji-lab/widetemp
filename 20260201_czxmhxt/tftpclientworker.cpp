@@ -52,11 +52,11 @@ void TftpClientWorker::startDownload(const QString &remoteFile, const QString &l
     m_currentJob.localPath = localSavePath;
     m_currentJob.remotePath = remoteFile;
     m_currentJob.op = TftpOperation::ReadFile;
-    m_file.setFileName(localSavePath);
-    if (!m_file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-
-        emit logMessage("无法创建本地文件: " + localSavePath);
-        emit transferFinished(false);
+    m_downloadFile.reset(new QSaveFile(localSavePath));
+    m_downloadFile->setDirectWriteFallback(false);
+    if (!m_downloadFile->open(QIODevice::WriteOnly)) {
+        failDownload(QString("无法创建下载临时文件: %1 (%2)")
+                         .arg(localSavePath, m_downloadFile->errorString()));
         return;
     }
     m_downloadedBytes = 0;
@@ -70,6 +70,8 @@ void TftpClientWorker::stop() {
     m_timeoutTimer.stop();
     m_socket.abort();
 
+    m_downloadFile.reset();  // 未提交的 QSaveFile 会丢弃临时文件。
+    m_downloadCommitted = false;
     if (m_file.isOpen())
         m_file.close();
     m_lastDatagram.clear();
@@ -141,7 +143,7 @@ void TftpClientWorker::sendDataBlock() {
     m_timeoutTimer.start(2000);
 }
 
-void TftpClientWorker::sendAck(quint16 block) {
+void TftpClientWorker::sendAck(quint16 block, bool retry) {
     QByteArray pkt;
     QDataStream ds(&pkt, QIODevice::WriteOnly);
     ds.setByteOrder(QDataStream::BigEndian);
@@ -150,7 +152,8 @@ void TftpClientWorker::sendAck(quint16 block) {
 
     m_lastDatagram = pkt;
     m_socket.writeDatagram(pkt, m_serverIp, m_serverPort);
-    m_timeoutTimer.start(2000);
+    if (retry)
+        m_timeoutTimer.start(2000);
 }
 
 void TftpClientWorker::onReadyRead() {
@@ -182,6 +185,8 @@ void TftpClientWorker::onReadyRead() {
             emit logMessage(QString("未知TFTP opcode=%1").arg(opcode));
             break;
         }
+        if (m_socket.state() == QAbstractSocket::UnconnectedState)
+            return;
     }
 }
 
@@ -214,40 +219,59 @@ void TftpClientWorker::processAckPacket(const QByteArray &pkt) {
     }
 }
 
+void TftpClientWorker::failDownload(const QString &reason) {
+    stop();
+    emit logMessage(reason);
+    emit transferFinished(false);
+}
+
 void TftpClientWorker::processDataPacket(const QByteArray &pkt) {
     if (m_currentJob.op != TftpOperation::ReadFile) return;
     quint16 block = readBE16(pkt, 2);
+    if (m_downloadCommitted) {
+        // 最后一块的 ACK 可能丢失。只重发 ACK，不重启计时或再次提交文件。
+        if (block == m_blockNumber)
+            sendAck(block, false);
+        return;
+    }
+    if (!m_downloadFile || !m_downloadFile->isOpen()) return;
+
     QByteArray data = pkt.mid(4);
     //期望 block = m_blockNumber + 1
     if (block == quint16(m_blockNumber + 1)) {
-        //下载大小限制（远端大小未知，只能累计判断）
         if (m_maxDownloadBytes >= 0 &&
             (m_downloadedBytes + data.size()) > m_maxDownloadBytes) {
-            emit logMessage(QString("下载超过限制：当前%1 + 本块%2 > 最大%3，终止下载")
-                                .arg(m_downloadedBytes)
-                                .arg(data.size())
-                                .arg(m_maxDownloadBytes));
-
-            m_timeoutTimer.stop();
-            if (m_file.isOpen()) m_file.close();
-            emit transferFinished(false);
+            failDownload(QString("下载超过限制：当前%1 + 本块%2 > 最大%3，终止下载")
+                             .arg(m_downloadedBytes)
+                             .arg(data.size())
+                             .arg(m_maxDownloadBytes));
             return;
         }
 
-        m_file.write(data);
+        if (m_downloadFile->write(data) != data.size()) {
+            failDownload(QString("写入下载临时文件失败：%1").arg(m_downloadFile->errorString()));
+            return;
+        }
         m_downloadedBytes += data.size();
         m_blockNumber = block;
         m_retryCount = 0;
         emit logMessage(QString("收到DATA #%1 (%2 bytes)").arg(block).arg(data.size()));
-        sendAck(block);
 
-        //最后一块：<512
+        // 最后一块（包括空文件）必须先成功落盘，再 ACK 并报告完成。
         if (data.size() < 512) {
-            emit logMessage("下载完成（收到最后块）");
+            if (!m_downloadFile->commit()) {
+                failDownload(QString("保存下载文件失败：%1").arg(m_downloadFile->errorString()));
+                return;
+            }
+            m_downloadFile.reset();
+            m_downloadCommitted = true;
             m_timeoutTimer.stop();
-            m_file.close();
+            sendAck(block, false);
+            emit logMessage("下载完成（收到最后块）");
             emit progressChanged(100);
             emit transferFinished(true);
+        } else {
+            sendAck(block);
         }
     } else if (block == m_blockNumber) {
         //重复包，重发ACK
@@ -266,7 +290,14 @@ void TftpClientWorker::processErrorPacket(const QByteArray &pkt) {
     int z = errMsg.indexOf('\0');
     if (z >= 0) errMsg = errMsg.left(z);
 
-    emit logMessage(QString("TFTP错误 %1: %2").arg(errCode).arg(QString::fromUtf8(errMsg)));
+    const QString reason = QString("TFTP错误 %1: %2").arg(errCode).arg(QString::fromUtf8(errMsg));
+    if (m_currentJob.op == TftpOperation::ReadFile) {
+        if (!m_downloadCommitted)
+            failDownload(reason);
+        return;
+    }
+    if (m_currentJob.op == TftpOperation::None) return;
+    emit logMessage(reason);
     m_timeoutTimer.stop();
     if (m_file.isOpen()) m_file.close();
     emit transferFinished(false);
@@ -274,6 +305,10 @@ void TftpClientWorker::processErrorPacket(const QByteArray &pkt) {
 
 void TftpClientWorker::onTimeout() {
     if (m_retryCount++ >= m_maxRetry) {
+        if (m_currentJob.op == TftpOperation::ReadFile && !m_downloadCommitted) {
+            failDownload("重试次数超限，终止传输");
+            return;
+        }
         emit logMessage("重试次数超限，终止传输");
         m_timeoutTimer.stop();
         if (m_file.isOpen()) m_file.close();
