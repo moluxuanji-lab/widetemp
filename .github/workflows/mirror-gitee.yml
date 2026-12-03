@@ -21,7 +21,7 @@ jobs:
     if: github.repository == 'moluxuanji-lab/widetemp'
     name: Sync main and tags to Gitee
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,4 +52,12 @@ jobs:
           ASKPASS
           chmod 700 "$askpass"
           export GIT_ASKPASS="$askpass"
-          git -c credential.helper= push --tags https://gitee.com/moluxuanji-lab/widetemp.git HEAD:refs/heads/main
+          target=https://gitee.com/moluxuanji-lab/widetemp.git
+          # Use a buffered HTTP request for the initial pack upload.
+          git_http=(git -c credential.helper= -c http.version=HTTP/1.1
+                        -c http.postBuffer=134217728
+                        -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=60)
+          echo "Checking the Gitee push endpoint (no changes)"
+          timeout --kill-after=10s 45s "${git_http[@]}" push --dry-run --porcelain --tags "$target" HEAD:refs/heads/main
+          echo "Pushing main and tags without force"
+          timeout --kill-after=10s 5m "${git_http[@]}" push --progress --porcelain --tags "$target" HEAD:refs/heads/main
