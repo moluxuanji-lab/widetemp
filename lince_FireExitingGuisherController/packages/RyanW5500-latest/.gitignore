@@ -1,0 +1,8 @@
+# Prerequisites
+# SConscript
+
+# 平台移植层
+platform/linux/*
+platform/FreeRTOS/*
+
+null

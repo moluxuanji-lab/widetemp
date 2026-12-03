@@ -1,0 +1,37 @@
+[
+ {
+  "name": "NETUTILS",
+  "path": "/packages/iot/netutils",
+  "ver": "latest"
+ },
+ {
+  "name": "RYANW5500",
+  "path": "/packages/iot/RyanW5500",
+  "ver": "latest"
+ },
+ {
+  "name": "FLASHDB",
+  "path": "/packages/system/FlashDB",
+  "ver": "latest"
+ },
+ {
+  "name": "LITTLEFS",
+  "path": "/packages/system/littlefs",
+  "ver": "latest"
+ },
+ {
+  "name": "SYSWATCH",
+  "path": "/packages/system/syswatch",
+  "ver": "latest"
+ },
+ {
+  "name": "QPC",
+  "path": "/packages/system/qpc",
+  "ver": "latest"
+ },
+ {
+  "name": "RS485",
+  "path": "/packages/peripherals/rs485",
+  "ver": "latest"
+ }
+]

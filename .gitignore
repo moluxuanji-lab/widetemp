@@ -1,0 +1,12 @@
+**/.qtcreator/
+**/CMakeLists.txt.user*
+**/build/
+**/__pycache__/
+*.rbl
+*.dll
+*.dbsqlite
+pkgs_error.json
+*.uvgui.*
+/dist/
+/docs/KZB.pdf
+/lince_FireExitingGuisherController-bootloader/packages/qboot-latest/tools/

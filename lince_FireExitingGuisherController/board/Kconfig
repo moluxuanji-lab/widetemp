@@ -1,0 +1,247 @@
+menu "Hardware Drivers Config"
+
+config SOC_STM32F407ZE
+    bool
+    select SOC_SERIES_STM32F4
+    select RT_USING_COMPONENTS_INIT
+    select RT_USING_USER_MAIN
+    default y
+
+menu "Onboard Peripheral Drivers"
+	config BSP_USING_SRAM
+        bool "Enable SRAM"
+        select BSP_USING_EXT_FMC_IO
+        select BSP_USING_FMC
+        default n
+		
+	config BSP_USING_SPI_FLASH
+			bool "Enable SPI FLASH (W25Q01 spi3)"
+			select RT_USING_SFUD
+			select RT_SFUD_USING_SFDP
+			select BSP_USING_SPI
+			select BSP_USING_SPI3
+			
+	config BSP_USING_ETH
+        bool "Enable Ethernet"
+        default n
+        select RT_USING_LWIP
+        select RT_LWIP_USING_HW_CHECKSUM
+        #select RT_USING_POSIX_FS
+        #select RT_USING_POSIX_SOCKET
+
+    config PHY_USING_LAN8720A
+        bool
+        depends on BSP_USING_ETH
+        default y
+		
+	config BSP_USING_W5500
+        bool "Enable W5500(spi2)"
+        default n
+        select PKG_USING_RYANW5500
+        select BSP_USING_SPI
+        select BSP_USING_SPI2
+	
+	menuconfig BSP_USING_FS
+        bool "Enable File System"
+        select RT_USING_DFS
+        default n
+
+        if BSP_USING_FS
+            config BSP_USING_SPI_FLASH_LITTLEFS
+                bool "Enable SPI-FLASH (LittleFS)"
+                select RT_USING_MTD_NOR
+                select BSP_USING_SPI_FLASH
+                select RT_USING_FAL
+                select FAL_USING_AUTO_INIT
+				select FAL_USING_SFUD_PORTQ
+                select FAL_PART_HAS_TABLE_CFG
+                select PKG_USING_LITTLEFS
+                default n
+        endif
+	
+	menuconfig BSP_USING_485
+		bool "Enable 485"
+		select PKG_USING_RS485
+		default n
+		if BSP_USING_485
+			config BSP_USING_485_A
+			bool "Enable 485 Mod A"
+			select BSP_USING_UART6
+			select BSP_USING_UART
+			default n
+			
+			config BSP_USING_485_B
+			bool "Enable 485 Mod B"
+			select BSP_USING_UART3
+			select BSP_USING_UART
+			default n
+			
+			config RS485_SW_DLY_US
+			int "Transmit Pin Control Switching Delay"
+			default 0
+			
+		endif
+endmenu
+
+menu "On-chip Peripheral Drivers"
+	config BSP_USING_WDT
+		bool "Enable WDT"
+		select RT_USING_WDT
+		select RT_USING_SYSWATCH
+		default n
+				
+    config BSP_USING_GPIO
+        bool "Enable GPIO"
+        select RT_USING_PIN
+        default y
+		
+    menuconfig BSP_USING_UART
+        bool "Enable UART"
+        default y
+        select RT_USING_SERIAL
+        if BSP_USING_UART
+            config BSP_USING_UART1
+                bool "Enable UART1"
+                default y
+			
+            config BSP_UART1_RX_USING_DMA
+                bool "Enable UART1 RX DMA"
+                depends on BSP_USING_UART1 && RT_SERIAL_USING_DMA
+                default n
+			
+			config BSP_UART1_TX_USING_DMA
+                bool "Enable UART1 TX DMA"
+                depends on BSP_USING_UART1 && RT_SERIAL_USING_DMA
+                default n
+			
+			config BSP_USING_UART3
+                bool "Enable UART3"
+                default y
+			
+            config BSP_UART3_RX_USING_DMA
+                bool "Enable UART3 RX DMA"
+                depends on BSP_USING_UART3 && RT_SERIAL_USING_DMA
+                default n
+			
+			config BSP_UART3_TX_USING_DMA
+                bool "Enable UART3 TX DMA"
+                depends on BSP_USING_UART3 && RT_SERIAL_USING_DMA
+                default n
+				
+			config BSP_USING_UART6
+                bool "Enable UART6"
+                default y
+			
+            config BSP_UART6_RX_USING_DMA
+                bool "Enable UART6 RX DMA"
+                depends on BSP_USING_UART6 && RT_SERIAL_USING_DMA
+                default n
+			
+			config BSP_UART6_TX_USING_DMA
+                bool "Enable UART6 TX DMA"
+                depends on BSP_USING_UART6 && RT_SERIAL_USING_DMA
+                default n
+        endif
+		
+	menuconfig BSP_USING_ONCHIP_RTC
+        bool "Enable RTC"
+        select RT_USING_RTC
+        default n
+        if BSP_USING_ONCHIP_RTC
+            choice
+                prompt "Select clock source"
+                default BSP_RTC_USING_LSE
+
+                config BSP_RTC_USING_LSE
+                    bool "RTC USING LSE"
+
+                config BSP_RTC_USING_LSI
+                    bool "RTC USING LSI"
+            endchoice
+        endif
+		
+	config BSP_USING_CAN
+        bool "Enable CAN"
+        select RT_USING_CAN
+		select RT_USING_HDR
+        default n
+		if BSP_USING_CAN
+			config BSP_USING_CAN1
+				bool "Enable CAN1"
+				default n
+			config BSP_USING_CAN2
+				bool "Enable CAN2"
+				default n
+		endif
+	
+	menuconfig BSP_USING_SPI
+        bool "Enable SPI BUS"
+        default n
+        select RT_USING_SPI
+        if BSP_USING_SPI
+            config BSP_USING_SPI2
+                bool "Enable SPI2 BUS"
+                default n
+
+            config BSP_SPI2_TX_USING_DMA
+                bool "Enable SPI2 TX DMA"
+                depends on BSP_USING_SPI2
+                default n
+
+            config BSP_SPI2_RX_USING_DMA
+                bool "Enable SPI2 RX DMA"
+                depends on BSP_USING_SPI2
+                default n
+				
+			config BSP_USING_SPI3
+                bool "Enable SPI3 BUS"
+                default n
+
+            config BSP_SPI3_TX_USING_DMA
+                bool "Enable SPI3 TX DMA"
+                depends on BSP_USING_SPI3
+                default n
+
+            config BSP_SPI3_RX_USING_DMA
+                bool "Enable SPI3 RX DMA"
+                depends on BSP_USING_SPI3
+                default n
+        endif
+		
+	config BSP_USING_ON_CHIP_FLASH
+        bool "Enable on-chip FLASH"
+        select RT_USING_FAL
+        default n
+		
+	config BSP_USING_EXT_FMC_IO
+        bool
+        default n
+
+    config BSP_USING_FMC
+        bool
+        default n
+	
+	menuconfig BSP_USING_USBH
+        bool "Enable USB Host"
+        select RT_USING_USB_HOST
+        default n
+        if BSP_USING_USBH
+            menuconfig RT_USBH_MSTORAGE
+                bool "Enable Udisk Drivers"
+                default n
+                if RT_USBH_MSTORAGE
+                    config UDISK_MOUNTPOINT
+                    string "Udisk mount dir"
+                    default "/usb"
+                endif
+        endif
+		
+    source "$BSP_DIR/libraries/HAL_Drivers/drivers/Kconfig"
+
+endmenu
+
+menu "Board extended module Drivers"
+
+endmenu
+
+endmenu

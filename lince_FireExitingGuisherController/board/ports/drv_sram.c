@@ -1,0 +1,103 @@
+/*
+ * Copyright (c) 2006-2021, RT-Thread Development Team
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Change Logs:
+ * Date           Author       Notes
+ * 2020-02-23     Malongwei    first version
+ */
+
+#include <rtthread.h>
+#include <rtdevice.h>
+#include <board.h>
+
+#ifdef BSP_USING_SRAM
+#include "drv_sram.h"
+
+//#define DRV_DEBUG
+
+#ifdef RT_USING_MEMHEAP_AS_HEAP
+static struct rt_memheap system_heap;
+#endif
+
+static SRAM_HandleTypeDef hsram;
+
+static int rt_hw_sram_init(void) {
+    int result = RT_EOK;
+
+    FSMC_NORSRAM_TimingTypeDef Timing = {0};
+
+    /** Perform the SRAM2 memory initialization sequence
+    */
+    hsram.Instance = FSMC_NORSRAM_DEVICE;
+    hsram.Extended = FSMC_NORSRAM_EXTENDED_DEVICE;
+    /* hsram.Init */
+    hsram.Init.NSBank = FSMC_NORSRAM_BANK3;
+    hsram.Init.DataAddressMux = FSMC_DATA_ADDRESS_MUX_DISABLE;
+    hsram.Init.MemoryType = FSMC_MEMORY_TYPE_SRAM;
+#if SRAM_DATA_WIDTH == 8
+    hsram.Init.MemoryDataWidth = FSMC_NORSRAM_MEM_BUS_WIDTH_8;
+#elif SRAM_DATA_WIDTH == 16
+    hsram.Init.MemoryDataWidth = FSMC_NORSRAM_MEM_BUS_WIDTH_16;
+#else
+    hsram.Init.MemoryDataWidth = FSMC_NORSRAM_MEM_BUS_WIDTH_32;
+#endif
+    hsram.Init.BurstAccessMode = FSMC_BURST_ACCESS_MODE_DISABLE;
+    hsram.Init.WaitSignalPolarity = FSMC_WAIT_SIGNAL_POLARITY_LOW;
+    hsram.Init.WrapMode = FSMC_WRAP_MODE_DISABLE;
+    hsram.Init.WaitSignalActive = FSMC_WAIT_TIMING_BEFORE_WS;
+    hsram.Init.WriteOperation = FSMC_WRITE_OPERATION_ENABLE;
+    hsram.Init.WaitSignal = FSMC_WAIT_SIGNAL_DISABLE;
+    hsram.Init.ExtendedMode = FSMC_EXTENDED_MODE_DISABLE;
+    hsram.Init.AsynchronousWait = FSMC_ASYNCHRONOUS_WAIT_DISABLE;
+    hsram.Init.WriteBurst = FSMC_WRITE_BURST_DISABLE;
+    hsram.Init.PageSize = FSMC_PAGE_SIZE_NONE;
+
+
+    /* Timing */
+    Timing.AddressSetupTime = 0;
+    Timing.AddressHoldTime = 0;
+    Timing.DataSetupTime = 8;
+    Timing.BusTurnAroundDuration = 0;
+    Timing.CLKDivision = 0;
+    Timing.DataLatency = 0;
+    Timing.AccessMode = FSMC_ACCESS_MODE_A;
+    /* ExtTiming */
+
+    if (HAL_SRAM_Init(&hsram, &Timing, &Timing) != HAL_OK)
+    {
+        rt_kprintf("SRAM init failed!");
+        result = -RT_ERROR;
+    }
+    else
+    {
+        rt_kprintf("sram init success, mapped at 0x%X, size is %d bytes, data width is %d.\n", SRAM_BANK_ADDR, SRAM_SIZE, SRAM_DATA_WIDTH);
+#ifdef RT_USING_MEMHEAP_AS_HEAP
+        /* If RT_USING_MEMHEAP_AS_HEAP is enabled, SRAM is initialized to the heap */
+        rt_memheap_init(&system_heap, "sram", (void *)SRAM_BANK_ADDR, SRAM_SIZE);
+#endif
+    }
+
+    return result;
+}
+INIT_PREV_EXPORT(rt_hw_sram_init);
+
+#ifdef DRV_DEBUG
+#ifdef FINSH_USING_MSH
+static int sram_test(void)
+{
+    int i = 0;
+    char *ptr_t;
+    for(i=0; i<5; i++)
+    {
+        ptr_t = rt_malloc(1024);
+        if(ptr_t != RT_NULL)
+            rt_kprintf("ptr_t: %p", ptr_t);
+    }
+    return RT_EOK;  
+}
+MSH_CMD_EXPORT(sram_test, sram test);
+#endif /* FINSH_USING_MSH */
+#endif /* DRV_DEBUG */
+#endif /* BSP_USING_SRAM */

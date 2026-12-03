@@ -1,0 +1,22 @@
+[
+ {
+  "name": "SYSWATCH",
+  "path": "/packages/system/syswatch",
+  "ver": "latest"
+ },
+ {
+  "name": "QBOOT",
+  "path": "/packages/system/qboot",
+  "ver": "latest"
+ },
+ {
+  "name": "QUICKLZ",
+  "path": "/packages/misc/quicklz",
+  "ver": "latest"
+ },
+ {
+  "name": "CRCLIB",
+  "path": "/packages/misc/crclib",
+  "ver": "latest"
+ }
+]

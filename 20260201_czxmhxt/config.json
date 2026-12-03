@@ -1,0 +1,30 @@
+{
+  "network": {
+    "devices": [
+      { "name": "本机监听", "address": "192.168.5.6", "port": 7000 }
+    ],
+    "defaultPort": 7000,
+    "byteOrder": "little",
+    "timeoutSec": 12,
+    "canTimeoutSec": 3,
+    "allowedIPs": [
+      "192.168.62.16",
+      "192.168.62.17",
+      "192.168.62.18",
+      "192.168.62.66",
+      "192.168.62.67",
+      "192.168.62.68"
+    ],
+    "mcuToBms": [
+      { "name": "MCU_BMS_CAN", "address": "192.168.60.100", "port": 17224 }
+    ],
+    "canSendTargets": [
+      { "address": "192.168.60.100", "port": 4001 }
+    ],
+    "fireControl": {
+        "multicastAddr": "239.255.60.82",
+        "port": 7300,
+        "byteOrder": "little"
+    }
+  }
+}

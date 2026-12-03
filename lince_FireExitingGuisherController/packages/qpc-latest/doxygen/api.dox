@@ -1,0 +1,241 @@
+/*! @page api API Reference
+@ifnot LATEX
+@nav{tut_low,deprecated}
+@endif
+
+@section api_qep QEP (Hierarchical State Machines)
+QEP is a universal, UML-compliant event processor that enables developers to code UML state machines in highly readable ANSI-C, in which every state machine element is mapped to code precisely, unambiguously, and exactly once (traceability). QEP fully supports hierarchical state nesting, which is the fundamental mechanism for reusing behavior across many states instead of repeating the same actions and transitions over and over again.
+
+
+@subsection api_qep_qhsm Hierarchical State Machines
+<b>::QHsm class</b>
+- @ref QHsm::QHsm_ctor()  "QHsm_ctor()"
+- QHSM_INIT()
+- QHSM_DISPATCH()
+- @ref QHsm::QHsm_isIn()  "QHsm_isIn()"
+- @ref QHsm::QHsm_state() "QHsm_state()"
+- @ref QHsm::QHsm_top()   "QHsm_top()"
+
+
+<b>::QMsm class derived from ::QHsm</b>
+- ::QMsm class    (derived from ::QHsm)
+- QHSM_INIT()     (inherited from ::QHsm)
+- QHSM_DISPATCH() (inherited from ::QHsm)
+- @ref QMsm::QMsm_ctor()      "QMsm_ctor()"
+- @ref QMsm::QMsm_isInState() "QMsm_isInState()"
+- @ref QMsm::QMsm_stateObj()  "QMsm_stateObj()"
+- Q_STATE_CAST()
+
+
+@section api_qf QF (Active Object Framework)
+QF is a portable, event-driven, real-time framework for execution of active objects (concurrent state machines) specifically designed for real-time embedded (RTE) systems.
+
+
+@subsection api_qf_qact Active Objects (QActive)
+<b>::QActive class</b>
+- @ref QActive::QActive_ctor()   "QActive_ctor()"
+- QACTIVE_START()
+- QACTIVE_POST()
+- QACTIVE_POST_X()
+- QACTIVE_POST_LIFO()
+- @ref QActive::QActive_defer()   "QActive_defer()"
+- @ref QActive::QActive_recall()  "QActive_recall()"
+- @ref QActive::QActive_flushDeferred() "QActive_flushDeferred()"
+- @ref QActive::QActive_stop()    "QActive_stop()"
+
+<b>Publish-Subscribe</b>
+- @ref QActive::QActive_psInit()         "QActive_psInit()"
+- @ref QActive::QActive_subscribe()      "QActive_subscribe()"
+- @ref QActive::QActive_unsubscribe()    "QActive_unsubscribe()"
+- @ref QActive::QActive_unsubscribeAll() "QActive_unsubscribeAll()"
+- QACTIVE_PUBLISH()
+
+
+@subsection api_qf_qmact Active Objects (QMActive)
+<b>::QMActive class (derived from ::QActive)</b>
+- @ref QMActive::QMActive_ctor() "QMActive_ctor()"
+- QACTIVE_START()     (inherited from ::QActive)
+- QACTIVE_POST()      (inherited from ::QActive)
+- QACTIVE_POST_X()    (inherited from ::QActive)
+- QACTIVE_POST_LIFO() (inherited from ::QActive)
+- QACTIVE_PUBLISH()   (inherited from ::QActive)
+
+
+@subsection api_qf_evt Event Management
+<b>::QEvt class</b>
+- Q_EVT_CAST()
+- @ref QF::QF_poolInit() "QF_poolInit()"
+- Q_NEW()
+- Q_NEW_X()
+- Q_NEW_REF()
+- Q_DELETE_REF()
+- @ref QF::QF_gc() "QF_gc()"
+
+
+@subsection api_qf_time Time Management
+<b>::QTimeEvt class</b>
+- QTIMEEVT_TICK()
+- @ref QTimeEvt::QTimeEvt_ctorX()   "QTimeEvt_ctorX()"
+- @ref QTimeEvt::QTimeEvt_armX()    "QTimeEvt_armX()"
+- @ref QTimeEvt::QTimeEvt_disarm()  "QTimeEvt_disarm()"
+- @ref QTimeEvt::QTimeEvt_rearm()   "QTimeEvt_rearm()"
+- @ref QTimeEvt::QTimeEvt_currCtr() "QTimeEvt_currCtr()"
+
+<b>::QTicker active object (derived from ::QTimeEvt)</b>
+
+
+@subsection api_qf_queue Event Queues (raw thread-safe)
+<b>::QEQueue class</b>
+- @ref QEQueue::QEQueue_init()     "QEQueue_init()"
+- @ref QEQueue::QEQueue_post()     "QEQueue_post()"
+- @ref QEQueue::QEQueue_postLIFO() "QEQueue_postLIFO()"
+- @ref QEQueue::QEQueue_get()      "QEQueue_get()"
+- @ref QEQueue::QEQueue_getNFree() "QEQueue_getNFree()"
+- @ref QEQueue::QEQueue_getNMin()  "QEQueue_getNMin()"
+- @ref QEQueue::QEQueue_isEmpty()  "QEQueue_isEmpty()"
+
+
+@subsection api_qf_mem Memory Pools
+<b>::QMPool class</b>
+- @ref QMPool::QMPool_init()  "QMPool_init()"
+- @ref QMPool::QMPool_get()   "QMPool_get()"
+- @ref QMPool::QMPool_put()   "QMPool_put()"
+
+
+@section api_qs QS (Software Tracing)
+QS is a software tracing system that enables developers to monitor live event-driven QP applications with minimal target system resources and without stopping or significantly slowing down the code. QS is an ideal tool for testing, troubleshooting, and optimizing QP applications. QS can even be used to support acceptance testing in product manufacturing.
+
+
+@subsection api_qs_tx QS-Transmit (QS-TX)
+- QS_INIT()
+- @ref QS_tx::QS_initBuf()   "QS_initBuf()"
+- @ref QS_tx::QS_getByte()   "QS_getByte()"
+- @ref QS_tx::QS_getBlock()  "QS_getBlock()"
+- @ref QS_tx::QS_onStartup() "QS_onStartup()"
+- @ref QS_tx::QS_onCleanup() "QS_onCleanup()"
+- @ref QS_tx::QS_onFlush()   "QS_onFlush()"
+- @ref QS_tx::QS_onGetTime() "QS_onGetTime()"
+
+<b>QS Filters</b>
+- QS_GLB_FILTER()
+- QS_LOC_FILTER()
+- QS_FILTER_AP_OBJ()
+
+<b>QS Dictionaries</b>
+- QS_SIG_DICTIONARY()
+- QS_OBJ_DICTIONARY()
+- QS_OBJ_ARR_DICTIONARY()
+- QS_FUN_DICTIONARY()
+- QS_USR_DICTIONARY()
+- QS_ENUM_DICTIONARY()
+
+<b>QS Application-Specific Records</b>
+- QS_BEGIN_ID()
+- QS_END()
+- QS_U8() / QS_I8()
+- QS_U16() / QS_I16()
+- QS_U32() / QS_I32()
+- QS_ENUM()
+- QS_STR()
+- QS_MEM()
+- ::QS_USER enumeration
+
+
+@subsection api_qs_rx QS Receive-Channel (QS-RX)
+- @ref QS_rx::QS_rxInitBuf() "QS_rxInitBuf()"
+- @ref QS_rx::QS_rxParse()   "QS_rxParse()"
+- @ref QS_rx::QS_onCommand() "QS_onCommand()"
+- @ref QS_rx::QS_RX_PUT()    "QS_RX_PUT()"
+
+
+@section api_qv QV (Cooperative Kernel)
+QV is a simple **cooperative** kernel (previously called "Vanilla" kernel). This kernel executes active objects one at a time, with priority-based scheduling performed before processing of each event. Due to naturally short duration of event processing in state machines, the simple QV kernel is often adequate for many real-time systems.
+
+The QV scheduler is engaged after every RTC step of any active object to choose the next active object to execute. The QV scheduler always chooses the highest-priority active object that has any events in its event queue. The QV scheduler then extracts the next event from this queue and dispatches it to the state machine associated with the active object. The state machine runs to completion, after which the QV scheduler runs and the cycle repeats.
+
+Please note that because the state machines always return to the QV scheduler after each RTC step, a single stack can be used to process all state machines (memory-friendly architecture).
+
+The QV scheduler can also very easily detect when all event queues are empty, at which point it can call the idle callback to let the application put the CPU and peripherals to a low-power sleep mode (power-friendly architecture).
+
+Given the simplicity, portability, and low-resource consumption, the QV scheduler is very attractive. It allows you to partition the problem into active objects and execute these active objects orderly. The task-level response of this scheduler is the longest RTC step in the whole system, but because event-driven active objects don’t block, the RTC steps tend to be very short (typically just a few microseconds). Also, often you can break up longer RTC steps into shorter pieces, by posting an event to self and returning (“Reminder” state pattern). The self-posted event then triggers the continuation of longer processing.
+
+
+@subsection api_qv_init Kernel Initialization and Control
+- QV_INIT()
+- <a href="qv_8c.html#a779a1bc9482e2d489dc87751cd100fdb">QF_run()</a>
+- @ref QV::QV_onIdle() "QV_onIdle()"
+- QV_CPU_SLEEP()
+
+
+@section api_qk QK (Preemptive RTC Kernel)
+QK is a tiny **preemptive**, run-to-completion (RTC) kernel designed specifically for executing active objects. QK runs active objects in the same way as prioritized interrupt controller (such as NVIC in ARM Cortex-M) runs interrupts using the single stack. Active objects process their events in run-to-completion (RTC) fashion and remove themselves from the call stack, the same way as nested interrupts remove themselves from the stack upon completion. At the same time high-priority active objects can preempt lower-priority active objects, just like interrupts can preempt each other under a prioritized interrupt controller. QK meets all the requirement of the Rate Monotonic Scheduling (a.k.a. Rate Monotonic Analysis RMA) and can be used in hard real-time systems.
+
+
+@subsection api_qk_ctrl Kernel Initialization and Control
+- QK_INIT()
+- <a href="qk_8c.html#a779a1bc9482e2d489dc87751cd100fdb">QF_run()</a>
+- @ref QK::QK_onIdle()      "QK_onIdle()"
+- @ref QK::QK_schedLock()   "QK_schedLock()"
+- @ref QK::QK_schedUnlock() "QK_schedUnlock()"
+
+<b>QK Interrupt Management</b>
+- QK_ISR_ENTRY()
+- QK_ISR_EXIT()
+
+
+@section api_qxk QXK (Dual-Mode Kernel)
+QXK is a small, preemptive, priority-based, dual-mode (run-to-completion/<b>blocking</b>) kernel that executes active objects like the @ref srs_qk "QK kernel", but can also execute traditional __blocking__ threads (extended threads). In this respect, QXK behaves exactly as a conventional __RTOS__ (Real-Time Operating System). QXK has been designed specifically for mixing event-driven active objects with traditional blocking code, such as commercial middleware (TCP/IP stacks, UDP stacks, embedded file systems, etc.) or legacy software.
+
+
+@subsection api_qxk_ctrl Kernel Initialization and Control
+- QXK_INIT()
+- <a href="qxk_8c.html#a779a1bc9482e2d489dc87751cd100fdb">QF_run()</a>
+- @ref QXK::QXK_onIdle()      "QXK_onIdle()"
+- @ref QXK::QXK_schedLock()   "QXK_schedLock("
+- @ref QXK::QXK_schedUnlock() "QXK_schedUnlock()"
+
+<b>QXK Interrupt Management</b>
+- QXK_ISR_ENTRY()
+- QXK_ISR_EXIT()
+
+<b>::QXThread class</b>
+- @ref QXThread::QXThread_ctor()     "QXThread_ctor()"
+- QXTHREAD_START()
+- QXTHREAD_POST_X()
+- Q_XTHREAD_CAST()
+- @ref QXThread::QXThread_delay()    "QXThread_delay()"
+- @ref QXThread::QXThread_delayCancel() "QXThread_delayCancel()"
+- @ref QXThread::QXThread_queueGet() "QXThread_queueGet("
+- @ref QXThread::QXK_current()       "QXK_current()"
+- QXK_TLS()
+
+<b>QXThread Message Queues</a>
+- QXTHREAD_POST_X() - posting messages to blocking threads
+- QACTIVE_POST_X()  - posting events to Active Objects
+- @ref QXThread::QXThread_queueGet() "QXThread_queueGet()"
+
+
+<b>::QXSemaphore class</b>
+- @ref QXSemaphore::QXSemaphore_init()    "QXSemaphore_init()"
+- @ref QXSemaphore::QXSemaphore_wait()    "QXSemaphore_wait()"
+- @ref QXSemaphore::QXSemaphore_tryWait() "QXSemaphore_tryWait()"
+- @ref QXSemaphore::QXSemaphore_signal()  "QXSemaphore_signal()"
+
+
+<b>::QXMutex class</b>
+- @ref QXMutex::QXMutex_init()    "QXMutex_init()"
+- @ref QXMutex::QXMutex_lock()    "QXMutex_lock()"
+- @ref QXMutex::QXMutex_tryLock() "QXMutex_tryLock()"
+- @ref QXMutex::QXMutex_unlock()  "QXMutex_unlock()"
+
+
+@ifnot LATEX
+@nav{tut_low,deprecated}
+@endif
+*/
+##############################################################################
+/*! @page deprecated Deprecated APIs
+
+<b>The following QP/C APIs are now deprecated:</b>
+
+*/

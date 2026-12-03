@@ -1,0 +1,54 @@
+#ifndef TFTPCLIENTWIDGET_H
+#define TFTPCLIENTWIDGET_H
+
+#include <QWidget>
+#include "tftpclientworker.h"
+
+namespace Ui {
+class TftpClientWidget;
+}
+
+class TftpClientWidget : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit TftpClientWidget(QWidget *parent = nullptr);
+    ~TftpClientWidget();
+
+private slots:
+    void on_btnSelectFile_clicked();
+    void on_btnSend_clicked();
+    void on_btnStop_clicked();
+
+    //void on_btnRefreshLogList_clicked();
+    void on_btnDownloadSelectedLog_clicked();
+    void onLogMessage(const QString &msg);
+    void onProgressChanged(int percent);
+    void onTransferFinished(bool ok);
+    void on_btnSelectFile_2_clicked();
+    void on_btnStop_2_clicked();
+
+private:
+    Ui::TftpClientWidget *ui;
+    TftpClientWorker *m_worker;
+
+    QString downloadDir() const;        // ./downloaded_logs
+    int m_logLineNo = 0;
+    QStringList m_selectedLogFileNames; //文件名列表
+    int m_downloadIndex = 0;            //当前下载到第几个
+
+    enum class UiTransferKind { None, UploadProgram, DownloadLog };
+    UiTransferKind m_lastKind = UiTransferKind::None;
+    QString m_lastUploadTypeText;       // “出厂程序/应用程序/配置文件”
+    void appendAlertRed(const QString& text);
+
+    QTimer m_resultTimer;
+    void showResultTip(const QString& text, bool ok);
+    bool m_downloadingIndex = false;
+    QString indexLocalPath() const;   //downloaded_logs/index.txt
+
+
+};
+
+#endif // TFTPCLIENTWIDGET_H
