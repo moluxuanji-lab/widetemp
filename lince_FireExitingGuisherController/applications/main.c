@@ -9,7 +9,7 @@
 #include <rtthread.h>
 #include <rtdevice.h>
 #include <board.h>
-#include "App.h"
+#include "app.h"
 
 int main(void)
 {

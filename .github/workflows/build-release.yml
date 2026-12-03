@@ -80,6 +80,7 @@ jobs:
 
           $package = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/widetemp-windows-x64"
           Copy-Item build/desktop/20260201_czxmhxt.exe, 20260201_czxmhxt/config.json -Destination $package.FullName
+          Copy-Item README.md, LICENSE -Destination $package.FullName
           windeployqt --release --compiler-runtime --no-translations "$($package.FullName)/20260201_czxmhxt.exe"
           foreach ($file in 'Qt6Widgets.dll', 'platforms/qwindows.dll', 'libstdc++-6.dll') {
             if (-not (Test-Path (Join-Path $package.FullName $file))) {
