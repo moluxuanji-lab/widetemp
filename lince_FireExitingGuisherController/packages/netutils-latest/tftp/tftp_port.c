@@ -19,6 +19,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef RT_USING_NEWLIBC
+#include <strings.h>
+#endif
 #include <dirent.h>
 #include <fal.h>
 #include "tftp.h"

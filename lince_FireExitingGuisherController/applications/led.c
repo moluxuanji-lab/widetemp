@@ -8,6 +8,10 @@
 
 #include <rtdevice.h>
 #include <board.h>
+
+#if defined(RT_KSERVICE_USING_STDLIB) && defined(RT_USING_NEWLIBC)
+#include <strings.h>
+#endif
 #include "qpc.h"
 #include "paras.h"
 #include "led.h"
