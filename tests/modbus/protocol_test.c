@@ -47,6 +47,32 @@ int main(void)
     request[11] = 0;
     assert(modbus_uptime_reply(request, sizeof(request), 0, response) == 9);
     assert(response[7] == 0x83 && response[8] == 3);
-    puts("Modbus uptime protocol tests passed");
+    const modbus_diagnostic_snapshot diag = {
+        MODBUS_CCU_SNAPSHOT_VALID | 2, MODBUS_CCU_SNAPSHOT_VALID | 0x100,
+        0x12345678, MODBUS_BOOT_CAUSE_UNKNOWN, 0x0c
+    };
+    const uint8_t all[] = {
+        0xab, 0xcd, 0, 0, 0, 15, 1, 3, 12,
+        0x80, 0x02, 0x81, 0x00, 0x12, 0x34, 0x56, 0x78, 0, 0, 0, 0x0c
+    };
+    request[9] = 0x40;
+    request[11] = 6;
+    assert(modbus_diagnostic_reply(request, sizeof(request), &diag, response) == sizeof(all));
+    assert(memcmp(all, response, sizeof(all)) == 0);
+
+    request[11] = 2;
+    for (unsigned pair = 0; pair < 3; ++pair) {
+        request[9] = (uint8_t)(0x40 + pair * 2);
+        assert(modbus_diagnostic_reply(request, sizeof(request), &diag, response) == sizeof(expected));
+        assert(memcmp(all + 9 + pair * 4, response + 9, 4) == 0);
+    }
+    request[9] = 0x41; /* No overlapping or unaligned reads. */
+    assert(modbus_diagnostic_reply(request, sizeof(request), &diag, response) == 9);
+    assert(response[7] == 0x83 && response[8] == 2);
+    request[9] = 0x40;
+    request[7] = 6;
+    assert(modbus_diagnostic_reply(request, sizeof(request), &diag, response) == 9);
+    assert(response[7] == 0x86 && response[8] == 1);
+    puts("Modbus uptime and diagnostics protocol tests passed");
     return 0;
 }

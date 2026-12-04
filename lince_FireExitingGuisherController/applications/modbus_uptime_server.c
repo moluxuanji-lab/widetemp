@@ -8,6 +8,10 @@
 #include <lwip/inet.h>
 #include "modbus_uptime_protocol.h"
 
+/* Defined by the application BSP and CCU observer, respectively. */
+extern uint16_t widetemp_modbus_raw_reset_flags;
+extern uint32_t ccu_modbus_diagnostic_state(void);
+
 #define MODBUS_PORT 502
 #define MODBUS_IO_TIMEOUT_SECONDS 3
 
@@ -79,7 +83,15 @@ static void serve_client(int fd)
         if (length == 0 ||
             !read_exact(fd, request + MODBUS_TCP_HEADER_SIZE, length - MODBUS_TCP_HEADER_SIZE))
             return;
-        reply_length = modbus_uptime_reply(request, length, uptime_seconds(), response);
+        const uint32_t ccu = ccu_modbus_diagnostic_state();
+        const modbus_diagnostic_snapshot snapshot = {
+            .status = (uint16_t)(ccu >> 16),
+            .faults = (uint16_t)ccu,
+            .uptime = uptime_seconds(),
+            .boot_cause = MODBUS_BOOT_CAUSE_UNKNOWN,
+            .reset_flags = widetemp_modbus_raw_reset_flags
+        };
+        reply_length = modbus_diagnostic_reply(request, length, &snapshot, response);
         if (reply_length == 0 || !send_exact(fd, response, reply_length))
             return;
     }

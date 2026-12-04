@@ -5,12 +5,16 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QStringList>
+
+#include <initializer_list>
 
 namespace {
 constexpr int ConnectTimeoutMs = 3000;
 constexpr int ReadTimeoutMs = 1500;
 constexpr int PollIntervalMs = 1000;
-constexpr int ResponseSize = 13;
+constexpr int MaxResponseSize = 21;
+constexpr quint16 SnapshotValid = 0x8000u;
 constexpr quint8 UnitId = 1;
 
 quint8 octet(const QByteArray &bytes, int index)
@@ -22,6 +26,18 @@ quint16 word(const QByteArray &bytes, int index)
 {
     return (quint16(octet(bytes, index)) << 8) | octet(bytes, index + 1);
 }
+
+QString summary(quint16 flags, std::initializer_list<QString> labels, const QString &empty)
+{
+    QStringList items;
+    quint16 mask = 1;
+    for (const auto &label : labels) {
+        if (flags & mask)
+            items << label;
+        mask <<= 1;
+    }
+    return items.isEmpty() ? empty : items.join(QStringLiteral("、"));
+}
 }
 
 ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, quint16 port)
@@ -30,6 +46,9 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     , m_port(port)
     , m_value(new QLabel(this))
     , m_state(new QLabel(tr("未连接"), this))
+    , m_boardStatus(new QLabel(this))
+    , m_boardFaults(new QLabel(this))
+    , m_bootCause(new QLabel(this))
     , m_connectButton(new QPushButton(tr("连接"), this))
     , m_disconnectButton(new QPushButton(tr("断开"), this))
 {
@@ -42,14 +61,23 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     m_disconnectButton->setObjectName(QStringLiteral("modbusUptimeDisconnect"));
     m_value->setObjectName(QStringLiteral("modbusUptimeValue"));
     m_state->setObjectName(QStringLiteral("modbusUptimeState"));
+    m_boardStatus->setObjectName(QStringLiteral("modbusBoardStatus"));
+    m_boardFaults->setObjectName(QStringLiteral("modbusBoardFaults"));
+    m_bootCause->setObjectName(QStringLiteral("modbusBootCause"));
+    for (auto *label : {m_boardStatus, m_boardFaults, m_bootCause})
+        label->setWordWrap(true);
+    clearDiagnostics();
     m_value->setText(QStringLiteral("—"));
     m_disconnectButton->setEnabled(false);
     form->addRow(tr("固定地址"), new QLabel(QStringLiteral("%1:%2").arg(m_address.toString()).arg(m_port), this));
     form->addRow(tr("通信状态"), m_state);
     form->addRow(tr("运行时间（秒）"), m_value);
+    form->addRow(tr("板卡状态（CCU 快照）"), m_boardStatus);
+    form->addRow(tr("板卡故障（CCU 快照）"), m_boardFaults);
+    form->addRow(tr("启动原因"), m_bootCause);
     form->addRow(buttons);
 
-    m_socket.setReadBufferSize(ResponseSize + 1);
+    m_socket.setReadBufferSize(MaxResponseSize + 1);
     m_pollTimer.setInterval(PollIntervalMs);
     m_deadline.setSingleShot(true);
 
@@ -57,6 +85,7 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     connect(m_disconnectButton, &QPushButton::clicked, this, [this] { stopConnection(tr("已断开")); });
     connect(&m_socket, &QTcpSocket::connected, this, [this] {
         m_deadline.stop();
+        m_uptimeOnly = false;
         m_state->setText(tr("已连接，等待读取"));
         m_pollTimer.start();
         sendRead();
@@ -105,8 +134,9 @@ void ModbusUptimeWidget::sendRead()
     if (!m_active || m_pending || m_socket.state() != QAbstractSocket::ConnectedState)
         return;
 
-    // MBAP + FC03, PDU address 0x0042, quantity 2.
-    QByteArray request = QByteArray::fromHex("000000000006010300420002");
+    // FC03: full diagnostic snapshot, or the pre-existing uptime pair.
+    QByteArray request = QByteArray::fromHex(m_uptimeOnly ? "000000000006010300420002"
+                                                        : "000000000006010300400006");
     ++m_transaction;
     request[0] = static_cast<char>(m_transaction >> 8);
     request[1] = static_cast<char>(m_transaction);
@@ -126,12 +156,13 @@ void ModbusUptimeWidget::receiveRead()
         return;
     }
 
-    m_response += m_socket.read(ResponseSize + 1 - m_response.size());
+    m_response += m_socket.read(MaxResponseSize + 1 - m_response.size());
     if (m_response.size() < 7)
         return;
     const quint16 length = word(m_response, 4);
+    const quint16 dataBytes = m_uptimeOnly ? 4 : 12;
     if (word(m_response, 0) != m_transaction || word(m_response, 2) != 0 ||
-        octet(m_response, 6) != UnitId || (length != 7 && length != 3) ||
+        octet(m_response, 6) != UnitId || (length != 3 + dataBytes && length != 3) ||
         m_response.size() > 6 + length) {
         stopConnection(tr("Modbus 响应不匹配，数据失效"));
         return;
@@ -140,19 +171,56 @@ void ModbusUptimeWidget::receiveRead()
         return;
 
     if (length == 3 && octet(m_response, 7) == 0x83) {
-        stopConnection(tr("Modbus 异常（0x%1），数据失效").arg(octet(m_response, 8), 2, 16, QLatin1Char('0')));
+        const quint8 exception = octet(m_response, 8);
+        if (!m_uptimeOnly && exception == 2) {
+            m_uptimeOnly = true;
+            m_pending = false;
+            m_deadline.stop();
+            clearDiagnostics();
+            sendRead();
+            return;
+        }
+        stopConnection(tr("Modbus 异常（0x%1），数据失效").arg(exception, 2, 16, QLatin1Char('0')));
         return;
     }
-    if (length != 7 || octet(m_response, 7) != 3 || octet(m_response, 8) != 4) {
+    if (length != 3 + dataBytes || octet(m_response, 7) != 3 || octet(m_response, 8) != dataBytes) {
         stopConnection(tr("Modbus 数据格式错误，数据失效"));
         return;
     }
 
-    const quint32 seconds = (quint32(word(m_response, 9)) << 16) | word(m_response, 11);
+    const int uptimeOffset = m_uptimeOnly ? 9 : 13;
+    const quint32 seconds = (quint32(word(m_response, uptimeOffset)) << 16)
+                          | word(m_response, uptimeOffset + 2);
+    if (m_uptimeOnly) {
+        for (auto *label : {m_boardStatus, m_boardFaults, m_bootCause})
+            label->setText(tr("旧版固件不支持"));
+    } else {
+        const quint16 status = word(m_response, 9);
+        const quint16 faults = word(m_response, 11);
+        m_boardStatus->setText(status & SnapshotValid
+            ? summary(status, {tr("一级报警"), tr("二级报警"), tr("阀门开启")}, tr("未报告报警或开阀"))
+            : tr("未知（尚无快照）"));
+        m_boardFaults->setText(faults & SnapshotValid
+            ? summary(faults, {tr("总线开路"), tr("BMS 通信超时"), tr("压力故障"), tr("动作故障"),
+                              tr("反馈故障"), tr("CCU 离线"), tr("CCU 发送故障"), tr("CCU 接收故障"),
+                              tr("CCU 校验故障")}, tr("快照未报告故障"))
+            : tr("未知（尚无快照）"));
+        const quint16 code = word(m_response, 17);
+        const quint16 raw = word(m_response, 19);
+        const QString cause = code ? tr("未知（原因码 %1）").arg(code) : tr("未知");
+        m_bootCause->setText(raw ? tr("%1；原始复位标志 0x%2（不能判定原因）")
+                                      .arg(cause).arg(raw, 2, 16, QLatin1Char('0')) : cause);
+    }
     m_pending = false;
     m_deadline.stop();
     m_value->setText(QString::number(seconds));
     m_state->setText(tr("在线，数据有效"));
+}
+
+void ModbusUptimeWidget::clearDiagnostics()
+{
+    for (auto *label : {m_boardStatus, m_boardFaults, m_bootCause})
+        label->setText(QStringLiteral("—"));
 }
 
 void ModbusUptimeWidget::stopConnection(const QString &status)
@@ -163,6 +231,7 @@ void ModbusUptimeWidget::stopConnection(const QString &status)
     m_deadline.stop();
     m_response.clear();
     m_socket.abort();
+    clearDiagnostics();
     m_value->setText(QStringLiteral("—"));
     m_state->setText(status);
     m_connectButton->setEnabled(true);

@@ -3,8 +3,9 @@
 
 enum {
     READ_HOLDING_REGISTERS = 0x03,
-    UPTIME_ADDRESS = 0x0042,
-    UPTIME_REGISTERS = 2,
+    FIRST_ADDRESS = 0x0040,
+    LAST_PAIR_ADDRESS = 0x0044,
+    REGISTER_COUNT = 6,
     ILLEGAL_FUNCTION = 1,
     ILLEGAL_DATA_ADDRESS = 2,
     ILLEGAL_DATA_VALUE = 3
@@ -23,12 +24,14 @@ size_t modbus_uptime_request_size(const uint8_t header[MODBUS_TCP_HEADER_SIZE])
     return 6 + length;
 }
 
-size_t modbus_uptime_reply(const uint8_t *request, size_t request_size,
-                          uint32_t uptime_seconds,
-                          uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY])
+static size_t reply(const uint8_t *request, size_t request_size,
+                    const modbus_diagnostic_snapshot *snapshot, int uptime_only,
+                    uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY])
 {
     uint8_t function;
     uint8_t exception = 0;
+    uint16_t addr = 0;
+    uint16_t quantity = 0;
 
     if (request_size < MODBUS_TCP_HEADER_SIZE + 1 ||
         request_size != modbus_uptime_request_size(request))
@@ -42,9 +45,15 @@ size_t modbus_uptime_reply(const uint8_t *request, size_t request_size,
     else if (request_size != 12 || read_u16(request + 10) == 0 ||
              read_u16(request + 10) > 125)
         exception = ILLEGAL_DATA_VALUE;
-    else if (read_u16(request + 8) != UPTIME_ADDRESS ||
-             read_u16(request + 10) != UPTIME_REGISTERS)
-        exception = ILLEGAL_DATA_ADDRESS;
+    else {
+        addr = read_u16(request + 8);
+        quantity = read_u16(request + 10);
+        if (uptime_only ? (addr != 0x0042 || quantity != 2)
+                        : !((addr == FIRST_ADDRESS && quantity == REGISTER_COUNT) ||
+                            (addr >= FIRST_ADDRESS && addr <= LAST_PAIR_ADDRESS &&
+                             (addr - FIRST_ADDRESS) % 2 == 0 && quantity == 2)))
+            exception = ILLEGAL_DATA_ADDRESS;
+    }
 
     response[0] = request[0];
     response[1] = request[1];
@@ -58,12 +67,34 @@ size_t modbus_uptime_reply(const uint8_t *request, size_t request_size,
         return 9;
     }
 
-    response[5] = 7;
+    const uint16_t registers[REGISTER_COUNT] = {
+        snapshot->status, snapshot->faults,
+        (uint16_t)(snapshot->uptime >> 16), (uint16_t)snapshot->uptime,
+        snapshot->boot_cause, snapshot->reset_flags
+    };
+
+    response[5] = (uint8_t)(3 + quantity * 2);
     response[7] = READ_HOLDING_REGISTERS;
-    response[8] = 4;
-    response[9] = (uint8_t)(uptime_seconds >> 24);
-    response[10] = (uint8_t)(uptime_seconds >> 16);
-    response[11] = (uint8_t)(uptime_seconds >> 8);
-    response[12] = (uint8_t)uptime_seconds;
-    return MODBUS_UPTIME_RESPONSE_CAPACITY;
+    response[8] = (uint8_t)(quantity * 2);
+    for (unsigned i = 0; i < quantity; ++i) {
+        const uint16_t value = registers[addr - FIRST_ADDRESS + i];
+        response[9 + i * 2] = (uint8_t)(value >> 8);
+        response[10 + i * 2] = (uint8_t)value;
+    }
+    return (size_t)(9 + quantity * 2);
+}
+
+size_t modbus_diagnostic_reply(const uint8_t *request, size_t request_size,
+                               const modbus_diagnostic_snapshot *snapshot,
+                               uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY])
+{
+    return reply(request, request_size, snapshot, 0, response);
+}
+
+size_t modbus_uptime_reply(const uint8_t *request, size_t request_size,
+                          uint32_t uptime_seconds,
+                          uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY])
+{
+    const modbus_diagnostic_snapshot snapshot = { .uptime = uptime_seconds };
+    return reply(request, request_size, &snapshot, 1, response);
 }

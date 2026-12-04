@@ -171,8 +171,17 @@ void rt_hw_us_delay(rt_uint32_t us)
 /**
  * This function will initial STM32 board.
  */
+#ifdef WIDETEMP_MODBUS_BENCH
+uint16_t widetemp_modbus_raw_reset_flags;
+#endif
+
 rt_weak void rt_hw_board_init(void)
 {
+#ifdef WIDETEMP_MODBUS_BENCH
+    /* Read sticky hardware flags before application HAL setup. QBoot can
+     * clear them before entering the app. Never infer current-boot cause. */
+    widetemp_modbus_raw_reset_flags = (uint16_t)((RCC->CSR >> 24) & 0xfeu);
+#endif
 #ifdef BSP_SCB_ENABLE_I_CACHE
     /* Enable I-Cache---------------------------------------------------------*/
     SCB_EnableICache();
