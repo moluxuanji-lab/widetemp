@@ -13,6 +13,9 @@
 #include <fal.h>
 #include <dirent.h>
 #include <string.h>
+#if defined(RT_KSERVICE_USING_STDLIB) && defined(RT_USING_NEWLIBC)
+#include <strings.h>
+#endif
 #include <qboot.h>
 #include "dev_led.h"
 
