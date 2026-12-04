@@ -77,12 +77,29 @@ jobs:
         shell: pwsh
         run: |
           $compiler = (Get-Command g++.exe -ErrorAction Stop).Source
-          cmake -S 20260201_czxmhxt -B build/desktop -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$compiler"
+          $cCompiler = Join-Path (Split-Path $compiler) 'gcc.exe'
+          $curlWork = Join-Path $env:RUNNER_TEMP 'widetemp-curl'
+          $curlDir = & .github/scripts/build-windows-tftp-curl.ps1 -WorkDirectory $curlWork -CCompiler $cCompiler
+          "WIDETEMP_CURL_DIR=$curlDir" >> $env:GITHUB_ENV
+          $flags = @('-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', "-DCMAKE_CXX_COMPILER=$compiler", "-DCURL_DIR=$curlDir")
+          cmake -S 20260201_czxmhxt -B build/desktop @flags
           cmake --build build/desktop --parallel
+          cmake -S tests/tftp-download -B build/tftp-smoke @flags
+          cmake --build build/tftp-smoke --parallel
+          ctest --test-dir build/tftp-smoke -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) {
+            Get-ChildItem build/tftp-smoke -Filter 'tftp_*_test.log' | Get-Content
+            throw 'Windows TFTP regression tests failed'
+          }
+
+          # libcurl is static; carry its upstream notice with the desktop zip.
+          $curlNotice = Get-ChildItem -Path "$curlWork/curl-*/COPYING" -File
+          if (@($curlNotice).Count -ne 1) { throw 'Missing libcurl license notice' }
 
           $package = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/widetemp-windows-x64"
           Copy-Item build/desktop/20260201_czxmhxt.exe, 20260201_czxmhxt/config.json -Destination $package.FullName
           Copy-Item README.md, LICENSE -Destination $package.FullName
+          Copy-Item $curlNotice.FullName -Destination (Join-Path $package.FullName 'LICENSE-libcurl.txt')
           windeployqt --release --compiler-runtime --no-translations "$($package.FullName)/20260201_czxmhxt.exe"
           foreach ($file in 'Qt6Widgets.dll', 'platforms/qwindows.dll', 'libstdc++-6.dll') {
             if (-not (Test-Path (Join-Path $package.FullName $file))) {
@@ -95,6 +112,29 @@ jobs:
           name: desktop-windows-x64
           path: ${{ runner.temp }}/widetemp-windows-x64.zip
           if-no-files-found: error
+
+      - name: Run Modbus protocol and Qt loopback tests
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          $cxxCompiler = (Get-Command g++.exe -ErrorAction Stop).Source
+          $cCompiler = Join-Path (Split-Path $cxxCompiler) 'gcc.exe'
+          if (-not (Test-Path -LiteralPath $cCompiler -PathType Leaf)) {
+            throw "Missing MinGW C compiler next to g++.exe"
+          }
+          if (-not $env:WIDETEMP_CURL_DIR -or -not (Test-Path -LiteralPath $env:WIDETEMP_CURL_DIR -PathType Container)) {
+            throw 'Missing pinned libcurl CMake package from desktop build'
+          }
+          cmake -S 20260201_czxmhxt -B build/modbus-ci -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_COMPILER=$cCompiler" "-DCMAKE_CXX_COMPILER=$cxxCompiler" "-DCURL_DIR=$env:WIDETEMP_CURL_DIR" -DWIDETEMP_BUILD_MODBUS_TESTS=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          cmake --build build/modbus-ci --parallel --target modbus_uptime_protocol_test modbus_uptime_widget_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          foreach ($testName in 'modbus_uptime_protocol', 'modbus_uptime_widget') {
+            ctest --test-dir build/modbus-ci --output-on-failure --no-tests=error -R ('^' + $testName + '$')
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
   release:
     name: Publish GitHub Release

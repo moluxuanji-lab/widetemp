@@ -31,6 +31,8 @@ TftpClientWidget::TftpClientWidget(QWidget *parent)
     , m_worker(new TftpClientWorker(this))
 {
     ui->setupUi(this);
+    ui->label_result->setTextFormat(Qt::PlainText);
+    setTransferActive(false);
 
     m_resultTimer.setSingleShot(true);
     connect(&m_resultTimer, &QTimer::timeout, this, [this](){
@@ -42,10 +44,7 @@ TftpClientWidget::TftpClientWidget(QWidget *parent)
     QFont f = ui->logText->font();
     f.setBold(true);
     ui->logText->setFont(f);
-    ui->txtServerIP->setText("192.168.62.100");
-    ui->txtServerPort->setText("69");
-    ui->txtServerIP->hide();
-    ui->txtServerPort->hide();
+    m_worker->setServer(QHostAddress(QStringLiteral("192.168.62.100")), 69);
 
     //连接 worker 信号
     connect(m_worker, &TftpClientWorker::logMessage, this, &TftpClientWidget::onLogMessage);
@@ -207,7 +206,7 @@ QString TftpClientWidget::indexLocalPath() const
     return QDir(downloadDir()).filePath("index.txt");
 }
 
-void TftpClientWidget::showResultTip(const QString& text, bool ok)
+void TftpClientWidget::showResultTip(const QString& text, bool ok, bool cancelled)
 {
     ui->label_result->setText(text);
     ui->label_result->setVisible(true);
@@ -216,7 +215,8 @@ void TftpClientWidget::showResultTip(const QString& text, bool ok)
     f.setBold(true);
     f.setPointSize(12);
     ui->label_result->setFont(f);
-    ui->label_result->setStyleSheet(ok ? "QLabel{color:green;}" : "QLabel{color:red;}");
+    ui->label_result->setStyleSheet(cancelled ? "QLabel{color:#d69d00;}"
+                                            : ok ? "QLabel{color:green;}" : "QLabel{color:red;}");
     //5秒后隐藏
     m_resultTimer.start(5000);
 }
@@ -265,13 +265,8 @@ void TftpClientWidget::on_btnSelectFile_clicked()
 
 void TftpClientWidget::on_btnSend_clicked()
 {
-    QString ipStr = ui->txtServerIP->text().trimmed();
-    quint16 port = ui->txtServerPort->text().toUShort();
+    if (m_transferActive) return;
     QString localFile = ui->lblFilePath->text().trimmed();
-    if (ipStr.isEmpty() || port == 0) {
-        onLogMessage("请填写正确的 Server IP / Port");
-        return;
-    }
     if (localFile.isEmpty()) {
         onLogMessage("请选择要上传的文件");
         return;
@@ -302,26 +297,46 @@ void TftpClientWidget::on_btnSend_clicked()
         remotePath = remoteDir + "/" + QFileInfo(localFile).fileName();
     }
 
-    m_worker->setServer(QHostAddress(ipStr), port);
     m_worker->setMaxUploadBytes(MAX_UPLOAD_BYTES);
+    setTransferActive(true);
     m_worker->startUpload(localFile, remotePath);
     onLogMessage(QString("开始PUT: %1 -> %2").arg(localFile, remotePath));
 }
 
+void TftpClientWidget::setTransferActive(bool active)
+{
+    m_transferActive = active;
+    ui->btnStop->setEnabled(active);
+    ui->btnSend->setEnabled(!active);
+    ui->btnSelectFile->setEnabled(!active);
+    ui->btnSelectFile_2->setEnabled(!active);
+    ui->btnDownloadSelectedLog->setEnabled(!active);
+    if (active) {
+        m_resultTimer.stop();
+        ui->label_result->hide();
+        ui->progressBar->setValue(0);
+    }
+}
+
 void TftpClientWidget::on_btnStop_clicked()
 {
+    if (!m_transferActive) return;
     m_worker->stop();
-    onLogMessage("传输已停止");
+    m_downloadingIndex = false;
+    m_selectedLogFileNames.clear();
+    m_downloadIndex = 0;
+    m_lastKind = UiTransferKind::None;
+    m_lastUploadTypeText.clear();
+    ui->label_5->setText(tr("0 个文件，保存到目录：%1").arg(downloadDir()));
+    ui->progressBar->setValue(0);
+    setTransferActive(false);
+    onLogMessage(tr("已取消传输"));
+    showResultTip(tr("已取消传输"), false, true);
 }
 
 void TftpClientWidget::on_btnDownloadSelectedLog_clicked()
 {
-    QString ipStr = ui->txtServerIP->text().trimmed();
-    quint16 port = ui->txtServerPort->text().toUShort();
-    if (ipStr.isEmpty() || port == 0) {
-        onLogMessage("请填写正确的 Server IP / Port");
-        return;
-    }
+    if (m_transferActive) return;
     if (m_selectedLogFileNames.isEmpty()) {
         onLogMessage("请先点击“选择日志文件”(btnSelectFile_2) 获取索引并选择文件");
         return;
@@ -329,12 +344,12 @@ void TftpClientWidget::on_btnDownloadSelectedLog_clicked()
     if (m_downloadIndex < 0 || m_downloadIndex >= m_selectedLogFileNames.size())
         m_downloadIndex = 0;
 
-    m_worker->setServer(QHostAddress(ipStr), port);
     m_worker->setMaxDownloadBytes(MAX_DOWNLOAD_BYTES);
     QString fileName = m_selectedLogFileNames[m_downloadIndex];
     QString remote = "log/" + fileName;
     QString local  = QDir(downloadDir()).filePath(fileName);
     m_lastKind = UiTransferKind::DownloadLog;
+    setTransferActive(true);
     m_worker->startDownload(remote, local);
     onLogMessage(QString("开始GET(%1/%2): %3 -> %4")
                      .arg(m_downloadIndex + 1)
@@ -360,17 +375,21 @@ void TftpClientWidget::onProgressChanged(int percent)
     ui->progressBar->setValue(percent);
 }
 
-void TftpClientWidget::onTransferFinished(bool ok)
+void TftpClientWidget::onTransferFinished(bool ok, const QString &reason)
 {
+    if (!m_transferActive) return;
     ui->logText->append(ok ? "传输完成" : "传输失败");
 
     if (!ok) {
         m_downloadingIndex = false;
-        showResultTip("传输失败:请检查网络/服务器/文件路径/权限后重试！", false);
+        setTransferActive(false);
+        showResultTip(reason.isEmpty() ? tr("传输失败：请检查网络、服务器、文件路径或权限")
+                                       : reason, false);
         return;
     }
 
     if (m_lastKind == UiTransferKind::UploadProgram) {
+        setTransferActive(false);
         showResultTip(QString("%1 传输完成").arg(m_lastUploadTypeText), true);
         return;
     }
@@ -379,6 +398,7 @@ void TftpClientWidget::onTransferFinished(bool ok)
         //如果刚刚下载的是 index.txt：解析它，得到文件名列表，然后开始下载第一个
         if (m_downloadingIndex) {
             m_downloadingIndex = false;
+            setTransferActive(false);
             QFile f(indexLocalPath());
             if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
                 showResultTip("index.txt 下载成功但无法打开解析", false);
@@ -421,9 +441,6 @@ void TftpClientWidget::onTransferFinished(bool ok)
         if (m_downloadIndex + 1 < m_selectedLogFileNames.size()) {
             m_downloadIndex++;
 
-            QString ipStr = ui->txtServerIP->text().trimmed();
-            quint16 port = ui->txtServerPort->text().toUShort();
-            m_worker->setServer(QHostAddress(ipStr), port);
             m_worker->setMaxDownloadBytes(MAX_DOWNLOAD_BYTES);
 
             QString nextName = m_selectedLogFileNames[m_downloadIndex];
@@ -437,25 +454,21 @@ void TftpClientWidget::onTransferFinished(bool ok)
                              .arg(remote, local));
             return;
         }
+        setTransferActive(false);
         showResultTip(QString("日志下载完成，共%1个，保存到：%2")
                           .arg(m_selectedLogFileNames.size())
                           .arg(downloadDir()), true);
         return;
     }
+    setTransferActive(false);
     showResultTip("传输完成", true);
 }
 
 void TftpClientWidget::on_btnSelectFile_2_clicked()
 {
-    QString ipStr = ui->txtServerIP->text().trimmed();
-    quint16 port = ui->txtServerPort->text().toUShort();
-    if (ipStr.isEmpty() || port == 0) {
-        onLogMessage("请填写正确的 Server IP / Port");
-        return;
-    }
+    if (m_transferActive) return;
 
     QDir().mkpath(downloadDir());
-    m_worker->setServer(QHostAddress(ipStr), port);
     m_worker->setMaxDownloadBytes(MAX_DOWNLOAD_BYTES);
     //先下载 index.txt
     m_downloadingIndex = true;
@@ -465,6 +478,7 @@ void TftpClientWidget::on_btnSelectFile_2_clicked()
 
     QString remote = "log/index.txt";
     QString local  = indexLocalPath();
+    setTransferActive(true);
     m_worker->startDownload(remote, local);
     onLogMessage(QString("开始GET: %1 -> %2 (索引文件)").arg(remote, local));
 }
