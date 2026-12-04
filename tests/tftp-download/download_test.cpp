@@ -88,14 +88,9 @@ private slots:
         QCOMPARE(readFile(target), payload + tail);
 
         QVERIFY(server.writeDatagram(packet(3, 2, tail), QHostAddress::LocalHost, clientPort) > 0);
-#ifdef WIDETEMP_TFTP_LIBCURL
         // libcurl releases the socket on success, with no final re-ACK grace.
         QTest::qWait(150);
         QVERIFY(noUdpPayload(server));
-#else
-        QTRY_VERIFY(server.hasPendingDatagrams());
-        QCOMPARE(take(server), packet(4, 2));
-#endif
         QCOMPARE(finished.count(), 1);
         QCOMPARE(readFile(target), payload + tail);
     }
@@ -141,14 +136,7 @@ private slots:
                 QVERIFY(server.writeDatagram(packet(5, 1, QByteArray("gone\0", 5)), QHostAddress::LocalHost, clientPort) > 0);
             else if (failure == 2)
                 QVERIFY(server.writeDatagram(packet(3, 2, "over limit"), QHostAddress::LocalHost, clientPort) > 0);
-#ifndef WIDETEMP_TFTP_LIBCURL
-            else
-                for (int i = 0; i < 6; ++i)
-                    QVERIFY(QMetaObject::invokeMethod(&worker, "onTimeout", Qt::DirectConnection));
-            QTRY_COMPARE(finished.count(), 1);
-#else
             QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 13500);
-#endif
             QCOMPARE(finished.at(0).at(0).toBool(), false);
         }
         QCOMPARE(QFile::exists(target), existing);
@@ -168,13 +156,7 @@ private slots:
         QSignalSpy finished(&worker, &TftpClientWorker::transferFinished);
         worker.setServer(QHostAddress::LocalHost, server.localPort());
         worker.startDownload("log/test.txt", target);
-#ifdef WIDETEMP_TFTP_LIBCURL
         QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 13500);
-#else
-        for (int i = 0; i < 6; ++i)
-            QVERIFY(QMetaObject::invokeMethod(&worker, "onTimeout", Qt::DirectConnection));
-        QCOMPARE(finished.count(), 1);
-#endif
         QCOMPARE(finished.first().at(0).toBool(), false);
         QVERIFY(finished.first().at(1).toString().contains("服务器无初始响应"));
         QCOMPARE(readFile(target), QByteArray("old"));
@@ -197,14 +179,8 @@ private slots:
         const auto request = take(server, &clientPort);
 
         // Wait for the real timer, not a direct timeout invocation.
-#ifdef WIDETEMP_TFTP_LIBCURL
         QTRY_VERIFY_WITH_TIMEOUT(server.hasPendingDatagrams(), 6500);
         QCOMPARE(take(server), request);
-#else
-        QTRY_VERIFY_WITH_TIMEOUT(server.hasPendingDatagrams(), 3500);
-        QCOMPARE(take(server), request);
-        QVERIFY(messages.last().at(0).toString().contains("等待服务器初始响应"));
-#endif
         QCOMPARE(finished.count(), 0);
         QCOMPARE(readFile(target), QByteArray("old"));
 
@@ -235,15 +211,9 @@ private slots:
         QTRY_VERIFY(server.hasPendingDatagrams());
         QCOMPARE(take(server), packet(4, 1));
 
-        // Keep the fixture silent after ACK1. The old backend sends an ACK
-        // retry, while libcurl 8.14.1 does not resend within this interval.
-#ifdef WIDETEMP_TFTP_LIBCURL
+        // Keep the fixture silent after ACK1. Do not assume a local per-packet retry interval.
         QTest::qWait(3500);
         QVERIFY(!server.hasPendingDatagrams());
-#else
-        QTRY_VERIFY_WITH_TIMEOUT(server.hasPendingDatagrams(), 3500);
-        QCOMPARE(take(server), packet(4, 1));
-#endif
         QCOMPARE(finished.count(), 0);
         QCOMPARE(readFile(target), QByteArray("old"));
 
@@ -287,22 +257,8 @@ private slots:
                 take(server);
         });
         repeat.start();
-#ifdef WIDETEMP_TFTP_LIBCURL
         QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 13500);
         repeat.stop();
-#else
-        auto sawStall = [&] {
-            for (const auto &entry : messages)
-                if (entry.at(0).toString().contains("传输无进展")) return true;
-            return false;
-        };
-        QTRY_VERIFY_WITH_TIMEOUT(sawStall(), 3500);
-        repeat.stop();
-
-        for (int i = 0; i < 5; ++i)
-            QVERIFY(QMetaObject::invokeMethod(&worker, "onTimeout", Qt::DirectConnection));
-        QCOMPARE(finished.count(), 1);
-#endif
         QCOMPARE(finished.first().at(0).toBool(), false);
         QVERIFY(messages.last().at(0).toString().contains("传输中断"));
         QCOMPARE(finished.first().at(1).toString(), messages.last().at(0).toString());
@@ -339,12 +295,8 @@ private slots:
         QCOMPARE(finished.at(0).at(0).toBool(), false);
         QVERIFY(QDir(target).exists());
         QVERIFY(finished.first().at(1).toString().contains("保存下载文件失败"));
-#ifdef WIDETEMP_TFTP_LIBCURL
         QTRY_VERIFY(server.hasPendingDatagrams());
         QCOMPARE(take(server), packet(4, 1));
-#else
-        QVERIFY(!server.hasPendingDatagrams());
-#endif
         QVERIFY(QDir(temp.path()).entryList(QDir::Files | QDir::Hidden).isEmpty());
     }
 };

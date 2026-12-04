@@ -46,6 +46,8 @@ private slots:
         auto *stop = widget.findChild<QPushButton *>("btnStop");
         QVERIFY(stop);
         QVERIFY(!stop->styleSheet().isEmpty());
+        QVERIFY(!widget.findChild<QLineEdit *>("txtServerIP"));
+        QVERIFY(!widget.findChild<QLineEdit *>("txtServerPort"));
         QCOMPARE(widget.findChild<QLabel *>("label_result")->textFormat(), Qt::PlainText);
         stop->ensurePolished();
     }
@@ -65,8 +67,9 @@ private slots:
         source.close();
 
         TftpClientWidget widget;
-        widget.findChild<QLineEdit *>("txtServerIP")->setText("127.0.0.1");
-        widget.findChild<QLineEdit *>("txtServerPort")->setText(QString::number(server.localPort()));
+        auto *worker = widget.findChild<TftpClientWorker *>();
+        QVERIFY(worker);
+        worker->setServer(QHostAddress::LocalHost, server.localPort());
         widget.findChild<QLabel *>("lblFilePath")->setText(source.fileName());
         auto *stop = widget.findChild<QPushButton *>("btnStop");
         auto *upload = widget.findChild<QPushButton *>("btnSend");
@@ -107,8 +110,9 @@ private slots:
         source.close();
 
         TftpClientWidget widget;
-        widget.findChild<QLineEdit *>("txtServerIP")->setText("127.0.0.1");
-        widget.findChild<QLineEdit *>("txtServerPort")->setText(QString::number(server.localPort()));
+        auto *worker = widget.findChild<TftpClientWorker *>();
+        QVERIFY(worker);
+        worker->setServer(QHostAddress::LocalHost, server.localPort());
         widget.findChild<QLabel *>("lblFilePath")->setText(source.fileName());
         auto *stop = widget.findChild<QPushButton *>("btnStop");
         auto *upload = widget.findChild<QPushButton *>("btnSend");
@@ -141,8 +145,9 @@ private slots:
         QVERIFY(server.bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
 
         TftpClientWidget widget;
-        widget.findChild<QLineEdit *>("txtServerIP")->setText("127.0.0.1");
-        widget.findChild<QLineEdit *>("txtServerPort")->setText(QString::number(server.localPort()));
+        auto *worker = widget.findChild<TftpClientWorker *>();
+        QVERIFY(worker);
+        worker->setServer(QHostAddress::LocalHost, server.localPort());
         auto *stop = widget.findChild<QPushButton *>("btnStop");
         auto *choose = widget.findChild<QPushButton *>("btnSelectFile_2");
         auto *download = widget.findChild<QPushButton *>("btnDownloadSelectedLog");

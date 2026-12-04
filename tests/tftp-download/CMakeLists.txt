@@ -28,6 +28,6 @@ target_link_libraries(tftp_widget_test PRIVATE Qt${QT_VERSION_MAJOR}::Widgets
 add_test(NAME tftp_widget_test COMMAND tftp_widget_test -o "${CMAKE_CURRENT_BINARY_DIR}/tftp_widget_test.log,txt")
 set_tests_properties(tftp_widget_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-include("${WORKER_DIR}/tftpclientcurlbackend.cmake")
-widetemp_tftp_backend(tftp_download_test)
-widetemp_tftp_backend(tftp_widget_test)
+find_package(CURL 8.14 REQUIRED)
+target_link_libraries(tftp_download_test PRIVATE CURL::libcurl)
+target_link_libraries(tftp_widget_test PRIVATE CURL::libcurl)

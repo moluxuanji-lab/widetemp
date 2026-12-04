@@ -44,10 +44,7 @@ TftpClientWidget::TftpClientWidget(QWidget *parent)
     QFont f = ui->logText->font();
     f.setBold(true);
     ui->logText->setFont(f);
-    ui->txtServerIP->setText("192.168.62.100");
-    ui->txtServerPort->setText("69");
-    ui->txtServerIP->hide();
-    ui->txtServerPort->hide();
+    m_worker->setServer(QHostAddress(QStringLiteral("192.168.62.100")), 69);
 
     //连接 worker 信号
     connect(m_worker, &TftpClientWorker::logMessage, this, &TftpClientWidget::onLogMessage);
@@ -269,13 +266,7 @@ void TftpClientWidget::on_btnSelectFile_clicked()
 void TftpClientWidget::on_btnSend_clicked()
 {
     if (m_transferActive) return;
-    QString ipStr = ui->txtServerIP->text().trimmed();
-    quint16 port = ui->txtServerPort->text().toUShort();
     QString localFile = ui->lblFilePath->text().trimmed();
-    if (ipStr.isEmpty() || port == 0) {
-        onLogMessage("请填写正确的 Server IP / Port");
-        return;
-    }
     if (localFile.isEmpty()) {
         onLogMessage("请选择要上传的文件");
         return;
@@ -306,7 +297,6 @@ void TftpClientWidget::on_btnSend_clicked()
         remotePath = remoteDir + "/" + QFileInfo(localFile).fileName();
     }
 
-    m_worker->setServer(QHostAddress(ipStr), port);
     m_worker->setMaxUploadBytes(MAX_UPLOAD_BYTES);
     setTransferActive(true);
     m_worker->startUpload(localFile, remotePath);
@@ -347,12 +337,6 @@ void TftpClientWidget::on_btnStop_clicked()
 void TftpClientWidget::on_btnDownloadSelectedLog_clicked()
 {
     if (m_transferActive) return;
-    QString ipStr = ui->txtServerIP->text().trimmed();
-    quint16 port = ui->txtServerPort->text().toUShort();
-    if (ipStr.isEmpty() || port == 0) {
-        onLogMessage("请填写正确的 Server IP / Port");
-        return;
-    }
     if (m_selectedLogFileNames.isEmpty()) {
         onLogMessage("请先点击“选择日志文件”(btnSelectFile_2) 获取索引并选择文件");
         return;
@@ -360,7 +344,6 @@ void TftpClientWidget::on_btnDownloadSelectedLog_clicked()
     if (m_downloadIndex < 0 || m_downloadIndex >= m_selectedLogFileNames.size())
         m_downloadIndex = 0;
 
-    m_worker->setServer(QHostAddress(ipStr), port);
     m_worker->setMaxDownloadBytes(MAX_DOWNLOAD_BYTES);
     QString fileName = m_selectedLogFileNames[m_downloadIndex];
     QString remote = "log/" + fileName;
@@ -458,9 +441,6 @@ void TftpClientWidget::onTransferFinished(bool ok, const QString &reason)
         if (m_downloadIndex + 1 < m_selectedLogFileNames.size()) {
             m_downloadIndex++;
 
-            QString ipStr = ui->txtServerIP->text().trimmed();
-            quint16 port = ui->txtServerPort->text().toUShort();
-            m_worker->setServer(QHostAddress(ipStr), port);
             m_worker->setMaxDownloadBytes(MAX_DOWNLOAD_BYTES);
 
             QString nextName = m_selectedLogFileNames[m_downloadIndex];
@@ -487,15 +467,8 @@ void TftpClientWidget::onTransferFinished(bool ok, const QString &reason)
 void TftpClientWidget::on_btnSelectFile_2_clicked()
 {
     if (m_transferActive) return;
-    QString ipStr = ui->txtServerIP->text().trimmed();
-    quint16 port = ui->txtServerPort->text().toUShort();
-    if (ipStr.isEmpty() || port == 0) {
-        onLogMessage("请填写正确的 Server IP / Port");
-        return;
-    }
 
     QDir().mkpath(downloadDir());
-    m_worker->setServer(QHostAddress(ipStr), port);
     m_worker->setMaxDownloadBytes(MAX_DOWNLOAD_BYTES);
     //先下载 index.txt
     m_downloadingIndex = true;

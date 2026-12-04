@@ -80,7 +80,7 @@ jobs:
           $cCompiler = Join-Path (Split-Path $compiler) 'gcc.exe'
           $curlWork = Join-Path $env:RUNNER_TEMP 'widetemp-curl'
           $curlDir = & .github/scripts/build-windows-tftp-curl.ps1 -WorkDirectory $curlWork -CCompiler $cCompiler
-          $flags = @('-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', "-DCMAKE_CXX_COMPILER=$compiler", "-DCURL_DIR=$curlDir", '-DWIDETEMP_TFTP_LIBCURL=ON')
+          $flags = @('-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', "-DCMAKE_CXX_COMPILER=$compiler", "-DCURL_DIR=$curlDir")
           cmake -S 20260201_czxmhxt -B build/desktop @flags
           cmake --build build/desktop --parallel
           cmake -S tests/tftp-download -B build/tftp-smoke @flags

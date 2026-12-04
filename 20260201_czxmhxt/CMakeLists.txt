@@ -80,8 +80,8 @@ endif()
 
 target_link_libraries(20260201_czxmhxt PRIVATE Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Sql)
 
-include(tftpclientcurlbackend.cmake)
-widetemp_tftp_backend(20260201_czxmhxt)
+find_package(CURL 8.14 REQUIRED)
+target_link_libraries(20260201_czxmhxt PRIVATE CURL::libcurl)
 
 # Qt for iOS sets MACOSX_BUNDLE_GUI_IDENTIFIER automatically since Qt 6.1.
 # If you are developing for iOS or macOS you should consider setting an
