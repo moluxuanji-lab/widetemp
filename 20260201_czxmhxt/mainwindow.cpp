@@ -10,6 +10,7 @@
 #include "tftpclientwidget.h"
 #include "etherconfigwidget.h"
 #include "modbusuptimewidget.h"
+#include "deviceconfigdraftwidget.h"
 #include <QTimer>
 
 MainWindow::MainWindow(QWidget *parent)
@@ -122,6 +123,7 @@ MainWindow::MainWindow(QWidget *parent)
     //QTimer::singleShot(0, etherPage, &etherconfigwidget::startAutoOnAppStart);
 
     ui->tabWidget->addTab(new ModbusUptimeWidget(this), tr("Modbus 运行时间"));
+    ui->tabWidget->addTab(new DeviceConfigDraftWidget(this), tr("设备配置"));
 }
 
 MainWindow::~MainWindow()

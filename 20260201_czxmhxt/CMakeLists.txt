@@ -22,6 +22,8 @@ set(PROJECT_SOURCES
         mainwindow.cpp
         mainwindow.h
         mainwindow.ui
+        deviceconfigdraft.h deviceconfigdraft.cpp
+        deviceconfigdraftwidget.h deviceconfigdraftwidget.cpp
         modbusuptimewidget.cpp
         modbusuptimewidget.h
 )
