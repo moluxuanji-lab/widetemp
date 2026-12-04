@@ -25,6 +25,7 @@ class TftpClientWorker : public QObject {
     Q_OBJECT
 public:
     explicit TftpClientWorker(QObject *parent = nullptr);
+    ~TftpClientWorker() override;
     void setServer(const QHostAddress& ip, quint16 port);
     //PUT
     void startUpload(const QString& localFile, const QString& remoteFile);
@@ -59,6 +60,14 @@ private:
     void processErrorPacket(const QByteArray& pkt);
 
 private:
+#ifdef WIDETEMP_TFTP_LIBCURL
+    struct CurlTransfer;
+    void startCurlTransfer();
+    void driveCurlTransfer();
+    void finishCurlTransfer(bool ok, const QString &reason = QString());
+    std::unique_ptr<CurlTransfer> m_curl;
+    QTimer m_curlTimer;
+#endif
     QUdpSocket m_socket;
     QHostAddress m_serverIp;
     quint16 m_serverPort = 69;

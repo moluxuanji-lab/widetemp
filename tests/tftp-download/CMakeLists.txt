@@ -14,7 +14,7 @@ add_executable(tftp_download_test download_test.cpp
 target_include_directories(tftp_download_test PRIVATE "${WORKER_DIR}")
 target_link_libraries(tftp_download_test PRIVATE Qt${QT_VERSION_MAJOR}::Core
     Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Test)
-add_test(NAME tftp_download_test COMMAND tftp_download_test)
+add_test(NAME tftp_download_test COMMAND tftp_download_test -o "${CMAKE_CURRENT_BINARY_DIR}/tftp_download_test.log,txt")
 
 set(CMAKE_AUTOUIC ON)
 find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets)
@@ -25,5 +25,9 @@ add_executable(tftp_widget_test widget_test.cpp
 target_include_directories(tftp_widget_test PRIVATE "${WORKER_DIR}")
 target_link_libraries(tftp_widget_test PRIVATE Qt${QT_VERSION_MAJOR}::Widgets
     Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Test)
-add_test(NAME tftp_widget_test COMMAND tftp_widget_test)
+add_test(NAME tftp_widget_test COMMAND tftp_widget_test -o "${CMAKE_CURRENT_BINARY_DIR}/tftp_widget_test.log,txt")
 set_tests_properties(tftp_widget_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+include("${WORKER_DIR}/tftpclientcurlbackend.cmake")
+widetemp_tftp_backend(tftp_download_test)
+widetemp_tftp_backend(tftp_widget_test)

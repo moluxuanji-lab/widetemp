@@ -1,0 +1,12 @@
+option(WIDETEMP_TFTP_LIBCURL "Enable the experimental libcurl TFTP backend (not for release)" OFF)
+if(WIDETEMP_TFTP_LIBCURL)
+    find_package(CURL 8.14 REQUIRED)
+endif()
+
+function(widetemp_tftp_backend target)
+    if(WIDETEMP_TFTP_LIBCURL)
+        target_compile_definitions(${target} PRIVATE WIDETEMP_TFTP_LIBCURL=1)
+        target_link_libraries(${target} PRIVATE CURL::libcurl)
+        message(STATUS "${target}: experimental libcurl TFTP backend selected")
+    endif()
+endfunction()

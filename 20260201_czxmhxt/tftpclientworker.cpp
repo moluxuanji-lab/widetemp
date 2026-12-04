@@ -2,6 +2,10 @@
 #include <QDataStream>
 #include <QString>
 
+#ifdef WIDETEMP_TFTP_LIBCURL
+#include "tftpclientcurlbackend.inc"
+#endif
+
 static quint16 readBE16(const QByteArray& b, int off) {
     return (quint16(quint8(b[off])) << 8) | quint16(quint8(b[off + 1]));
 }
@@ -9,10 +13,17 @@ static quint16 readBE16(const QByteArray& b, int off) {
 TftpClientWorker::TftpClientWorker(QObject *parent)
     : QObject(parent)
 {
+#ifdef WIDETEMP_TFTP_LIBCURL
+    m_curlTimer.setInterval(20);
+    m_curlTimer.setTimerType(Qt::PreciseTimer);
+    connect(&m_curlTimer, &QTimer::timeout, this, &TftpClientWorker::driveCurlTransfer);
+#endif
     connect(&m_socket, &QUdpSocket::readyRead, this, &TftpClientWorker::onReadyRead);
     m_timeoutTimer.setSingleShot(true);
     connect(&m_timeoutTimer, &QTimer::timeout, this, &TftpClientWorker::onTimeout);
 }
+
+TftpClientWorker::~TftpClientWorker() = default;
 
 void TftpClientWorker::setServer(const QHostAddress &ip, quint16 port) {
     m_serverIp = ip;
@@ -44,7 +55,11 @@ void TftpClientWorker::startUpload(const QString &localFile, const QString &remo
     m_blockNumber = 0;
     m_putLastBlockSent = false;
     m_retryCount = 0;
+#ifdef WIDETEMP_TFTP_LIBCURL
+    startCurlTransfer();
+#else
     sendWriteRequest();
+#endif
 }
 
 void TftpClientWorker::startDownload(const QString &remoteFile, const QString &localSavePath) {
@@ -64,10 +79,18 @@ void TftpClientWorker::startDownload(const QString &remoteFile, const QString &l
     m_blockNumber = 0;  //期待从 block=1 开始
     m_retryCount = 0;
 
+#ifdef WIDETEMP_TFTP_LIBCURL
+    startCurlTransfer();
+#else
     sendReadRequest();
+#endif
 }
 
 void TftpClientWorker::stop() {
+#ifdef WIDETEMP_TFTP_LIBCURL
+    m_curlTimer.stop();
+    m_curl.reset(); // destroy curl handles before closing callback files
+#endif
     m_timeoutTimer.stop();
     m_socket.abort();
 

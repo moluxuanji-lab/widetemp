@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "tftpclientwidget.h"
+#include "udp_test_helpers.h"
 
 #include <QDataStream>
 #include <QDir>
@@ -20,7 +21,7 @@ struct CurrentDirectoryGuard {
     ~CurrentDirectoryGuard() { QDir::setCurrent(previous); }
 };
 
-QByteArray take(QUdpSocket &socket, quint16 *port)
+QByteArray take(QUdpSocket &socket, quint16 *port = nullptr)
 {
     QByteArray bytes(qsizetype(socket.pendingDatagramSize()), '\0');
     return socket.readDatagram(bytes.data(), bytes.size(), nullptr, port) == bytes.size()
@@ -88,7 +89,45 @@ private slots:
         QVERIFY(server.writeDatagram(QByteArray::fromHex("00040001"), QHostAddress::LocalHost, port) > 0);
         // Wait past the 2 s per-packet timer: no next block or stale retry should arrive.
         QTest::qWait(2200);
-        QVERIFY(!server.hasPendingDatagrams());
+        QVERIFY(noUdpPayload(server));
+    }
+
+    void uploadAcrossSharedControls()
+    {
+        QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const CurrentDirectoryGuard cwd;
+        QVERIFY(QDir::setCurrent(temp.path()));
+        QUdpSocket server;
+        QVERIFY(server.bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
+        QFile source(temp.filePath("sample.rbl"));
+        QVERIFY(source.open(QIODevice::WriteOnly));
+        QCOMPARE(source.write(QByteArray(512, 'x')), qint64(512));
+        source.close();
+
+        TftpClientWidget widget;
+        widget.findChild<QLineEdit *>("txtServerIP")->setText("127.0.0.1");
+        widget.findChild<QLineEdit *>("txtServerPort")->setText(QString::number(server.localPort()));
+        widget.findChild<QLabel *>("lblFilePath")->setText(source.fileName());
+        auto *stop = widget.findChild<QPushButton *>("btnStop");
+        auto *upload = widget.findChild<QPushButton *>("btnSend");
+        auto *result = widget.findChild<QLabel *>("label_result");
+        QVERIFY(stop && upload && result);
+        upload->click();
+        QTRY_VERIFY(server.hasPendingDatagrams());
+        quint16 port = 0;
+        QVERIFY(take(server, &port).startsWith(QByteArray::fromHex("0002")));
+        QVERIFY(server.writeDatagram(QByteArray::fromHex("00040000"), QHostAddress::LocalHost, port) > 0);
+        QTRY_VERIFY(server.hasPendingDatagrams());
+        QCOMPARE(take(server), QByteArray::fromHex("00030001") + QByteArray(512, 'x'));
+        QVERIFY(server.writeDatagram(QByteArray::fromHex("00040001"), QHostAddress::LocalHost, port) > 0);
+        QTRY_VERIFY(server.hasPendingDatagrams());
+        QCOMPARE(take(server), QByteArray::fromHex("00030002"));
+        QVERIFY(stop->isEnabled());
+        QVERIFY(server.writeDatagram(QByteArray::fromHex("00040002"), QHostAddress::LocalHost, port) > 0);
+        QTRY_VERIFY(!stop->isEnabled());
+        QVERIFY(result->text().contains("传输完成"));
     }
 
     void cancelIndexAcrossSharedControls()
