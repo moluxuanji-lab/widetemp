@@ -80,6 +80,8 @@ else()
     endif()
 endif()
 
+target_compile_definitions(20260201_czxmhxt PRIVATE WIDETEMP_DESKTOP_VERSION="${PROJECT_VERSION}")
+
 target_link_libraries(20260201_czxmhxt PRIVATE Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Sql)
 
 find_package(CURL 8.14 REQUIRED)

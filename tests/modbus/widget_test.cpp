@@ -55,6 +55,13 @@ private slots:
 
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         request = peer->readAll();
+        QCOMPARE(request.mid(2).toHex(), QByteArray("00000006010300040006"));
+        // Legacy firmware rejects only the newly added range; polling must continue.
+        const QByteArray unavailable = reply(request, 65539);
+        QCOMPARE(unavailable.mid(7).toHex(), QByteArray("8302"));
+        peer->write(unavailable);
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        request = peer->readAll();
         peer->write(reply(request, 65539));
         QTRY_COMPARE(value->text(), QStringLiteral("65539"));
         peer->disconnectFromHost();

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "modbusuptimewidget.h"
 
+#include <QCoreApplication>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -10,7 +11,7 @@ namespace {
 constexpr int ConnectTimeoutMs = 3000;
 constexpr int ReadTimeoutMs = 1500;
 constexpr int PollIntervalMs = 1000;
-constexpr int ResponseSize = 13;
+constexpr int ResponseSize = 21;
 constexpr quint8 UnitId = 1;
 
 quint8 octet(const QByteArray &bytes, int index)
@@ -30,6 +31,8 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     , m_port(port)
     , m_value(new QLabel(this))
     , m_state(new QLabel(tr("未连接"), this))
+    , m_appVersion(new QLabel(tr("未读取"), this))
+    , m_bootVersion(new QLabel(tr("未读取"), this))
     , m_connectButton(new QPushButton(tr("连接"), this))
     , m_disconnectButton(new QPushButton(tr("断开"), this))
 {
@@ -47,6 +50,9 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     form->addRow(tr("固定地址"), new QLabel(QStringLiteral("%1:%2").arg(m_address.toString()).arg(m_port), this));
     form->addRow(tr("通信状态"), m_state);
     form->addRow(tr("运行时间（秒）"), m_value);
+    form->addRow(tr("应用固件"), m_appVersion);
+    form->addRow(tr("Bootloader"), m_bootVersion);
+    form->addRow(tr("本地上位机"), new QLabel(QCoreApplication::applicationVersion(), this));
     form->addRow(buttons);
 
     m_socket.setReadBufferSize(ResponseSize + 1);
@@ -106,7 +112,11 @@ void ModbusUptimeWidget::sendRead()
         return;
 
     // MBAP + FC03, PDU address 0x0042, quantity 2.
-    QByteArray request = QByteArray::fromHex("000000000006010300420002");
+    startRead(QByteArray::fromHex("000000000006010300420002"));
+}
+
+void ModbusUptimeWidget::startRead(QByteArray request)
+{
     ++m_transaction;
     request[0] = static_cast<char>(m_transaction >> 8);
     request[1] = static_cast<char>(m_transaction);
@@ -130,14 +140,42 @@ void ModbusUptimeWidget::receiveRead()
     if (m_response.size() < 7)
         return;
     const quint16 length = word(m_response, 4);
+    const quint16 normalLength = m_pendingVersion ? 15 : 7;
     if (word(m_response, 0) != m_transaction || word(m_response, 2) != 0 ||
-        octet(m_response, 6) != UnitId || (length != 7 && length != 3) ||
+        octet(m_response, 6) != UnitId || (length != normalLength && length != 3) ||
         m_response.size() > 6 + length) {
         stopConnection(tr("Modbus 响应不匹配，数据失效"));
         return;
     }
     if (m_response.size() < 6 + length)
         return;
+
+    if (m_pendingVersion) {
+        m_pendingVersion = false;
+        m_pending = false;
+        m_deadline.stop();
+        if (length == 3 && octet(m_response, 7) == 0x83 && octet(m_response, 8) == 2) {
+            m_appVersion->setText(tr("固件未提供版本"));
+            m_bootVersion->setText(tr("未报告"));
+            return;
+        }
+        if (length != normalLength || octet(m_response, 7) != 3 || octet(m_response, 8) != 12) {
+            stopConnection(tr("版本响应格式错误，数据失效"));
+            return;
+        }
+        if (word(m_response, 9) != 1) {
+            m_appVersion->setText(tr("版本格式不支持"));
+            m_bootVersion->setText(tr("未报告"));
+            return;
+        }
+        m_appVersion->setText(QString::number(word(m_response, 11)));
+        if (word(m_response, 13) & 1)
+            m_bootVersion->setText(QStringLiteral("%1.%2.%3").arg(word(m_response, 15))
+                                   .arg(word(m_response, 17)).arg(word(m_response, 19)));
+        else
+            m_bootVersion->setText(tr("未报告"));
+        return;
+    }
 
     if (length == 3 && octet(m_response, 7) == 0x83) {
         stopConnection(tr("Modbus 异常（0x%1），数据失效").arg(octet(m_response, 8), 2, 16, QLatin1Char('0')));
@@ -153,12 +191,21 @@ void ModbusUptimeWidget::receiveRead()
     m_deadline.stop();
     m_value->setText(QString::number(seconds));
     m_state->setText(tr("在线，数据有效"));
+    if (!m_versionRead) {
+        m_versionRead = true;
+        m_pendingVersion = true;
+        startRead(QByteArray::fromHex("000000000006010300040006"));
+    }
 }
 
 void ModbusUptimeWidget::stopConnection(const QString &status)
 {
     m_active = false;
     m_pending = false;
+    m_versionRead = false;
+    m_pendingVersion = false;
+    m_appVersion->setText(tr("未读取"));
+    m_bootVersion->setText(tr("未读取"));
     m_pollTimer.stop();
     m_deadline.stop();
     m_response.clear();

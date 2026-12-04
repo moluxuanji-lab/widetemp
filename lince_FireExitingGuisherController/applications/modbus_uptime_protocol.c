@@ -23,12 +23,13 @@ size_t modbus_uptime_request_size(const uint8_t header[MODBUS_TCP_HEADER_SIZE])
     return 6 + length;
 }
 
-size_t modbus_uptime_reply(const uint8_t *request, size_t request_size,
-                          uint32_t uptime_seconds,
-                          uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY])
+static size_t reply(const uint8_t *request, size_t request_size,
+                    uint32_t uptime_seconds, uint16_t application_version,
+                    uint8_t *response, int version_supported)
 {
     uint8_t function;
     uint8_t exception = 0;
+    int versions = 0;
 
     if (request_size < MODBUS_TCP_HEADER_SIZE + 1 ||
         request_size != modbus_uptime_request_size(request))
@@ -42,6 +43,8 @@ size_t modbus_uptime_reply(const uint8_t *request, size_t request_size,
     else if (request_size != 12 || read_u16(request + 10) == 0 ||
              read_u16(request + 10) > 125)
         exception = ILLEGAL_DATA_VALUE;
+    else if (version_supported && read_u16(request + 8) == 0x0004 && read_u16(request + 10) == 6)
+        versions = 1;
     else if (read_u16(request + 8) != UPTIME_ADDRESS ||
              read_u16(request + 10) != UPTIME_REGISTERS)
         exception = ILLEGAL_DATA_ADDRESS;
@@ -58,6 +61,18 @@ size_t modbus_uptime_reply(const uint8_t *request, size_t request_size,
         return 9;
     }
 
+    if (versions) {
+        response[5] = 15;
+        response[7] = READ_HOLDING_REGISTERS;
+        response[8] = 12;
+        response[9] = 0;
+        response[10] = 1; /* schema */
+        response[11] = (uint8_t)(application_version >> 8);
+        response[12] = (uint8_t)application_version;
+        for (size_t i = 13; i < MODBUS_VERSION_RESPONSE_CAPACITY; ++i)
+            response[i] = 0; /* installed Bootloader version unavailable */
+        return MODBUS_VERSION_RESPONSE_CAPACITY;
+    }
     response[5] = 7;
     response[7] = READ_HOLDING_REGISTERS;
     response[8] = 4;
@@ -66,4 +81,18 @@ size_t modbus_uptime_reply(const uint8_t *request, size_t request_size,
     response[11] = (uint8_t)(uptime_seconds >> 8);
     response[12] = (uint8_t)uptime_seconds;
     return MODBUS_UPTIME_RESPONSE_CAPACITY;
+}
+
+size_t modbus_uptime_reply(const uint8_t *request, size_t request_size,
+                         uint32_t uptime_seconds,
+                         uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY])
+{
+    return reply(request, request_size, uptime_seconds, 0, response, 0);
+}
+
+size_t modbus_versioned_reply(const uint8_t *request, size_t request_size,
+                             uint32_t uptime_seconds, uint16_t application_version,
+                             uint8_t response[MODBUS_VERSION_RESPONSE_CAPACITY])
+{
+    return reply(request, request_size, uptime_seconds, application_version, response, 1);
 }

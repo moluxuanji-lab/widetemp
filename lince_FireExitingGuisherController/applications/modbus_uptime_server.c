@@ -7,6 +7,11 @@
 #include <lwip/sockets.h>
 #include <lwip/inet.h>
 #include "modbus_uptime_protocol.h"
+#include "config.h"
+
+#if SOFT_VERSION > UINT16_MAX
+#error "SOFT_VERSION exceeds Modbus version register width"
+#endif
 
 #define MODBUS_PORT 502
 #define MODBUS_IO_TIMEOUT_SECONDS 3
@@ -67,7 +72,7 @@ static void serve_client(int fd)
 {
     const struct timeval timeout = { MODBUS_IO_TIMEOUT_SECONDS, 0 };
     uint8_t request[MODBUS_TCP_MAX_ADU_SIZE];
-    uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY];
+    uint8_t response[MODBUS_VERSION_RESPONSE_CAPACITY];
 
     if (lwip_setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0 ||
         lwip_setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) != 0)
@@ -79,7 +84,7 @@ static void serve_client(int fd)
         if (length == 0 ||
             !read_exact(fd, request + MODBUS_TCP_HEADER_SIZE, length - MODBUS_TCP_HEADER_SIZE))
             return;
-        reply_length = modbus_uptime_reply(request, length, uptime_seconds(), response);
+        reply_length = modbus_versioned_reply(request, length, uptime_seconds(), SOFT_VERSION, response);
         if (reply_length == 0 || !send_exact(fd, response, reply_length))
             return;
     }

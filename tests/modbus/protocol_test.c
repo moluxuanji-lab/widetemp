@@ -8,8 +8,29 @@
 #include <stdio.h>
 #include <string.h>
 
+static void test_version_block(void)
+{
+    uint8_t request[] = {0x12, 0x34, 0, 0, 0, 6, 1, 3, 0, 4, 0, 6};
+    uint8_t response[MODBUS_VERSION_RESPONSE_CAPACITY];
+    const uint8_t expected[] = {0x12, 0x34, 0, 0, 0, 15, 1, 3, 12,
+                                0, 1, 0x12, 0x34, 0, 0, 0, 0, 0, 0, 0, 0};
+
+    assert(modbus_versioned_reply(request, sizeof(request), 33, 0x1234, response)
+           == sizeof(expected));
+    assert(memcmp(response, expected, sizeof(expected)) == 0);
+    assert(modbus_uptime_reply(request, sizeof(request), 33, response) == 9);
+    assert(response[7] == 0x83 && response[8] == 2);
+    request[11] = 5;
+    assert(modbus_versioned_reply(request, sizeof(request), 33, 0x1234, response) == 9);
+    assert(response[7] == 0x83 && response[8] == 2);
+    request[7] = 6;
+    assert(modbus_versioned_reply(request, sizeof(request), 33, 0x1234, response) == 9);
+    assert(response[7] == 0x86 && response[8] == 1);
+}
+
 int main(void)
 {
+    test_version_block();
     uint8_t request[12] = { 0xAB, 0xCD, 0, 0, 0, 6, 1, 3, 0, 0x42, 0, 2 };
     uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY];
     const uint8_t expected[] = { 0xAB, 0xCD, 0, 0, 0, 7, 1, 3, 4, 0x12, 0x34, 0x56, 0x78 };
