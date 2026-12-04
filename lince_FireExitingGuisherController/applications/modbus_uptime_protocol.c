@@ -15,6 +15,12 @@ static uint16_t read_u16(const uint8_t *p)
     return ((uint16_t)p[0] << 8) | p[1];
 }
 
+static void write_u16(uint8_t *p, uint16_t value)
+{
+    p[0] = (uint8_t)(value >> 8);
+    p[1] = (uint8_t)value;
+}
+
 size_t modbus_uptime_request_size(const uint8_t header[MODBUS_TCP_HEADER_SIZE])
 {
     uint16_t length = read_u16(header + 4);
@@ -23,47 +29,120 @@ size_t modbus_uptime_request_size(const uint8_t header[MODBUS_TCP_HEADER_SIZE])
     return 6 + length;
 }
 
-size_t modbus_uptime_reply(const uint8_t *request, size_t request_size,
-                          uint32_t uptime_seconds,
-                          uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY])
+static int contains_detector_range(uint16_t start, uint16_t count)
+{
+    unsigned end = MODBUS_DETECTOR_ADDRESS + MODBUS_DETECTOR_REGISTERS;
+    return count != 0 && start >= MODBUS_DETECTOR_ADDRESS && start < end && count <= end - start;
+}
+
+int modbus_detector_request(const uint8_t *request, size_t request_size)
+{
+    return request != NULL && request_size == 12 &&
+           modbus_uptime_request_size(request) == request_size &&
+           request[7] == READ_HOLDING_REGISTERS &&
+           contains_detector_range(read_u16(request + 8), read_u16(request + 10));
+}
+
+static uint16_t detector_word(const ModbusDetectorSnapshot *snapshot, unsigned offset)
+{
+    const ModbusDetectorSlot *slot;
+    unsigned index;
+    unsigned word;
+
+    if (offset == 0)
+        return MODBUS_DETECTOR_VERSION;
+    if (offset == 1)
+        return snapshot->count;
+
+    offset -= MODBUS_DETECTOR_HEADER;
+    index = offset / MODBUS_DETECTOR_STRIDE;
+    word = offset % MODBUS_DETECTOR_STRIDE;
+    if (index >= snapshot->count)
+        return 0;
+
+    slot = &snapshot->detectors[index];
+    if (word == 0)
+        return slot->flags;
+    if (slot->flags != (MODBUS_DETECTOR_ONLINE | MODBUS_DETECTOR_CURRENT))
+        return 0;
+
+    switch (word) {
+    case 1: return (uint16_t)slot->reading.temperature_c;
+    case 2: return slot->reading.smoke_mg_m3;
+    case 3: return slot->reading.co_ppm;
+    case 4: return slot->reading.fault_bits;
+    default: return 0;
+    }
+}
+
+size_t modbus_readonly_reply(const uint8_t *request, size_t request_size,
+                            uint32_t uptime_seconds, const ModbusDetectorSnapshot *detectors,
+                            uint8_t *response, size_t response_capacity)
 {
     uint8_t function;
     uint8_t exception = 0;
+    int detector_range = 0;
+    uint16_t start = 0, count = 0, i;
+    size_t response_length;
 
-    if (request_size < MODBUS_TCP_HEADER_SIZE + 1 ||
+    if (request == NULL || response == NULL || request_size < MODBUS_TCP_HEADER_SIZE + 1 ||
         request_size != modbus_uptime_request_size(request))
         return 0;
 
     function = request[7];
     if (function == 0 || function >= 0x80)
         return 0;
-    if (function != READ_HOLDING_REGISTERS)
+    if (function != READ_HOLDING_REGISTERS) {
         exception = ILLEGAL_FUNCTION;
-    else if (request_size != 12 || read_u16(request + 10) == 0 ||
-             read_u16(request + 10) > 125)
+    } else if (request_size != 12) {
         exception = ILLEGAL_DATA_VALUE;
-    else if (read_u16(request + 8) != UPTIME_ADDRESS ||
-             read_u16(request + 10) != UPTIME_REGISTERS)
-        exception = ILLEGAL_DATA_ADDRESS;
+    } else {
+        start = read_u16(request + 8);
+        count = read_u16(request + 10);
+        if (count == 0 || count > 125) {
+            exception = ILLEGAL_DATA_VALUE;
+        } else if (start != UPTIME_ADDRESS || count != UPTIME_REGISTERS) {
+            if (contains_detector_range(start, count) && detectors != NULL &&
+                detectors->count > 0 && detectors->count <= MODBUS_DETECTOR_MAX)
+                detector_range = 1;
+            else
+                exception = ILLEGAL_DATA_ADDRESS;
+        }
+    }
+
+    response_length = exception ? 9 : 9 + 2 * (size_t)count;
+    if (response_length > response_capacity)
+        return 0;
 
     response[0] = request[0];
     response[1] = request[1];
-    response[2] = response[3] = response[4] = 0;
+    response[2] = response[3] = 0;
+    write_u16(response + 4, (uint16_t)(response_length - 6));
     response[6] = request[6];
 
     if (exception) {
-        response[5] = 3;
         response[7] = function | 0x80;
         response[8] = exception;
-        return 9;
+    } else {
+        response[7] = READ_HOLDING_REGISTERS;
+        response[8] = (uint8_t)(2 * count);
+        if (detector_range) {
+            unsigned offset = (unsigned)start - MODBUS_DETECTOR_ADDRESS;
+            for (i = 0; i < count; ++i)
+                write_u16(response + 9 + 2 * i,
+                          detector_word(detectors, offset + i));
+        } else {
+            write_u16(response + 9, (uint16_t)(uptime_seconds >> 16));
+            write_u16(response + 11, (uint16_t)uptime_seconds);
+        }
     }
+    return response_length;
+}
 
-    response[5] = 7;
-    response[7] = READ_HOLDING_REGISTERS;
-    response[8] = 4;
-    response[9] = (uint8_t)(uptime_seconds >> 24);
-    response[10] = (uint8_t)(uptime_seconds >> 16);
-    response[11] = (uint8_t)(uptime_seconds >> 8);
-    response[12] = (uint8_t)uptime_seconds;
-    return MODBUS_UPTIME_RESPONSE_CAPACITY;
+size_t modbus_uptime_reply(const uint8_t *request, size_t request_size,
+                          uint32_t uptime_seconds,
+                          uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY])
+{
+    return modbus_readonly_reply(request, request_size, uptime_seconds, NULL,
+                                 response, MODBUS_UPTIME_RESPONSE_CAPACITY);
 }
