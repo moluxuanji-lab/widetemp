@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "modbusuptimewidget.h"
+#include "devicerestartbutton.h"
 
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -37,6 +38,8 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     auto *buttons = new QHBoxLayout;
     buttons->addWidget(m_connectButton);
     buttons->addWidget(m_disconnectButton);
+    // No restart backend is enabled or wired by this maintenance page.
+    buttons->addWidget(new DeviceRestartButton(this));
     buttons->addStretch();
     m_connectButton->setObjectName(QStringLiteral("modbusUptimeConnect"));
     m_disconnectButton->setObjectName(QStringLiteral("modbusUptimeDisconnect"));
