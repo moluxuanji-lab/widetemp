@@ -25,7 +25,7 @@ private slots:
     void on_btnDownloadSelectedLog_clicked();
     void onLogMessage(const QString &msg);
     void onProgressChanged(int percent);
-    void onTransferFinished(bool ok);
+    void onTransferFinished(bool ok, const QString &reason);
     void on_btnSelectFile_2_clicked();
     void on_btnStop_2_clicked();
 
@@ -44,7 +44,9 @@ private:
     void appendAlertRed(const QString& text);
 
     QTimer m_resultTimer;
-    void showResultTip(const QString& text, bool ok);
+    void showResultTip(const QString& text, bool ok, bool cancelled = false);
+    void setTransferActive(bool active);
+    bool m_transferActive = false;
     bool m_downloadingIndex = false;
     QString indexLocalPath() const;   //downloaded_logs/index.txt
 

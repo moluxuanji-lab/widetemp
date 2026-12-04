@@ -10,6 +10,7 @@ TftpClientWorker::TftpClientWorker(QObject *parent)
     : QObject(parent)
 {
     connect(&m_socket, &QUdpSocket::readyRead, this, &TftpClientWorker::onReadyRead);
+    m_timeoutTimer.setSingleShot(true);
     connect(&m_timeoutTimer, &QTimer::timeout, this, &TftpClientWorker::onTimeout);
 }
 
@@ -76,6 +77,7 @@ void TftpClientWorker::stop() {
         m_file.close();
     m_lastDatagram.clear();
     m_retryCount = 0;
+    m_receivedProgress = false;
     m_blockNumber = 0;
     m_downloadedBytes = 0;
     m_currentJob = TftpJob{};
@@ -95,7 +97,7 @@ void TftpClientWorker::sendWriteRequest() {
     m_lastDatagram = pkt;
     m_socket.writeDatagram(pkt, m_serverIp, m_serverPort);
     emit logMessage(QString("发送WRQ: %1 -> %2").arg(m_currentJob.localPath, m_currentJob.remotePath));
-    m_timeoutTimer.start(2000);
+    m_timeoutTimer.start(PacketTimeoutMs);
 }
 
 void TftpClientWorker::sendReadRequest() {
@@ -112,7 +114,7 @@ void TftpClientWorker::sendReadRequest() {
     m_lastDatagram = pkt;
     m_socket.writeDatagram(pkt, m_serverIp, m_serverPort);
     emit logMessage(QString("发送RRQ: %1 -> %2").arg(m_currentJob.remotePath, m_currentJob.localPath));
-    m_timeoutTimer.start(2000);
+    m_timeoutTimer.start(PacketTimeoutMs);
 }
 
 void TftpClientWorker::sendDataBlock() {
@@ -140,7 +142,7 @@ void TftpClientWorker::sendDataBlock() {
         //最后一块（包括空文件时 chunk.size()==0）
         m_putLastBlockSent = true;
     }
-    m_timeoutTimer.start(2000);
+    m_timeoutTimer.start(PacketTimeoutMs);
 }
 
 void TftpClientWorker::sendAck(quint16 block, bool retry) {
@@ -153,7 +155,7 @@ void TftpClientWorker::sendAck(quint16 block, bool retry) {
     m_lastDatagram = pkt;
     m_socket.writeDatagram(pkt, m_serverIp, m_serverPort);
     if (retry)
-        m_timeoutTimer.start(2000);
+        m_timeoutTimer.start(PacketTimeoutMs);
 }
 
 void TftpClientWorker::onReadyRead() {
@@ -197,6 +199,7 @@ void TftpClientWorker::processAckPacket(const QByteArray &pkt) {
     //WRQ的ACK为 block=0
     if (ackBlock == 0 && m_blockNumber == 0) {
         m_retryCount = 0;
+        m_receivedProgress = true;
         emit logMessage("收到ACK(0)，开始发送文件DATA");
         sendDataBlock();
         return;
@@ -204,6 +207,7 @@ void TftpClientWorker::processAckPacket(const QByteArray &pkt) {
     //DATA ACK
     if (ackBlock == m_blockNumber) {
         m_retryCount = 0;
+        m_receivedProgress = true;
 
         if (m_putLastBlockSent) {
             emit logMessage("收到最后块ACK，上传完成");
@@ -222,7 +226,7 @@ void TftpClientWorker::processAckPacket(const QByteArray &pkt) {
 void TftpClientWorker::failDownload(const QString &reason) {
     stop();
     emit logMessage(reason);
-    emit transferFinished(false);
+    emit transferFinished(false, reason);
 }
 
 void TftpClientWorker::processDataPacket(const QByteArray &pkt) {
@@ -255,6 +259,7 @@ void TftpClientWorker::processDataPacket(const QByteArray &pkt) {
         m_downloadedBytes += data.size();
         m_blockNumber = block;
         m_retryCount = 0;
+        m_receivedProgress = true;
         emit logMessage(QString("收到DATA #%1 (%2 bytes)").arg(block).arg(data.size()));
 
         // 最后一块（包括空文件）必须先成功落盘，再 ACK 并报告完成。
@@ -276,7 +281,7 @@ void TftpClientWorker::processDataPacket(const QByteArray &pkt) {
     } else if (block == m_blockNumber) {
         //重复包，重发ACK
         emit logMessage(QString("收到重复DATA #%1，重发ACK").arg(block));
-        sendAck(block);
+        sendAck(block, false); // Re-ACK does not extend the no-progress deadline.
     } else {
         emit logMessage(QString("DATA块号异常: 收到%1，期望%2")
                             .arg(block)
@@ -304,20 +309,29 @@ void TftpClientWorker::processErrorPacket(const QByteArray &pkt) {
 }
 
 void TftpClientWorker::onTimeout() {
+    if (m_currentJob.op == TftpOperation::None || m_downloadCommitted)
+        return;
+
+    const bool stalled = m_receivedProgress;
     if (m_retryCount++ >= m_maxRetry) {
-        if (m_currentJob.op == TftpOperation::ReadFile && !m_downloadCommitted) {
-            failDownload("重试次数超限，终止传输");
+        const QString reason = stalled
+            ? tr("传输中断：未收到下一有效数据块或确认，重试次数超限")
+            : tr("服务器无初始响应：请检查地址、端口和连线");
+        if (m_currentJob.op == TftpOperation::ReadFile) {
+            failDownload(reason);
             return;
         }
-        emit logMessage("重试次数超限，终止传输");
-        m_timeoutTimer.stop();
-        if (m_file.isOpen()) m_file.close();
-        emit transferFinished(false);
+        stop();
+        emit logMessage(reason);
+        emit transferFinished(false, reason);
         return;
     }
-    emit logMessage("超时，重发上一个包");
+
+    emit logMessage(stalled
+        ? tr("传输无进展，重发上一个包（%1/%2）").arg(m_retryCount).arg(m_maxRetry)
+        : tr("等待服务器初始响应，重发请求（%1/%2）").arg(m_retryCount).arg(m_maxRetry));
     if (!m_lastDatagram.isEmpty()) {
         m_socket.writeDatagram(m_lastDatagram, m_serverIp, m_serverPort);
-        m_timeoutTimer.start(2000);
+        m_timeoutTimer.start(PacketTimeoutMs);
     }
 }

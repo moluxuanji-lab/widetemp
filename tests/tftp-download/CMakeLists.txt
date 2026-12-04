@@ -15,3 +15,15 @@ target_include_directories(tftp_download_test PRIVATE "${WORKER_DIR}")
 target_link_libraries(tftp_download_test PRIVATE Qt${QT_VERSION_MAJOR}::Core
     Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Test)
 add_test(NAME tftp_download_test COMMAND tftp_download_test)
+
+set(CMAKE_AUTOUIC ON)
+find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets)
+add_executable(tftp_widget_test widget_test.cpp
+    "${WORKER_DIR}/tftpclientwidget.cpp" "${WORKER_DIR}/tftpclientwidget.h"
+    "${WORKER_DIR}/tftpclientwidget.ui"
+    "${WORKER_DIR}/tftpclientworker.cpp" "${WORKER_DIR}/tftpclientworker.h")
+target_include_directories(tftp_widget_test PRIVATE "${WORKER_DIR}")
+target_link_libraries(tftp_widget_test PRIVATE Qt${QT_VERSION_MAJOR}::Widgets
+    Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Test)
+add_test(NAME tftp_widget_test COMMAND tftp_widget_test)
+set_tests_properties(tftp_widget_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

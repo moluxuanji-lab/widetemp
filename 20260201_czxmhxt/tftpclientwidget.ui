@@ -388,45 +388,6 @@ QPushButton:disabled {
      <string>开始上传(PUT)</string>
     </property>
    </widget>
-   <widget class="QPushButton" name="btnStop">
-    <property name="geometry">
-     <rect>
-      <x>160</x>
-      <y>180</y>
-      <width>121</width>
-      <height>40</height>
-     </rect>
-    </property>
-    <property name="styleSheet">
-     <string notr="true">QPushButton {
-    background-color: #3498db;   /* 按钮背景颜色 */
-    color: white;                /* 字体颜色 */
-    border-radius: 8px;          /* 圆角 */
-    border: 2px solid #2980b9;   /* 边框 */
-    font-size: 16px;             /* 字体大小 */
-    padding: 6px 12px;           /* 内边距 */
-}
-
-QPushButton:hover {
-    background-color: #5dade2;   /* 鼠标悬停背景颜色 */
-    border: 2px solid #3498db;
-}
-
-QPushButton:pressed {
-    background-color: #2e86c1;   /* 按下时背景颜色 */
-    border: 2px solid #1f618d;
-}
-
-QPushButton:disabled {
-    background-color: #bdc3c7;   /* 禁用状态颜色 */
-    color: #7f8c8d;
-    border: 2px solid #95a5a6;
-}</string>
-    </property>
-    <property name="text">
-     <string>停止传输</string>
-    </property>
-   </widget>
   </widget>
   <widget class="QGroupBox" name="groupBox_2">
    <property name="geometry">
@@ -639,6 +600,45 @@ QPushButton:disabled {
    </property>
    <property name="text">
     <string>清空</string>
+   </property>
+  </widget>
+  <widget class="QPushButton" name="btnStop">
+   <property name="geometry">
+    <rect>
+     <x>775</x>
+     <y>45</y>
+     <width>121</width>
+     <height>40</height>
+    </rect>
+   </property>
+   <property name="styleSheet">
+    <string notr="true">QPushButton {
+    background-color: #3498db;   /* 按钮背景颜色 */
+    color: white;                /* 字体颜色 */
+    border-radius: 8px;          /* 圆角 */
+    border: 2px solid #2980b9;   /* 边框 */
+    font-size: 16px;             /* 字体大小 */
+    padding: 6px 12px;           /* 内边距 */
+}
+
+QPushButton:hover {
+    background-color: #5dade2;   /* 鼠标悬停背景颜色 */
+    border: 2px solid #3498db;
+}
+
+QPushButton:pressed {
+    background-color: #2e86c1;   /* 按下时背景颜色 */
+    border: 2px solid #1f618d;
+}
+
+QPushButton:disabled {
+    background-color: #bdc3c7;   /* 禁用状态颜色 */
+    color: #7f8c8d;
+    border: 2px solid #95a5a6;
+}</string>
+   </property>
+   <property name="text">
+    <string>停止传输</string>
    </property>
   </widget>
   <widget class="QLabel" name="label_result">

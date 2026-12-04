@@ -38,7 +38,7 @@ public:
 signals:
     void progressChanged(int percent);
     void logMessage(const QString& msg);
-    void transferFinished(bool ok);
+    void transferFinished(bool ok, const QString &reason = QString());
 
 private slots:
     void onReadyRead();
@@ -70,7 +70,9 @@ private:
     QByteArray m_lastDatagram;       //超时重发
     QTimer m_timeoutTimer;
     int m_retryCount = 0;
-    const int m_maxRetry = 5;
+    static constexpr int PacketTimeoutMs = 2000;
+    static constexpr int m_maxRetry = 5;
+    bool m_receivedProgress = false;
 
     TftpJob m_currentJob;
     bool m_putLastBlockSent = false;  //PUT: 是否已发送最后一块(<512)

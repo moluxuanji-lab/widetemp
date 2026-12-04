@@ -145,6 +145,103 @@ private slots:
         QCOMPARE(QDir(temp.path()).entryList(QDir::Files | QDir::Hidden).size(), existing ? 1 : 0);
     }
 
+    void noInitialResponseReportsUnreachableServer()
+    {
+        QTemporaryDir temp;
+        const auto target = temp.filePath("log.txt");
+        QVERIFY(writeFile(target, "old"));
+        QUdpSocket server;
+        QVERIFY(server.bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
+        TftpClientWorker worker;
+        QSignalSpy finished(&worker, &TftpClientWorker::transferFinished);
+        worker.setServer(QHostAddress::LocalHost, server.localPort());
+        worker.startDownload("log/test.txt", target);
+        for (int i = 0; i < 6; ++i)
+            QVERIFY(QMetaObject::invokeMethod(&worker, "onTimeout", Qt::DirectConnection));
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.first().at(0).toBool(), false);
+        QVERIFY(finished.first().at(1).toString().contains("服务器无初始响应"));
+        QCOMPARE(readFile(target), QByteArray("old"));
+    }
+
+    void delayedInitialResponseRecovers()
+    {
+        QTemporaryDir temp;
+        const auto target = temp.filePath("log.txt");
+        QVERIFY(writeFile(target, "old"));
+        QUdpSocket server;
+        QVERIFY(server.bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
+        TftpClientWorker worker;
+        QSignalSpy finished(&worker, &TftpClientWorker::transferFinished);
+        QSignalSpy messages(&worker, &TftpClientWorker::logMessage);
+        worker.setServer(QHostAddress::LocalHost, server.localPort());
+        worker.startDownload("log/test.txt", target);
+        QTRY_VERIFY(server.hasPendingDatagrams());
+        quint16 clientPort = 0;
+        const auto request = take(server, &clientPort);
+
+        // Wait for the real timer, not a direct timeout invocation.
+        QTRY_VERIFY_WITH_TIMEOUT(server.hasPendingDatagrams(), 3500);
+        QCOMPARE(take(server), request);
+        QVERIFY(messages.last().at(0).toString().contains("等待服务器初始响应"));
+        QCOMPARE(finished.count(), 0);
+        QCOMPARE(readFile(target), QByteArray("old"));
+
+        QVERIFY(server.writeDatagram(packet(3, 1, "new"), QHostAddress::LocalHost, clientPort) > 0);
+        QTRY_VERIFY(server.hasPendingDatagrams());
+        QCOMPARE(take(server), packet(4, 1));
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.first().at(0).toBool(), true);
+        QCOMPARE(readFile(target), QByteArray("new"));
+    }
+
+    void duplicateDataCannotExtendNoProgressDeadline()
+    {
+        QTemporaryDir temp;
+        const auto target = temp.filePath("log.txt");
+        QVERIFY(writeFile(target, "old"));
+        QUdpSocket server;
+        QVERIFY(server.bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
+        TftpClientWorker worker;
+        QSignalSpy messages(&worker, &TftpClientWorker::logMessage);
+        QSignalSpy finished(&worker, &TftpClientWorker::transferFinished);
+        worker.setServer(QHostAddress::LocalHost, server.localPort());
+        worker.startDownload("log/test.txt", target);
+        QTRY_VERIFY(server.hasPendingDatagrams());
+        quint16 clientPort = 0;
+        take(server, &clientPort);
+        const auto first = packet(3, 1, QByteArray(512, 'x'));
+        QVERIFY(server.writeDatagram(first, QHostAddress::LocalHost, clientPort) > 0);
+        QTRY_VERIFY(server.hasPendingDatagrams());
+        QCOMPARE(take(server), packet(4, 1));
+
+        QTimer repeat;
+        repeat.setInterval(75);
+        connect(&repeat, &QTimer::timeout, &server, [&] {
+            server.writeDatagram(first, QHostAddress::LocalHost, clientPort);
+        });
+        connect(&server, &QUdpSocket::readyRead, &server, [&] {
+            while (server.hasPendingDatagrams())
+                take(server);
+        });
+        repeat.start();
+        auto sawStall = [&] {
+            for (const auto &entry : messages)
+                if (entry.at(0).toString().contains("传输无进展")) return true;
+            return false;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(sawStall(), 3500);
+        repeat.stop();
+
+        for (int i = 0; i < 5; ++i)
+            QVERIFY(QMetaObject::invokeMethod(&worker, "onTimeout", Qt::DirectConnection));
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.first().at(0).toBool(), false);
+        QVERIFY(messages.last().at(0).toString().contains("传输中断"));
+        QCOMPARE(finished.first().at(1).toString(), messages.last().at(0).toString());
+        QCOMPARE(readFile(target), QByteArray("old"));
+    }
+
     void commitFailureDoesNotAck()
     {
         QTemporaryDir temp;
