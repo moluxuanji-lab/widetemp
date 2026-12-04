@@ -16,6 +16,9 @@
 #include "config.h"
 #include "signals.h"
 #include "events.h"
+#ifdef WIDETEMP_MODBUS_BENCH
+#include "modbus_uptime_protocol.h"
+#endif
 
 Q_DEFINE_THIS_FILE
 
@@ -289,6 +292,10 @@ static uint16_t paras_apply_setting(Paras *me, const struct setting *new_cfg, ui
 }
 
 static void paras_pub_setting_change(Paras *me, uint16_t change_flags) {
+#ifdef WIDETEMP_MODBUS_BENCH
+    if (change_flags & CFG_CHG_NODE)
+        modbus_note_configured_node(me->setting.node);
+#endif
     ParasSettingEvt *evt = Q_NEW(ParasSettingEvt, PARAS_SETTING_SIG);
     if (evt != RT_NULL) {
         evt->setting = me->setting;

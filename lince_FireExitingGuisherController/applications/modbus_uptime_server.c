@@ -11,6 +11,23 @@
 #define MODBUS_PORT 502
 #define MODBUS_IO_TIMEOUT_SECONDS 3
 
+static volatile uint8_t configured_node;
+static volatile uint8_t active_node;
+
+void modbus_note_configured_node(uint8_t node)
+{
+    rt_base_t level = rt_hw_interrupt_disable();
+    configured_node = node;
+    rt_hw_interrupt_enable(level);
+}
+
+void modbus_note_active_node(uint8_t node)
+{
+    rt_base_t level = rt_hw_interrupt_disable();
+    active_node = node;
+    rt_hw_interrupt_enable(level);
+}
+
 static struct rt_timer uptime_timer;
 static rt_tick_t last_tick;
 static uint64_t elapsed_ticks;
@@ -67,7 +84,7 @@ static void serve_client(int fd)
 {
     const struct timeval timeout = { MODBUS_IO_TIMEOUT_SECONDS, 0 };
     uint8_t request[MODBUS_TCP_MAX_ADU_SIZE];
-    uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY];
+    uint8_t response[MODBUS_CONFIG_RESPONSE_CAPACITY];
 
     if (lwip_setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0 ||
         lwip_setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) != 0)
@@ -79,7 +96,11 @@ static void serve_client(int fd)
         if (length == 0 ||
             !read_exact(fd, request + MODBUS_TCP_HEADER_SIZE, length - MODBUS_TCP_HEADER_SIZE))
             return;
-        reply_length = modbus_uptime_reply(request, length, uptime_seconds(), response);
+        const rt_base_t level = rt_hw_interrupt_disable();
+        const uint8_t configured = configured_node;
+        const uint8_t active = active_node;
+        rt_hw_interrupt_enable(level);
+        reply_length = modbus_config_reply(request, length, uptime_seconds(), configured, active, response);
         if (reply_length == 0 || !send_exact(fd, response, reply_length))
             return;
     }

@@ -8,8 +8,25 @@
 #include <stdio.h>
 #include <string.h>
 
+static void test_read_only_config(void)
+{
+    uint8_t request[] = {0x12, 0x34, 0, 0, 0, 6, 1, 3, 1, 0, 0, 3};
+    uint8_t response[MODBUS_CONFIG_RESPONSE_CAPACITY];
+    const uint8_t expected[] = {0x12, 0x34, 0, 0, 0, 9, 1, 3, 6, 0, 1, 0, 'B', 0, 'A'};
+    assert(modbus_config_reply(request, sizeof(request), 12, 'B', 'A', response) == sizeof(expected));
+    assert(memcmp(response, expected, sizeof(expected)) == 0);
+    assert(modbus_config_reply(request, sizeof(request), 12, 'X', 0, response) == sizeof(expected));
+    assert(response[12] == 0 && response[14] == 0);
+    assert(modbus_uptime_reply(request, sizeof(request), 12, response) == 9);
+    assert(response[7] == 0x83 && response[8] == 2);
+    request[7] = 6;
+    assert(modbus_config_reply(request, sizeof(request), 12, 'A', 'A', response) == 9);
+    assert(response[7] == 0x86 && response[8] == 1);
+}
+
 int main(void)
 {
+    test_read_only_config();
     uint8_t request[12] = { 0xAB, 0xCD, 0, 0, 0, 6, 1, 3, 0, 0x42, 0, 2 };
     uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY];
     const uint8_t expected[] = { 0xAB, 0xCD, 0, 0, 0, 7, 1, 3, 4, 0x12, 0x34, 0x56, 0x78 };
