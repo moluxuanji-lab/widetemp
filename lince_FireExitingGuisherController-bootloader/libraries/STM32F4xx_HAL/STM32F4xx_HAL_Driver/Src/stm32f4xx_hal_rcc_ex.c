@@ -3142,7 +3142,7 @@ uint32_t HAL_RCC_GetSysClockFreq(void)
   *            - LSI, LSE and RTC clocks
   * @retval HAL status
   */
-HAL_StatusTypeDef HAL_RCC_DeInit(void)
+static HAL_StatusTypeDef RCC_DeInit(uint32_t clear_reset_flags)
 {
   uint32_t tickstart;
 
@@ -3297,8 +3297,11 @@ HAL_StatusTypeDef HAL_RCC_DeInit(void)
   /* Clear LSION bit */
   CLEAR_BIT(RCC->CSR, RCC_CSR_LSION);
 
-  /* Reset all CSR flags */
-  SET_BIT(RCC->CSR, RCC_CSR_RMVF);
+  /* Leave sticky reset provenance intact only for the QBoot app jump. */
+  if (clear_reset_flags != 0U)
+  {
+    SET_BIT(RCC->CSR, RCC_CSR_RMVF);
+  }
 
   /* Update the SystemCoreClock global variable */
   SystemCoreClock = HSI_VALUE;
@@ -3312,6 +3315,16 @@ HAL_StatusTypeDef HAL_RCC_DeInit(void)
   {
     return HAL_OK;
   }
+}
+
+HAL_StatusTypeDef HAL_RCC_DeInit(void)
+{
+  return RCC_DeInit(1U);
+}
+
+HAL_StatusTypeDef Widetemp_RCC_DeInitForAppJump(void)
+{
+  return RCC_DeInit(0U);
 }
 
 #if defined(STM32F410Tx) || defined(STM32F410Cx) || defined(STM32F410Rx) || defined(STM32F446xx) || defined(STM32F469xx) || defined(STM32F479xx) || defined(STM32F412Zx) ||\

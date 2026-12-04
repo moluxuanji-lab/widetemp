@@ -178,10 +178,12 @@ uint16_t widetemp_modbus_raw_reset_flags;
 rt_weak void rt_hw_board_init(void)
 {
 #ifdef WIDETEMP_MODBUS_BENCH
-    /* Read sticky hardware flags before application HAL setup. QBoot can
-     * clear them before entering the app. Never infer current-boot cause. */
+    /* QBoot leaves sticky flags intact until this early application sample. */
     widetemp_modbus_raw_reset_flags = (uint16_t)((RCC->CSR >> 24) & 0xfeu);
 #endif
+    /* Establish a clean baseline for the next boot, including non-bench builds.
+     * Do not move this before the sample or into the Bootloader app jump. */
+    __HAL_RCC_CLEAR_RESET_FLAGS();
 #ifdef BSP_SCB_ENABLE_I_CACHE
     /* Enable I-Cache---------------------------------------------------------*/
     SCB_EnableICache();

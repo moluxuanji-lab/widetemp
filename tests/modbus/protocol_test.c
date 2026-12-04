@@ -73,6 +73,18 @@ int main(void)
     request[7] = 6;
     assert(modbus_diagnostic_reply(request, sizeof(request), &diag, response) == 9);
     assert(response[7] == 0x86 && response[8] == 1);
-    puts("Modbus uptime and diagnostics protocol tests passed");
+    const uint16_t causes[] = {
+        MODBUS_BOOT_CAUSE_BROWNOUT, MODBUS_BOOT_CAUSE_PIN, MODBUS_BOOT_CAUSE_POWER_ON,
+        MODBUS_BOOT_CAUSE_SOFTWARE, MODBUS_BOOT_CAUSE_IWDG, MODBUS_BOOT_CAUSE_WWDG,
+        MODBUS_BOOT_CAUSE_LOW_POWER
+    };
+    for (unsigned bit = 1; bit <= 7; ++bit)
+        assert(modbus_boot_cause((uint16_t)(1u << bit)) == causes[bit - 1]);
+    assert(modbus_boot_cause(0x0a) == MODBUS_BOOT_CAUSE_POWER_ON);
+    assert(modbus_boot_cause(0) == MODBUS_BOOT_CAUSE_UNKNOWN);
+    assert(modbus_boot_cause(0x0c) == MODBUS_BOOT_CAUSE_UNKNOWN);
+    assert(modbus_boot_cause(0x30) == MODBUS_BOOT_CAUSE_UNKNOWN);
+    assert(modbus_boot_cause(0x06) == MODBUS_BOOT_CAUSE_UNKNOWN);
+    puts("Modbus uptime, diagnostics and reset-cause protocol tests passed");
     return 0;
 }

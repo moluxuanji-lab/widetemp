@@ -13,13 +13,13 @@ extern "C" {
 namespace {
 const auto Unavailable = QStringLiteral("—");
 
-QByteArray reply(const QByteArray &request, quint32 seconds, bool legacy = false, bool ccuValid = true)
+QByteArray reply(const QByteArray &request, quint32 seconds, bool legacy = false, bool ccuValid = true, quint16 rawReset = 0x0c)
 {
     uint8_t bytes[MODBUS_UPTIME_RESPONSE_CAPACITY];
     const auto *adu = reinterpret_cast<const uint8_t *>(request.constData());
     const modbus_diagnostic_snapshot snapshot = {
         quint16(ccuValid ? MODBUS_CCU_SNAPSHOT_VALID | 1u : 0u),
-        quint16(ccuValid ? MODBUS_CCU_SNAPSHOT_VALID | 0x20u : 0u), seconds, 0, 0x0c
+        quint16(ccuValid ? MODBUS_CCU_SNAPSHOT_VALID | 0x20u : 0u), seconds, modbus_boot_cause(rawReset), rawReset
     };
     const size_t count = legacy ? modbus_uptime_reply(adu, request.size(), seconds, bytes)
                                 : modbus_diagnostic_reply(adu, request.size(), &snapshot, bytes);
@@ -67,8 +67,10 @@ private slots:
 
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         request = peer->readAll();
-        peer->write(reply(request, 65539));
+        peer->write(reply(request, 65539, false, true, 0x10));
         QTRY_COMPARE(value->text(), QStringLiteral("65539"));
+        QVERIFY(boot->text().contains(QStringLiteral("软件复位")));
+        QVERIFY(boot->text().contains(QStringLiteral("0x10")));
         peer->disconnectFromHost();
         QTRY_COMPARE(value->text(), Unavailable);
         QVERIFY(state->text().contains(QStringLiteral("数据失效")));

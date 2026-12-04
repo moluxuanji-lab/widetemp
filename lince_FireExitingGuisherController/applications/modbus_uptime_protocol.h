@@ -9,7 +9,19 @@
 #define MODBUS_TCP_MAX_ADU_SIZE 260
 #define MODBUS_UPTIME_RESPONSE_CAPACITY 21
 #define MODBUS_CCU_SNAPSHOT_VALID 0x8000u
-#define MODBUS_BOOT_CAUSE_UNKNOWN 0u
+enum modbus_boot_cause_code {
+    MODBUS_BOOT_CAUSE_UNKNOWN = 0,
+    MODBUS_BOOT_CAUSE_BROWNOUT = 1,
+    MODBUS_BOOT_CAUSE_PIN = 2,
+    MODBUS_BOOT_CAUSE_POWER_ON = 3,
+    MODBUS_BOOT_CAUSE_SOFTWARE = 4,
+    MODBUS_BOOT_CAUSE_IWDG = 5,
+    MODBUS_BOOT_CAUSE_WWDG = 6,
+    MODBUS_BOOT_CAUSE_LOW_POWER = 7
+};
+
+/* Input is RCC_CSR bits 31:24 with RMVF masked out. */
+uint16_t modbus_boot_cause(uint16_t flags);
 
 typedef struct {
     uint16_t status;

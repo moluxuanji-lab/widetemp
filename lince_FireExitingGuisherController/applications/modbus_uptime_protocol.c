@@ -11,6 +11,23 @@ enum {
     ILLEGAL_DATA_VALUE = 3
 };
 
+uint16_t modbus_boot_cause(uint16_t flags)
+{
+    /* Raw sticky flags may include prior resets on a first upgrade or if
+     * execution never reached the application. Do not select by priority. */
+    switch (flags) {
+    case 0x02: return MODBUS_BOOT_CAUSE_BROWNOUT;
+    case 0x04: return MODBUS_BOOT_CAUSE_PIN;
+    case 0x08: return MODBUS_BOOT_CAUSE_POWER_ON;
+    case 0x0a: return MODBUS_BOOT_CAUSE_POWER_ON; /* POR can also assert BOR. */
+    case 0x10: return MODBUS_BOOT_CAUSE_SOFTWARE;
+    case 0x20: return MODBUS_BOOT_CAUSE_IWDG;
+    case 0x40: return MODBUS_BOOT_CAUSE_WWDG;
+    case 0x80: return MODBUS_BOOT_CAUSE_LOW_POWER;
+    default: return MODBUS_BOOT_CAUSE_UNKNOWN;
+    }
+}
+
 static uint16_t read_u16(const uint8_t *p)
 {
     return ((uint16_t)p[0] << 8) | p[1];

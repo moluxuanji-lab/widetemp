@@ -207,8 +207,18 @@ void ModbusUptimeWidget::receiveRead()
             : tr("未知（尚无快照）"));
         const quint16 code = word(m_response, 17);
         const quint16 raw = word(m_response, 19);
-        const QString cause = code ? tr("未知（原因码 %1）").arg(code) : tr("未知");
-        m_bootCause->setText(raw ? tr("%1；原始复位标志 0x%2（不能判定原因）")
+        QString cause;
+        switch (code) {
+        case 1: cause = tr("欠压复位"); break;
+        case 2: cause = tr("复位引脚"); break;
+        case 3: cause = tr("上电复位"); break;
+        case 4: cause = tr("软件复位"); break;
+        case 5: cause = tr("独立看门狗"); break;
+        case 6: cause = tr("窗口看门狗"); break;
+        case 7: cause = tr("低功耗复位"); break;
+        default: cause = code ? tr("未知（原因码 %1）").arg(code) : tr("未知"); break;
+        }
+        m_bootCause->setText(raw ? tr("%1；原始复位标志 0x%2")
                                       .arg(cause).arg(raw, 2, 16, QLatin1Char('0')) : cause);
     }
     m_pending = false;

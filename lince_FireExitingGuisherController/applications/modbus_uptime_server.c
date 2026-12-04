@@ -88,7 +88,7 @@ static void serve_client(int fd)
             .status = (uint16_t)(ccu >> 16),
             .faults = (uint16_t)ccu,
             .uptime = uptime_seconds(),
-            .boot_cause = MODBUS_BOOT_CAUSE_UNKNOWN,
+            .boot_cause = modbus_boot_cause(widetemp_modbus_raw_reset_flags),
             .reset_flags = widetemp_modbus_raw_reset_flags
         };
         reply_length = modbus_diagnostic_reply(request, length, &snapshot, response);
