@@ -1,0 +1,63 @@
+name: GitHub to Gitee Mirror
+
+on:
+  push:
+    branches: [main]
+    tags: ['**']
+  schedule:
+    - cron: '17 3 * * *'
+      timezone: Asia/Singapore
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitee-mirror-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: github.repository == 'moluxuanji-lab/widetemp'
+    name: Sync main and tags to Gitee
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Push main and tags without rewriting Gitee history
+        shell: bash
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -Eeuo pipefail
+          if [[ -z "${GITEE_TOKEN:-}" ]]; then
+            echo "::error::GITEE_TOKEN is unavailable for this repository"
+            exit 1
+          fi
+
+          askpass="$(mktemp "${RUNNER_TEMP}/gitee-askpass.XXXXXX")"
+          trap 'rm -f "$askpass"' EXIT
+          cat > "$askpass" <<'ASKPASS'
+          #!/usr/bin/env bash
+          case "$1" in
+            Username*) printf '%s\n' oauth2 ;;
+            Password*) printf '%s\n' "$GITEE_TOKEN" ;;
+            *) exit 1 ;;
+          esac
+          ASKPASS
+          chmod 700 "$askpass"
+          export GIT_ASKPASS="$askpass"
+          target=https://gitee.com/moluxuanji-lab/widetemp.git
+          # Use a buffered HTTP request for the initial pack upload.
+          git_http=(git -c credential.helper= -c http.version=HTTP/1.1
+                        -c http.postBuffer=134217728
+                        -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=60)
+          echo "Checking the Gitee push endpoint (no changes)"
+          timeout --kill-after=10s 45s "${git_http[@]}" push --dry-run --porcelain --tags "$target" HEAD:refs/heads/main
+          echo "Pushing main and tags without force"
+          timeout --kill-after=10s 5m "${git_http[@]}" push --progress --porcelain --tags "$target" HEAD:refs/heads/main
