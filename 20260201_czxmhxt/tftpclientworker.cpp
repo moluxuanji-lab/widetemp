@@ -1,17 +1,96 @@
 #include "tftpclientworker.h"
-#include <QDataStream>
-#include <QString>
+#include <curl/curl.h>
 
-static quint16 readBE16(const QByteArray& b, int off) {
-    return (quint16(quint8(b[off])) << 8) | quint16(quint8(b[off + 1]));
-}
+#include <QElapsedTimer>
+#include <QUrl>
+#include <algorithm>
+#include <cstring>
+#include <limits>
+
+struct TftpClientWorker::CurlTransfer {
+    explicit CurlTransfer(TftpClientWorker &owner) : worker(owner) {}
+    ~CurlTransfer()
+    {
+        if (attached)
+            curl_multi_remove_handle(multi, easy);
+        if (easy)
+            curl_easy_cleanup(easy);
+        if (multi)
+            curl_multi_cleanup(multi);
+    }
+
+    static size_t receive(char *data, size_t size, size_t nmemb, void *userData)
+    {
+        auto &t = *static_cast<CurlTransfer *>(userData);
+        const auto bytes = size * nmemb; // libcurl byte callback, size is 1
+        const auto n = qint64(bytes);
+        auto &w = t.worker;
+        if (w.m_maxDownloadBytes >= 0 && n > w.m_maxDownloadBytes - w.m_downloadedBytes) {
+            t.localError = w.tr("下载超过大小限制");
+            return CURL_WRITEFUNC_ERROR;
+        }
+        if (n > std::numeric_limits<qint64>::max() - w.m_downloadedBytes ||
+            w.m_downloadFile->write(data, n) != n) {
+            t.localError = w.tr("写入下载临时文件失败：%1").arg(w.m_downloadFile->errorString());
+            return CURL_WRITEFUNC_ERROR;
+        }
+        w.m_downloadedBytes += n;
+        if (n > 0)
+            t.madeProgress();
+        return bytes;
+    }
+
+    static size_t supply(char *data, size_t size, size_t nmemb, void *userData)
+    {
+        auto &t = *static_cast<CurlTransfer *>(userData);
+        // libcurl TFTP advances this read only after the preceding block was
+        // ACKed. A resend reuses libcurl's previous buffer, not this callback.
+        if (t.supplied == 0 && !t.responded) {
+            t.madeProgress(); // first read means the server accepted the WRQ
+        } else if (t.supplied > t.acked) {
+            t.acked = t.supplied;
+            t.madeProgress();
+        }
+        const qint64 want = std::min<qint64>(qint64(size * nmemb), t.uploadSize - t.supplied);
+        const qint64 n = t.worker.m_file.read(data, want);
+        if (n != want) {
+            t.localError = t.worker.tr("读取上传文件失败，文件可能在传输过程中更改");
+            return CURL_READFUNC_ABORT;
+        }
+        t.supplied += n;
+        return size_t(n);
+    }
+
+    void madeProgress() {
+        if (!responded)
+            responded = true;
+        lastProgress.restart();
+    }
+
+    TftpClientWorker &worker;
+    CURLM *multi = nullptr;
+    CURL *easy = nullptr;
+    QElapsedTimer lastProgress;
+    bool attached = false;
+    bool responded = false;
+    QString localError;
+    char error[CURL_ERROR_SIZE] = {};
+    qint64 uploadSize = 0;
+    qint64 supplied = 0;
+    qint64 acked = 0;
+    int emittedPercent = 0;
+};
 
 TftpClientWorker::TftpClientWorker(QObject *parent)
     : QObject(parent)
 {
-    connect(&m_socket, &QUdpSocket::readyRead, this, &TftpClientWorker::onReadyRead);
-    connect(&m_timeoutTimer, &QTimer::timeout, this, &TftpClientWorker::onTimeout);
+    m_curlTimer.setInterval(20);
+    m_curlTimer.setTimerType(Qt::PreciseTimer);
+    connect(&m_curlTimer, &QTimer::timeout, this, &TftpClientWorker::driveCurlTransfer);
+
 }
+
+TftpClientWorker::~TftpClientWorker() = default;
 
 void TftpClientWorker::setServer(const QHostAddress &ip, quint16 port) {
     m_serverIp = ip;
@@ -27,23 +106,17 @@ void TftpClientWorker::startUpload(const QString &localFile, const QString &remo
 
     m_file.setFileName(localFile);
     if (!m_file.open(QIODevice::ReadOnly)) {
-        emit logMessage("无法打开文件: " + localFile);
-        emit transferFinished(false);
+        finishCurlTransfer(false, tr("无法打开文件: %1").arg(localFile));
         return;
     }
     //上传大小限制（本地文件大小可直接获知）
     if (m_maxUploadBytes >= 0 && m_file.size() > m_maxUploadBytes) {
-        emit logMessage(QString("上传文件过大：%1 bytes，最大允许：%2 bytes")
-                            .arg(m_file.size()).arg(m_maxUploadBytes));
-        m_file.close();
-        emit transferFinished(false);
+        finishCurlTransfer(false, tr("上传文件过大：%1 bytes，最大允许：%2 bytes")
+                           .arg(m_file.size()).arg(m_maxUploadBytes));
         return;
     }
 
-    m_blockNumber = 0;
-    m_putLastBlockSent = false;
-    m_retryCount = 0;
-    sendWriteRequest();
+    startCurlTransfer();
 }
 
 void TftpClientWorker::startDownload(const QString &remoteFile, const QString &localSavePath) {
@@ -52,237 +125,156 @@ void TftpClientWorker::startDownload(const QString &remoteFile, const QString &l
     m_currentJob.localPath = localSavePath;
     m_currentJob.remotePath = remoteFile;
     m_currentJob.op = TftpOperation::ReadFile;
-    m_file.setFileName(localSavePath);
-    if (!m_file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-
-        emit logMessage("无法创建本地文件: " + localSavePath);
-        emit transferFinished(false);
+    m_downloadFile.reset(new QSaveFile(localSavePath));
+    m_downloadFile->setDirectWriteFallback(false);
+    if (!m_downloadFile->open(QIODevice::WriteOnly)) {
+        finishCurlTransfer(false, QString("无法创建下载临时文件: %1 (%2)")
+                         .arg(localSavePath, m_downloadFile->errorString()));
         return;
     }
     m_downloadedBytes = 0;
-    m_blockNumber = 0;  //期待从 block=1 开始
-    m_retryCount = 0;
-
-    sendReadRequest();
+    startCurlTransfer();
 }
 
 void TftpClientWorker::stop() {
-    m_timeoutTimer.stop();
-    m_socket.abort();
-
-    if (m_file.isOpen())
-        m_file.close();
-    m_lastDatagram.clear();
-    m_retryCount = 0;
-    m_blockNumber = 0;
+    m_curlTimer.stop();
+    m_curl.reset(); // destroy curl handles before closing callback files
+    m_downloadFile.reset();
+    m_file.close();
     m_downloadedBytes = 0;
     m_currentJob = TftpJob{};
-    m_putLastBlockSent = false;
 }
 
-void TftpClientWorker::sendWriteRequest() {
-    QByteArray pkt;
-    QDataStream ds(&pkt, QIODevice::WriteOnly);
-    ds.setByteOrder(QDataStream::BigEndian);
-    ds << quint16(2); // WRQ
-    pkt.append(m_currentJob.remotePath.toUtf8());
-    pkt.append('\0');
-    pkt.append("octet");
-    pkt.append('\0');
-
-    m_lastDatagram = pkt;
-    m_socket.writeDatagram(pkt, m_serverIp, m_serverPort);
-    emit logMessage(QString("发送WRQ: %1 -> %2").arg(m_currentJob.localPath, m_currentJob.remotePath));
-    m_timeoutTimer.start(2000);
-}
-
-void TftpClientWorker::sendReadRequest() {
-    QByteArray pkt;
-    QDataStream ds(&pkt, QIODevice::WriteOnly);
-    ds.setByteOrder(QDataStream::BigEndian);
-    ds << quint16(1); // RRQ
-
-    pkt.append(m_currentJob.remotePath.toUtf8());
-    pkt.append('\0');
-    pkt.append("octet");
-    pkt.append('\0');
-
-    m_lastDatagram = pkt;
-    m_socket.writeDatagram(pkt, m_serverIp, m_serverPort);
-    emit logMessage(QString("发送RRQ: %1 -> %2").arg(m_currentJob.remotePath, m_currentJob.localPath));
-    m_timeoutTimer.start(2000);
-}
-
-void TftpClientWorker::sendDataBlock() {
-    //PUT：发送下一块 DATA（包括最后一块 <512 bytes）
-    QByteArray chunk = m_file.read(512);
-    m_blockNumber++;
-
-    QByteArray pkt;
-    QDataStream ds(&pkt, QIODevice::WriteOnly);
-    ds.setByteOrder(QDataStream::BigEndian);
-    ds << quint16(3);             // DATA
-    ds << quint16(m_blockNumber); // block
-    pkt.append(chunk);
-
-    m_lastDatagram = pkt;
-    m_socket.writeDatagram(pkt, m_serverIp, m_serverPort);
-    int percent = (m_file.size() > 0)
-                      ? int(double(m_file.pos()) / double(m_file.size()) * 100.0)
-                      : 100;
-    emit progressChanged(percent);
-    emit logMessage(QString("发送DATA #%1 (%2 bytes)")
-                        .arg(m_blockNumber)
-                        .arg(chunk.size()));
-    if (chunk.size() < 512) {
-        //最后一块（包括空文件时 chunk.size()==0）
-        m_putLastBlockSent = true;
-    }
-    m_timeoutTimer.start(2000);
-}
-
-void TftpClientWorker::sendAck(quint16 block) {
-    QByteArray pkt;
-    QDataStream ds(&pkt, QIODevice::WriteOnly);
-    ds.setByteOrder(QDataStream::BigEndian);
-    ds << quint16(4);   // ACK
-    ds << quint16(block);
-
-    m_lastDatagram = pkt;
-    m_socket.writeDatagram(pkt, m_serverIp, m_serverPort);
-    m_timeoutTimer.start(2000);
-}
-
-void TftpClientWorker::onReadyRead() {
-    while (m_socket.hasPendingDatagrams()) {
-        QByteArray pkt;
-        pkt.resize(int(m_socket.pendingDatagramSize()));
-        QHostAddress sender;
-        quint16 port = 0;
-        m_socket.readDatagram(pkt.data(), pkt.size(), &sender, &port);
-
-        if (pkt.size() < 4) return;
-
-        //TFTP服务器响应后会换端口(TID)，必须跟随
-        m_serverIp = sender;
-        m_serverPort = port;
-
-        quint16 opcode = readBE16(pkt, 0);
-        switch (opcode) {
-        case 4: //ACK
-            processAckPacket(pkt);
-            break;
-        case 3: //DATA
-            processDataPacket(pkt);
-            break;
-        case 5: //ERROR
-            processErrorPacket(pkt);
-            break;
-        default:
-            emit logMessage(QString("未知TFTP opcode=%1").arg(opcode));
-            break;
-        }
-    }
-}
-
-void TftpClientWorker::processAckPacket(const QByteArray &pkt) {
-    if (m_currentJob.op != TftpOperation::WriteFile) return;
-
-    quint16 ackBlock = readBE16(pkt, 2);
-    //WRQ的ACK为 block=0
-    if (ackBlock == 0 && m_blockNumber == 0) {
-        m_retryCount = 0;
-        emit logMessage("收到ACK(0)，开始发送文件DATA");
-        sendDataBlock();
+void TftpClientWorker::startCurlTransfer()
+{
+    // Intentionally process-lifetime: no global cleanup while a Qt worker may
+    // still be alive. First call occurs on the Qt application thread.
+    static const CURLcode initialized = curl_global_init(CURL_GLOBAL_DEFAULT);
+    if (initialized != CURLE_OK) {
+        finishCurlTransfer(false, tr("无法初始化 libcurl"));
         return;
     }
-    //DATA ACK
-    if (ackBlock == m_blockNumber) {
-        m_retryCount = 0;
 
-        if (m_putLastBlockSent) {
-            emit logMessage("收到最后块ACK，上传完成");
-            m_timeoutTimer.stop();
-            m_file.close();
-            emit progressChanged(100);
-            emit transferFinished(true);
-            return;
-        }
-        sendDataBlock();
-    } else {
-        emit logMessage(QString("收到ACK #%1，当前块号%2").arg(ackBlock).arg(m_blockNumber));
-    }
-}
-
-void TftpClientWorker::processDataPacket(const QByteArray &pkt) {
-    if (m_currentJob.op != TftpOperation::ReadFile) return;
-    quint16 block = readBE16(pkt, 2);
-    QByteArray data = pkt.mid(4);
-    //期望 block = m_blockNumber + 1
-    if (block == quint16(m_blockNumber + 1)) {
-        //下载大小限制（远端大小未知，只能累计判断）
-        if (m_maxDownloadBytes >= 0 &&
-            (m_downloadedBytes + data.size()) > m_maxDownloadBytes) {
-            emit logMessage(QString("下载超过限制：当前%1 + 本块%2 > 最大%3，终止下载")
-                                .arg(m_downloadedBytes)
-                                .arg(data.size())
-                                .arg(m_maxDownloadBytes));
-
-            m_timeoutTimer.stop();
-            if (m_file.isOpen()) m_file.close();
-            emit transferFinished(false);
-            return;
-        }
-
-        m_file.write(data);
-        m_downloadedBytes += data.size();
-        m_blockNumber = block;
-        m_retryCount = 0;
-        emit logMessage(QString("收到DATA #%1 (%2 bytes)").arg(block).arg(data.size()));
-        sendAck(block);
-
-        //最后一块：<512
-        if (data.size() < 512) {
-            emit logMessage("下载完成（收到最后块）");
-            m_timeoutTimer.stop();
-            m_file.close();
-            emit progressChanged(100);
-            emit transferFinished(true);
-        }
-    } else if (block == m_blockNumber) {
-        //重复包，重发ACK
-        emit logMessage(QString("收到重复DATA #%1，重发ACK").arg(block));
-        sendAck(block);
-    } else {
-        emit logMessage(QString("DATA块号异常: 收到%1，期望%2")
-                            .arg(block)
-                            .arg(m_blockNumber + 1));
-    }
-}
-
-void TftpClientWorker::processErrorPacket(const QByteArray &pkt) {
-    quint16 errCode = readBE16(pkt, 2);
-    QByteArray errMsg = pkt.mid(4);
-    int z = errMsg.indexOf('\0');
-    if (z >= 0) errMsg = errMsg.left(z);
-
-    emit logMessage(QString("TFTP错误 %1: %2").arg(errCode).arg(QString::fromUtf8(errMsg)));
-    m_timeoutTimer.stop();
-    if (m_file.isOpen()) m_file.close();
-    emit transferFinished(false);
-}
-
-void TftpClientWorker::onTimeout() {
-    if (m_retryCount++ >= m_maxRetry) {
-        emit logMessage("重试次数超限，终止传输");
-        m_timeoutTimer.stop();
-        if (m_file.isOpen()) m_file.close();
-        emit transferFinished(false);
+    const auto *info = curl_version_info(CURLVERSION_NOW);
+    const auto protocols = info ? info->protocols : nullptr;
+    bool supportsTftp = false;
+    for (auto protocol = protocols; protocol && *protocol; ++protocol)
+        supportsTftp = supportsTftp || std::strcmp(*protocol, "tftp") == 0;
+    if (!supportsTftp) {
+        finishCurlTransfer(false, tr("当前 libcurl 构建未启用 TFTP"));
         return;
     }
-    emit logMessage("超时，重发上一个包");
-    if (!m_lastDatagram.isEmpty()) {
-        m_socket.writeDatagram(m_lastDatagram, m_serverIp, m_serverPort);
-        m_timeoutTimer.start(2000);
+
+    const auto filename = m_currentJob.remotePath.toUtf8();
+    if (m_serverIp.protocol() != QAbstractSocket::IPv4Protocol ||
+        m_serverPort == 0 || filename.isEmpty() || filename.contains('\0') || filename.size() > 507) {
+        finishCurlTransfer(false, tr("libcurl TFTP 需要有效 IPv4、端口和文件名"));
+        return;
     }
+    // Encode the filename, not the server/authority. Preserve existing '/'
+    // request prefixes and literal '%' without URL normalization.
+    const QByteArray url = QByteArray("tftp://") + m_serverIp.toString().toLatin1() + ':' +
+        QByteArray::number(m_serverPort) + '/' + QUrl::toPercentEncoding(m_currentJob.remotePath, "/");
+    m_curl = std::make_unique<CurlTransfer>(*this);
+    auto &t = *m_curl;
+    t.multi = curl_multi_init();
+    t.easy = curl_easy_init();
+    bool setup = t.multi && t.easy;
+    const auto set = [&setup, &t](CURLoption option, auto value) {
+        if (setup && curl_easy_setopt(t.easy, option, value) != CURLE_OK)
+            setup = false;
+    };
+
+    set(CURLOPT_URL, url.constData());
+    set(CURLOPT_PROTOCOLS_STR, "tftp");
+    set(CURLOPT_PROXY, "");
+    set(CURLOPT_NOSIGNAL, 1L);
+    set(CURLOPT_PATH_AS_IS, 1L);
+    set(CURLOPT_TFTP_NO_OPTIONS, 1L);
+    set(CURLOPT_CONNECTTIMEOUT_MS, StartupTimeoutMs);
+    // Deliberately no whole-transfer timeout. The Qt monotonic progress
+    // deadline below bounds a stall without capping an active large download.
+    set(CURLOPT_ERRORBUFFER, t.error);
+    if (m_currentJob.op == TftpOperation::ReadFile) {
+        set(CURLOPT_WRITEFUNCTION, &CurlTransfer::receive);
+        set(CURLOPT_WRITEDATA, &t);
+    } else {
+        t.uploadSize = m_file.size();
+        set(CURLOPT_UPLOAD, 1L);
+        set(CURLOPT_INFILESIZE_LARGE, curl_off_t(t.uploadSize));
+        set(CURLOPT_READFUNCTION, &CurlTransfer::supply);
+        set(CURLOPT_READDATA, &t);
+    }
+
+    if (!setup || curl_multi_add_handle(t.multi, t.easy) != CURLM_OK) {
+        finishCurlTransfer(false, tr("无法配置 libcurl TFTP"));
+        return;
+    }
+    t.attached = true;
+    t.lastProgress.start();
+    m_curlTimer.start();
+    emit logMessage(tr("使用 libcurl TFTP：%1").arg(m_currentJob.remotePath));
+}
+
+void TftpClientWorker::driveCurlTransfer()
+{
+    if (!m_curl)
+        return;
+    auto &t = *m_curl;
+    auto timeout = [this, &t] {
+        return t.responded
+            ? tr("传输中断：未收到下一有效数据块或确认")
+            : tr("服务器无初始响应：请检查地址、端口和连线");
+    };
+
+    if (t.lastProgress.elapsed() >= (t.responded ? InactivityTimeoutMs : StartupTimeoutMs)) {
+        finishCurlTransfer(false, timeout());
+        return;
+    }
+
+    int running = 0;
+    auto code = curl_multi_perform(t.multi, &running);
+    if (code != CURLM_OK) {
+        finishCurlTransfer(false, tr("libcurl TFTP 执行失败：%1")
+                               .arg(QString::fromLatin1(curl_multi_strerror(code))));
+        return;
+    }
+    int pending = 0;
+    while (auto *message = curl_multi_info_read(t.multi, &pending)) {
+        if (message->msg != CURLMSG_DONE)
+            continue;
+        const auto result = message->data.result;
+        if (result != CURLE_OK) {
+            const QString reason = result == CURLE_OPERATION_TIMEDOUT ? timeout()
+                : !t.localError.isEmpty() ? t.localError
+                : tr("TFTP 错误：%1").arg(QString::fromUtf8(t.error[0] ? t.error : curl_easy_strerror(result)));
+            finishCurlTransfer(false, reason);
+        } else if (m_currentJob.op == TftpOperation::ReadFile && !m_downloadFile->commit()) {
+            // libcurl owns the final ACK, which may already be on the wire.
+            // Publication is still atomic and UI must never show false success.
+            finishCurlTransfer(false, tr("保存下载文件失败：%1").arg(m_downloadFile->errorString()));
+        } else {
+            finishCurlTransfer(true);
+        }
+        return;
+    }
+
+    if (m_currentJob.op == TftpOperation::WriteFile && t.uploadSize > 0) {
+        const int percent = std::min(99, int(double(t.acked) / double(t.uploadSize) * 100.0));
+        if (percent > t.emittedPercent) {
+            t.emittedPercent = percent;
+            emit progressChanged(percent);
+        }
+    }
+}
+
+void TftpClientWorker::finishCurlTransfer(bool ok, const QString &reason)
+{
+    const auto message = ok ? (m_currentJob.op == TftpOperation::ReadFile ? tr("下载完成") : tr("上传完成"))
+                            : reason;
+    stop();
+    emit logMessage(message);
+    if (ok)
+        emit progressChanged(100);
+    emit transferFinished(ok, reason);
 }
