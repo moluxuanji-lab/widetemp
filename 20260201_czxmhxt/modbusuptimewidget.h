@@ -22,7 +22,12 @@ public:
     ~ModbusUptimeWidget() override;
 
 private:
+    enum class ConnectionState { Idle, Connecting, Connected, RetryWait };
+
     void startConnection();
+    void connectSocket();
+    void handleConnectionLoss(const QString &reason);
+    void resetSocket();
     void sendRead();
     void receiveRead();
     void stopConnection(const QString &status);
@@ -30,6 +35,7 @@ private:
     QTcpSocket m_socket;
     QTimer m_pollTimer;
     QTimer m_deadline;
+    QTimer m_retryTimer;
     const QHostAddress m_address;
     const quint16 m_port;
     QLabel *m_value;
@@ -38,7 +44,9 @@ private:
     QPushButton *m_disconnectButton;
     QByteArray m_response;
     quint16 m_transaction = 0;
-    bool m_active = false;
+    ConnectionState m_connectionState = ConnectionState::Idle;
+    int m_retryIndex = 0;
+    bool m_hadConnection = false;
     bool m_pending = false;
 };
 
