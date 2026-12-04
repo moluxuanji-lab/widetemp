@@ -30,6 +30,10 @@ env = Environment(tools = ['mingw'],
     LINK = rtconfig.LINK, LINKFLAGS = rtconfig.LFLAGS)
 env.PrependENVPath('PATH', rtconfig.EXEC_PATH)
 
+# Explicit opt-in for the isolated native Ethernet test profile.
+if ARGUMENTS.get('modbus_bench') == '1':
+    env.Append(CPPDEFINES=['WIDETEMP_MODBUS_BENCH'])
+
 if rtconfig.PLATFORM in ['iccarm']:
     env.Replace(CCCOM = ['$CC $CFLAGS $CPPFLAGS $_CPPDEFFLAGS $_CPPINCFLAGS -o $TARGET $SOURCES'])
     env.Replace(ARFLAGS = [''])

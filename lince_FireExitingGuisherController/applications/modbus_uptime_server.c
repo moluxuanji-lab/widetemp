@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <rtthread.h>
+
+#ifdef WIDETEMP_MODBUS_BENCH
+
+#include <sys/time.h>
+#include <lwip/sockets.h>
+#include <lwip/inet.h>
+#include "modbus_uptime_protocol.h"
+
+#define MODBUS_PORT 502
+#define MODBUS_IO_TIMEOUT_SECONDS 3
+
+static struct rt_timer uptime_timer;
+static rt_tick_t last_tick;
+static uint64_t elapsed_ticks;
+
+/* Sample periodically even when nobody is connected, so RT-Thread tick wraps
+ * do not reset the uptime. Reads and updates are atomic on this F407 BSP. */
+static void uptime_sample(void *parameter)
+{
+    rt_base_t level;
+    rt_tick_t now;
+    (void)parameter;
+
+    level = rt_hw_interrupt_disable();
+    now = rt_tick_get();
+    elapsed_ticks += (rt_tick_t)(now - last_tick);
+    last_tick = now;
+    rt_hw_interrupt_enable(level);
+}
+
+static uint32_t uptime_seconds(void)
+{
+    uint64_t snapshot;
+    rt_base_t level = rt_hw_interrupt_disable();
+    snapshot = elapsed_ticks + (rt_tick_t)(rt_tick_get() - last_tick);
+    rt_hw_interrupt_enable(level);
+    return (uint32_t)(snapshot / RT_TICK_PER_SECOND);
+}
+
+static int read_exact(int fd, uint8_t *buffer, size_t length)
+{
+    while (length > 0) {
+        ssize_t count = lwip_recv(fd, buffer, length, 0);
+        if (count <= 0)
+            return 0;
+        buffer += count;
+        length -= (size_t)count;
+    }
+    return 1;
+}
+
+static int send_exact(int fd, const uint8_t *buffer, size_t length)
+{
+    while (length > 0) {
+        ssize_t count = lwip_send(fd, buffer, length, 0);
+        if (count <= 0)
+            return 0;
+        buffer += count;
+        length -= (size_t)count;
+    }
+    return 1;
+}
+
+static void serve_client(int fd)
+{
+    const struct timeval timeout = { MODBUS_IO_TIMEOUT_SECONDS, 0 };
+    uint8_t request[MODBUS_TCP_MAX_ADU_SIZE];
+    uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY];
+
+    if (lwip_setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0 ||
+        lwip_setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) != 0)
+        return;
+
+    while (read_exact(fd, request, MODBUS_TCP_HEADER_SIZE)) {
+        size_t length = modbus_uptime_request_size(request);
+        size_t reply_length;
+        if (length == 0 ||
+            !read_exact(fd, request + MODBUS_TCP_HEADER_SIZE, length - MODBUS_TCP_HEADER_SIZE))
+            return;
+        reply_length = modbus_uptime_reply(request, length, uptime_seconds(), response);
+        if (reply_length == 0 || !send_exact(fd, response, reply_length))
+            return;
+    }
+}
+
+static void modbus_run(void *parameter)
+{
+    struct sockaddr_in address = {0};
+    (void)parameter;
+    address.sin_family = AF_INET;
+    address.sin_port = htons(MODBUS_PORT);
+    address.sin_addr.s_addr = inet_addr(RT_LWIP_IPADDR);
+
+    for (;;) {
+        int listener = lwip_socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (listener >= 0) {
+            if (lwip_bind(listener, (struct sockaddr *)&address, sizeof(address)) == 0 &&
+                lwip_listen(listener, 1) == 0) {
+                int client;
+                while ((client = lwip_accept(listener, RT_NULL, RT_NULL)) >= 0) {
+                    /* One bounded diagnostic socket; existing service sockets are untouched. */
+                    serve_client(client);
+                    lwip_close(client);
+                }
+            }
+            lwip_close(listener);
+        }
+        rt_thread_mdelay(1000);
+    }
+}
+
+static int modbus_uptime_start(void)
+{
+    rt_thread_t worker;
+    last_tick = rt_tick_get();
+    elapsed_ticks = last_tick;
+    rt_timer_init(&uptime_timer, "mbtime", uptime_sample, RT_NULL, RT_TICK_PER_SECOND,
+                  RT_TIMER_FLAG_PERIODIC | RT_TIMER_FLAG_SOFT_TIMER);
+    rt_timer_start(&uptime_timer);
+    worker = rt_thread_create("mbuptime", modbus_run, RT_NULL, 2048,
+                              RT_THREAD_PRIORITY_MAX - 4, 10);
+    if (worker == RT_NULL) {
+        rt_timer_detach(&uptime_timer);
+        return -RT_ENOMEM;
+    }
+    return rt_thread_startup(worker);
+}
+INIT_APP_EXPORT(modbus_uptime_start);
+
+#endif /* WIDETEMP_MODBUS_BENCH */
