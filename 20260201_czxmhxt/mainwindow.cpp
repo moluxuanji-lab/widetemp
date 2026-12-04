@@ -121,7 +121,7 @@ MainWindow::MainWindow(QWidget *parent)
     ui->tabWidget->insertTab(5, etherPage, "以太网配置");
     //QTimer::singleShot(0, etherPage, &etherconfigwidget::startAutoOnAppStart);
 
-    ui->tabWidget->addTab(new ModbusUptimeWidget(this), tr("Modbus 运行时间"));
+    ui->tabWidget->addTab(new ModbusUptimeWidget(this), tr("Modbus 监测"));
 }
 
 MainWindow::~MainWindow()
