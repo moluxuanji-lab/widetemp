@@ -27,8 +27,8 @@ jobs:
       RTT_BUILD: release
       RTT_EXEC_PATH: /usr/bin
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
       - name: Install firmware build tools
@@ -55,7 +55,7 @@ jobs:
             version="$GITHUB_REF_NAME"
           fi
           python .github/scripts/package-ota.py "$RUNNER_TEMP/firmware/application.bin" "$RUNNER_TEMP/firmware/application.rbl" "$version" "$(git log -1 --format=%ct)" lince_FireExitingGuisherController-bootloader/rtconfig.h
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: firmware-${{ matrix.target }}
           path: ${{ runner.temp }}/firmware/
@@ -65,7 +65,7 @@ jobs:
     name: Windows x64 desktop app
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: jurplel/install-qt-action@v4
         with:
           version: '6.12.0'
@@ -107,7 +107,7 @@ jobs:
             }
           }
           Compress-Archive -Path "$($package.FullName)/*" -DestinationPath "$env:RUNNER_TEMP/widetemp-windows-x64.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: desktop-windows-x64
           path: ${{ runner.temp }}/widetemp-windows-x64.zip
@@ -148,7 +148,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           path: release
           merge-multiple: true
