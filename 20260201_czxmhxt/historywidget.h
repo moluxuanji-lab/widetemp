@@ -1,0 +1,36 @@
+#pragma once
+
+#include "historydata.h"
+#include <QWidget>
+#include <memory>
+
+class QLabel;
+class QTimer;
+class HistoryLocalTable;
+class HistoryMcuTable;
+
+class HistoryWidget final : public QWidget
+{
+public:
+    explicit HistoryWidget(QWidget *parent = nullptr);
+    ~HistoryWidget() override;
+
+    // Connect only to the validated detector-card producer. Must be invoked on
+    // this widget's thread; missing/invalid readings must be std::nullopt.
+    bool appendLocalSample(const History::LocalSample &sample);
+
+private:
+    void refreshLocal();
+    void importMcuFiles();
+    void exportLocal();
+    void exportMcu();
+
+    HistoryLocalTable *m_localTable;
+    HistoryMcuTable *m_mcuTable;
+    QLabel *m_localHint;
+    QLabel *m_mcuHint;
+    QTimer *m_refreshTimer;
+    std::unique_ptr<History::LocalStore> m_localStore;
+    bool m_gotLocalSample = false;
+    bool m_appendError = false;
+};
