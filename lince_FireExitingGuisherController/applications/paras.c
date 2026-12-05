@@ -31,6 +31,12 @@ Q_DEFINE_THIS_FILE
 #define KV_RECORD_BLOB_NAME             "kv_blob_record"
 #define KV_RUNNING_BLOB_NAME            "kv_blob_running"
 #define KV_SETTING_BLOB_NAME            "kv_blob_setting"
+#if defined(WIDETEMP_MODBUS_BENCH) && defined(WIDETEMP_MODBUS_CONFIG_WRITE_BENCH)
+/* A separate key preserves the old record and remains invisible to release builds. */
+#define KV_BENCH_POSITION_NAME          "bench_mb_node"
+static struct rt_mutex bench_db_lock;
+static volatile uint8_t bench_saved_node;
+#endif
 
 /* ========================= flash worker cfg ========================= */
 #define PARAS_FLASH_TH_NAME             "pflash"
@@ -71,7 +77,14 @@ static struct fdb_default_kv_node default_kv_set[] = {
 static rt_err_t fdb_write_kv_blob(Paras *me, const char *key, const void *buf, size_t len) {
    struct fdb_blob blob;
 
-   if (fdb_kv_set_blob(&me->db, key, fdb_blob_make(&blob, buf, len)) != FDB_NO_ERR) {
+#if defined(WIDETEMP_MODBUS_BENCH) && defined(WIDETEMP_MODBUS_CONFIG_WRITE_BENCH)
+   rt_mutex_take(&bench_db_lock, RT_WAITING_FOREVER);
+#endif
+   const fdb_err_t status = fdb_kv_set_blob(&me->db, key, fdb_blob_make(&blob, buf, len));
+#if defined(WIDETEMP_MODBUS_BENCH) && defined(WIDETEMP_MODBUS_CONFIG_WRITE_BENCH)
+   rt_mutex_release(&bench_db_lock);
+#endif
+   if (status != FDB_NO_ERR) {
        LOG_E("wr %s", key);
        return -RT_ERROR;
    }
@@ -86,6 +99,44 @@ static size_t fdb_read_kv_blob(Paras *me, const char *key, void *buf, size_t len
    }
    return rlen;
 }
+
+#if defined(WIDETEMP_MODBUS_BENCH) && defined(WIDETEMP_MODBUS_CONFIG_WRITE_BENCH)
+static uint8_t read_bench_node(Paras *me)
+{
+    struct fdb_blob blob;
+    uint8_t record[2] = {0, 0};
+    const size_t len = fdb_kv_get_blob(&me->db, KV_BENCH_POSITION_NAME,
+                                      fdb_blob_make(&blob, record, sizeof(record)));
+    return len == 1 && (record[0] == 'A' || record[0] == 'B') ? record[0] : 0;
+}
+
+uint8_t paras_modbus_config_saved_node(void)
+{
+    return bench_saved_node;
+}
+
+uint8_t paras_modbus_config_store_node(uint8_t node)
+{
+    struct fdb_blob blob;
+    uint8_t result = 4;
+    if (node != 'A' && node != 'B')
+        return result;
+    if (rt_mutex_take(&bench_db_lock, 0) != RT_EOK)
+        return 6;
+    /* Avoid repeat writes when a transport response was lost. */
+    const uint8_t current = read_bench_node(&paras_inst);
+    if (current == node ||
+        (fdb_kv_set_blob(&paras_inst.db, KV_BENCH_POSITION_NAME,
+                        fdb_blob_make(&blob, &node, sizeof(node))) == FDB_NO_ERR &&
+         read_bench_node(&paras_inst) == node)) {
+        bench_saved_node = node;
+        result = 0;
+    }
+    rt_mutex_release(&bench_db_lock);
+    /* Never update the active network or restart in this handler. */
+    return result;
+}
+#endif
 
 /* ========================= flash worker (merge/overwrite) ========================= */
 #define PFLAG_RECORD        (1u<<0)
@@ -444,6 +495,10 @@ void Paras_start(QPrioSpec const prioSpec,
 int db_paras_init(void) {
     Paras *me = &paras_inst;
     
+#if defined(WIDETEMP_MODBUS_BENCH) && defined(WIDETEMP_MODBUS_CONFIG_WRITE_BENCH)
+    if (rt_mutex_init(&bench_db_lock, "mbcfg", RT_IPC_FLAG_PRIO) != RT_EOK)
+        return -RT_ERROR;
+#endif
     struct fdb_default_kv defkv;
     defkv.kvs = default_kv_set;
     defkv.num = sizeof(default_kv_set)/sizeof(default_kv_set[0]);
@@ -475,6 +530,13 @@ int db_paras_init(void) {
             (unsigned)me->setting.detector_mask,(unsigned)me->setting.bms_mask);
     }
     
+#if defined(WIDETEMP_MODBUS_BENCH) && defined(WIDETEMP_MODBUS_CONFIG_WRITE_BENCH)
+    if (me->setting.node != 'A' && me->setting.node != 'B')
+        me->setting.node = MODBUS_CONFIG_DEFAULT_NODE;
+    bench_saved_node = read_bench_node(me);
+    if (bench_saved_node != 0)
+        me->setting.node = bench_saved_node;
+#endif
     wr_record   = me->record;
     wr_running  = me->running;
     wr_setting  = me->setting;

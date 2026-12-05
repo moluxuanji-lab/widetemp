@@ -100,7 +100,13 @@ static void serve_client(int fd)
         const uint8_t configured = configured_node;
         const uint8_t active = active_node;
         rt_hw_interrupt_enable(level);
+#ifdef WIDETEMP_MODBUS_CONFIG_WRITE_BENCH
+        const uint8_t saved = paras_modbus_config_saved_node();
+        reply_length = modbus_config_reply_with_writer(request, length, uptime_seconds(),
+                        saved != 0 ? saved : configured, active, paras_modbus_config_store_node, response);
+#else
         reply_length = modbus_config_reply(request, length, uptime_seconds(), configured, active, response);
+#endif
         if (reply_length == 0 || !send_exact(fd, response, reply_length))
             return;
     }

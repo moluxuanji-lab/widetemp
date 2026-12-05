@@ -31,6 +31,11 @@ env = Environment(tools = ['mingw'],
 env.PrependENVPath('PATH', rtconfig.EXEC_PATH)
 
 # Explicit opt-in for the isolated native Ethernet test profile.
+if ARGUMENTS.get('modbus_config_write_bench') == '1':
+    if ARGUMENTS.get('modbus_bench') != '1':
+        print('modbus_config_write_bench requires the isolated modbus_bench profile')
+        Exit(2)
+    env.AppendUnique(CPPDEFINES=['WIDETEMP_MODBUS_CONFIG_WRITE_BENCH'])
 if ARGUMENTS.get('modbus_bench') == '1':
     env.Append(CPPDEFINES=['WIDETEMP_MODBUS_BENCH'])
 

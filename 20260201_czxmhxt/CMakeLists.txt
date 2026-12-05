@@ -131,4 +131,12 @@ if(WIDETEMP_BUILD_MODBUS_TESTS)
         Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Test)
     add_test(NAME modbus_uptime_widget COMMAND modbus_uptime_widget_test)
     set_tests_properties(modbus_uptime_widget PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_executable(modbus_config_widget_test
+        "${MODBUS_TEST_DIR}/config_widget_test.cpp" "${MODBUS_FW_DIR}/modbus_uptime_protocol.c"
+        deviceconfigdraftwidget.cpp deviceconfigdraft.cpp)
+    target_include_directories(modbus_config_widget_test PRIVATE "${MODBUS_FW_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(modbus_config_widget_test PRIVATE Qt${QT_VERSION_MAJOR}::Widgets
+        Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Test)
+    add_test(NAME modbus_config_widget COMMAND modbus_config_widget_test)
+    set_tests_properties(modbus_config_widget PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
