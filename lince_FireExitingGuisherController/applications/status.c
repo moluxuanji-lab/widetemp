@@ -8,6 +8,7 @@
 
 #include <rtdevice.h>
 #include <board.h>
+#include <drv_common.h>
 #include "qpc.h"
 #include "led.h"
 #include "status.h"
@@ -213,7 +214,11 @@ static QState Status_active(Status *me, QEvt const * const e) {
             }
             LOG_W("System reset by CCU cmd");
             rt_thread_mdelay(100);
+#ifdef STM32F407xx
+            widetemp_restart_from_ccu();
+#else
             rt_hw_cpu_reset();
+#endif
             return Q_HANDLED();
         }
         
@@ -230,7 +235,11 @@ static QState Status_active(Status *me, QEvt const * const e) {
             }
             LOG_W("System reset by button");
             rt_thread_mdelay(100);
+#ifdef STM32F407xx
+            widetemp_restart_from_button();
+#else
             rt_hw_cpu_reset();
+#endif
             return Q_HANDLED();
         }
         

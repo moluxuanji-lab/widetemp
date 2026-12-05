@@ -2,8 +2,28 @@
 
 此功能只用于隔离台架。上位机地址固定为 `192.168.123.100:502`；
 Modbus 请求使用 Unit ID 1、功能码 `0x03`、零基起始地址 `0x0042`、数量 2。
-寄存器 `0x0042/0x0043` 以高字在前组成无符号 32 位运行秒数。服务不提供
-其他数据，也不接受写请求。不新增身份校验、配置落盘、控制命令或自动重连。
+寄存器 `0x0042/0x0043` 以高字在前组成无符号 32 位运行秒数。
+写请求也不被接受。不新增身份校验、配置落盘或控制命令。
+
+## 只读诊断寄存器
+
+| 零基地址 | 含义 |
+| --- | --- |
+| `0x0040` | 最近一次 CCU 状态快照。位 15 表示已有快照；位 0/1 为一级/二级报警，位 2 为 CCU 现有阀门状态。 |
+| `0x0041` | 最近一次 CCU 故障快照。位 15 表示已有快照；位 0 到 8 分别为总线开路、BMS 通信超时、压力、动作、反馈、CCU 离线、发送、接收、校验故障。 |
+| `0x0042–0x0043` | 无符号 32 位应用运行秒数，高字在前，原有读取方式不变。 |
+| `0x0044` | 当前启动原因。0 为未知；1 至 7 分别为欠压、复位引脚、上电、软件、独立/窗口看门狗、低功耗复位。 |
+| `0x0045` | 应用 BSP 入口观察到的 `(RCC_CSR >> 24) & 0xFE` 原始标志。位 1 到 7 分别为 BOR/PIN/POR/SFT/IWDG/WWDG/LPWR。0 表示未观察到标志，不代表没有发生复位。 |
+
+FC03 支持按两寄存器为一组读取，或从 `0x0040` 一次读六个寄存器。
+CCU 快照来自既有发送周期，不等于当前传感器已就绪；未生成快照时位 15 为 0。
+新版 QBoot 跳转前保持 RCC 时钟反初始化，但不清复位标志。应用在 HAL 初始化前
+读取原始标志，之后清一次作为下次启动的基线。首升、旧 Bootloader 提前清除或
+未能进入应用的多次启动会影响证据。没有标志或多个不兼容标志时一律显示未知，
+不把业务复位事件当 MCU 重启。此改动需配套验证新版 Bootloader 与应用。
+
+Qt 先尝试读六个寄存器；旧版固件返回非法地址时，本次连接改为只轮询原有
+运行时间，并提示诊断不受支持。超时或断开时清空所有读数。
 
 ## 构建与无板联调
 
@@ -36,3 +56,19 @@ Modbus 请求使用 Unit ID 1、功能码 `0x03`、零基起始地址 `0x0042`�
    恢复网线后手动重新连接，应恢复有效读数。
 4. 在 PR 记录当前提交 SHA、板卡、应用固件与 Qt 版本、实际读数和断线结果；
    附日志或截图。未测、失败或证据不对应当前提交，不得合并。
+
+### Startup reason provenance
+
+Hardware reset flags are captured before clearing the hardware latch and remain
+available as the current boot's report. QBoot consumes a one-shot software
+restart source from the STM32F407 backup domain (BKP18R/BKP19R) on entry and
+hands it off to the app using a distinct stage tag. The app consumes that
+handoff at startup. A reset during QBoot or a failed handoff must not label a
+later reset with the previous request. These scratch registers are separate
+from the RTC calendar backup registers and are not used as an event log.
+
+The existing long-press button and CCU reset command still log and reset as
+before. Cause 8 identifies the button, 9 the separate host restart backend
+when present, and 10 the existing CCU reset command. A software reset without
+a valid matching source remains software reset. No host restart command is
+added by this change. The independent raw RCC flags remain reported.

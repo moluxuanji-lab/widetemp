@@ -26,6 +26,7 @@ private:
     void sendRead();
     void receiveRead();
     void stopConnection(const QString &status);
+    void clearDiagnostics();
 
     QTcpSocket m_socket;
     QTimer m_pollTimer;
@@ -34,12 +35,16 @@ private:
     const quint16 m_port;
     QLabel *m_value;
     QLabel *m_state;
+    QLabel *m_boardStatus;
+    QLabel *m_boardFaults;
+    QLabel *m_bootCause;
     QPushButton *m_connectButton;
     QPushButton *m_disconnectButton;
     QByteArray m_response;
     quint16 m_transaction = 0;
     bool m_active = false;
     bool m_pending = false;
+    bool m_uptimeOnly = false;
 };
 
 #endif

@@ -10,6 +10,8 @@
 
 #include "drv_common.h"
 #include <board.h>
+#define WIDETEMP_RESET_ORIGIN_HW
+#include "widetemp_reset_origin.h"
 
 #ifdef RT_USING_PIN
 #include <drv_gpio.h>
@@ -171,8 +173,27 @@ void rt_hw_us_delay(rt_uint32_t us)
 /**
  * This function will initial STM32 board.
  */
+#ifdef STM32F407xx
+static uint16_t widetemp_pending_origin;
+
+void widetemp_publish_reset_origin_for_app(void)
+{
+    if (widetemp_pending_origin)
+    {
+        (void)widetemp_reset_token_write(WIDETEMP_RESET_BOOT_HANDOFF | widetemp_pending_origin);
+        widetemp_pending_origin = 0;
+    }
+}
+#endif
+
 rt_weak void rt_hw_board_init(void)
 {
+#ifdef STM32F407xx
+    /* Consume the request on Bootloader entry, not just on app entry.
+     * A Bootloader reset before the app starts must not reuse it. */
+    widetemp_pending_origin = widetemp_reset_token_consume(
+        (uint16_t)((RCC->CSR >> 24) & 0xfeu), WIDETEMP_RESET_APP_PENDING);
+#endif
 #ifdef BSP_SCB_ENABLE_I_CACHE
     /* Enable I-Cache---------------------------------------------------------*/
     SCB_EnableICache();
