@@ -70,6 +70,31 @@ private slots:
         QVERIFY(start->isEnabled());
     }
 
+    void displaysInstalledBootloaderVersion()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        ModbusUptimeWidget widget(nullptr, QHostAddress::LocalHost, server.serverPort());
+        auto *bootLabel = widget.findChild<QLabel *>("modbusBootVersion");
+        QVERIFY(bootLabel);
+        widget.findChild<QPushButton *>("modbusUptimeConnect")->click();
+
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *peer = server.nextPendingConnection();
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        peer->write(reply(peer->readAll(), 12));
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        const QByteArray request = peer->readAll();
+        uint8_t bytes[MODBUS_VERSION_RESPONSE_CAPACITY] = {0};
+        const struct modbus_boot_version boot = {12, 34, 56};
+        QCOMPARE(modbus_versioned_reply(reinterpret_cast<const uint8_t *>(request.constData()),
+                                       request.size(), 12, 101, &boot, bytes), sizeof(bytes));
+        peer->write(reinterpret_cast<const char *>(bytes), sizeof(bytes));
+        QTRY_COMPARE(bootLabel->text(), QStringLiteral("12.34.56"));
+        peer->disconnectFromHost();
+        QTRY_COMPARE(bootLabel->text(), QStringLiteral("未读取"));
+    }
+
     void readTimeoutInvalidatesOldValue()
     {
         QTcpServer server;
