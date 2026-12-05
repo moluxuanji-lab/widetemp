@@ -9,6 +9,13 @@
 #ifndef _PARAS_H
 #define _PARAS_H
 
+#if defined(WIDETEMP_MODBUS_BENCH) && defined(WIDETEMP_MODBUS_CONFIG_WRITE_BENCH)
+#include "config_store.h"
+/* Staged snapshot only; callers must not represent it as active settings. */
+ConfigStoreResult paras_config_store_load(ConfigStore *out);
+ConfigStoreResult paras_config_store_save(const ConfigStore *next);
+#endif
+
 extern QActive * const AO_Paras;
 
 void Paras_ctor(void);

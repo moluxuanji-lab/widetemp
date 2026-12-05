@@ -18,6 +18,9 @@
 #include "config.h"
 #include "signals.h"
 #include "events.h"
+#ifdef WIDETEMP_MODBUS_BENCH
+#include "modbus_uptime_protocol.h"
+#endif
 #include "RyanW5500.h"
 Q_DEFINE_THIS_FILE
 
@@ -734,6 +737,9 @@ static QState CCU_waitCfg(CCU *me, QEvt const * const e) {
                     /* ³õÊ¼»¯Íø¿Ú */
                     _eth_init(me);
                     mid_udp_init(me->cabinet_id);
+#ifdef WIDETEMP_MODBUS_BENCH
+                    modbus_note_active_node(me->node);
+#endif
                     return Q_TRAN(&CCU_active);
                 } else {
                     LOG_E("Network config failed!");
