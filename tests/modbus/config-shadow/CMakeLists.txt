@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.16)
+project(widetemp_config_shadow LANGUAGES C)
+enable_testing()
+add_executable(widetemp_config_shadow_test config_shadow.c config_shadow_test.c)
+set_target_properties(widetemp_config_shadow_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+add_test(NAME widetemp_config_shadow COMMAND widetemp_config_shadow_test)
