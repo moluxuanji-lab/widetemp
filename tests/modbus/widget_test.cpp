@@ -3,6 +3,7 @@
 
 extern "C" {
 #include "modbus_uptime_protocol.h"
+#include "../../lince_FireExitingGuisherController/libraries/HAL_Drivers/widetemp_reset_origin.h"
 }
 
 #include <QLabel>
@@ -13,13 +14,13 @@ extern "C" {
 namespace {
 const auto Unavailable = QStringLiteral("—");
 
-QByteArray reply(const QByteArray &request, quint32 seconds, bool legacy = false, bool ccuValid = true, quint16 rawReset = 0x0c)
+QByteArray reply(const QByteArray &request, quint32 seconds, bool legacy = false, bool ccuValid = true, quint16 rawReset = 0x0c, quint16 origin = 0)
 {
     uint8_t bytes[MODBUS_UPTIME_RESPONSE_CAPACITY];
     const auto *adu = reinterpret_cast<const uint8_t *>(request.constData());
     const modbus_diagnostic_snapshot snapshot = {
         quint16(ccuValid ? MODBUS_CCU_SNAPSHOT_VALID | 1u : 0u),
-        quint16(ccuValid ? MODBUS_CCU_SNAPSHOT_VALID | 0x20u : 0u), seconds, modbus_boot_cause(rawReset), rawReset
+        quint16(ccuValid ? MODBUS_CCU_SNAPSHOT_VALID | 0x20u : 0u), seconds, modbus_boot_cause_from_origin(rawReset, origin), rawReset
     };
     const size_t count = legacy ? modbus_uptime_reply(adu, request.size(), seconds, bytes)
                                 : modbus_diagnostic_reply(adu, request.size(), &snapshot, bytes);
@@ -71,6 +72,14 @@ private slots:
         QTRY_COMPARE(value->text(), QStringLiteral("65539"));
         QVERIFY(boot->text().contains(QStringLiteral("软件复位")));
         QVERIFY(boot->text().contains(QStringLiteral("0x10")));
+
+        // Use the firmware source classifier over the wire: cause 9 alone
+        // is not inferred from a generic software reset.
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        peer->write(reply(peer->readAll(), 65540, false, true, 0x14, WIDETEMP_RESET_FROM_HOST));
+        QTRY_COMPARE(value->text(), QStringLiteral("65540"));
+        QVERIFY(boot->text().contains(QStringLiteral("上位机触发重启")));
+        QVERIFY(boot->text().contains(QStringLiteral("0x14")));
         peer->disconnectFromHost();
         QTRY_COMPARE(value->text(), Unavailable);
         QVERIFY(state->text().contains(QStringLiteral("数据失效")));

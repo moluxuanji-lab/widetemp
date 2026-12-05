@@ -10,6 +10,7 @@
 
 /* Defined by the application BSP and CCU observer, respectively. */
 extern uint16_t widetemp_modbus_raw_reset_flags;
+extern uint16_t widetemp_modbus_reset_origin;
 extern uint32_t ccu_modbus_diagnostic_state(void);
 
 #define MODBUS_PORT 502
@@ -88,7 +89,8 @@ static void serve_client(int fd)
             .status = (uint16_t)(ccu >> 16),
             .faults = (uint16_t)ccu,
             .uptime = uptime_seconds(),
-            .boot_cause = modbus_boot_cause(widetemp_modbus_raw_reset_flags),
+            .boot_cause = modbus_boot_cause_from_origin(
+                widetemp_modbus_raw_reset_flags, widetemp_modbus_reset_origin),
             .reset_flags = widetemp_modbus_raw_reset_flags
         };
         reply_length = modbus_diagnostic_reply(request, length, &snapshot, response);

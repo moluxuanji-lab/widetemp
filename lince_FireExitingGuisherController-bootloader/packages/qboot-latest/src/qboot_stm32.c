@@ -170,7 +170,9 @@ void qbt_jump_to_app(void)
     HAL_DeInit();
 #if defined(STM32F407xx)
     extern HAL_StatusTypeDef Widetemp_RCC_DeInitForAppJump(void);
+    extern void widetemp_publish_reset_origin_for_app(void);
     Widetemp_RCC_DeInitForAppJump();
+    widetemp_publish_reset_origin_for_app();
 #else
     HAL_RCC_DeInit();
 #endif

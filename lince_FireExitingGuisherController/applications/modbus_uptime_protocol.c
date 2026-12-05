@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "modbus_uptime_protocol.h"
+#include "../libraries/HAL_Drivers/widetemp_reset_origin.h"
 
 enum {
     READ_HOLDING_REGISTERS = 0x03,
@@ -20,12 +21,26 @@ uint16_t modbus_boot_cause(uint16_t flags)
     case 0x04: return MODBUS_BOOT_CAUSE_PIN;
     case 0x08: return MODBUS_BOOT_CAUSE_POWER_ON;
     case 0x0a: return MODBUS_BOOT_CAUSE_POWER_ON; /* POR can also assert BOR. */
-    case 0x10: return MODBUS_BOOT_CAUSE_SOFTWARE;
+    case 0x10:
+    case 0x14: return MODBUS_BOOT_CAUSE_SOFTWARE;
     case 0x20: return MODBUS_BOOT_CAUSE_IWDG;
     case 0x40: return MODBUS_BOOT_CAUSE_WWDG;
     case 0x80: return MODBUS_BOOT_CAUSE_LOW_POWER;
     default: return MODBUS_BOOT_CAUSE_UNKNOWN;
     }
+}
+
+uint16_t modbus_boot_cause_from_origin(uint16_t flags, uint16_t origin)
+{
+    uint16_t cause = modbus_boot_cause(flags);
+    if (cause == MODBUS_BOOT_CAUSE_SOFTWARE) {
+        switch (origin) {
+        case WIDETEMP_RESET_FROM_BUTTON: return MODBUS_BOOT_CAUSE_BUTTON;
+        case WIDETEMP_RESET_FROM_HOST: return MODBUS_BOOT_CAUSE_HOST;
+        case WIDETEMP_RESET_FROM_CCU: return MODBUS_BOOT_CAUSE_CCU;
+        }
+    }
+    return cause;
 }
 
 static uint16_t read_u16(const uint8_t *p)

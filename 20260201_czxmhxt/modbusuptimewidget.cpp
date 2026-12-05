@@ -216,6 +216,9 @@ void ModbusUptimeWidget::receiveRead()
         case 5: cause = tr("独立看门狗"); break;
         case 6: cause = tr("窗口看门狗"); break;
         case 7: cause = tr("低功耗复位"); break;
+        case 8: cause = tr("按钮重启"); break;
+        case 9: cause = tr("上位机触发重启"); break;
+        case 10: cause = tr("CCU 命令触发重启"); break;
         default: cause = code ? tr("未知（原因码 %1）").arg(code) : tr("未知"); break;
         }
         m_bootCause->setText(raw ? tr("%1；原始复位标志 0x%2")

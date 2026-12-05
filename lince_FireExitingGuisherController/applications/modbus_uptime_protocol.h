@@ -17,11 +17,15 @@ enum modbus_boot_cause_code {
     MODBUS_BOOT_CAUSE_SOFTWARE = 4,
     MODBUS_BOOT_CAUSE_IWDG = 5,
     MODBUS_BOOT_CAUSE_WWDG = 6,
-    MODBUS_BOOT_CAUSE_LOW_POWER = 7
+    MODBUS_BOOT_CAUSE_LOW_POWER = 7,
+    MODBUS_BOOT_CAUSE_BUTTON = 8,
+    MODBUS_BOOT_CAUSE_HOST = 9,
+    MODBUS_BOOT_CAUSE_CCU = 10
 };
 
 /* Input is RCC_CSR bits 31:24 with RMVF masked out. */
 uint16_t modbus_boot_cause(uint16_t flags);
+uint16_t modbus_boot_cause_from_origin(uint16_t flags, uint16_t origin);
 
 typedef struct {
     uint16_t status;

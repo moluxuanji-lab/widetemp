@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "modbus_uptime_protocol.h"
+#include "../../lince_FireExitingGuisherController/libraries/HAL_Drivers/widetemp_reset_origin.h"
 
 #ifdef NDEBUG
 #undef NDEBUG /* Keep the protocol checks active in a Release test build. */
@@ -85,6 +86,30 @@ int main(void)
     assert(modbus_boot_cause(0x0c) == MODBUS_BOOT_CAUSE_UNKNOWN);
     assert(modbus_boot_cause(0x30) == MODBUS_BOOT_CAUSE_UNKNOWN);
     assert(modbus_boot_cause(0x06) == MODBUS_BOOT_CAUSE_UNKNOWN);
+    const uint32_t pending = WIDETEMP_RESET_APP_PENDING | WIDETEMP_RESET_FROM_BUTTON;
+    const uint32_t handoff = WIDETEMP_RESET_BOOT_HANDOFF | WIDETEMP_RESET_FROM_BUTTON;
+    const uint32_t handoff_host = WIDETEMP_RESET_BOOT_HANDOFF | WIDETEMP_RESET_FROM_HOST;
+    const uint32_t handoff_ccu = WIDETEMP_RESET_BOOT_HANDOFF | WIDETEMP_RESET_FROM_CCU;
+    assert(widetemp_reset_origin(0x10, WIDETEMP_RESET_APP_PENDING, pending, ~pending) ==
+           WIDETEMP_RESET_FROM_BUTTON);
+    assert(widetemp_reset_origin(0x10, WIDETEMP_RESET_BOOT_HANDOFF, handoff, ~handoff) ==
+           WIDETEMP_RESET_FROM_BUTTON);
+    /* Simulated interruption, stale stages, missing marker and competing flags. */
+    assert(widetemp_reset_origin(0x10, WIDETEMP_RESET_APP_PENDING, handoff, ~handoff) == 0);
+    assert(widetemp_reset_origin(0x10, WIDETEMP_RESET_BOOT_HANDOFF, pending, ~pending) == 0);
+    assert(widetemp_reset_origin(0x10, WIDETEMP_RESET_BOOT_HANDOFF, handoff, 0) == 0);
+    assert(widetemp_reset_origin(0x10, WIDETEMP_RESET_BOOT_HANDOFF, 0, 0) == 0);
+    assert(widetemp_reset_origin(0x30, WIDETEMP_RESET_BOOT_HANDOFF, handoff, ~handoff) == 0);
+    assert(widetemp_reset_origin(0x04, WIDETEMP_RESET_BOOT_HANDOFF, handoff, ~handoff) == 0);
+    assert(widetemp_reset_origin(0x14, WIDETEMP_RESET_BOOT_HANDOFF, handoff_host, ~handoff_host) ==
+           WIDETEMP_RESET_FROM_HOST);
+    assert(widetemp_reset_origin(0x10, WIDETEMP_RESET_BOOT_HANDOFF, handoff_ccu, ~handoff_ccu) ==
+           WIDETEMP_RESET_FROM_CCU);
+    assert(modbus_boot_cause_from_origin(0x10, WIDETEMP_RESET_FROM_BUTTON) == MODBUS_BOOT_CAUSE_BUTTON);
+    assert(modbus_boot_cause_from_origin(0x10, WIDETEMP_RESET_FROM_HOST) == MODBUS_BOOT_CAUSE_HOST);
+    assert(modbus_boot_cause_from_origin(0x10, WIDETEMP_RESET_FROM_CCU) == MODBUS_BOOT_CAUSE_CCU);
+    assert(modbus_boot_cause_from_origin(0x10, 0) == MODBUS_BOOT_CAUSE_SOFTWARE);
+    assert(modbus_boot_cause_from_origin(0x20, WIDETEMP_RESET_FROM_BUTTON) == MODBUS_BOOT_CAUSE_IWDG);
     puts("Modbus uptime, diagnostics and reset-cause protocol tests passed");
     return 0;
 }

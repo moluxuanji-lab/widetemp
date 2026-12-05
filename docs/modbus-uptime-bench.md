@@ -56,3 +56,19 @@ Qt 先尝试读六个寄存器；旧版固件返回非法地址时，本次连�
    恢复网线后手动重新连接，应恢复有效读数。
 4. 在 PR 记录当前提交 SHA、板卡、应用固件与 Qt 版本、实际读数和断线结果；
    附日志或截图。未测、失败或证据不对应当前提交，不得合并。
+
+### Startup reason provenance
+
+Hardware reset flags are captured before clearing the hardware latch and remain
+available as the current boot's report. QBoot consumes a one-shot software
+restart source from the STM32F407 backup domain (BKP18R/BKP19R) on entry and
+hands it off to the app using a distinct stage tag. The app consumes that
+handoff at startup. A reset during QBoot or a failed handoff must not label a
+later reset with the previous request. These scratch registers are separate
+from the RTC calendar backup registers and are not used as an event log.
+
+The existing long-press button and CCU reset command still log and reset as
+before. Cause 8 identifies the button, 9 the separate host restart backend
+when present, and 10 the existing CCU reset command. A software reset without
+a valid matching source remains software reset. No host restart command is
+added by this change. The independent raw RCC flags remain reported.
