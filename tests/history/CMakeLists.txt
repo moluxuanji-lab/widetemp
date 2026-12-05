@@ -15,6 +15,9 @@ add_test(NAME history_data COMMAND history_test)
 find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets)
 add_executable(history_widget_test history_widget_test.cpp
     "${APP}/historydata.cpp" "${APP}/historywidget.cpp")
+if(EXISTS "${APP}/detectortelemetry.cpp")
+    target_sources(history_widget_test PRIVATE "${APP}/detectortelemetry.cpp")
+endif()
 target_include_directories(history_widget_test PRIVATE "${APP}")
 target_link_libraries(history_widget_test PRIVATE
     Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Sql Qt${QT_VERSION_MAJOR}::Test)

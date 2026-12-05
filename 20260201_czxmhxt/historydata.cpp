@@ -8,9 +8,11 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QVariant>
+#include <QTimeZone>
 #include <QUuid>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace {
 bool writeCsvLine(QSaveFile &file, const QStringList &fields)
@@ -114,7 +116,8 @@ QStringList mcuHeaders()
 
 QStringList localFields(const LocalSample &sample)
 {
-    return {sample.observedAt.toUTC().toString(Qt::ISODateWithMs), QString::number(sample.detector),
+    return {sample.observedAt.toUTC().toString(Qt::ISODateWithMs),
+            sample.streamGap ? QString() : QString::number(sample.detector),
             optionalNumber(sample.temperature), optionalNumber(sample.smoke), optionalNumber(sample.co),
             sample.statusCode ? QString::number(*sample.statusCode) : QString(), sample.statusText};
 }
@@ -174,10 +177,14 @@ bool LocalStore::append(const LocalSample &s, QString &error)
         error = m_openError;
         return false;
     }
-    if (!s.observedAt.isValid() || s.detector < 1 || s.detector > DetectorCount ||
-        !validNumber(s.temperature) || !validNumber(s.smoke) || !validNumber(s.co) ||
-        (!s.temperature && !s.smoke && !s.co && !s.statusCode) ||
-        (s.statusCode.has_value() == s.statusText.trimmed().isEmpty()) || s.statusText.size() > 256) {
+    const bool validGap = s.detector == 0 && !s.temperature && !s.smoke && !s.co &&
+        !s.statusCode && !s.statusText.trimmed().isEmpty();
+    const bool validSample = s.detector >= 1 && s.detector <= DetectorCount &&
+        validNumber(s.temperature) && validNumber(s.smoke) && validNumber(s.co) &&
+        (s.temperature || s.smoke || s.co || s.statusCode) &&
+        (s.statusCode.has_value() != s.statusText.trimmed().isEmpty());
+    if (!s.observedAt.isValid() || !(s.streamGap ? validGap : validSample) ||
+        s.statusText.size() > 256) {
         error = QStringLiteral("Invalid local sample (missing value, time or status pair).");
         return false;
     }
@@ -208,6 +215,7 @@ static LocalSample readLocalRow(const QSqlQuery &q)
     LocalSample s;
     s.observedAt = QDateTime::fromString(q.value(0).toString(), Qt::ISODateWithMs);
     s.detector = q.value(1).toInt();
+    s.streamGap = s.detector == 0;
     if (!q.isNull(2)) s.temperature = q.value(2).toDouble();
     if (!q.isNull(3)) s.smoke = q.value(3).toDouble();
     if (!q.isNull(4)) s.co = q.value(4).toDouble();
@@ -290,6 +298,101 @@ bool LocalStore::exportCsv(const QString &filename, QString &error) const
         return false;
     }
     return true;
+}
+
+namespace {
+class SeriesBuilder {
+public:
+    void add(qint64 time, double value)
+    {
+        if (!current.isEmpty() && time < current.last().atMs)
+            gap();
+        current.push_back({time, value});
+    }
+
+    void gap()
+    {
+        if (current.isEmpty())
+            return;
+        series.push_back(std::move(current));
+        current.clear();
+    }
+
+    PlotSeries take()
+    {
+        gap();
+        return std::move(series);
+    }
+
+private:
+    QVector<PlotPoint> current;
+    PlotSeries series;
+};
+}
+
+PlotSeries plotLocal(const QVector<LocalSample> &rows, int detector, PlotField field)
+{
+    if (detector < 1 || detector > DetectorCount || field == PlotField::BmsTemperature)
+        return {};
+    SeriesBuilder out;
+    QDateTime batch;
+    bool seen = false;
+    for (auto it = rows.crbegin(); it != rows.crend(); ++it) {
+        const auto &row = *it;
+        if (row.streamGap) {
+            out.gap();
+            batch = {};
+            seen = false;
+            continue;
+        }
+        if (!row.observedAt.isValid())
+            continue;
+        if (row.observedAt != batch) {
+            if (batch.isValid() && !seen)
+                out.gap();
+            batch = row.observedAt;
+            seen = false;
+        }
+        if (row.detector != detector)
+            continue;
+        seen = true;
+        const auto value = field == PlotField::Temperature ? row.temperature
+                         : field == PlotField::Smoke ? row.smoke : row.co;
+        if (!value || !std::isfinite(*value))
+            out.gap();
+        else
+            out.add(row.observedAt.toMSecsSinceEpoch(), *value);
+    }
+    return out.take();
+}
+
+PlotSeries plotMcu(const QVector<McuRecord> &rows, int detector, PlotField field)
+{
+    if (field == PlotField::Co || detector < 1 || detector > DetectorCount)
+        return {};
+    SeriesBuilder out;
+    const auto index = static_cast<size_t>(detector - 1);
+    QString file;
+    qsizetype lastLine = 0;
+    for (const auto &row : rows) {
+        if (row.filename != file || row.line != lastLine + 1)
+            out.gap();
+        file = row.filename;
+        lastLine = row.line;
+        // A neutral time spec maps the stored wall clock to plot coordinates
+        // without using the host timezone or introducing DST conversions.
+        const QDateTime clock(QDate::fromString(row.clockText.left(10), QStringLiteral("yyyy-MM-dd")),
+                              QTime::fromString(row.clockText.mid(11), QStringLiteral("HH:mm:ss")),
+                              QTimeZone::utc());
+        if (!clock.isValid()) {
+            out.gap();
+            continue;
+        }
+        const double value = field == PlotField::Temperature ? row.detectorTemperature[index]
+                           : field == PlotField::Smoke ? row.detectorSmoke[index] : row.bmsTemperature;
+        out.add(clock.toMSecsSinceEpoch(), value);
+    }
+    return out.take();
 }
 
 McuImport importMcuLogs(const QStringList &filenames)

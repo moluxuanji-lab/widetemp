@@ -13,12 +13,13 @@ constexpr int LatestLocalRows = 1000;
 
 struct LocalSample {
     QDateTime observedAt; // PC acquisition time; stored as UTC.
-    int detector = 0;    // One-based slot, 1–8.
+    int detector = 0;    // One-based slot, 1–8; zero only for a gap marker.
     std::optional<double> temperature; // Celsius
     std::optional<double> smoke;       // mg/m³
     std::optional<double> co;          // ppm
     std::optional<quint16> statusCode;
     QString statusText;
+    bool streamGap = false;
 };
 
 class LocalStore final {
@@ -56,6 +57,17 @@ struct McuImport {
     qsizetype rejectedLines = 0;
     QString fatalError;
 };
+
+enum class PlotField { Temperature, Smoke, Co, BmsTemperature };
+struct PlotPoint {
+    qint64 atMs;
+    double value;
+};
+using PlotSeries = QVector<QVector<PlotPoint>>;
+// Local rows are newest first, as returned by LocalStore::recent().
+PlotSeries plotLocal(const QVector<LocalSample> &rows, int detector, PlotField field);
+// MCU times are wall-clock values, not points on the local UTC timeline.
+PlotSeries plotMcu(const QVector<McuRecord> &rows, int detector, PlotField field);
 
 McuImport importMcuLogs(const QStringList &filenames);
 bool exportMcuCsv(const QString &filename, const QVector<McuRecord> &records, QString &error);

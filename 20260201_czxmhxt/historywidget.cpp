@@ -1,6 +1,11 @@
 #include "historywidget.h"
 
+#if __has_include("detectortelemetry.h")
+#include "detectortelemetry.h"
+#endif
+
 #include <QAbstractTableModel>
+#include <QComboBox>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -9,11 +14,16 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QPainter>
+#include <QPainterPath>
 #include <QStandardPaths>
 #include <QTabWidget>
 #include <QTableView>
 #include <QTimer>
+#include <QTimeZone>
 #include <QVBoxLayout>
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 class HistoryLocalTable final : public QAbstractTableModel {
@@ -75,6 +85,132 @@ public:
 };
 
 namespace {
+class HistoryPlot final : public QWidget {
+public:
+    explicit HistoryPlot(QWidget *parent) : QWidget(parent)
+    {
+        setMinimumHeight(160);
+    }
+
+    void redraw(History::PlotSeries series, const QString &fieldLabel, bool utc)
+    {
+        m_series = std::move(series);
+        m_fieldLabel = fieldLabel;
+        m_utc = utc;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.fillRect(rect(), palette().base());
+        p.setPen(palette().text().color());
+        if (m_series.isEmpty()) {
+            p.drawText(rect(), Qt::AlignCenter, QObject::tr("暂无所选指标的记录"));
+            return;
+        }
+        const QRectF area = rect().adjusted(66, 22, -14, -32);
+        if (area.width() < 2 || area.height() < 2)
+            return;
+
+        qint64 begin = m_series.first().first().atMs;
+        qint64 end = begin;
+        double low = m_series.first().first().value;
+        double high = low;
+        for (const auto &segment : m_series) {
+            for (const auto &point : segment) {
+                begin = std::min(begin, point.atMs);
+                end = std::max(end, point.atMs);
+                low = std::min(low, point.value);
+                high = std::max(high, point.value);
+            }
+        }
+        if (begin == end) {
+            begin -= 500;
+            end += 500;
+        }
+        if (low == high) {
+            low -= 1;
+            high += 1;
+        }
+
+        const auto xy = [&](const History::PlotPoint &point) {
+            return QPointF(area.left() + area.width() * double(point.atMs - begin) / double(end - begin),
+                           area.bottom() - area.height() * (point.value - low) / (high - low));
+        };
+        const auto timeLabel = [](qint64 epoch) {
+            // MCU timestamps are encoded using UTC only to preserve the raw
+            // wall-clock digits; the MCU axis is explicitly not labelled UTC.
+            return QDateTime::fromMSecsSinceEpoch(epoch, QTimeZone::utc()).toString(QStringLiteral("MM-dd HH:mm:ss"));
+        };
+        p.drawText(QPointF(area.left(), 16), QObject::tr("%1 · %2").arg(
+            m_fieldLabel, m_utc ? QObject::tr("UTC") : QObject::tr("MCU 时间（无时区）")));
+        p.drawText(QRectF(0, area.top(), 60, 17), Qt::AlignRight, QString::number(high, 'g', 6));
+        p.drawText(QRectF(0, area.bottom() - 17, 60, 17), Qt::AlignRight, QString::number(low, 'g', 6));
+        p.drawText(QRectF(area.left(), area.bottom() + 4, area.width(), 20), Qt::AlignLeft, timeLabel(begin));
+        p.drawText(QRectF(area.left(), area.bottom() + 4, area.width(), 20), Qt::AlignRight, timeLabel(end));
+        p.setPen(palette().mid().color());
+        p.drawRect(area);
+        p.setClipRect(area.adjusted(-2, -2, 2, 2));
+        p.setPen(QPen(palette().highlight().color(), 2));
+        for (const auto &segment : m_series) {
+            if (segment.size() == 1) {
+                p.drawEllipse(xy(segment.first()), 2.0, 2.0);
+                continue;
+            }
+            QPainterPath lines(xy(segment.first()));
+            for (qsizetype i = 1; i < segment.size(); ++i)
+                lines.lineTo(xy(segment.at(i)));
+            p.drawPath(lines);
+        }
+    }
+
+private:
+    History::PlotSeries m_series;
+    QString m_fieldLabel;
+    bool m_utc = true;
+};
+
+void addPlot(QWidget *page, QVBoxLayout *layout, HistoryLocalTable *local, HistoryMcuTable *mcu)
+{
+    auto controls = new QHBoxLayout;
+    auto detector = new QComboBox(page);
+    auto field = new QComboBox(page);
+    auto plot = new HistoryPlot(page);
+    detector->setObjectName(local ? QStringLiteral("historyLocalDetector") : QStringLiteral("historyMcuDetector"));
+    field->setObjectName(local ? QStringLiteral("historyLocalField") : QStringLiteral("historyMcuField"));
+    plot->setObjectName(local ? QStringLiteral("historyLocalPlot") : QStringLiteral("historyMcuPlot"));
+    for (int slot = 1; slot <= History::DetectorCount; ++slot)
+        detector->addItem(QObject::tr("探测器 %1").arg(slot), slot);
+    auto add = [&](const QString &label, History::PlotField value) { field->addItem(label, int(value)); };
+    add(local ? QObject::tr("温度 (°C)") : QObject::tr("温度原值"), History::PlotField::Temperature);
+    add(local ? QObject::tr("烟雾 (mg/m³)") : QObject::tr("烟雾原值"), History::PlotField::Smoke);
+    if (local)
+        add(QObject::tr("CO (ppm)"), History::PlotField::Co);
+    else
+        add(QObject::tr("BMS 温度原值"), History::PlotField::BmsTemperature);
+    controls->addWidget(new QLabel(QObject::tr("历史曲线"), page));
+    controls->addWidget(detector);
+    controls->addWidget(field);
+    controls->addStretch();
+    layout->addLayout(controls);
+    layout->addWidget(plot);
+    const auto redraw = [=] {
+        const auto selected = static_cast<History::PlotField>(field->currentData().toInt());
+        detector->setEnabled(selected != History::PlotField::BmsTemperature);
+        auto points = local ? History::plotLocal(local->rows, detector->currentData().toInt(), selected)
+                            : History::plotMcu(mcu->rows, detector->currentData().toInt(), selected);
+        plot->redraw(std::move(points), field->currentText(), local != nullptr);
+    };
+    QObject::connect(detector, QOverload<int>::of(&QComboBox::currentIndexChanged), plot, redraw);
+    QObject::connect(field, QOverload<int>::of(&QComboBox::currentIndexChanged), plot, redraw);
+    const QAbstractItemModel *model = local ? static_cast<QAbstractItemModel *>(local) : mcu;
+    QObject::connect(model, &QAbstractItemModel::modelReset, plot, redraw);
+    redraw();
+}
+
 QTableView *tableFor(QWidget *page, QAbstractItemModel *model)
 {
     auto table = new QTableView(page);
@@ -123,6 +259,7 @@ HistoryWidget::HistoryWidget(QWidget *parent)
     localActions->addStretch();
     localLayout->addWidget(m_localHint);
     localLayout->addLayout(localActions);
+    addPlot(local, localLayout, m_localTable, nullptr);
     localLayout->addWidget(tableFor(local, m_localTable));
     tabs->addTab(local, tr("本机历史"));
 
@@ -137,6 +274,7 @@ HistoryWidget::HistoryWidget(QWidget *parent)
     mcuActions->addStretch();
     mcuLayout->addWidget(m_mcuHint);
     mcuLayout->addLayout(mcuActions);
+    addPlot(mcu, mcuLayout, nullptr, m_mcuTable);
     mcuLayout->addWidget(tableFor(mcu, m_mcuTable));
     tabs->addTab(mcu, tr("MCU 日志"));
 
@@ -177,11 +315,55 @@ bool HistoryWidget::appendLocalSample(const History::LocalSample &sample)
         return false;
     }
     m_appendError = false;
-    m_gotLocalSample = true;
+    m_gotLocalSample = m_gotLocalSample || !sample.streamGap;
     if (!m_refreshTimer->isActive())
         m_refreshTimer->start();
     return true;
 }
+
+#if __has_include("detectortelemetry.h")
+void HistoryWidget::recordDetectorSnapshot(const DetectorTelemetry::Snapshot &snapshot)
+{
+    using DetectorTelemetry::Field;
+    static_assert(DetectorTelemetry::MaxDetectors == History::DetectorCount);
+    if (!snapshot.receivedUtc.isValid() || snapshot.detectorCount < 1 ||
+        snapshot.detectorCount > DetectorTelemetry::MaxDetectors)
+        return;
+    bool savedAny = false;
+    for (int i = 0; i < snapshot.detectorCount; ++i) {
+        const auto &reading = snapshot.detectors[static_cast<size_t>(i)];
+        const auto code = reading.value(Field::Fault);
+        if (!code)
+            continue;
+        History::LocalSample row;
+        row.observedAt = snapshot.receivedUtc;
+        row.detector = i + 1;
+        row.temperature = reading.value(Field::Temperature);
+        row.smoke = reading.value(Field::Smoke);
+        row.co = reading.value(Field::Co);
+        row.statusCode = quint16(*code);
+        row.statusText = *code == 0 ? tr("无自报故障") : tr("探测器自报故障（保留原码）");
+        if (!appendLocalSample(row))
+            return;
+        m_detectorStreamRecorded = true;
+        savedAny = true;
+    }
+    if (!savedAny)
+        recordDetectorGap(snapshot.receivedUtc);
+}
+
+void HistoryWidget::recordDetectorGap(const QDateTime &atUtc)
+{
+    if (!m_detectorStreamRecorded || !atUtc.isValid())
+        return;
+    m_detectorStreamRecorded = false;
+    History::LocalSample event;
+    event.observedAt = atUtc;
+    event.streamGap = true;
+    event.statusText = tr("采样流中断（本机标记）");
+    appendLocalSample(event);
+}
+#endif
 
 void HistoryWidget::refreshLocal()
 {
@@ -211,6 +393,9 @@ void HistoryWidget::importMcuFiles()
         tr("MCU 数据日志 (data.log data_*.log)"));
     if (paths.isEmpty())
         return;
+    // A deliberate new selection replaces the old view, including when the
+    // new selection has no usable rows. Cancel leaves the current view alone.
+    m_mcuTable->replace({});
     auto imported = History::importMcuLogs(paths);
     if (!imported.fatalError.isEmpty()) {
         m_mcuHint->setText(tr("本次导入未应用：%1").arg(imported.fatalError));
@@ -221,7 +406,7 @@ void HistoryWidget::importMcuFiles()
     const auto skipped = imported.fileErrors.isEmpty()
         ? QString() : tr(" 未读入文件：%1。").arg(imported.fileErrors.join(QStringLiteral("，")));
     if (imported.records.isEmpty()) {
-        m_mcuHint->setText(tr("未找到完整记录，保留上次结果。") + summary + skipped);
+        m_mcuHint->setText(tr("本次未找到完整记录，未保留上次结果。") + summary + skipped);
         return;
     }
     m_mcuTable->replace(std::move(imported.records));

@@ -72,6 +72,50 @@ private slots:
         QCOMPARE(parsed.records.first().line, 4);
     }
 
+    void localTrendRetainsZeroAndBreaksOnMissingAndStreamGap()
+    {
+        using namespace History;
+        const auto base = QDateTime::fromString("2026-02-04T13:01:02Z", Qt::ISODate);
+        auto row = [&](int seconds, int detector, std::optional<double> co) {
+            LocalSample s;
+            s.observedAt = base.addSecs(seconds);
+            s.detector = detector;
+            s.co = co;
+            return s;
+        };
+        auto gap = row(5, 0, {});
+        gap.streamGap = true;
+        const auto trend = plotLocal({row(6, 1, 37), gap, row(4, 1, 23), row(3, 1, {}),
+                                      row(2, 1, 14), row(1, 2, 91), row(0, 1, 0)},
+                                     1, PlotField::Co);
+        QCOMPARE(trend.size(), 4);
+        QCOMPARE(trend[0][0].value, 0.0);
+        QCOMPARE(trend[1][0].value, 14.0);
+        QCOMPARE(trend[2][0].value, 23.0);
+        QCOMPARE(trend[3][0].value, 37.0);
+        QCOMPARE(trend[3][0].atMs, base.addSecs(6).toMSecsSinceEpoch());
+        QVERIFY(plotLocal({row(0, 1, 0)}, 1, PlotField::BmsTemperature).isEmpty());
+    }
+
+    void mcuTrendPreservesRawFieldsAndDoesNotJoinFilesOrMissingRows()
+    {
+        using namespace History;
+        QTemporaryDir dir;
+        const auto active = dir.filePath("data.log");
+        const auto rotated = dir.filePath("data_0.log");
+        write(active, mcuLine() + mcuLine("2026-02-04 13:01:03") + "broken\n" +
+                      mcuLine("2026-02-04 13:01:05"));
+        write(rotated, mcuLine("2026-02-04 13:01:06") + mcuLine("2026-02-04 13:00:00"));
+        const auto rows = importMcuLogs({active, rotated}).records;
+        const auto trend = plotMcu(rows, 8, PlotField::Smoke);
+        QCOMPARE(trend.size(), 4);
+        QCOMPARE(trend[0].size(), 2);
+        QCOMPARE(trend[0][0].value, 65535.0);
+        QCOMPARE(trend[0][1].atMs - trend[0][0].atMs, 1000);
+        QCOMPARE(plotMcu(rows, 1, PlotField::BmsTemperature).first().first().value, -50.0);
+        QVERIFY(plotMcu(rows, 8, PlotField::Co).isEmpty());
+    }
+
     void localPersistsAndExports()
     {
         QTemporaryDir dir;
