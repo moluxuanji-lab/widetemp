@@ -17,7 +17,10 @@ ${PROJECT_SOURCE_DIR}
 ${PROJECT_SOURCE_DIR}/Header\ Files
 )
 
+set(RESTART_UI_SOURCES devicerestartbutton.h devicerestartbutton.cpp)
+
 set(PROJECT_SOURCES
+        ${RESTART_UI_SOURCES}
         main.cpp
         mainwindow.cpp
         mainwindow.h
@@ -82,6 +85,11 @@ endif()
 
 target_link_libraries(20260201_czxmhxt PRIVATE Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Sql)
 
+option(WIDETEMP_RESTART_BENCH "Enable restart on an isolated bench only" OFF)
+if(WIDETEMP_RESTART_BENCH)
+    target_compile_definitions(20260201_czxmhxt PRIVATE WIDETEMP_RESTART_BENCH)
+endif()
+
 find_package(CURL 8.14 REQUIRED)
 target_link_libraries(20260201_czxmhxt PRIVATE CURL::libcurl)
 
@@ -123,10 +131,28 @@ if(WIDETEMP_BUILD_MODBUS_TESTS)
     add_test(NAME modbus_uptime_protocol COMMAND modbus_uptime_protocol_test)
     add_executable(modbus_uptime_widget_test
         "${MODBUS_TEST_DIR}/widget_test.cpp" "${MODBUS_FW_DIR}/modbus_uptime_protocol.c"
-        modbusuptimewidget.h modbusuptimewidget.cpp)
+        modbusuptimewidget.h modbusuptimewidget.cpp ${RESTART_UI_SOURCES})
     target_include_directories(modbus_uptime_widget_test PRIVATE "${MODBUS_FW_DIR}")
     target_link_libraries(modbus_uptime_widget_test PRIVATE
         Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Test)
     add_test(NAME modbus_uptime_widget COMMAND modbus_uptime_widget_test)
     set_tests_properties(modbus_uptime_widget PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+
+option(WIDETEMP_BUILD_RESTART_TESTS "Build Qt restart UI tests (no hardware or transport)" OFF)
+if(WIDETEMP_BUILD_RESTART_TESTS)
+    enable_testing()
+    find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Test)
+    add_executable(widetemp_restart_button_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/../tests/restart/widget_test.cpp"
+        ${RESTART_UI_SOURCES} modbusuptimewidget.h modbusuptimewidget.cpp)
+    target_link_libraries(widetemp_restart_button_test PRIVATE
+        Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Test)
+    target_compile_definitions(widetemp_restart_button_test PRIVATE WIDETEMP_RESTART_BENCH)
+    enable_language(C)
+    add_executable(widetemp_restart_protocol_test "../tests/restart/protocol_test.c")
+    target_include_directories(widetemp_restart_protocol_test PRIVATE "../lince_FireExitingGuisherController/applications")
+    add_test(NAME widetemp_restart_protocol COMMAND widetemp_restart_protocol_test)
+    add_test(NAME widetemp_restart_button COMMAND widetemp_restart_button_test)
+    set_tests_properties(widetemp_restart_button PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

@@ -8,6 +8,7 @@
 #include <QTimer>
 #include <QWidget>
 
+class DeviceRestartButton;
 class QLabel;
 class QPushButton;
 
@@ -26,6 +27,17 @@ private:
     void sendRead();
     void receiveRead();
     void stopConnection(const QString &status);
+#ifdef WIDETEMP_RESTART_BENCH
+    enum class PendingOperation { Uptime, Capability, Restart };
+    void sendRestartOperation(PendingOperation operation);
+    void receiveRestartOperation();
+    void finishRestart();
+    DeviceRestartButton *m_restartButton = nullptr;
+    PendingOperation m_operation = PendingOperation::Uptime;
+    quint64 m_restartRequestId = 0;
+    bool m_armed = false;
+    bool m_probeSupported = true;
+#endif
 
     QTcpSocket m_socket;
     QTimer m_pollTimer;
