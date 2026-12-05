@@ -33,6 +33,7 @@ Q_DEFINE_THIS_FILE
 #define KV_SETTING_BLOB_NAME            "kv_blob_setting"
 #if defined(WIDETEMP_MODBUS_BENCH) && defined(WIDETEMP_MODBUS_CONFIG_WRITE_BENCH)
 /* A separate key preserves the old record and remains invisible to release builds. */
+#include "config_store_flashdb.h"
 #define KV_BENCH_POSITION_NAME          "bench_mb_node"
 static struct rt_mutex bench_db_lock;
 static volatile uint8_t bench_saved_node;
@@ -101,6 +102,24 @@ static size_t fdb_read_kv_blob(Paras *me, const char *key, void *buf, size_t len
 }
 
 #if defined(WIDETEMP_MODBUS_BENCH) && defined(WIDETEMP_MODBUS_CONFIG_WRITE_BENCH)
+ConfigStoreResult paras_config_store_load(ConfigStore *out)
+{
+    if (rt_mutex_take(&bench_db_lock, 0) != RT_EOK)
+        return CONFIG_STORE_BUSY;
+    const ConfigStoreResult result = config_store_flashdb_load(&paras_inst.db, out);
+    rt_mutex_release(&bench_db_lock);
+    return result;
+}
+
+ConfigStoreResult paras_config_store_save(const ConfigStore *next)
+{
+    if (rt_mutex_take(&bench_db_lock, 0) != RT_EOK)
+        return CONFIG_STORE_BUSY;
+    const ConfigStoreResult result = config_store_flashdb_save(&paras_inst.db, next);
+    rt_mutex_release(&bench_db_lock);
+    return result;
+}
+
 static uint8_t read_bench_node(Paras *me)
 {
     struct fdb_blob blob;
