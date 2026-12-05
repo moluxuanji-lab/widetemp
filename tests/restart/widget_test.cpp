@@ -2,7 +2,10 @@
 #include "devicerestartbutton.h"
 #include "modbusuptimewidget.h"
 
+#include <QLabel>
 #include <QList>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QMessageBox>
 #include <QTest>
 
@@ -124,6 +127,57 @@ private slots:
         button.setRestartAvailable(false);
         button.finishRestartRequest(second);
         QVERIFY(!button.isEnabled());
+    }
+
+    void isolatedLoopbackDispatchesOnlyAfterConfirmation()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        int writes = 0;
+        QByteArray pending;
+        bool armed = true;
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+            auto *socket = server.nextPendingConnection();
+            QObject::connect(socket, &QTcpSocket::readyRead, &server, [&, socket] {
+                pending += socket->readAll();
+                while (pending.size() >= 12) {
+                    const QByteArray frame = pending.left(12);
+                    pending.remove(0, 12);
+                    if (frame.mid(7, 5) == QByteArray::fromHex("0300420002"))
+                        socket->write(frame.left(2) + QByteArray::fromHex("000000070103040000002a"));
+                    else if (frame.mid(7, 5) == QByteArray::fromHex("0303100001"))
+                        socket->write(frame.left(2) + (armed ? QByteArray::fromHex("000000050103020001")
+                                                               : QByteArray::fromHex("000000050103020000")));
+                    else if (frame.mid(7, 5) == QByteArray::fromHex("0603100001")) {
+                        ++writes;
+                        armed = false;
+                        socket->write(frame);
+                    }
+                }
+            });
+        });
+
+        ModbusUptimeWidget page(nullptr, QHostAddress::LocalHost, server.serverPort());
+        page.show();
+        auto *button = page.findChild<DeviceRestartButton *>();
+        auto *connectButton = page.findChild<QPushButton *>(QStringLiteral("modbusUptimeConnect"));
+        auto *state = page.findChild<QLabel *>(QStringLiteral("modbusUptimeState"));
+        QVERIFY(button && connectButton && state);
+        connectButton->click();
+        QTRY_VERIFY(button->isEnabled());
+        button->click();
+        auto *dialog = confirmation(*button);
+        QVERIFY(dialog);
+        dialog->button(QMessageBox::Cancel)->click();
+        QCOMPARE(writes, 0);
+        button->click();
+        dialog = confirmation(*button);
+        QVERIFY(dialog);
+        dialog->button(QMessageBox::Ok)->click();
+        QTRY_COMPARE(writes, 1);
+        QTRY_VERIFY(state->text().contains(QStringLiteral("已接受")));
+        QCOMPARE(writes, 1);
+        QVERIFY(!button->isEnabled());
     }
 
     void capabilityLossClosesUnconfirmedDialog()
