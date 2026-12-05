@@ -16,12 +16,8 @@ private slots:
     {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
-#ifndef Q_OS_WIN
-        qputenv("XDG_DATA_HOME", dir.path().toUtf8());
-#else
-        QSKIP("This isolated app-data test currently uses the Linux XDG_DATA_HOME override.");
-#endif
-        HistoryWidget widget;
+        const auto databasePath = dir.filePath(QStringLiteral("history-test.sqlite"));
+        HistoryWidget widget(nullptr, databasePath);
         const auto tabs = widget.findChild<QTabWidget *>();
         QVERIFY(tabs);
         QCOMPARE(tabs->count(), 2);
@@ -70,7 +66,7 @@ private slots:
         for (int col = 1; col < 6; ++col)
             QVERIFY(local->model()->index(1, col).data().toString().isEmpty());
         QVERIFY(local->model()->index(1, 6).data().toString().contains(QStringLiteral("本机标记")));
-        HistoryWidget reopened;
+        HistoryWidget reopened(nullptr, databasePath);
         const auto restored = reopened.findChild<QTabWidget *>()->widget(0)->findChild<QTableView *>();
         QCOMPARE(restored->model()->rowCount(), 3);
         QVERIFY(restored->model()->index(1, 1).data().toString().isEmpty());

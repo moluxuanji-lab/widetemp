@@ -13,7 +13,7 @@ class HistoryMcuTable;
 class HistoryWidget final : public QWidget
 {
 public:
-    explicit HistoryWidget(QWidget *parent = nullptr);
+    explicit HistoryWidget(QWidget *parent = nullptr, const QString &databasePath = {});
     ~HistoryWidget() override;
 
     // Connect only to the validated detector-card producer. Must be invoked on

@@ -237,7 +237,7 @@ QString pickCsv(QWidget *parent, const QString &caption, const QString &name)
 }
 }
 
-HistoryWidget::HistoryWidget(QWidget *parent)
+HistoryWidget::HistoryWidget(QWidget *parent, const QString &databasePath)
     : QWidget(parent),
       m_localTable(new HistoryLocalTable(this)),
       m_mcuTable(new HistoryMcuTable(this)),
@@ -284,9 +284,14 @@ HistoryWidget::HistoryWidget(QWidget *parent)
     }
     m_mcuHint->setText(tr("先用文件传输功能按需下载 data.log 或 data_0.log–data_94.log，再选择本地文件。"
                           "这里只读取原值，不主动访问设备；MCU 日志未记录 CO 或状态。"));
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
-    if (!dir.isEmpty())
-        m_localStore = std::make_unique<History::LocalStore>(QDir(dir).filePath(QStringLiteral("history-v1.sqlite")));
+    QString path = databasePath;
+    if (path.isEmpty()) {
+        const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+        if (!dir.isEmpty())
+            path = QDir(dir).filePath(QStringLiteral("history-v1.sqlite"));
+    }
+    if (!path.isEmpty())
+        m_localStore = std::make_unique<History::LocalStore>(path);
     exportLocalButton->setEnabled(m_localStore && m_localStore->isOpen());
     refreshLocal();
 
