@@ -24,6 +24,7 @@ public:
 private:
     void startConnection();
     void sendRead();
+    void startRead(QByteArray request);
     void receiveRead();
     void stopConnection(const QString &status);
 
@@ -34,12 +35,16 @@ private:
     const quint16 m_port;
     QLabel *m_value;
     QLabel *m_state;
+    QLabel *m_appVersion;
+    QLabel *m_bootVersion;
     QPushButton *m_connectButton;
     QPushButton *m_disconnectButton;
     QByteArray m_response;
     quint16 m_transaction = 0;
     bool m_active = false;
     bool m_pending = false;
+    bool m_pendingVersion = false;
+    bool m_versionRead = false;
 };
 
 #endif

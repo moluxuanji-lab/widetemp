@@ -161,6 +161,9 @@ __Vectors       DCD     __initial_sp               ; Top of Stack
                 
                                          
 __Vectors_End
+                ; Widetemp version anchor after IRQ81; not an interrupt vector.
+                IMPORT widetemp_boot_version
+                DCD 0x57544256, 0xD4A01C37, widetemp_boot_version
 
 __Vectors_Size  EQU  __Vectors_End - __Vectors
 

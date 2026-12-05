@@ -55,12 +55,44 @@ private slots:
 
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         request = peer->readAll();
+        QCOMPARE(request.mid(2).toHex(), QByteArray("00000006010300040006"));
+        // Legacy firmware rejects only the newly added range; polling must continue.
+        const QByteArray unavailable = reply(request, 65539);
+        QCOMPARE(unavailable.mid(7).toHex(), QByteArray("8302"));
+        peer->write(unavailable);
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        request = peer->readAll();
         peer->write(reply(request, 65539));
         QTRY_COMPARE(value->text(), QStringLiteral("65539"));
         peer->disconnectFromHost();
         QTRY_COMPARE(value->text(), Unavailable);
         QVERIFY(state->text().contains(QStringLiteral("数据失效")));
         QVERIFY(start->isEnabled());
+    }
+
+    void displaysInstalledBootloaderVersion()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        ModbusUptimeWidget widget(nullptr, QHostAddress::LocalHost, server.serverPort());
+        auto *bootLabel = widget.findChild<QLabel *>("modbusBootVersion");
+        QVERIFY(bootLabel);
+        widget.findChild<QPushButton *>("modbusUptimeConnect")->click();
+
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *peer = server.nextPendingConnection();
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        peer->write(reply(peer->readAll(), 12));
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        const QByteArray request = peer->readAll();
+        uint8_t bytes[MODBUS_VERSION_RESPONSE_CAPACITY] = {0};
+        const struct modbus_boot_version boot = {12, 34, 56};
+        QCOMPARE(modbus_versioned_reply(reinterpret_cast<const uint8_t *>(request.constData()),
+                                       request.size(), 12, 101, &boot, bytes), sizeof(bytes));
+        peer->write(reinterpret_cast<const char *>(bytes), sizeof(bytes));
+        QTRY_COMPARE(bootLabel->text(), QStringLiteral("12.34.56"));
+        peer->disconnectFromHost();
+        QTRY_COMPARE(bootLabel->text(), QStringLiteral("未读取"));
     }
 
     void readTimeoutInvalidatesOldValue()
