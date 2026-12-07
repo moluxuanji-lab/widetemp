@@ -202,15 +202,9 @@
 
 /* Static IPv4 Address */
 
-#ifdef WIDETEMP_MODBUS_BENCH
 #define RT_LWIP_IPADDR "192.168.123.100"
 #define RT_LWIP_GWADDR "0.0.0.0"
 #define RT_LWIP_MSKADDR "255.255.255.0"
-#else
-#define RT_LWIP_IPADDR "192.168.62.100"
-#define RT_LWIP_GWADDR "192.168.60.1"
-#define RT_LWIP_MSKADDR "255.255.248.0"
-#endif
 /* end of Static IPv4 Address */
 #define RT_LWIP_UDP
 #define RT_LWIP_TCP
@@ -458,9 +452,6 @@
 /* touch drivers */
 
 /* end of touch drivers */
-#define PKG_USING_RS485
-#define RS485_SW_DLY_US 0
-#define PKG_USING_RS485_LATEST_VERSION
 /* end of peripheral libraries and drivers */
 
 /* AI packages */
@@ -547,8 +538,6 @@
 #define BSP_USING_W5500
 #define BSP_USING_FS
 #define BSP_USING_SPI_FLASH_LITTLEFS
-#define BSP_USING_485
-#define BSP_USING_485_A
 /* end of Onboard Peripheral Drivers */
 
 /* On-chip Peripheral Drivers */
@@ -557,8 +546,6 @@
 #define BSP_USING_GPIO
 #define BSP_USING_UART
 #define BSP_USING_UART1
-#define BSP_USING_UART3
-#define BSP_USING_UART6
 #define BSP_USING_ONCHIP_RTC
 #define BSP_RTC_USING_LSE
 #define BSP_USING_CAN

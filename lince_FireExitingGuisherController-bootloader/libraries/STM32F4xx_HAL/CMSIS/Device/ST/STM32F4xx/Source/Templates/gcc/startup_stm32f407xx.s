@@ -226,6 +226,9 @@ g_pfnVectors:
   .word     0                                 /* CRYP crypto                  */                   
   .word     HASH_RNG_IRQHandler               /* Hash and Rng                 */
   .word     FPU_IRQHandler                    /* FPU                          */
+  /* Widetemp version anchor after IRQ81; not an interrupt vector. */
+  .extern widetemp_boot_version
+  .word 0x57544256, 0xD4A01C37, widetemp_boot_version
                          
                          
 /*******************************************************************************

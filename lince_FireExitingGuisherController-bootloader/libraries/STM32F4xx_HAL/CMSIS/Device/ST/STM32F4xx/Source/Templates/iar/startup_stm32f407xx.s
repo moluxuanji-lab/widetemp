@@ -154,6 +154,9 @@ __vector_table
         DCD     0                                 ; Reserved
         DCD     HASH_RNG_IRQHandler               ; Hash and RNG
         DCD     FPU_IRQHandler                    ; FPU
+        ; Widetemp version anchor after IRQ81; not an interrupt vector.
+        EXTERN widetemp_boot_version
+        DCD 0x57544256, 0xD4A01C37, widetemp_boot_version
     
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;

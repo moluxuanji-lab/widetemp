@@ -7,6 +7,11 @@
 #include <lwip/sockets.h>
 #include <lwip/inet.h>
 #include "modbus_uptime_protocol.h"
+#include "config.h"
+
+#if SOFT_VERSION > UINT16_MAX
+#error "SOFT_VERSION exceeds Modbus version register width"
+#endif
 
 #ifdef WIDETEMP_MODBUS_RESTART_BENCH
 #include <finsh.h>
@@ -60,11 +65,6 @@ static size_t restart_reply(const uint8_t *request, size_t len, uint8_t *respons
     return reply;
 }
 
-/* #11 overrides this upon integration to match the next reset to its source. */
-rt_weak void widetemp_restart_from_host(void)
-{
-    rt_hw_cpu_reset();
-}
 #endif
 
 #define MODBUS_PORT 502
@@ -73,6 +73,8 @@ rt_weak void widetemp_restart_from_host(void)
 static struct rt_timer uptime_timer;
 static rt_tick_t last_tick;
 static uint64_t elapsed_ticks;
+static struct modbus_boot_version boot_version;
+static int boot_version_valid;
 
 /* Sample periodically even when nobody is connected, so RT-Thread tick wraps
  * do not reset the uptime. Reads and updates are atomic on this F407 BSP. */
@@ -122,11 +124,11 @@ static int send_exact(int fd, const uint8_t *buffer, size_t length)
     return 1;
 }
 
-static void serve_client(int fd)
+static void serve_client(int fd, struct modbus_uptime_counters *counters)
 {
     const struct timeval timeout = { MODBUS_IO_TIMEOUT_SECONDS, 0 };
     uint8_t request[MODBUS_TCP_MAX_ADU_SIZE];
-    uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY];
+    uint8_t response[MODBUS_VERSION_RESPONSE_CAPACITY];
 
     if (lwip_setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0 ||
         lwip_setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) != 0)
@@ -148,22 +150,26 @@ static void serve_client(int fd)
                 if (restart) {
                     rt_kprintf("System reset by Modbus bench request\n");
                     rt_thread_mdelay(100);
-                    widetemp_restart_from_host();
+                    rt_hw_cpu_reset();
                     return;
                 }
                 continue;
             }
         }
 #endif
-        reply_length = modbus_uptime_reply(request, length, uptime_seconds(), response);
+        reply_length = modbus_versioned_reply(request, length, uptime_seconds(), SOFT_VERSION,
+                                             boot_version_valid ? &boot_version : RT_NULL, counters, response);
         if (reply_length == 0 || !send_exact(fd, response, reply_length))
             return;
+        modbus_uptime_response_sent(counters, response, reply_length);
     }
 }
 
 static void modbus_run(void *parameter)
 {
     struct sockaddr_in address = {0};
+    /* One worker serializes requests and their responses, even across reconnects. */
+    struct modbus_uptime_counters counters = {0};
     (void)parameter;
     address.sin_family = AF_INET;
     address.sin_port = htons(MODBUS_PORT);
@@ -180,7 +186,7 @@ static void modbus_run(void *parameter)
 #ifdef WIDETEMP_MODBUS_RESTART_BENCH
                     restart_attach(1);
 #endif
-                    serve_client(client);
+                    serve_client(client, &counters);
 #ifdef WIDETEMP_MODBUS_RESTART_BENCH
                     restart_attach(0);
 #endif
@@ -196,6 +202,8 @@ static void modbus_run(void *parameter)
 static int modbus_uptime_start(void)
 {
     rt_thread_t worker;
+    boot_version_valid = modbus_read_boot_version(
+        (const uint8_t *)(uintptr_t)0x08000000u, 0x00020000u, &boot_version);
     last_tick = rt_tick_get();
     elapsed_ticks = last_tick;
     rt_timer_init(&uptime_timer, "mbtime", uptime_sample, RT_NULL, RT_TICK_PER_SECOND,
