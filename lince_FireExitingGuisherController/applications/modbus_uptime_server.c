@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <rtthread.h>
-
-#ifdef WIDETEMP_MODBUS_BENCH
-
+#include <rthw.h>
 #include <sys/time.h>
 #include <lwip/sockets.h>
 #include <lwip/inet.h>
 #include "modbus_uptime_protocol.h"
+#include "modbus_restart.h"
 
 /* Defined by the existing CCU observer. */
 extern uint32_t ccu_modbus_diagnostic_state(void);
@@ -15,60 +14,6 @@ extern uint32_t ccu_modbus_diagnostic_state(void);
 
 #if SOFT_VERSION > UINT16_MAX
 #error "SOFT_VERSION exceeds Modbus version register width"
-#endif
-
-#ifdef WIDETEMP_MODBUS_RESTART_BENCH
-#include <finsh.h>
-#include <rthw.h>
-#include "modbus_restart_bench.h"
-
-#ifndef RT_USING_FINSH
-#error "Restart bench requires the local UART console"
-#endif
-#if defined(PKG_NETUTILS_TELNET) || defined(PKG_USING_TELNET)
-#error "Restart bench requires no network console"
-#endif
-
-static int restart_client_open;
-static int restart_grant;
-static rt_tick_t restart_armed_at;
-
-static int wd_restart_arm(void)
-{
-    rt_base_t level = rt_hw_interrupt_disable();
-    int ready = restart_client_open;
-    if (ready) {
-        restart_armed_at = rt_tick_get();
-        restart_grant = 1;
-    }
-    rt_hw_interrupt_enable(level);
-    rt_kprintf(ready ? "Restart armed for current bench connection for 20s\n"
-                     : "Connect the isolated bench first\n");
-    return ready ? 0 : -RT_ERROR;
-}
-MSH_CMD_EXPORT(wd_restart_arm, Arm one restart on an isolated bench over local UART);
-
-static void restart_attach(int open)
-{
-    rt_base_t level = rt_hw_interrupt_disable();
-    restart_grant = 0;
-    restart_client_open = open;
-    rt_hw_interrupt_enable(level);
-}
-
-static size_t restart_reply(const uint8_t *request, size_t len, uint8_t *response, int *restart)
-{
-    size_t reply;
-    rt_base_t level = rt_hw_interrupt_disable();
-    if (restart_grant && (rt_tick_t)(rt_tick_get() - restart_armed_at) >= 20 * RT_TICK_PER_SECOND)
-        restart_grant = 0;
-    reply = wd_restart_reply(request, len, restart_grant, response, restart);
-    if (*restart)
-        restart_grant = 0;
-    rt_hw_interrupt_enable(level);
-    return reply;
-}
-
 #endif
 
 #define MODBUS_PORT 502
@@ -145,15 +90,14 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
         if (length == 0 ||
             !read_exact(fd, request + MODBUS_TCP_HEADER_SIZE, length - MODBUS_TCP_HEADER_SIZE))
             return;
-#ifdef WIDETEMP_MODBUS_RESTART_BENCH
         {
             int restart;
-            reply_length = restart_reply(request, length, response, &restart);
+            reply_length = wd_restart_reply(request, length, response, &restart);
             if (reply_length != 0) {
                 if (!send_exact(fd, response, reply_length))
                     return;
                 if (restart) {
-                    rt_kprintf("System reset by Modbus bench request\n");
+                    rt_kprintf("System reset by Modbus request\n");
                     rt_thread_mdelay(100);
                     rt_hw_cpu_reset();
                     return;
@@ -161,7 +105,6 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
                 continue;
             }
         }
-#endif
         if (modbus_detector_request(request, length)) {
             Detector_getModbusSnapshot(&detector_snapshot);
             reply_length = modbus_readonly_reply(request, length, 0, &detector_snapshot, response, sizeof(response));
@@ -201,13 +144,7 @@ static void modbus_run(void *parameter)
                 int client;
                 while ((client = lwip_accept(listener, RT_NULL, RT_NULL)) >= 0) {
                     /* One bounded diagnostic socket; existing service sockets are untouched. */
-#ifdef WIDETEMP_MODBUS_RESTART_BENCH
-                    restart_attach(1);
-#endif
                     serve_client(client, &counters);
-#ifdef WIDETEMP_MODBUS_RESTART_BENCH
-                    restart_attach(0);
-#endif
                     lwip_close(client);
                 }
             }
@@ -236,5 +173,3 @@ static int modbus_uptime_start(void)
     return rt_thread_startup(worker);
 }
 INIT_APP_EXPORT(modbus_uptime_start);
-
-#endif /* WIDETEMP_MODBUS_BENCH */

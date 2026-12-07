@@ -30,16 +30,6 @@ env = Environment(tools = ['mingw'],
     LINK = rtconfig.LINK, LINKFLAGS = rtconfig.LFLAGS)
 env.PrependENVPath('PATH', rtconfig.EXEC_PATH)
 
-# Explicit opt-in for the isolated native Ethernet test profile.
-if ARGUMENTS.get('modbus_bench') == '1':
-    env.Append(CPPDEFINES=['WIDETEMP_MODBUS_BENCH'])
-
-# An ordinary bench or production image must never accept remote restart.
-if ARGUMENTS.get('modbus_restart_bench') == '1':
-    if ARGUMENTS.get('modbus_bench') != '1':
-        Exit('modbus_restart_bench requires modbus_bench=1')
-    env.Append(CPPDEFINES=['WIDETEMP_MODBUS_RESTART_BENCH'])
-
 if rtconfig.PLATFORM in ['iccarm']:
     env.Replace(CCCOM = ['$CC $CFLAGS $CPPFLAGS $_CPPDEFFLAGS $_CPPINCFLAGS -o $TARGET $SOURCES'])
     env.Replace(ARFLAGS = [''])

@@ -14,12 +14,12 @@ class DeviceRestartButton : public QPushButton
 public:
     explicit DeviceRestartButton(QWidget *parent = nullptr);
 
-    // Availability comes from an authorized backend, never from TCP connection alone.
+    // Availability comes from the board's reported restart capability, never from TCP connection alone.
     void setRestartAvailable(bool available);
     void finishRestartRequest(quint64 requestId);
 
 signals:
-    // UI intent only. The request ID correlates completion; it is not an authorization token.
+    // UI intent only. The request ID correlates completion.
     void restartRequested(quint64 requestId);
 
 protected:

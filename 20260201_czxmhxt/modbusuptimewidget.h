@@ -82,7 +82,7 @@ private:
     void finishRestart();
     DeviceRestartButton *m_restartButton = nullptr;
     bool m_probeSupported = true;
-    bool m_armed = false;
+    bool m_capable = false;
     quint64 m_restartRequestId = 0;
 };
 

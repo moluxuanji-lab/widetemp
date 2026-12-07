@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef WIDETEMP_MODBUS_RESTART_BENCH_H
-#define WIDETEMP_MODBUS_RESTART_BENCH_H
+#ifndef WIDETEMP_MODBUS_RESTART_H
+#define WIDETEMP_MODBUS_RESTART_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -9,7 +9,7 @@
 
 /* Applies only to fully framed requests from the current TCP connection.
  * Returns 0 to let the existing read-only implementation handle other addresses. */
-static inline size_t wd_restart_reply(const uint8_t *request, size_t len, int armed,
+static inline size_t wd_restart_reply(const uint8_t *request, size_t len,
                                       uint8_t response[13], int *restart)
 {
     size_t i;
@@ -29,19 +29,17 @@ static inline size_t wd_restart_reply(const uint8_t *request, size_t len, int ar
             response[5] = 5;
             response[8] = 2;
             response[9] = 0;
-            response[10] = armed ? 1 : 0;
+            response[10] = 1;
             return 11;
         }
-        if (armed) {
-            for (i = 8; i < 12; ++i)
-                response[i] = request[i];
-            *restart = 1;
-            return 12;
-        }
+        for (i = 8; i < 12; ++i)
+            response[i] = request[i];
+        *restart = 1;
+        return 12;
     }
     response[5] = 3;
     response[7] |= 0x80;
-    response[8] = (request[10] == 0 && request[11] == 1) ? 0x06 : 0x03;
+    response[8] = 0x03;
     return 9;
 }
 #endif

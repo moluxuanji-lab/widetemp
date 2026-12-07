@@ -212,7 +212,7 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     buttons->addWidget(restartButton);
     m_restartButton = restartButton;
     connect(m_restartButton, &DeviceRestartButton::restartRequested, this, [this](quint64 id) {
-        if (m_connectionState != ConnectionState::Connected || !m_armed || m_socket.state() != QAbstractSocket::ConnectedState) {
+        if (m_connectionState != ConnectionState::Connected || !m_capable || m_socket.state() != QAbstractSocket::ConnectedState) {
             m_restartButton->finishRestartRequest(id);
             return;
         }
@@ -398,10 +398,10 @@ void ModbusUptimeWidget::sendRead(Read read)
     if (read == Read::Capability)
         request = QByteArray::fromHex("000000000006010303100001");
     else if (read == Read::Restart) {
-        if (!m_armed || !m_restartRequestId)
+        if (!m_capable || !m_restartRequestId)
             return;
         request = QByteArray::fromHex("000000000006010603100001");
-        m_armed = false;
+        m_capable = false;
         m_restartButton->setRestartAvailable(false);
     }
     if (diagnostics)
@@ -554,7 +554,7 @@ void ModbusUptimeWidget::receiveRead()
         sendRead(Read::Versions);
         return;
     }
-    if (m_restartRequestId && m_armed) {
+    if (m_restartRequestId && m_capable) {
         sendRead(Read::Restart);
         return;
     }
@@ -645,10 +645,10 @@ void ModbusUptimeWidget::receiveRestartOperation()
         m_refreshDiagnosticsButton->setEnabled(true);
         m_deadline.stop();
         const auto availability = word(m_response, 9);
-        m_armed = availability == 1;
+        m_capable = availability == 1;
         if (availability > 1)
             m_probeSupported = false;
-        if (!m_armed)
+        if (!m_capable)
             finishRestart();
         else {
             m_restartButton->setRestartAvailable(true);
@@ -662,7 +662,7 @@ void ModbusUptimeWidget::receiveRestartOperation()
 
 void ModbusUptimeWidget::finishRestart()
 {
-    m_armed = false;
+    m_capable = false;
     m_restartButton->setRestartAvailable(false);
     if (m_restartRequestId)
         m_restartButton->finishRestartRequest(m_restartRequestId);
