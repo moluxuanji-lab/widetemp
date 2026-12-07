@@ -4,6 +4,11 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "modbus_detector_telemetry.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 #define MODBUS_TCP_HEADER_SIZE 7
 #define MODBUS_TCP_MAX_ADU_SIZE 260
@@ -29,6 +34,11 @@ size_t modbus_diagnostic_reply(const uint8_t *request, size_t request_size,
                                const modbus_diagnostic_snapshot *snapshot,
                                struct modbus_uptime_counters *counters,
                                uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY]);
+
+int modbus_detector_request(const uint8_t *request, size_t request_size);
+size_t modbus_readonly_reply(const uint8_t *request, size_t request_size,
+                            uint32_t uptime_seconds, const ModbusDetectorSnapshot *detectors,
+                            uint8_t *response, size_t response_capacity);
 
 /* A nonzero result counts one accepted request, including a diagnostics read. */
 size_t modbus_uptime_reply(const uint8_t *request, size_t request_size,
@@ -60,4 +70,8 @@ size_t modbus_status_versioned_reply(const uint8_t *request, size_t request_size
                                      uint16_t application_version, const struct modbus_boot_version *boot,
                                      struct modbus_uptime_counters *counters,
                                      uint8_t response[MODBUS_VERSION_RESPONSE_CAPACITY]);
+
+#ifdef __cplusplus
+}
+#endif
 #endif

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "modbusuptimewidget.h"
+#include "detectorpanel.h"
+#include <QVBoxLayout>
 
 #include <array>
 
@@ -25,7 +27,7 @@ constexpr int UptimeDataBytes = 4;
 constexpr int DiagnosticsDataBytes = 8;
 constexpr int BoardDataBytes = 8;
 constexpr int VersionDataBytes = 12;
-constexpr int MaxResponseSize = 9 + VersionDataBytes;
+constexpr int MaxResponseSize = 9 + DetectorTelemetry::PayloadBytes;
 constexpr quint16 SnapshotValid = 0x8000u;
 constexpr quint8 UnitId = 1;
 
@@ -156,7 +158,9 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     , m_exceptions(new QLabel(this))
     , m_diagnosticsState(new QLabel(this))
     , m_refreshDiagnosticsButton(new QPushButton(tr("读取 Modbus 诊断"), this))
+    , m_detectorPanel(new DetectorPanel(this))
 {
+    qRegisterMetaType<DetectorTelemetry::Snapshot>();
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     auto *scroll = new QScrollArea(this);
@@ -194,6 +198,7 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     panels->addWidget(connection->parentWidget());
     detail->setCards(versions->parentWidget(), diagnostics->parentWidget());
     panels->addWidget(detail);
+    panels->addWidget(m_detectorPanel);
     panels->addStretch(1);
 
     auto *buttons = new QHBoxLayout;
@@ -207,7 +212,6 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     m_disconnectButton->setObjectName(QStringLiteral("modbusUptimeDisconnect"));
     m_value->setObjectName(QStringLiteral("modbusUptimeValue"));
     m_state->setObjectName(QStringLiteral("modbusUptimeState"));
-    m_bootVersion->setObjectName(QStringLiteral("modbusBootVersion"));
     m_boardStatus->setObjectName(QStringLiteral("modbusBoardStatus"));
     m_boardFaults->setObjectName(QStringLiteral("modbusBoardFaults"));
     for (auto *label : {m_boardStatus, m_boardFaults})
@@ -230,6 +234,7 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     connection->addRow(buttons);
 
     versions->addRow(tr("应用固件"), m_appVersion);
+    m_bootVersion->setObjectName(QStringLiteral("modbusBootVersion"));
     versions->addRow(tr("Bootloader"), m_bootVersion);
     auto *desktopVersion = new QLabel(QCoreApplication::applicationVersion(), this);
     desktopVersion->setObjectName(QStringLiteral("modbusDesktopVersion"));
@@ -272,6 +277,7 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
         m_connectionState = ConnectionState::Connected;
         m_hadConnection = true;
         m_uptimeOnly = false;
+        m_telemetryUnsupported = m_detectorNext = false;
         m_deadline.stop();
         m_state->setText(tr("已连接，等待读取"));
         m_pollTimer.start();
@@ -293,7 +299,7 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
             handleConnectionLoss(tr("连接已中断：%1").arg(m_socket.errorString()));
     });
     connect(&m_socket, &QTcpSocket::readyRead, this, &ModbusUptimeWidget::receiveRead);
-    connect(&m_pollTimer, &QTimer::timeout, this, [this] { sendRead(Read::Uptime); });
+    connect(&m_pollTimer, &QTimer::timeout, this, [this] { sendRead(m_detectorNext && !m_telemetryUnsupported ? Read::Detectors : Read::Uptime); });
     connect(&m_deadline, &QTimer::timeout, this, [this] {
         if (m_connectionState == ConnectionState::Connecting)
             handleConnectionLoss(tr("连接超时"));
@@ -357,6 +363,12 @@ void ModbusUptimeWidget::sendRead(Read read)
                                                         : read == Read::Versions ? "000000000006010300040006"
                                                         : m_uptimeOnly ? "000000000006010300420002"
                                                                        : "000000000006010300400004");
+    if (read == Read::Detectors) {
+        request[8] = static_cast<char>(DetectorTelemetry::Address >> 8);
+        request[9] = static_cast<char>(DetectorTelemetry::Address);
+        request[10] = static_cast<char>(DetectorTelemetry::RegisterCount >> 8);
+        request[11] = static_cast<char>(DetectorTelemetry::RegisterCount);
+    }
     if (diagnostics)
         resetDiagnostics(tr("正在读取"));
     ++m_transaction;
@@ -383,8 +395,10 @@ void ModbusUptimeWidget::receiveRead()
     if (m_response.size() < 7)
         return;
     const bool diagnostics = m_pending == Read::Diagnostics;
+    const bool detector = m_pending == Read::Detectors;
     const bool versions = m_pending == Read::Versions;
-    const int dataBytes = diagnostics ? DiagnosticsDataBytes : versions ? VersionDataBytes : m_uptimeOnly ? UptimeDataBytes : BoardDataBytes;
+    const int dataBytes = detector ? DetectorTelemetry::PayloadBytes
+                        : versions ? VersionDataBytes : diagnostics ? DiagnosticsDataBytes : m_uptimeOnly ? UptimeDataBytes : BoardDataBytes;
     const int normalLength = 3 + dataBytes;
     const quint16 length = word(m_response, 4);
     if (word(m_response, 0) != m_transaction || word(m_response, 2) != 0 ||
@@ -432,6 +446,14 @@ void ModbusUptimeWidget::receiveRead()
             m_pending = Read::None;
             m_deadline.stop();
             m_refreshDiagnosticsButton->setEnabled(true);
+        } else if (detector) {
+            m_telemetryUnsupported = code == 0x02;
+            m_detectorNext = false;
+            invalidateDetectors(m_telemetryUnsupported ? tr("当前固件未提供探测器数据")
+                                                       : tr("探测器读取失败（0x%1）").arg(code, 2, 16, QLatin1Char('0')));
+            m_pending = Read::None;
+            m_deadline.stop();
+            m_refreshDiagnosticsButton->setEnabled(true);
         } else if (!m_uptimeOnly && code == 2) {
             m_uptimeOnly = true;
             m_pending = Read::None;
@@ -452,7 +474,18 @@ void ModbusUptimeWidget::receiveRead()
         m_requests->setText(QString::number(dword(m_response, 9)));
         m_exceptions->setText(QString::number(dword(m_response, 13)));
         m_diagnosticsState->setText(tr("诊断快照（手动读取，非实时）"));
+    } else if (detector) {
+        m_detectorNext = false;
+        const auto snapshot = DetectorTelemetry::decode(m_response.mid(9), QDateTime::currentDateTimeUtc());
+        if (snapshot) {
+            m_detectorPanel->present(*snapshot);
+            m_detectorStreamActive = true;
+            emit detectorSnapshotReceived(*snapshot);
+        } else {
+            invalidateDetectors(tr("探测器数据格式不匹配"));
+        }
     } else {
+        m_detectorNext = true;
         m_retryIndex = 0;
         const int uptimeOffset = m_uptimeOnly ? 9 : 13;
         const quint32 seconds = (quint32(word(m_response, uptimeOffset)) << 16)
@@ -477,7 +510,7 @@ void ModbusUptimeWidget::receiveRead()
     }
     m_pending = Read::None;
     m_deadline.stop();
-    if (!diagnostics && !m_versionRead) {
+    if (!diagnostics && !detector && !m_versionRead) {
         m_versionRead = true;
         sendRead(Read::Versions);
         return;
@@ -497,6 +530,7 @@ void ModbusUptimeWidget::resetSocket()
     m_versionRead = false;
     m_appVersion->setText(tr("未读取"));
     m_bootVersion->setText(tr("未读取"));
+    invalidateDetectors(tr("连接已断开"));
     m_socket.abort();
 }
 
@@ -522,4 +556,14 @@ void ModbusUptimeWidget::resetDiagnostics(const QString &status)
     m_requests->setText(QStringLiteral("—"));
     m_exceptions->setText(QStringLiteral("—"));
     m_diagnosticsState->setText(status);
+}
+
+void ModbusUptimeWidget::invalidateDetectors(const QString &reason)
+{
+    const bool hadStream = m_detectorStreamActive;
+    m_detectorStreamActive = false;
+    const QDateTime atUtc = hadStream ? QDateTime::currentDateTimeUtc() : QDateTime{};
+    m_detectorPanel->setUnavailable(reason, atUtc);
+    if (hadStream)
+        emit detectorStreamInterrupted(atUtc);
 }

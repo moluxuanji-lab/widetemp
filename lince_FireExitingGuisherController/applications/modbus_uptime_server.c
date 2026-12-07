@@ -78,7 +78,8 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
 {
     const struct timeval timeout = { MODBUS_IO_TIMEOUT_SECONDS, 0 };
     uint8_t request[MODBUS_TCP_MAX_ADU_SIZE];
-    uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY];
+    uint8_t response[MODBUS_DETECTOR_REPLY_CAPACITY];
+    ModbusDetectorSnapshot detector_snapshot;
 
     if (lwip_setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0 ||
         lwip_setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) != 0)
@@ -90,14 +91,21 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
         if (length == 0 ||
             !read_exact(fd, request + MODBUS_TCP_HEADER_SIZE, length - MODBUS_TCP_HEADER_SIZE))
             return;
-        const uint32_t ccu = ccu_modbus_diagnostic_state();
-        const modbus_diagnostic_snapshot snapshot = {
-            .status = (uint16_t)(ccu >> 16),
-            .faults = (uint16_t)ccu,
-            .uptime = uptime_seconds()
-        };
-        reply_length = modbus_status_versioned_reply(request, length, &snapshot, SOFT_VERSION,
-                            boot_version_valid ? &boot_version : RT_NULL, counters, response);
+        if (modbus_detector_request(request, length)) {
+            Detector_getModbusSnapshot(&detector_snapshot);
+            reply_length = modbus_readonly_reply(request, length, 0, &detector_snapshot, response, sizeof(response));
+            if (reply_length != 0)
+                ++counters->accepted_requests;
+        } else {
+            const uint32_t ccu = ccu_modbus_diagnostic_state();
+            const modbus_diagnostic_snapshot snapshot = {
+                .status = (uint16_t)(ccu >> 16),
+                .faults = (uint16_t)ccu,
+                .uptime = uptime_seconds()
+            };
+            reply_length = modbus_status_versioned_reply(request, length, &snapshot, SOFT_VERSION,
+                                boot_version_valid ? &boot_version : RT_NULL, counters, response);
+        }
         if (reply_length == 0 || !send_exact(fd, response, reply_length))
             return;
         modbus_uptime_response_sent(counters, response, reply_length);
