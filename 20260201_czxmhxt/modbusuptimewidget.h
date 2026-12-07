@@ -3,6 +3,9 @@
 #define MODBUSUPTIMEWIDGET_H
 
 #include "maintenanceendpoint.h"
+#include "detectortelemetry.h"
+
+class DetectorPanel;
 
 #include <QByteArray>
 #include <QHostAddress>
@@ -23,10 +26,14 @@ public:
                                 quint16 port = 502);
     ~ModbusUptimeWidget() override;
 
+signals:
+    void detectorSnapshotReceived(const DetectorTelemetry::Snapshot &snapshot);
+    void detectorStreamInterrupted(const QDateTime &atUtc);
+
 private:
     enum class ConnectionState { Idle, Connecting, Connected, RetryWait };
 
-    enum class Read { None, Uptime, Diagnostics, Versions };
+    enum class Read { None, Uptime, Diagnostics, Detectors, Versions };
 
     void startConnection();
     void connectSocket();
@@ -36,6 +43,8 @@ private:
     void receiveRead();
     void stopConnection(const QString &status);
     void resetDiagnostics(const QString &status);
+
+    void invalidateDetectors(const QString &reason);
 
     QTcpSocket m_socket;
     QTimer m_pollTimer;
@@ -53,13 +62,17 @@ private:
     QLabel *m_exceptions;
     QLabel *m_diagnosticsState;
     QPushButton *m_refreshDiagnosticsButton;
+    DetectorPanel *m_detectorPanel;
+    bool m_detectorStreamActive = false;
+    bool m_telemetryUnsupported = false;
+    bool m_detectorNext = false;
+    bool m_versionRead = false;
     QByteArray m_response;
     quint16 m_transaction = 0;
     ConnectionState m_connectionState = ConnectionState::Idle;
     int m_retryIndex = 0;
     bool m_hadConnection = false;
     Read m_pending = Read::None;
-    bool m_versionRead = false;
 };
 
 #endif

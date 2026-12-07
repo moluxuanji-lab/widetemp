@@ -125,15 +125,11 @@ MainWindow::MainWindow(QWidget *parent)
     auto *history = new HistoryWidget(this);
     auto *modbus = new ModbusUptimeWidget(this);
     ui->tabWidget->addTab(history, tr("历史记录"));
-#if __has_include("detectortelemetry.h")
     connect(modbus, &ModbusUptimeWidget::detectorSnapshotReceived,
             history, &HistoryWidget::recordDetectorSnapshot);
     connect(modbus, &ModbusUptimeWidget::detectorStreamInterrupted,
             history, &HistoryWidget::recordDetectorGap);
     ui->tabWidget->addTab(modbus, tr("Modbus 监测"));
-#else
-    ui->tabWidget->addTab(modbus, tr("Modbus 运行时间"));
-#endif
 }
 
 MainWindow::~MainWindow()
