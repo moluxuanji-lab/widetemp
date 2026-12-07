@@ -82,6 +82,8 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
     auto mode = std::make_shared<int>(0); // 1 = legacy read-only, 2 = A/B, 3 = whole configuration
     auto transact = [=](int command, Batch values) {
         const bool writing = command >= 0, batch = writing && *mode == 3;
+        constexpr int readDeadlineMs = 3000;
+        constexpr int wholeWriteDeadlineMs = 60000;
         *mode = 0;
         auto *sock = new QTcpSocket(this);
         auto *timer = new QTimer(sock);
@@ -91,6 +93,8 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             button->setEnabled(false);
         position->setEnabled(false);
         full->setEnabled(false);
+        snapshot->setText(batch ? tr("正在保存整组配置，等待设备确认。")
+                                : writing ? tr("正在写入设备…") : tr("正在读取设备…"));
         const auto finish = [=](const QString &message, int capability = 0) {
             timer->stop();
             sock->disconnect(this);
@@ -107,7 +111,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             snapshot->setText(message);
         };
         const auto fail = [=] {
-            finish(writing ? tr("未能确认写入结果，请先重新读取设备。")
+            finish(writing ? tr("写入结果未知，设备可能已保存。请先读取设备，勿直接重写。")
                            : tr("读取失败，请检查维护连接后重试。"));
         };
         struct Frame { quint16 tid; QByteArray request, received; };
@@ -136,6 +140,8 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             }
             if (!send(request))
                 fail();
+            else if (batch)
+                timer->start(wholeWriteDeadlineMs);
         });
         connect(timer, &QTimer::timeout, this, fail);
         connect(sock, &QTcpSocket::errorOccurred, this, [=](QAbstractSocket::SocketError) { fail(); });
@@ -174,6 +180,8 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             }
             if (response != function) { fail(); return; }
             if (function != 3) {
+                if (function == 16)
+                    timer->start(readDeadlineMs);
                 if (bytes.mid(8, 4) != request.mid(8, 4) ||
                     !send(function == 16 ? wholeRead : oldRead))
                     fail();
@@ -206,9 +214,9 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             if (configured && active && configured != active) message += tr("\n重启后生效。");
             finish(message, schema);
         });
-        // A first whole transaction may scan absent FlashDB keys and erase/program.
-        // Never retransmit a write on timeout; re-read state once the device is ready.
-        timer->start(batch ? 15000 : 3000);
+        // Use the normal connection deadline. Only a sent FC16 is given more
+        // time to complete FlashDB work; never retry either write automatically.
+        timer->start(readDeadlineMs);
         sock->connectToHost(address, port);
     };
     connect(read, &QPushButton::clicked, this, [=] { transact(-1, {}); });

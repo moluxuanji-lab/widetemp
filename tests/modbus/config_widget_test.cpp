@@ -74,6 +74,8 @@ int main(int argc, char **argv)
     QTcpServer server;
     assert(server.listen(QHostAddress::LocalHost));
     bool support = false, fullSupport = false;
+    int wholeAckDelay = 0;
+    bool dropWholeAck = false;
     bool mismatch = false;
 
     QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
@@ -96,10 +98,21 @@ int main(int argc, char **argv)
                                 reported, 'A', support ? persist : nullptr, response);
                 assert(n >= 9);
                 const QByteArray bytes(reinterpret_cast<const char *>(response), qsizetype(n));
-                assert(peer->write(bytes.left(5)) == 5);
-                QTimer::singleShot(10, peer, [peer, bytes] {
-                    assert(peer->write(bytes.mid(5)) == bytes.size() - 5);
-                });
+                const bool wholeWrite = pdu.at(7) == 16;
+                if (wholeWrite && dropWholeAck) {
+                    peer->disconnectFromHost();
+                    return;
+                }
+                const auto respond = [peer, bytes] {
+                    assert(peer->write(bytes.left(5)) == 5);
+                    QTimer::singleShot(10, peer, [peer, bytes] {
+                        assert(peer->write(bytes.mid(5)) == bytes.size() - 5);
+                    });
+                };
+                if (wholeWrite && wholeAckDelay > 0)
+                    QTimer::singleShot(wholeAckDelay, Qt::PreciseTimer, peer, respond);
+                else
+                    respond();
             }
         });
     });
@@ -167,8 +180,14 @@ int main(int argc, char **argv)
     assert(smoke && smoke->value() == 300);
     smoke->setValue(520);
     choice->setCurrentIndex(2);
+    wholeAckDelay = 16000;
     write->click();
-    assert(done() && fullWrites == 1 && full.node == 'B' && full.smoke == 520);
+    assert(QTest::qWaitFor([]{ return fullWrites == 1; }, 2500));
+    assert(status->text().contains(QStringLiteral("等待设备确认")));
+    assert(!read->isEnabled() && !write->isEnabled() && !restore->isEnabled());
+    assert(QTest::qWaitFor([&]{ return read->isEnabled(); }, 21000));
+    assert(fullWrites == 1 && full.node == 'B' && full.smoke == 520);
+    wholeAckDelay = 0;
     assert(status->text().contains(QStringLiteral("整组配置已保存并读回确认")));
     select(QMessageBox::Cancel);
     restore->click();
@@ -176,5 +195,13 @@ int main(int argc, char **argv)
     select(QMessageBox::Yes);
     restore->click();
     assert(done() && fullWrites == 2 && full.node == 'A' && full.smoke == 300);
+    dropWholeAck = true;
+    write->click();
+    assert(done() && fullWrites == 3 && !write->isEnabled() && !restore->isEnabled());
+    assert(status->text().contains(QStringLiteral("写入结果未知")));
+    assert(status->text().contains(QStringLiteral("请先读取设备")));
+    dropWholeAck = false;
+    read->click();
+    assert(done() && fullWrites == 3 && write->isEnabled());
     assert(writes == 4);
 }
