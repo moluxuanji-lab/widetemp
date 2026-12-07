@@ -26,7 +26,7 @@ public:
 private:
     enum class ConnectionState { Idle, Connecting, Connected, RetryWait };
 
-    enum class Read { None, Uptime, Diagnostics };
+    enum class Read { None, Uptime, Diagnostics, Versions };
 
     void startConnection();
     void connectSocket();
@@ -45,6 +45,8 @@ private:
     const quint16 m_port;
     QLabel *m_value;
     QLabel *m_state;
+    QLabel *m_appVersion;
+    QLabel *m_bootVersion;
     QPushButton *m_connectButton;
     QPushButton *m_disconnectButton;
     QLabel *m_requests;
@@ -57,6 +59,7 @@ private:
     int m_retryIndex = 0;
     bool m_hadConnection = false;
     Read m_pending = Read::None;
+    bool m_versionRead = false;
 };
 
 #endif
