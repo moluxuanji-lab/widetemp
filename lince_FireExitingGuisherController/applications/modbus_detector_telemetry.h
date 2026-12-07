@@ -59,10 +59,8 @@ void modbus_detector_expire(ModbusDetectorState *state, uint32_t now, uint32_t m
 void modbus_detector_snapshot(const ModbusDetectorState *states, unsigned count,
                                uint32_t now, uint32_t max_age, ModbusDetectorSnapshot *snapshot);
 
-#ifdef WIDETEMP_MODBUS_BENCH
-/* Copies the detector AO's bench-only observations under a short interrupt lock. */
+/* Copies the detector AO's observations under a short interrupt lock. */
 void Detector_getModbusSnapshot(ModbusDetectorSnapshot *snapshot);
-#endif
 
 #ifdef __cplusplus
 }

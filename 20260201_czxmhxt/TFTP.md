@@ -11,7 +11,7 @@ Qt 定时推进 libcurl multi，取消时移除传输并关闭句柄。下载临
 - [CURLOPT_CONNECTTIMEOUT_MS](https://curl.se/libcurl/c/CURLOPT_CONNECTTIMEOUT_MS.html)
 - [CURLOPT_TFTP_NO_OPTIONS](https://curl.se/libcurl/c/CURLOPT_TFTP_NO_OPTIONS.html)
 
-TFTP 页面不显示服务器地址或端口。正式和台架固件统一使用板上原生维护网口 `e0`（`192.168.123.100/24`，无网关），TFTP 仍使用 UDP 69。上一版本的 TFTP 使用另一地址，切换时应同时更新上位机和应用固件。业务网口 `e1`（W5500）不变；回环测试直接注入本机 UDP 对端。
+TFTP 页面不显示服务器地址或端口。应用固件统一使用板上原生维护网口 `e0`（`192.168.123.100/24`，无网关），TFTP 仍使用 UDP 69。上一版本的 TFTP 使用另一地址，切换时应同时更新上位机和应用固件。业务网口 `e1`（W5500）不变；回环测试直接注入本机 UDP 对端。
 
 ## Windows 本地构建（PowerShell，Qt 6.12 MinGW）
 

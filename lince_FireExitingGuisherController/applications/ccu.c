@@ -599,7 +599,6 @@ static void process_chk(CCU *me) {
 }
 
 /* ==================== ·¢ËÍ´¦Àí ==================== */
-#ifdef WIDETEMP_MODBUS_BENCH
 #include "modbus_uptime_protocol.h"
 /* Read-only copy of the CCU's existing transmitted state. A single aligned
  * Cortex-M4 word lets Modbus observe both registers from the same CCU sample. */
@@ -621,13 +620,10 @@ static void cache_modbus_diagnostic_state(const CCU *me)
                             (me->err.rx_err << 7) | (me->err.chk_err << 8);
     modbus_diagnostic_state = ((uint32_t)status << 16) | faults;
 }
-#endif
 
 static void process_tx(CCU *me) {
     FCU_Data data;
-#ifdef WIDETEMP_MODBUS_BENCH
     cache_modbus_diagnostic_state(me);
-#endif
     rt_memset(&data, 0, sizeof(data));
 
     data.header = CCU_FRAME_HEADER;
@@ -791,9 +787,7 @@ static QState CCU_active(CCU *me, QEvt const * const e){
             return Q_HANDLED();
        
        case Q_EXIT_SIG:
-#ifdef WIDETEMP_MODBUS_BENCH
            modbus_diagnostic_state = 0;
-#endif
            QTimeEvt_disarm(&me->tx_tmr);
            QTimeEvt_disarm(&me->chk_tmr);
            return Q_HANDLED();
