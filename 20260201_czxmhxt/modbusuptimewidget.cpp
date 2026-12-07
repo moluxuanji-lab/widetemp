@@ -210,7 +210,6 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     buttons->addWidget(m_disconnectButton);
     auto *restartButton = new DeviceRestartButton(this);
     buttons->addWidget(restartButton);
-#ifdef WIDETEMP_RESTART_BENCH
     m_restartButton = restartButton;
     connect(m_restartButton, &DeviceRestartButton::restartRequested, this, [this](quint64 id) {
         if (m_connectionState != ConnectionState::Connected || !m_armed || m_socket.state() != QAbstractSocket::ConnectedState) {
@@ -221,7 +220,6 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
         if (m_pending == Read::None)
             sendRead(Read::Restart);
     });
-#endif
     buttons->addStretch();
     m_connectButton->setObjectName(QStringLiteral("modbusUptimeConnect"));
     m_disconnectButton->setObjectName(QStringLiteral("modbusUptimeDisconnect"));
@@ -316,12 +314,10 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     connect(&m_socket, &QTcpSocket::readyRead, this, &ModbusUptimeWidget::receiveRead);
     connect(&m_pollTimer, &QTimer::timeout, this, [this] { sendRead(m_detectorNext && !m_telemetryUnsupported ? Read::Detectors : Read::Uptime); });
     connect(&m_deadline, &QTimer::timeout, this, [this] {
-#ifdef WIDETEMP_RESTART_BENCH
         if (m_pending == Read::Restart) {
             stopConnection(tr("未收到重启应答，请重新连接确认设备状态"));
             return;
         }
-#endif
         if (m_connectionState == ConnectionState::Connecting)
             handleConnectionLoss(tr("连接超时"));
         else if (m_connectionState == ConnectionState::Connected && m_pending != Read::None)
@@ -340,6 +336,7 @@ void ModbusUptimeWidget::startConnection()
     if (m_connectionState != ConnectionState::Idle)
         return;
     m_hadConnection = false;
+    m_probeSupported = true;
     m_retryIndex = 0;
     m_connectButton->setEnabled(false);
     m_disconnectButton->setEnabled(true);
@@ -358,12 +355,14 @@ void ModbusUptimeWidget::connectSocket()
 
 void ModbusUptimeWidget::handleConnectionLoss(const QString &reason)
 {
-#ifdef WIDETEMP_RESTART_BENCH
     if (m_pending == Read::Restart) {
         stopConnection(tr("重启结果未确认，请重新连接检查设备状态"));
         return;
     }
-#endif
+    // Legacy firmware can close or ignore the optional capability request.
+    // Do not repeat it on automatic reconnects; keep the button unavailable.
+    if (m_pending == Read::Capability)
+        m_probeSupported = false;
     if (!m_hadConnection) {
         stopConnection(tr("%1，请检查网线和设备后手动重试").arg(reason));
         return;
@@ -396,7 +395,6 @@ void ModbusUptimeWidget::sendRead(Read read)
         request[10] = static_cast<char>(DetectorTelemetry::RegisterCount >> 8);
         request[11] = static_cast<char>(DetectorTelemetry::RegisterCount);
     }
-#ifdef WIDETEMP_RESTART_BENCH
     if (read == Read::Capability)
         request = QByteArray::fromHex("000000000006010303100001");
     else if (read == Read::Restart) {
@@ -406,7 +404,6 @@ void ModbusUptimeWidget::sendRead(Read read)
         m_armed = false;
         m_restartButton->setRestartAvailable(false);
     }
-#endif
     if (diagnostics)
         resetDiagnostics(tr("正在读取"));
     ++m_transaction;
@@ -429,12 +426,10 @@ void ModbusUptimeWidget::receiveRead()
         return;
     }
 
-#ifdef WIDETEMP_RESTART_BENCH
     if (m_pending == Read::Capability || m_pending == Read::Restart) {
         receiveRestartOperation();
         return;
     }
-#endif
     m_response += m_socket.read(MaxResponseSize + 1 - m_response.size());
     if (m_response.size() < 7)
         return;
@@ -559,7 +554,6 @@ void ModbusUptimeWidget::receiveRead()
         sendRead(Read::Versions);
         return;
     }
-#ifdef WIDETEMP_RESTART_BENCH
     if (m_restartRequestId && m_armed) {
         sendRead(Read::Restart);
         return;
@@ -568,16 +562,12 @@ void ModbusUptimeWidget::receiveRead()
         sendRead(Read::Capability);
         return;
     }
-#endif
     m_refreshDiagnosticsButton->setEnabled(true);
 }
 
 void ModbusUptimeWidget::resetSocket()
 {
-#ifdef WIDETEMP_RESTART_BENCH
     finishRestart();
-    m_probeSupported = true;
-#endif
     m_pending = Read::None;
     m_pollTimer.stop();
     m_deadline.stop();
@@ -616,7 +606,6 @@ void ModbusUptimeWidget::resetDiagnostics(const QString &status)
     m_diagnosticsState->setText(status);
 }
 
-#ifdef WIDETEMP_RESTART_BENCH
 void ModbusUptimeWidget::receiveRestartOperation()
 {
     m_response += m_socket.read(MaxResponseSize + 1 - m_response.size());
@@ -651,11 +640,14 @@ void ModbusUptimeWidget::receiveRestartOperation()
         return;
     }
     if (!restart && length == 5 && octet(m_response, 7) == 3 &&
-        octet(m_response, 8) == 2 && word(m_response, 9) <= 1) {
+        octet(m_response, 8) == 2) {
         m_pending = Read::None;
         m_refreshDiagnosticsButton->setEnabled(true);
         m_deadline.stop();
-        m_armed = word(m_response, 9) == 1;
+        const auto availability = word(m_response, 9);
+        m_armed = availability == 1;
+        if (availability > 1)
+            m_probeSupported = false;
         if (!m_armed)
             finishRestart();
         else {
@@ -676,7 +668,6 @@ void ModbusUptimeWidget::finishRestart()
         m_restartButton->finishRestartRequest(m_restartRequestId);
     m_restartRequestId = 0;
 }
-#endif
 
 void ModbusUptimeWidget::invalidateDetectors(const QString &reason)
 {

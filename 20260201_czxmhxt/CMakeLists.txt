@@ -95,11 +95,6 @@ target_compile_definitions(20260201_czxmhxt PRIVATE WIDETEMP_DESKTOP_VERSION="${
 
 target_link_libraries(20260201_czxmhxt PRIVATE Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Sql)
 
-option(WIDETEMP_RESTART_BENCH "Enable restart on an isolated bench only" OFF)
-if(WIDETEMP_RESTART_BENCH)
-    target_compile_definitions(20260201_czxmhxt PRIVATE WIDETEMP_RESTART_BENCH)
-endif()
-
 find_package(CURL 8.14 REQUIRED)
 target_link_libraries(20260201_czxmhxt PRIVATE CURL::libcurl)
 
@@ -162,7 +157,6 @@ if(WIDETEMP_BUILD_RESTART_TESTS)
         ${RESTART_UI_SOURCES} ${MODBUS_QT_SOURCES})
     target_link_libraries(widetemp_restart_button_test PRIVATE
         Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Test)
-    target_compile_definitions(widetemp_restart_button_test PRIVATE WIDETEMP_RESTART_BENCH)
     enable_language(C)
     add_executable(widetemp_restart_protocol_test "../tests/restart/protocol_test.c")
     target_include_directories(widetemp_restart_protocol_test PRIVATE "../lince_FireExitingGuisherController/applications")

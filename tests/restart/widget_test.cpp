@@ -130,13 +130,24 @@ private slots:
         QVERIFY(!button.isEnabled());
     }
 
+    void isolatedLoopbackDispatchesOnlyAfterConfirmation_data()
+    {
+        QTest::addColumn<int>("availability");
+        QTest::newRow("legacy-address-not-implemented") << -1;
+        QTest::newRow("valid-but-disabled") << 0;
+        QTest::newRow("valid-and-enabled") << 1;
+        QTest::newRow("unknown-value") << 2;
+    }
+
     void isolatedLoopbackDispatchesOnlyAfterConfirmation()
     {
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
+        QFETCH(int, availability);
         int writes = 0;
+        int probes = 0;
         QByteArray pending;
-        bool armed = true;
+        bool armed = availability == 1;
         QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
             auto *socket = server.nextPendingConnection();
             QObject::connect(socket, &QTcpSocket::readyRead, &server, [&, socket] {
@@ -156,10 +167,14 @@ private slots:
                         payload[1] = 1; // Version 1.
                         payload[3] = 8; // Eight offline slots.
                         socket->write(frame.left(2) + QByteArray::fromHex("00000057010354") + payload);
-                    } else if (frame.mid(7, 5) == QByteArray::fromHex("0303100001"))
-                        socket->write(frame.left(2) + (armed ? QByteArray::fromHex("000000050103020001")
-                                                               : QByteArray::fromHex("000000050103020000")));
-                    else if (frame.mid(7, 5) == QByteArray::fromHex("0603100001")) {
+                    } else if (frame.mid(7, 5) == QByteArray::fromHex("0303100001")) {
+                        ++probes;
+                        auto payload = availability < 0 ? QByteArray::fromHex("00000003018302")
+                                                        : QByteArray::fromHex("000000050103020000");
+                        if (availability >= 0)
+                            payload[8] = char(availability == 2 ? 2 : int(armed));
+                        socket->write(frame.left(2) + payload);
+                    } else if (frame.mid(7, 5) == QByteArray::fromHex("0603100001")) {
                         ++writes;
                         armed = false;
                         socket->write(frame);
@@ -177,6 +192,15 @@ private slots:
         QSignalSpy snapshots(&page, &ModbusUptimeWidget::detectorSnapshotReceived);
         connectButton->click();
         QTRY_VERIFY(snapshots.size() >= 1);
+        QTRY_VERIFY(probes >= 1);
+        if (!armed) {
+            QTRY_VERIFY(snapshots.size() >= 2);
+            QVERIFY(!button->isEnabled());
+            button->click();
+            QCOMPARE(writes, 0);
+            QVERIFY(confirmation(*button) == nullptr);
+            return;
+        }
         QTRY_VERIFY(button->isEnabled());
         button->click();
         auto *dialog = confirmation(*button);

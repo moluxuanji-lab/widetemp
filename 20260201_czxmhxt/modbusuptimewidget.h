@@ -34,11 +34,7 @@ signals:
 private:
     enum class ConnectionState { Idle, Connecting, Connected, RetryWait };
 
-    enum class Read { None, Uptime, Diagnostics, Detectors, Versions
-#ifdef WIDETEMP_RESTART_BENCH
-        , Capability, Restart
-#endif
-    };
+    enum class Read { None, Uptime, Diagnostics, Detectors, Versions, Capability, Restart };
 
     void startConnection();
     void connectSocket();
@@ -82,14 +78,12 @@ private:
     bool m_hadConnection = false;
     bool m_uptimeOnly = false;
     Read m_pending = Read::None;
-#ifdef WIDETEMP_RESTART_BENCH
     void receiveRestartOperation();
     void finishRestart();
     DeviceRestartButton *m_restartButton = nullptr;
     bool m_probeSupported = true;
     bool m_armed = false;
     quint64 m_restartRequestId = 0;
-#endif
 };
 
 #endif
