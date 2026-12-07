@@ -10,6 +10,7 @@
 #include "tftpclientwidget.h"
 #include "etherconfigwidget.h"
 #include "modbusuptimewidget.h"
+#include "historywidget.h"
 #include <QTimer>
 
 MainWindow::MainWindow(QWidget *parent)
@@ -121,7 +122,14 @@ MainWindow::MainWindow(QWidget *parent)
     ui->tabWidget->insertTab(5, etherPage, "以太网配置");
     //QTimer::singleShot(0, etherPage, &etherconfigwidget::startAutoOnAppStart);
 
-    ui->tabWidget->addTab(new ModbusUptimeWidget(this), tr("Modbus 监测"));
+    auto *history = new HistoryWidget(this);
+    auto *modbus = new ModbusUptimeWidget(this);
+    ui->tabWidget->addTab(history, tr("历史记录"));
+    connect(modbus, &ModbusUptimeWidget::detectorSnapshotReceived,
+            history, &HistoryWidget::recordDetectorSnapshot);
+    connect(modbus, &ModbusUptimeWidget::detectorStreamInterrupted,
+            history, &HistoryWidget::recordDetectorGap);
+    ui->tabWidget->addTab(modbus, tr("Modbus 监测"));
 }
 
 MainWindow::~MainWindow()
