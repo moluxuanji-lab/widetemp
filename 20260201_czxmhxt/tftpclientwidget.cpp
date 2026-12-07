@@ -1,5 +1,6 @@
 #include "tftpclientwidget.h"
 #include "ui_tftpclientwidget.h"
+#include "maintenanceendpoint.h"
 
 #include <QFileDialog>
 #include <QFileInfo>
@@ -44,7 +45,7 @@ TftpClientWidget::TftpClientWidget(QWidget *parent)
     QFont f = ui->logText->font();
     f.setBold(true);
     ui->logText->setFont(f);
-    m_worker->setServer(QHostAddress(QStringLiteral("192.168.62.100")), 69);
+    m_worker->setServer(QHostAddress(QString::fromLatin1(WidetempMaintenance::Address)), 69);
 
     //连接 worker 信号
     connect(m_worker, &TftpClientWorker::logMessage, this, &TftpClientWidget::onLogMessage);
