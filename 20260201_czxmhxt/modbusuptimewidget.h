@@ -2,6 +2,8 @@
 #ifndef MODBUSUPTIMEWIDGET_H
 #define MODBUSUPTIMEWIDGET_H
 
+#include "maintenanceendpoint.h"
+
 #include <QByteArray>
 #include <QHostAddress>
 #include <QTcpSocket>
@@ -17,7 +19,7 @@ class ModbusUptimeWidget : public QWidget
 
 public:
     explicit ModbusUptimeWidget(QWidget *parent = nullptr,
-                                QHostAddress address = QHostAddress(QStringLiteral("192.168.123.100")),
+                                QHostAddress address = QHostAddress(QString::fromLatin1(WidetempMaintenance::Address)),
                                 quint16 port = 502);
     ~ModbusUptimeWidget() override;
 

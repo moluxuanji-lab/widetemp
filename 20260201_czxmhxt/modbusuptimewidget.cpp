@@ -44,7 +44,6 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     m_state->setObjectName(QStringLiteral("modbusUptimeState"));
     m_value->setText(QStringLiteral("—"));
     m_disconnectButton->setEnabled(false);
-    form->addRow(tr("固定地址"), new QLabel(QStringLiteral("%1:%2").arg(m_address.toString()).arg(m_port), this));
     form->addRow(tr("通信状态"), m_state);
     form->addRow(tr("运行时间（秒）"), m_value);
     form->addRow(buttons);

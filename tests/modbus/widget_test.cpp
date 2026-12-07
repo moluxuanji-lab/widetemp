@@ -26,6 +26,17 @@ class ModbusUptimeWidgetTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void doesNotDisplayFixedEndpoint()
+    {
+        const auto address = QStringLiteral("192.0.2.37");
+        constexpr quint16 port = 48271;
+        ModbusUptimeWidget widget(nullptr, QHostAddress(address), port);
+        for (const auto *label : widget.findChildren<QLabel *>()) {
+            QVERIFY(!label->text().contains(address));
+            QVERIFY(!label->text().contains(QString::number(port)));
+        }
+    }
+
     void readAndInvalidateOnDisconnect()
     {
         QTcpServer server;
