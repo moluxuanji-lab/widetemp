@@ -168,13 +168,7 @@ void qbt_jump_to_app(void)
     
     __disable_irq();
     HAL_DeInit();
-#if defined(STM32F407xx)
-    extern void widetemp_publish_reset_status_for_app(void);
-    if (HAL_RCC_DeInit() == HAL_OK)
-        widetemp_publish_reset_status_for_app();
-#else
     HAL_RCC_DeInit();
-#endif
     
     SysTick->CTRL = 0;
     SysTick->LOAD = 0;

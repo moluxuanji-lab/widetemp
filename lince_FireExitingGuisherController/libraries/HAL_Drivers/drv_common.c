@@ -10,8 +10,6 @@
 
 #include "drv_common.h"
 #include <board.h>
-#define WIDETEMP_RESET_ORIGIN_HW
-#include "widetemp_reset_origin.h"
 
 #ifdef RT_USING_PIN
 #include <drv_gpio.h>
@@ -173,53 +171,8 @@ void rt_hw_us_delay(rt_uint32_t us)
 /**
  * This function will initial STM32 board.
  */
-#ifdef WIDETEMP_MODBUS_BENCH
-uint16_t widetemp_modbus_raw_reset_flags;
-uint16_t widetemp_modbus_reset_origin;
-#endif
-
-#ifdef STM32F407xx
-static void widetemp_restart_with_origin(uint32_t origin)
-{
-    /* Mark only after existing logs/delays, immediately before SYSRESETREQ. */
-    (void)rt_hw_interrupt_disable();
-    (void)widetemp_reset_token_write(WIDETEMP_RESET_APP_PENDING | origin);
-    rt_hw_cpu_reset();
-}
-
-void widetemp_restart_from_button(void)
-{
-    widetemp_restart_with_origin(WIDETEMP_RESET_FROM_BUTTON);
-}
-
-void widetemp_restart_from_ccu(void)
-{
-    widetemp_restart_with_origin(WIDETEMP_RESET_FROM_CCU);
-}
-
-void widetemp_restart_from_host(void)
-{
-    widetemp_restart_with_origin(WIDETEMP_RESET_FROM_HOST);
-}
-#endif
-
 rt_weak void rt_hw_board_init(void)
 {
-#ifdef WIDETEMP_MODBUS_BENCH
-    widetemp_modbus_raw_reset_flags = (uint16_t)((RCC->CSR >> 24) & 0xfeu);
-#endif
-#ifdef STM32F407xx
-    uint32_t token, check;
-    int consumed = widetemp_reset_token_take(&token, &check);
-#ifdef WIDETEMP_MODBUS_BENCH
-    widetemp_modbus_raw_reset_flags = widetemp_decode_boot_handoff(
-        widetemp_modbus_raw_reset_flags, token, check, consumed, &widetemp_modbus_reset_origin);
-#else
-    (void)consumed; /* Do not retain a stale handoff in non-bench profiles. */
-#endif
-#endif
-    /* Establish a clean baseline after capturing the current observation. */
-    __HAL_RCC_CLEAR_RESET_FLAGS();
 #ifdef BSP_SCB_ENABLE_I_CACHE
     /* Enable I-Cache---------------------------------------------------------*/
     SCB_EnableICache();

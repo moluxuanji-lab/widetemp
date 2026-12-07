@@ -22,25 +22,18 @@ FC03，请求起始地址 `0x0300`、数量 4，显示同一响应中的两个�
 Qt 不会后台轮询诊断。旧固件以异常 `0x02` 拒绝此范围时，Qt 提示不支持，
 原有运行时间继续刷新；断开或读取超时后不保留上一次快照。
 
-## 控制板运行状态与启动原因
+## 控制板运行状态与故障
 
 | 零基地址 | 含义 |
 | --- | --- |
 | `0x0040` | 最近一次 CCU 状态快照。位 15 表示已有快照；位 0/1 为一级/二级报警，位 2 为 CCU 现有阀门状态。 |
 | `0x0041` | 最近一次 CCU 故障快照。位 15 表示已有快照；位 0 到 8 分别为总线开路、BMS 通信超时、压力、动作、反馈、CCU 离线、发送、接收、校验故障。 |
 | `0x0042–0x0043` | 无符号 32 位应用运行秒数，高字在前，原有读取方式不变。 |
-| `0x0044` | 当前启动原因。0 为未知；1 至 7 分别为欠压、复位引脚、上电、软件、独立/窗口看门狗、低功耗复位。 |
-| `0x0045` | 应用 BSP 入口观察到的 `(RCC_CSR >> 24) & 0xFE` 原始标志。位 1 到 7 分别为 BOR/PIN/POR/SFT/IWDG/WWDG/LPWR。0 表示未观察到标志，不代表没有发生复位。 |
 
-FC03 支持按两寄存器为一组读取，或从 `0x0040` 一次读六个寄存器。
-CCU 快照来自既有发送周期，不等于当前传感器已就绪；未生成快照时位 15 为 0。
-新版 QBoot 跳转前保持 RCC 时钟反初始化，但不清复位标志。应用在 HAL 初始化前
-读取原始标志，之后清一次作为下次启动的基线。首升、旧 Bootloader 提前清除或
-未能进入应用的多次启动会影响证据。RM0090 §7.3.21 所列的上电组合 `0x0E` 显示为上电复位并保留原始标志；没有标志或多个不兼容标志时一律显示未知，
-不把业务复位事件当 MCU 重启。此改动需配套验证新版 Bootloader 与应用。
-
-Qt 先尝试读六个寄存器；旧版固件返回非法地址时，本次连接改为只轮询原有
-运行时间，并提示诊断不受支持。超时或断开时清空所有读数。
+FC03 支持按两寄存器为一组读取，或从 `0x0040` 一次读四个寄存器。
+CCU 快照来自既有发送周期；未生成快照时位 15 为 0。
+Qt 遇到旧版固件返回非法地址时，本次连接改为只读运行时间。
+超时或断开后清空状态、故障和运行时间读数。
 
 ## 构建与无板联调
 
@@ -77,21 +70,3 @@ Qt 先尝试读六个寄存器；旧版固件返回非法地址时，本次连�
    再用 Qt 读取诊断，确认异常计数正好增加 1。不要发送写请求。
 5. 在 PR 记录当前提交 SHA、板卡、应用固件与 Qt 版本、运行时间、计数和断线结果；
    附日志或截图。未测、失败或证据不对应当前提交，不得合并。
-
-### Startup reason provenance
-
-QBoot snapshots the shifted hardware reset flags early in board initialization.
-After standard HAL clock deinitialization, it passes that snapshot and any
-matching one-shot software source to the application through the STM32F407
-backup-domain pair BKP18R/BKP19R. A stage tag and complemented value distinguish
-the saved hardware observation from a pending software request and reject partial
-writes. QBoot accepts only pending requests at entry; the application accepts
-only a handoff it can clear. If direct flags remain set, they take precedence
-without a source claim. Without direct flags or an accepted handoff, the cause
-is unknown. The scratch slots do not overlap the RTC calendar backup slots.
-
-The existing long-press button and CCU reset command still log and reset as
-before. Cause 8 identifies the button, 9 the separate host restart backend
-when present, and 10 the existing CCU reset command. A software reset without
-a valid matching source remains software reset. No host restart command is
-added by this change. The independent raw RCC flags remain reported.

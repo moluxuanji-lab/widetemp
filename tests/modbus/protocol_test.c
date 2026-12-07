@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "modbus_uptime_protocol.h"
-#include "../../lince_FireExitingGuisherController/libraries/HAL_Drivers/widetemp_reset_origin.h"
 
 #ifdef NDEBUG
 #undef NDEBUG /* Keep the protocol checks active in a Release test build. */
@@ -175,19 +174,19 @@ static void check_board_status(void)
     struct modbus_uptime_counters counters = {0};
     const modbus_diagnostic_snapshot diag = {
         MODBUS_CCU_SNAPSHOT_VALID | 2, MODBUS_CCU_SNAPSHOT_VALID | 0x100,
-        0x12345678, modbus_boot_cause(0x0e), 0x0e
+        0x12345678
     };
     const uint8_t all[] = {
-        0xab, 0xcd, 0, 0, 0, 15, 1, 3, 12,
-        0x80, 0x02, 0x81, 0x00, 0x12, 0x34, 0x56, 0x78, 0, 3, 0, 0x0e
+        0xab, 0xcd, 0, 0, 0, 11, 1, 3, 8,
+        0x80, 0x02, 0x81, 0x00, 0x12, 0x34, 0x56, 0x78
     };
     request[9] = 0x40;
-    request[11] = 6;
+    request[11] = 4;
     assert(modbus_diagnostic_reply(request, sizeof(request), &diag, &counters, response) == sizeof(all));
     assert(memcmp(all, response, sizeof(all)) == 0);
 
     request[11] = 2;
-    for (unsigned pair = 0; pair < 3; ++pair) {
+    for (unsigned pair = 0; pair < 2; ++pair) {
         request[9] = (uint8_t)(0x40 + pair * 2);
         assert(modbus_diagnostic_reply(request, sizeof(request), &diag, &counters, response) == 13);
         assert(memcmp(all + 9 + pair * 4, response + 9, 4) == 0);
@@ -199,49 +198,14 @@ static void check_board_status(void)
     request[7] = 6;
     assert(modbus_diagnostic_reply(request, sizeof(request), &diag, &counters, response) == 9);
     assert(response[7] == 0x86 && response[8] == 1);
-    const uint16_t causes[] = {
-        MODBUS_BOOT_CAUSE_BROWNOUT, MODBUS_BOOT_CAUSE_PIN, MODBUS_BOOT_CAUSE_POWER_ON,
-        MODBUS_BOOT_CAUSE_SOFTWARE, MODBUS_BOOT_CAUSE_IWDG, MODBUS_BOOT_CAUSE_WWDG,
-        MODBUS_BOOT_CAUSE_LOW_POWER
-    };
-    for (unsigned bit = 1; bit <= 7; ++bit)
-        assert(modbus_boot_cause((uint16_t)(1u << bit)) == causes[bit - 1]);
-    assert(modbus_boot_cause(0x0e) == MODBUS_BOOT_CAUSE_POWER_ON);
-    assert(modbus_boot_cause(0x1e) == MODBUS_BOOT_CAUSE_UNKNOWN);
-    assert(modbus_boot_cause(0x2e) == MODBUS_BOOT_CAUSE_UNKNOWN);
-    assert(modbus_boot_cause(0x4e) == MODBUS_BOOT_CAUSE_UNKNOWN);
-    assert(modbus_boot_cause(0x8e) == MODBUS_BOOT_CAUSE_UNKNOWN);
-    assert(modbus_boot_cause_from_origin(0x14, 0) == MODBUS_BOOT_CAUSE_SOFTWARE);
-    assert(modbus_boot_cause(0x0a) == MODBUS_BOOT_CAUSE_POWER_ON);
-    assert(modbus_boot_cause(0) == MODBUS_BOOT_CAUSE_UNKNOWN);
-    assert(modbus_boot_cause(0x0c) == MODBUS_BOOT_CAUSE_UNKNOWN);
-    assert(modbus_boot_cause(0x30) == MODBUS_BOOT_CAUSE_UNKNOWN);
-    assert(modbus_boot_cause(0x06) == MODBUS_BOOT_CAUSE_UNKNOWN);
-    const uint32_t pending = WIDETEMP_RESET_APP_PENDING | WIDETEMP_RESET_FROM_BUTTON;
-    const uint32_t handoff = widetemp_boot_handoff_token(0x14, WIDETEMP_RESET_FROM_BUTTON);
-    uint16_t origin = 0;
-    assert(widetemp_reset_origin(0x10, WIDETEMP_RESET_APP_PENDING, pending, ~pending) ==
-           WIDETEMP_RESET_FROM_BUTTON);
-    assert(widetemp_reset_origin(0x10, WIDETEMP_RESET_APP_PENDING, handoff, ~handoff) == 0);
-    assert(widetemp_reset_origin(0x30, WIDETEMP_RESET_APP_PENDING, pending, ~pending) == 0);
-    assert(widetemp_reset_origin(0x04, WIDETEMP_RESET_APP_PENDING, pending, ~pending) == 0);
-    assert(widetemp_decode_boot_handoff(0, handoff, ~handoff, 1, &origin) == 0x14);
-    assert(modbus_boot_cause_from_origin(0x14, origin) == MODBUS_BOOT_CAUSE_BUTTON);
-    assert(widetemp_decode_boot_handoff(0, pending, ~pending, 1, &origin) == 0 && origin == 0);
-    assert(widetemp_decode_boot_handoff(0, handoff, 0, 1, &origin) == 0 && origin == 0);
-    assert(widetemp_decode_boot_handoff(0, handoff, ~handoff, 0, &origin) == 0 && origin == 0);
-    assert(widetemp_decode_boot_handoff(0x04, handoff, ~handoff, 1, &origin) == 0x04 && origin == 0);
-    assert(widetemp_decode_boot_handoff(0x14, handoff, ~handoff, 1, &origin) == 0x14 && origin == 0);
-    const uint32_t ambiguous = widetemp_boot_handoff_token(0x30, WIDETEMP_RESET_FROM_HOST);
-    assert(widetemp_decode_boot_handoff(0, ambiguous, ~ambiguous, 1, &origin) == 0x30 && origin == 0);
-    assert(modbus_boot_cause_from_origin(0x30, origin) == MODBUS_BOOT_CAUSE_UNKNOWN);
-    const uint32_t por = widetemp_boot_handoff_token(0x0a, 0);
-    assert(widetemp_decode_boot_handoff(0, por, ~por, 1, &origin) == 0x0a && origin == 0);
-    assert(modbus_boot_cause_from_origin(0x0a, origin) == MODBUS_BOOT_CAUSE_POWER_ON);
-    assert(modbus_boot_cause_from_origin(0x10, WIDETEMP_RESET_FROM_HOST) == MODBUS_BOOT_CAUSE_HOST);
-    assert(modbus_boot_cause_from_origin(0x10, WIDETEMP_RESET_FROM_CCU) == MODBUS_BOOT_CAUSE_CCU);
-    assert(modbus_boot_cause_from_origin(0x10, 0) == MODBUS_BOOT_CAUSE_SOFTWARE);
-    assert(modbus_boot_cause_from_origin(0x20, WIDETEMP_RESET_FROM_BUTTON) == MODBUS_BOOT_CAUSE_IWDG);
+    request[7] = 3;
+    request[9] = 0x44;
+    assert(modbus_diagnostic_reply(request, sizeof(request), &diag, &counters, response) == 9);
+    assert(response[7] == 0x83 && response[8] == 2);
+    request[9] = 0x40;
+    request[11] = 6;
+    assert(modbus_diagnostic_reply(request, sizeof(request), &diag, &counters, response) == 9);
+    assert(response[7] == 0x83 && response[8] == 2);
 }
 
 static void check_combined_status_and_versions(void)
@@ -249,13 +213,14 @@ static void check_combined_status_and_versions(void)
     uint8_t request[12] = {0xab, 0xcd, 0, 0, 0, 6, 1, 3, 0, 4, 0, 6};
     uint8_t response[MODBUS_VERSION_RESPONSE_CAPACITY];
     const struct modbus_boot_version boot = {1, 2, 3};
-    const modbus_diagnostic_snapshot board = {0, 0, 42, MODBUS_BOOT_CAUSE_POWER_ON, 0x0e};
+    const modbus_diagnostic_snapshot board = {0, 0, 42};
     struct modbus_uptime_counters counters = {0};
     assert(modbus_status_versioned_reply(request, sizeof(request), &board, 101, &boot, &counters, response) == 21);
     assert(response[12] == 101 && response[14] == 1 && response[16] == 1 && response[18] == 2 && response[20] == 3);
     request[9] = 0x40;
-    assert(modbus_status_versioned_reply(request, sizeof(request), &board, 101, &boot, &counters, response) == 21);
-    assert(response[16] == 42 && response[18] == MODBUS_BOOT_CAUSE_POWER_ON && response[20] == 0x0e);
+    request[11] = 4;
+    assert(modbus_status_versioned_reply(request, sizeof(request), &board, 101, &boot, &counters, response) == 17);
+    assert(response[16] == 42);
     request[8] = 3;
     request[9] = 0;
     request[11] = 4;

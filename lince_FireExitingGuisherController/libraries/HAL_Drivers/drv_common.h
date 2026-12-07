@@ -24,12 +24,6 @@ extern "C" {
 
 void _Error_Handler(char *s, int num);
 
-#ifdef STM32F407xx
-void widetemp_restart_from_button(void);
-void widetemp_restart_from_ccu(void);
-void widetemp_restart_from_host(void);
-#endif
-
 #ifndef Error_Handler
 #define Error_Handler() _Error_Handler(__FILE__, __LINE__)
 #endif

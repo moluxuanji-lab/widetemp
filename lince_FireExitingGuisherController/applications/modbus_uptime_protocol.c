@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "modbus_uptime_protocol.h"
-#include "../libraries/HAL_Drivers/widetemp_reset_origin.h"
 
 enum {
     READ_HOLDING_REGISTERS = 0x03,
@@ -14,38 +13,6 @@ enum {
     ILLEGAL_DATA_ADDRESS = 2,
     ILLEGAL_DATA_VALUE = 3
 };
-
-uint16_t modbus_boot_cause(uint16_t flags)
-{
-    /* Raw sticky flags may include prior resets on a first upgrade or if
-     * execution never reached the application. Do not select by priority. */
-    switch (flags) {
-    case 0x02: return MODBUS_BOOT_CAUSE_BROWNOUT;
-    case 0x04: return MODBUS_BOOT_CAUSE_PIN;
-    case 0x08: return MODBUS_BOOT_CAUSE_POWER_ON;
-    case 0x0a: /* POR can also assert BOR. */
-    case 0x0e: return MODBUS_BOOT_CAUSE_POWER_ON; /* RM0090 §7.3.21: power-reset RCC_CSR 0x0E000000. */
-    case 0x10:
-    case 0x14: return MODBUS_BOOT_CAUSE_SOFTWARE;
-    case 0x20: return MODBUS_BOOT_CAUSE_IWDG;
-    case 0x40: return MODBUS_BOOT_CAUSE_WWDG;
-    case 0x80: return MODBUS_BOOT_CAUSE_LOW_POWER;
-    default: return MODBUS_BOOT_CAUSE_UNKNOWN;
-    }
-}
-
-uint16_t modbus_boot_cause_from_origin(uint16_t flags, uint16_t origin)
-{
-    uint16_t cause = modbus_boot_cause(flags);
-    if (cause == MODBUS_BOOT_CAUSE_SOFTWARE) {
-        switch (origin) {
-        case WIDETEMP_RESET_FROM_BUTTON: return MODBUS_BOOT_CAUSE_BUTTON;
-        case WIDETEMP_RESET_FROM_HOST: return MODBUS_BOOT_CAUSE_HOST;
-        case WIDETEMP_RESET_FROM_CCU: return MODBUS_BOOT_CAUSE_CCU;
-        }
-    }
-    return cause;
-}
 
 static uint16_t read_u16(const uint8_t *p)
 {
@@ -181,8 +148,7 @@ static size_t reply(const uint8_t *request, size_t request_size,
         } else if (address == DIAGNOSTICS_ADDRESS && quantity == DIAGNOSTICS_REGISTERS) {
             diagnostics = 1;
             data_bytes = DIAGNOSTICS_REGISTERS * 2;
-        } else if (!uptime_only && ((address == 0x0040 && quantity == 6) ||
-                   (address >= 0x0040 && address <= 0x0044 && (address & 1) == 0 && quantity == 2))) {
+        } else if (!uptime_only && (address == 0x0040 && (quantity == 2 || quantity == 4))) {
             data_bytes = (uint8_t)(2 * quantity);
         }
         else if (address != UPTIME_ADDRESS || quantity != UPTIME_REGISTERS)
@@ -224,8 +190,7 @@ static size_t reply(const uint8_t *request, size_t request_size,
         write_u32(response + 13, snapshot.exception_responses);
     } else {
         const uint16_t registers[] = {snapshot->status, snapshot->faults,
-            (uint16_t)(snapshot->uptime >> 16), (uint16_t)snapshot->uptime,
-            snapshot->boot_cause, snapshot->reset_flags};
+            (uint16_t)(snapshot->uptime >> 16), (uint16_t)snapshot->uptime};
         for (unsigned i = 0; i < data_bytes / 2u; ++i) {
             const uint16_t value = registers[address - 0x0040 + i];
             response[9 + 2 * i] = (uint8_t)(value >> 8);

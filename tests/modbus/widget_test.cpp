@@ -3,7 +3,6 @@
 
 extern "C" {
 #include "modbus_uptime_protocol.h"
-#include "../../lince_FireExitingGuisherController/libraries/HAL_Drivers/widetemp_reset_origin.h"
 }
 
 #include <QLabel>
@@ -15,15 +14,14 @@ extern "C" {
 namespace {
 const auto Unavailable = QStringLiteral("—");
 
-QByteArray reply(const QByteArray &request, quint32 seconds, modbus_uptime_counters *counters = nullptr, quint16 rawReset = 0x0c, quint16 origin = 0)
+QByteArray reply(const QByteArray &request, quint32 seconds, modbus_uptime_counters *counters = nullptr)
 {
     uint8_t bytes[MODBUS_UPTIME_RESPONSE_CAPACITY];
     modbus_uptime_counters unused{};
     if (!counters)
         counters = &unused;
     const modbus_diagnostic_snapshot snapshot{
-        MODBUS_CCU_SNAPSHOT_VALID | 1u, MODBUS_CCU_SNAPSHOT_VALID | 0x20u, seconds,
-        modbus_boot_cause_from_origin(rawReset, origin), rawReset};
+        MODBUS_CCU_SNAPSHOT_VALID | 1u, MODBUS_CCU_SNAPSHOT_VALID | 0x20u, seconds};
     const size_t count = modbus_diagnostic_reply(reinterpret_cast<const uint8_t *>(request.constData()),
                                                  request.size(), &snapshot, counters, bytes);
     modbus_uptime_response_sent(counters, bytes, count);
@@ -69,11 +67,11 @@ private slots:
         auto *peer = server.nextPendingConnection();
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         QByteArray request = peer->readAll();
-        QCOMPARE(request.mid(2).toHex(), QByteArray("00000006010300400006"));
+        QCOMPARE(request.mid(2).toHex(), QByteArray("00000006010300400004"));
 
         // Use the actual firmware responder, but intentionally fragment TCP delivery.
         QByteArray first = reply(request, 65538);
-        QCOMPARE(first.size(), 21);
+        QCOMPARE(first.size(), 17);
         peer->write(first.left(5));
         peer->flush();
         QTest::qWait(20);
@@ -85,15 +83,17 @@ private slots:
 
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         request = peer->readAll();
-        peer->write(reply(request, 65539, nullptr, 0x14, WIDETEMP_RESET_FROM_HOST));
+        peer->write(reply(request, 65539));
         QTRY_COMPARE(value->text(), QStringLiteral("65539"));
-        auto *boot = widget.findChild<QLabel *>("modbusBootCause");
-        QVERIFY(boot->text().contains(QStringLiteral("上位机触发重启")));
-        QVERIFY(boot->text().contains(QStringLiteral("0x14")));
+        auto *status = widget.findChild<QLabel *>("modbusBoardStatus");
+        auto *faults = widget.findChild<QLabel *>("modbusBoardFaults");
+        QCOMPARE(status->text(), QStringLiteral("一级报警"));
+        QCOMPARE(faults->text(), QStringLiteral("CCU 离线"));
         peer->disconnectFromHost();
         QTRY_COMPARE(value->text(), Unavailable);
         QVERIFY(state->text().contains(QStringLiteral("数据失效")));
-        QCOMPARE(boot->text(), Unavailable);
+        QCOMPARE(status->text(), Unavailable);
+        QCOMPARE(faults->text(), Unavailable);
         QVERIFY(!start->isEnabled());
         QVERIFY(state->text().contains(QStringLiteral("1 秒后重连")));
         QTRY_VERIFY(server.hasPendingConnections());
@@ -194,7 +194,7 @@ private slots:
         QTRY_VERIFY(server.hasPendingConnections());
         auto *silentPeer = server.nextPendingConnection();
         QTRY_COMPARE(silentPeer->bytesAvailable(), qint64(12));
-        QCOMPARE(silentPeer->readAll().mid(2).toHex(), QByteArray("00000006010300400006"));
+        QCOMPARE(silentPeer->readAll().mid(2).toHex(), QByteArray("00000006010300400004"));
         QCOMPARE(value->text(), Unavailable);
         QVERIFY(!refresh->isEnabled());
         QTRY_VERIFY(state->text().contains(QStringLiteral("读取超时")));
@@ -251,7 +251,7 @@ private slots:
         auto *peer = server.nextPendingConnection();
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         const QByteArray board = peer->readAll();
-        QCOMPARE(board.mid(2).toHex(), QByteArray("00000006010300400006"));
+        QCOMPARE(board.mid(2).toHex(), QByteArray("00000006010300400004"));
         QByteArray unsupported = board.left(7);
         unsupported[5] = 3;
         unsupported += QByteArray::fromHex("8302");
@@ -261,7 +261,7 @@ private slots:
         QCOMPARE(uptime.mid(2).toHex(), QByteArray("00000006010300420002"));
         peer->write(reply(uptime, 77));
         QTRY_COMPARE(widget.findChild<QLabel *>("modbusUptimeValue")->text(), QStringLiteral("77"));
-        QCOMPARE(widget.findChild<QLabel *>("modbusBootCause")->text(), QStringLiteral("旧版固件不支持"));
+        QCOMPARE(widget.findChild<QLabel *>("modbusBoardStatus")->text(), QStringLiteral("旧版固件不支持"));
     }
 
     void rejectsMismatchedTransaction()
@@ -372,7 +372,7 @@ private slots:
 
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         const QByteArray nextUptime = peer->readAll();
-        QCOMPARE(nextUptime.mid(2).toHex(), QByteArray("00000006010300400006"));
+        QCOMPARE(nextUptime.mid(2).toHex(), QByteArray("00000006010300400004"));
         peer->write(reply(nextUptime, 124));
         QTRY_COMPARE(uptime->text(), QStringLiteral("124"));
     }

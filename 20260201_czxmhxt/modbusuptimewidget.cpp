@@ -18,8 +18,9 @@ constexpr int PollIntervalMs = 1000;
 constexpr std::array RetryDelayMs = {1000, 2000, 4000, 8000, 10000};
 constexpr int UptimeDataBytes = 4;
 constexpr int DiagnosticsDataBytes = 8;
-constexpr int BoardDataBytes = 12;
-constexpr int MaxResponseSize = 9 + BoardDataBytes;
+constexpr int BoardDataBytes = 8;
+constexpr int VersionDataBytes = 12;
+constexpr int MaxResponseSize = 9 + VersionDataBytes;
 constexpr quint16 SnapshotValid = 0x8000u;
 constexpr quint8 UnitId = 1;
 
@@ -60,7 +61,6 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     , m_bootVersion(new QLabel(tr("未读取"), this))
     , m_boardStatus(new QLabel(this))
     , m_boardFaults(new QLabel(this))
-    , m_bootCause(new QLabel(this))
     , m_connectButton(new QPushButton(tr("连接"), this))
     , m_disconnectButton(new QPushButton(tr("断开"), this))
     , m_requests(new QLabel(this))
@@ -80,8 +80,7 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     m_bootVersion->setObjectName(QStringLiteral("modbusBootVersion"));
     m_boardStatus->setObjectName(QStringLiteral("modbusBoardStatus"));
     m_boardFaults->setObjectName(QStringLiteral("modbusBoardFaults"));
-    m_bootCause->setObjectName(QStringLiteral("modbusBootCause"));
-    for (auto *label : {m_boardStatus, m_boardFaults, m_bootCause})
+    for (auto *label : {m_boardStatus, m_boardFaults})
         label->setWordWrap(true);
     clearBoardStatus();
     m_value->setText(QStringLiteral("—"));
@@ -91,7 +90,6 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     form->addRow(tr("运行时间（秒）"), m_value);
     form->addRow(tr("板卡状态（CCU 快照）"), m_boardStatus);
     form->addRow(tr("板卡故障（CCU 快照）"), m_boardFaults);
-    form->addRow(tr("启动原因"), m_bootCause);
     form->addRow(tr("应用固件"), m_appVersion);
     form->addRow(tr("Bootloader"), m_bootVersion);
     auto *desktopVersion = new QLabel(QCoreApplication::applicationVersion(), this);
@@ -209,11 +207,11 @@ void ModbusUptimeWidget::sendRead(Read read)
         return;
 
     const bool diagnostics = read == Read::Diagnostics;
-    // MBAP + FC03 only: either 0x0042 / 2 or a whole diagnostics snapshot at 0x0300 / 4.
+    // FC03: board snapshot, legacy uptime, versions or diagnostics.
     QByteArray request = QByteArray::fromHex(diagnostics ? "000000000006010303000004"
                                                         : read == Read::Versions ? "000000000006010300040006"
                                                         : m_uptimeOnly ? "000000000006010300420002"
-                                                                       : "000000000006010300400006");
+                                                                       : "000000000006010300400004");
     if (diagnostics)
         resetDiagnostics(tr("正在读取"));
     ++m_transaction;
@@ -241,7 +239,7 @@ void ModbusUptimeWidget::receiveRead()
         return;
     const bool diagnostics = m_pending == Read::Diagnostics;
     const bool versions = m_pending == Read::Versions;
-    const int dataBytes = diagnostics ? DiagnosticsDataBytes : versions ? 12 : m_uptimeOnly ? UptimeDataBytes : BoardDataBytes;
+    const int dataBytes = diagnostics ? DiagnosticsDataBytes : versions ? VersionDataBytes : m_uptimeOnly ? UptimeDataBytes : BoardDataBytes;
     const int normalLength = 3 + dataBytes;
     const quint16 length = word(m_response, 4);
     if (word(m_response, 0) != m_transaction || word(m_response, 2) != 0 ||
@@ -262,7 +260,7 @@ void ModbusUptimeWidget::receiveRead()
             m_bootVersion->setText(tr("未报告"));
             return;
         }
-        if (length != normalLength || octet(m_response, 7) != 3 || octet(m_response, 8) != 12) {
+        if (length != normalLength || octet(m_response, 7) != 3 || octet(m_response, 8) != VersionDataBytes) {
             stopConnection(tr("版本响应格式错误，数据失效"));
             return;
         }
@@ -315,7 +313,7 @@ void ModbusUptimeWidget::receiveRead()
         const quint32 seconds = (quint32(word(m_response, uptimeOffset)) << 16)
                               | word(m_response, uptimeOffset + 2);
         if (m_uptimeOnly) {
-            for (auto *label : {m_boardStatus, m_boardFaults, m_bootCause})
+            for (auto *label : {m_boardStatus, m_boardFaults})
                 label->setText(tr("旧版固件不支持"));
         } else {
             const quint16 status = word(m_response, 9);
@@ -328,24 +326,6 @@ void ModbusUptimeWidget::receiveRead()
                                   tr("反馈故障"), tr("CCU 离线"), tr("CCU 发送故障"), tr("CCU 接收故障"),
                                   tr("CCU 校验故障")}, tr("快照未报告故障"))
                 : tr("未知（尚无快照）"));
-            const quint16 code = word(m_response, 17);
-            const quint16 raw = word(m_response, 19);
-            QString cause;
-            switch (code) {
-            case 1: cause = tr("欠压复位"); break;
-            case 2: cause = tr("复位引脚"); break;
-            case 3: cause = tr("上电复位"); break;
-            case 4: cause = tr("软件复位"); break;
-            case 5: cause = tr("独立看门狗"); break;
-            case 6: cause = tr("窗口看门狗"); break;
-            case 7: cause = tr("低功耗复位"); break;
-            case 8: cause = tr("按钮重启"); break;
-            case 9: cause = tr("上位机触发重启"); break;
-            case 10: cause = tr("CCU 命令触发重启"); break;
-            default: cause = code ? tr("未知（原因码 %1）").arg(code) : tr("未知"); break;
-            }
-            m_bootCause->setText(raw ? tr("%1；原始复位标志 0x%2")
-                                          .arg(cause).arg(raw, 2, 16, QLatin1Char('0')) : cause);
         }
         m_value->setText(QString::number(seconds));
         m_state->setText(tr("在线，数据有效"));
@@ -388,7 +368,7 @@ void ModbusUptimeWidget::stopConnection(const QString &status)
 
 void ModbusUptimeWidget::clearBoardStatus()
 {
-    for (auto *label : {m_boardStatus, m_boardFaults, m_bootCause})
+    for (auto *label : {m_boardStatus, m_boardFaults})
         label->setText(QStringLiteral("—"));
 }
 

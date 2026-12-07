@@ -50,7 +50,6 @@ private:
     QLabel *m_bootVersion;
     QLabel *m_boardStatus;
     QLabel *m_boardFaults;
-    QLabel *m_bootCause;
     QPushButton *m_connectButton;
     QPushButton *m_disconnectButton;
     QLabel *m_requests;

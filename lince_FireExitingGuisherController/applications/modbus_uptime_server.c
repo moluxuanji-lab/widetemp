@@ -8,9 +8,7 @@
 #include <lwip/inet.h>
 #include "modbus_uptime_protocol.h"
 
-/* Defined by the application BSP and CCU observer, respectively. */
-extern uint16_t widetemp_modbus_raw_reset_flags;
-extern uint16_t widetemp_modbus_reset_origin;
+/* Defined by the existing CCU observer. */
 extern uint32_t ccu_modbus_diagnostic_state(void);
 
 #include "config.h"
@@ -96,10 +94,7 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
         const modbus_diagnostic_snapshot snapshot = {
             .status = (uint16_t)(ccu >> 16),
             .faults = (uint16_t)ccu,
-            .uptime = uptime_seconds(),
-            .boot_cause = modbus_boot_cause_from_origin(
-                widetemp_modbus_raw_reset_flags, widetemp_modbus_reset_origin),
-            .reset_flags = widetemp_modbus_raw_reset_flags
+            .uptime = uptime_seconds()
         };
         reply_length = modbus_status_versioned_reply(request, length, &snapshot, SOFT_VERSION,
                             boot_version_valid ? &boot_version : RT_NULL, counters, response);
