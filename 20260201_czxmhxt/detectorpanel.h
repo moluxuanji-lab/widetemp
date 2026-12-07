@@ -9,7 +9,6 @@
 
 class QComboBox;
 class QLabel;
-class QSpinBox;
 class DetectorTrendPlot;
 
 class DetectorPanel : public QWidget
@@ -35,7 +34,6 @@ private:
 
     std::array<Card, DetectorTelemetry::MaxDetectors> m_cards{};
     QLabel *m_state;
-    QSpinBox *m_cardCount;
     QComboBox *m_detector;
     QComboBox *m_field;
     DetectorTrendPlot *m_trend;

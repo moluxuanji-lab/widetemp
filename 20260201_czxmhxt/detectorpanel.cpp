@@ -2,6 +2,8 @@
 #include "detectorpanel.h"
 
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -9,6 +11,7 @@
 #include <QLabel>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPushButton>
 #include <QScrollArea>
 #include <QSettings>
 #include <QSpinBox>
@@ -137,7 +140,6 @@ private:
 DetectorPanel::DetectorPanel(QWidget *parent)
     : QWidget(parent)
     , m_state(new QLabel(tr("未连接"), this))
-    , m_cardCount(new QSpinBox(this))
     , m_detector(new QComboBox(this))
     , m_field(new QComboBox(this))
     , m_trend(new DetectorTrendPlot(this))
@@ -149,14 +151,28 @@ DetectorPanel::DetectorPanel(QWidget *parent)
     summary->addWidget(new QLabel(tr("探测器数据"), this));
     summary->addWidget(m_state);
     summary->addStretch();
-    summary->addWidget(new QLabel(tr("显示卡片数（仅本机）"), this));
-    m_cardCount->setObjectName(QStringLiteral("modbusDetectorDisplayCount"));
-    m_cardCount->setRange(1, DetectorTelemetry::MaxDetectors);
+    auto *openSettings = new QPushButton(tr("设置"), this);
+    openSettings->setObjectName(QStringLiteral("modbusDetectorSettings"));
+    summary->addWidget(openSettings);
+    layout->addLayout(summary);
+
+    auto *settings = new QDialog(this);
+    settings->setObjectName(QStringLiteral("modbusDetectorSettingsDialog"));
+    settings->setWindowTitle(tr("探测器设置"));
+    auto *settingsForm = new QFormLayout(settings);
+    auto *cardCount = new QSpinBox(settings);
+    cardCount->setObjectName(QStringLiteral("modbusDetectorDisplayCount"));
+    cardCount->setRange(1, DetectorTelemetry::MaxDetectors);
     bool settingOk = false;
     const int count = detectorSettings().value(SettingsKey, DetectorTelemetry::MaxDetectors).toInt(&settingOk);
-    m_cardCount->setValue(settingOk ? count : DetectorTelemetry::MaxDetectors);
-    summary->addWidget(m_cardCount);
-    layout->addLayout(summary);
+    cardCount->setValue(settingOk ? count : DetectorTelemetry::MaxDetectors);
+    settingsForm->addRow(tr("探测器数量"), cardCount);
+    settingsForm->addRow(new QLabel(tr("仅调整本机显示的卡片数量。"), settings));
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, settings);
+    buttons->button(QDialogButtonBox::Close)->setText(tr("关闭"));
+    settingsForm->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::rejected, settings, &QDialog::close);
+    connect(openSettings, &QPushButton::clicked, settings, &QDialog::open);
 
     auto *cards = new QWidget;
     auto *grid = new QGridLayout(cards);
@@ -182,7 +198,7 @@ DetectorPanel::DetectorPanel(QWidget *parent)
         card.co = add(tr("CO（ppm）"), QStringLiteral("Co"));
         card.fault = add(tr("自报故障码"), QStringLiteral("Fault"));
         grid->addWidget(group, i / 2, i % 2);
-        group->setVisible(i < m_cardCount->value());
+        group->setVisible(i < cardCount->value());
         m_detector->addItem(tr("探测器 %1").arg(number), i);
     }
     scroll->setWidget(cards);
@@ -203,7 +219,7 @@ DetectorPanel::DetectorPanel(QWidget *parent)
     layout->addLayout(select);
     layout->addWidget(m_trend);
 
-    connect(m_cardCount, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int visible) {
+    connect(cardCount, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int visible) {
         for (int i = 0; i < DetectorTelemetry::MaxDetectors; ++i)
             m_cards[static_cast<size_t>(i)].box->setVisible(i < visible);
         detectorSettings().setValue(SettingsKey, visible);

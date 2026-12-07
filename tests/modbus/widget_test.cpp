@@ -6,6 +6,8 @@ extern "C" {
 }
 
 #include <QLabel>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QComboBox>
 #include <QSettings>
 #include <QSignalSpy>
@@ -54,6 +56,47 @@ private slots:
     {
         QVERIFY(m_settings.isValid());
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settings.path());
+    }
+
+    void detectorCountSettingsAreLocalAndPersistent()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        ModbusUptimeWidget widget(nullptr, QHostAddress::LocalHost, server.serverPort());
+        widget.show();
+        auto *button = widget.findChild<QPushButton *>("modbusDetectorSettings");
+        auto *settings = widget.findChild<QDialog *>("modbusDetectorSettingsDialog");
+        auto *count = widget.findChild<QSpinBox *>("modbusDetectorDisplayCount");
+        QVERIFY(button && settings && count);
+        QVERIFY(button->isVisible());
+        QVERIFY(!settings->isVisible());
+        QCOMPARE(count->parentWidget(), settings);
+        button->click();
+        QTRY_VERIFY(settings->isVisible());
+        auto visibleCards = [](QWidget &page) {
+            int visible = 0;
+            for (int i = 1; i <= DetectorTelemetry::MaxDetectors; ++i) {
+                auto *card = page.findChild<QWidget *>(QStringLiteral("detectorCard%1").arg(i));
+                if (card && !card->isHidden())
+                    ++visible;
+            }
+            return visible;
+        };
+        count->setValue(3);
+        QCOMPARE(visibleCards(widget), 3);
+        count->setValue(4);
+        QCOMPARE(visibleCards(widget), 4);
+        auto *buttons = settings->findChild<QDialogButtonBox *>();
+        QVERIFY(buttons && buttons->button(QDialogButtonBox::Close));
+        buttons->button(QDialogButtonBox::Close)->click();
+        QVERIFY(!settings->isVisible());
+        QVERIFY(!server.hasPendingConnections());
+
+        ModbusUptimeWidget reopened;
+        QCOMPARE(visibleCards(reopened), 4);
+        auto *stored = reopened.findChild<QSpinBox *>("modbusDetectorDisplayCount");
+        QVERIFY(stored);
+        QCOMPARE(stored->value(), 4);
     }
 
     void readsActualFlagsAndSamplesOnOneSession()
