@@ -94,8 +94,9 @@ int main(int argc, char **argv)
                 const auto rx = reinterpret_cast<const uint8_t *>(pdu.constData());
                 const auto reported = mismatch ? uint8_t('A') : configured;
                 auto n = fullSupport ? config_store_reply(rx, pdu.size(), loadFull, saveFull, response) : 0;
+                modbus_uptime_counters counters{};
                 if (n == 0) n = modbus_config_reply_with_writer(rx, pdu.size(), 42,
-                                reported, 'A', support ? persist : nullptr, response);
+                                reported, 'A', support ? persist : nullptr, &counters, response);
                 assert(n >= 9);
                 const QByteArray bytes(reinterpret_cast<const char *>(response), qsizetype(n));
                 const bool wholeWrite = pdu.at(7) == 16;

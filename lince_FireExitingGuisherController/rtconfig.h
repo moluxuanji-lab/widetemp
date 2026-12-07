@@ -202,15 +202,9 @@
 
 /* Static IPv4 Address */
 
-#ifdef WIDETEMP_MODBUS_BENCH
 #define RT_LWIP_IPADDR "192.168.123.100"
 #define RT_LWIP_GWADDR "0.0.0.0"
 #define RT_LWIP_MSKADDR "255.255.255.0"
-#else
-#define RT_LWIP_IPADDR "192.168.62.100"
-#define RT_LWIP_GWADDR "192.168.60.1"
-#define RT_LWIP_MSKADDR "255.255.248.0"
-#endif
 /* end of Static IPv4 Address */
 #define RT_LWIP_UDP
 #define RT_LWIP_TCP

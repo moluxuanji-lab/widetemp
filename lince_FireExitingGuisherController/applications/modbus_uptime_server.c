@@ -85,7 +85,7 @@ static int send_exact(int fd, const uint8_t *buffer, size_t length)
     return 1;
 }
 
-static void serve_client(int fd)
+static void serve_client(int fd, struct modbus_uptime_counters *counters)
 {
     const struct timeval timeout = { MODBUS_IO_TIMEOUT_SECONDS, 0 };
     uint8_t request[MODBUS_TCP_MAX_ADU_SIZE];
@@ -111,23 +111,28 @@ static void serve_client(int fd)
         rt_hw_interrupt_enable(level);
 #ifdef WIDETEMP_MODBUS_CONFIG_FULL_BENCH
         reply_length = config_store_reply(request, length, paras_config_store_load, paras_config_store_save, response);
-        if (reply_length == 0)
-            reply_length = modbus_config_reply(request, length, uptime_seconds(), configured, active, response);
+        if (reply_length != 0)
+            ++counters->accepted_requests;
+        else
+            reply_length = modbus_config_reply(request, length, uptime_seconds(), configured, active, counters, response);
 #elif defined(WIDETEMP_MODBUS_CONFIG_WRITE_BENCH)
         const uint8_t saved = paras_modbus_config_saved_node();
         reply_length = modbus_config_reply_with_writer(request, length, uptime_seconds(),
-                        saved != 0 ? saved : configured, active, paras_modbus_config_store_node, response);
+                        saved != 0 ? saved : configured, active, paras_modbus_config_store_node, counters, response);
 #else
-        reply_length = modbus_config_reply(request, length, uptime_seconds(), configured, active, response);
+        reply_length = modbus_config_reply(request, length, uptime_seconds(), configured, active, counters, response);
 #endif
         if (reply_length == 0 || !send_exact(fd, response, reply_length))
             return;
+        modbus_uptime_response_sent(counters, response, reply_length);
     }
 }
 
 static void modbus_run(void *parameter)
 {
     struct sockaddr_in address = {0};
+    /* One worker serializes requests and their responses, even across reconnects. */
+    struct modbus_uptime_counters counters = {0};
     (void)parameter;
     address.sin_family = AF_INET;
     address.sin_port = htons(MODBUS_PORT);
@@ -141,7 +146,7 @@ static void modbus_run(void *parameter)
                 int client;
                 while ((client = lwip_accept(listener, RT_NULL, RT_NULL)) >= 0) {
                     /* One bounded diagnostic socket; existing service sockets are untouched. */
-                    serve_client(client);
+                    serve_client(client, &counters);
                     lwip_close(client);
                 }
             }
