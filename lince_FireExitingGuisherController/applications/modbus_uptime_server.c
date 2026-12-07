@@ -63,7 +63,7 @@ static int send_exact(int fd, const uint8_t *buffer, size_t length)
     return 1;
 }
 
-static void serve_client(int fd)
+static void serve_client(int fd, struct modbus_uptime_counters *counters)
 {
     const struct timeval timeout = { MODBUS_IO_TIMEOUT_SECONDS, 0 };
     uint8_t request[MODBUS_TCP_MAX_ADU_SIZE];
@@ -77,24 +77,28 @@ static void serve_client(int fd)
     while (read_exact(fd, request, MODBUS_TCP_HEADER_SIZE)) {
         size_t length = modbus_uptime_request_size(request);
         size_t reply_length;
-        const ModbusDetectorSnapshot *detectors = NULL;
         if (length == 0 ||
             !read_exact(fd, request + MODBUS_TCP_HEADER_SIZE, length - MODBUS_TCP_HEADER_SIZE))
             return;
         if (modbus_detector_request(request, length)) {
             Detector_getModbusSnapshot(&snapshot);
-            detectors = &snapshot;
+            reply_length = modbus_readonly_reply(request, length, 0, &snapshot, response, sizeof(response));
+            if (reply_length != 0)
+                ++counters->accepted_requests;
+        } else {
+            reply_length = modbus_uptime_reply(request, length, uptime_seconds(), counters, response);
         }
-        reply_length = modbus_readonly_reply(request, length, uptime_seconds(), detectors,
-                                             response, sizeof(response));
         if (reply_length == 0 || !send_exact(fd, response, reply_length))
             return;
+        modbus_uptime_response_sent(counters, response, reply_length);
     }
 }
 
 static void modbus_run(void *parameter)
 {
     struct sockaddr_in address = {0};
+    /* One worker serializes requests and their responses, even across reconnects. */
+    struct modbus_uptime_counters counters = {0};
     (void)parameter;
     address.sin_family = AF_INET;
     address.sin_port = htons(MODBUS_PORT);
@@ -108,7 +112,7 @@ static void modbus_run(void *parameter)
                 int client;
                 while ((client = lwip_accept(listener, RT_NULL, RT_NULL)) >= 0) {
                     /* One bounded diagnostic socket; existing service sockets are untouched. */
-                    serve_client(client);
+                    serve_client(client, &counters);
                     lwip_close(client);
                 }
             }

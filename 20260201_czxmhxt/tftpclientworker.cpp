@@ -74,7 +74,6 @@ struct TftpClientWorker::CurlTransfer {
     bool attached = false;
     bool responded = false;
     QString localError;
-    char error[CURL_ERROR_SIZE] = {};
     qint64 uploadSize = 0;
     qint64 supplied = 0;
     qint64 acked = 0;
@@ -194,7 +193,6 @@ void TftpClientWorker::startCurlTransfer()
     set(CURLOPT_CONNECTTIMEOUT_MS, StartupTimeoutMs);
     // Deliberately no whole-transfer timeout. The Qt monotonic progress
     // deadline below bounds a stall without capping an active large download.
-    set(CURLOPT_ERRORBUFFER, t.error);
     if (m_currentJob.op == TftpOperation::ReadFile) {
         set(CURLOPT_WRITEFUNCTION, &CurlTransfer::receive);
         set(CURLOPT_WRITEDATA, &t);
@@ -224,7 +222,7 @@ void TftpClientWorker::driveCurlTransfer()
     auto timeout = [this, &t] {
         return t.responded
             ? tr("传输中断：未收到下一有效数据块或确认")
-            : tr("服务器无初始响应：请检查地址、端口和连线");
+            : tr("服务器无初始响应：请检查设备和维护网口连线");
     };
 
     if (t.lastProgress.elapsed() >= (t.responded ? InactivityTimeoutMs : StartupTimeoutMs)) {
@@ -247,7 +245,7 @@ void TftpClientWorker::driveCurlTransfer()
         if (result != CURLE_OK) {
             const QString reason = result == CURLE_OPERATION_TIMEDOUT ? timeout()
                 : !t.localError.isEmpty() ? t.localError
-                : tr("TFTP 错误：%1").arg(QString::fromUtf8(t.error[0] ? t.error : curl_easy_strerror(result)));
+                : tr("TFTP 错误：%1").arg(QString::fromLatin1(curl_easy_strerror(result)));
             finishCurlTransfer(false, reason);
         } else if (m_currentJob.op == TftpOperation::ReadFile && !m_downloadFile->commit()) {
             // libcurl owns the final ACK, which may already be on the wire.
