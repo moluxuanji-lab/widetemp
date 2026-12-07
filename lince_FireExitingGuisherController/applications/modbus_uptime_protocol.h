@@ -20,7 +20,7 @@ typedef struct {
     uint32_t uptime;
 } modbus_diagnostic_snapshot;
 
-/* The bench server owns this state in one worker. It is not reset per socket. */
+/* The maintenance server owns this state in one worker. It is not reset per socket. */
 struct modbus_uptime_counters {
     uint32_t accepted_requests;
     uint32_t exception_responses;

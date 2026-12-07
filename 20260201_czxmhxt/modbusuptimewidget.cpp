@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "modbusuptimewidget.h"
+#include "devicerestartbutton.h"
 #include "detectorpanel.h"
 #include <QVBoxLayout>
 
@@ -207,6 +208,18 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     m_disconnectButton->setMinimumHeight(32);
     buttons->addWidget(m_connectButton);
     buttons->addWidget(m_disconnectButton);
+    auto *restartButton = new DeviceRestartButton(this);
+    buttons->addWidget(restartButton);
+    m_restartButton = restartButton;
+    connect(m_restartButton, &DeviceRestartButton::restartRequested, this, [this](quint64 id) {
+        if (m_connectionState != ConnectionState::Connected || !m_capable || m_socket.state() != QAbstractSocket::ConnectedState) {
+            m_restartButton->finishRestartRequest(id);
+            return;
+        }
+        m_restartRequestId = id;
+        if (m_pending == Read::None)
+            sendRead(Read::Restart);
+    });
     buttons->addStretch();
     m_connectButton->setObjectName(QStringLiteral("modbusUptimeConnect"));
     m_disconnectButton->setObjectName(QStringLiteral("modbusUptimeDisconnect"));
@@ -301,6 +314,10 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     connect(&m_socket, &QTcpSocket::readyRead, this, &ModbusUptimeWidget::receiveRead);
     connect(&m_pollTimer, &QTimer::timeout, this, [this] { sendRead(m_detectorNext && !m_telemetryUnsupported ? Read::Detectors : Read::Uptime); });
     connect(&m_deadline, &QTimer::timeout, this, [this] {
+        if (m_pending == Read::Restart) {
+            stopConnection(tr("未收到重启应答，请重新连接确认设备状态"));
+            return;
+        }
         if (m_connectionState == ConnectionState::Connecting)
             handleConnectionLoss(tr("连接超时"));
         else if (m_connectionState == ConnectionState::Connected && m_pending != Read::None)
@@ -319,6 +336,7 @@ void ModbusUptimeWidget::startConnection()
     if (m_connectionState != ConnectionState::Idle)
         return;
     m_hadConnection = false;
+    m_probeSupported = true;
     m_retryIndex = 0;
     m_connectButton->setEnabled(false);
     m_disconnectButton->setEnabled(true);
@@ -337,6 +355,14 @@ void ModbusUptimeWidget::connectSocket()
 
 void ModbusUptimeWidget::handleConnectionLoss(const QString &reason)
 {
+    if (m_pending == Read::Restart) {
+        stopConnection(tr("重启结果未确认，请重新连接检查设备状态"));
+        return;
+    }
+    // Legacy firmware can close or ignore the optional capability request.
+    // Do not repeat it on automatic reconnects; keep the button unavailable.
+    if (m_pending == Read::Capability)
+        m_probeSupported = false;
     if (!m_hadConnection) {
         stopConnection(tr("%1，请检查网线和设备后手动重试").arg(reason));
         return;
@@ -369,6 +395,15 @@ void ModbusUptimeWidget::sendRead(Read read)
         request[10] = static_cast<char>(DetectorTelemetry::RegisterCount >> 8);
         request[11] = static_cast<char>(DetectorTelemetry::RegisterCount);
     }
+    if (read == Read::Capability)
+        request = QByteArray::fromHex("000000000006010303100001");
+    else if (read == Read::Restart) {
+        if (!m_capable || !m_restartRequestId)
+            return;
+        request = QByteArray::fromHex("000000000006010603100001");
+        m_capable = false;
+        m_restartButton->setRestartAvailable(false);
+    }
     if (diagnostics)
         resetDiagnostics(tr("正在读取"));
     ++m_transaction;
@@ -391,6 +426,10 @@ void ModbusUptimeWidget::receiveRead()
         return;
     }
 
+    if (m_pending == Read::Capability || m_pending == Read::Restart) {
+        receiveRestartOperation();
+        return;
+    }
     m_response += m_socket.read(MaxResponseSize + 1 - m_response.size());
     if (m_response.size() < 7)
         return;
@@ -515,11 +554,20 @@ void ModbusUptimeWidget::receiveRead()
         sendRead(Read::Versions);
         return;
     }
+    if (m_restartRequestId && m_capable) {
+        sendRead(Read::Restart);
+        return;
+    }
+    if (!diagnostics && m_probeSupported) {
+        sendRead(Read::Capability);
+        return;
+    }
     m_refreshDiagnosticsButton->setEnabled(true);
 }
 
 void ModbusUptimeWidget::resetSocket()
 {
+    finishRestart();
     m_pending = Read::None;
     m_pollTimer.stop();
     m_deadline.stop();
@@ -556,6 +604,69 @@ void ModbusUptimeWidget::resetDiagnostics(const QString &status)
     m_requests->setText(QStringLiteral("—"));
     m_exceptions->setText(QStringLiteral("—"));
     m_diagnosticsState->setText(status);
+}
+
+void ModbusUptimeWidget::receiveRestartOperation()
+{
+    m_response += m_socket.read(MaxResponseSize + 1 - m_response.size());
+    if (m_response.size() < 7)
+        return;
+    const quint16 length = word(m_response, 4);
+    const bool restart = m_pending == Read::Restart;
+    const quint8 function = restart ? 6 : 3;
+    if (word(m_response, 0) != m_transaction || word(m_response, 2) != 0 ||
+        octet(m_response, 6) != UnitId || (length != 3 && length != (restart ? 6 : 5)) ||
+        m_response.size() > 6 + length) {
+        stopConnection(tr("Modbus 响应不匹配，数据失效"));
+        return;
+    }
+    if (m_response.size() < 6 + length)
+        return;
+
+    if (length == 3 && octet(m_response, 7) == (function | 0x80)) {
+        m_pending = Read::None;
+        m_refreshDiagnosticsButton->setEnabled(true);
+        m_deadline.stop();
+        finishRestart();
+        if (restart)
+            m_state->setText(tr("设备拒绝重启请求"));
+        else
+            m_probeSupported = false;
+        return;
+    }
+    if (restart && length == 6 && octet(m_response, 7) == 6 &&
+        word(m_response, 8) == 0x0310 && word(m_response, 10) == 1) {
+        stopConnection(tr("设备已接受重启请求，请重新连接确认"));
+        return;
+    }
+    if (!restart && length == 5 && octet(m_response, 7) == 3 &&
+        octet(m_response, 8) == 2) {
+        m_pending = Read::None;
+        m_refreshDiagnosticsButton->setEnabled(true);
+        m_deadline.stop();
+        const auto availability = word(m_response, 9);
+        m_capable = availability == 1;
+        if (availability > 1)
+            m_probeSupported = false;
+        if (!m_capable)
+            finishRestart();
+        else {
+            m_restartButton->setRestartAvailable(true);
+            if (m_restartRequestId)
+                sendRead(Read::Restart);
+        }
+        return;
+    }
+    stopConnection(tr("Modbus 数据格式错误，数据失效"));
+}
+
+void ModbusUptimeWidget::finishRestart()
+{
+    m_capable = false;
+    m_restartButton->setRestartAvailable(false);
+    if (m_restartRequestId)
+        m_restartButton->finishRestartRequest(m_restartRequestId);
+    m_restartRequestId = 0;
 }
 
 void ModbusUptimeWidget::invalidateDetectors(const QString &reason)

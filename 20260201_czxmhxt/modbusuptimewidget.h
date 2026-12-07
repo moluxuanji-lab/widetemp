@@ -13,6 +13,7 @@ class DetectorPanel;
 #include <QTimer>
 #include <QWidget>
 
+class DeviceRestartButton;
 class QLabel;
 class QPushButton;
 
@@ -33,7 +34,7 @@ signals:
 private:
     enum class ConnectionState { Idle, Connecting, Connected, RetryWait };
 
-    enum class Read { None, Uptime, Diagnostics, Detectors, Versions };
+    enum class Read { None, Uptime, Diagnostics, Detectors, Versions, Capability, Restart };
 
     void startConnection();
     void connectSocket();
@@ -77,6 +78,12 @@ private:
     bool m_hadConnection = false;
     bool m_uptimeOnly = false;
     Read m_pending = Read::None;
+    void receiveRestartOperation();
+    void finishRestart();
+    DeviceRestartButton *m_restartButton = nullptr;
+    bool m_probeSupported = true;
+    bool m_capable = false;
+    quint64 m_restartRequestId = 0;
 };
 
 #endif
