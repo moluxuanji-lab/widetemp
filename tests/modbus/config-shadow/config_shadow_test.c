@@ -141,9 +141,50 @@ static void test_whole_bench_reply(void)
 #undef REPLY
 }
 
+static ConfigStoreCache snapshot;
+static unsigned unexpected_writes;
+static ConfigStoreResult cache_only_read(ConfigStore *out)
+{
+    return config_store_cache_read(&snapshot, out);
+}
+static ConfigStoreResult reject_unexpected_write(const ConfigStore *in)
+{
+    (void)in;
+    ++unexpected_writes;
+    return CONFIG_STORE_IO_ERROR;
+}
+
+static void test_cached_config_reads(void)
+{
+    const uint8_t ro[] = {0x12, 0x34, 0, 0, 0, 6, 1, 3, 1, 0x10, 0, 9};
+    uint8_t out[CONFIG_STORE_REPLY_CAPACITY];
+    const ConfigStore active = config_store_default;
+    ConfigStore invalid = active;
+    invalid.cabinet = 0;
+    config_store_cache_seed(&snapshot, CONFIG_STORE_OK, false, NULL, &invalid);
+#define READ_CACHED() config_store_reply(ro, sizeof(ro), cache_only_read, reject_unexpected_write, out)
+    assert(READ_CACHED() == 9 && out[7] == 0x83 && out[8] == 3);
+    config_store_cache_seed(&snapshot, CONFIG_STORE_IO_ERROR, false, NULL, &active);
+    assert(READ_CACHED() == 9 && out[8] == 4);
+    config_store_cache_seed(&snapshot, CONFIG_STORE_OK, false, NULL, &active);
+    for (unsigned i = 0; i < 40; ++i)
+        assert(READ_CACHED() == 27 && out[26] == active.brightness);
+    ConfigStore pending = active;
+    pending.brightness = 8;
+    config_store_cache_commit(&snapshot, CONFIG_STORE_IO_ERROR, &pending);
+    assert(READ_CACHED() == 27 && out[26] == active.brightness);
+    config_store_cache_commit(&snapshot, CONFIG_STORE_OK, &pending);
+    assert(READ_CACHED() == 27 && out[26] == pending.brightness && active.brightness == 7);
+    config_store_cache_seed(&snapshot, CONFIG_STORE_OK, true, &pending, &active);
+    assert(READ_CACHED() == 27 && out[26] == pending.brightness);
+    assert(unexpected_writes == 0);
+#undef READ_CACHED
+}
+
 int main(void)
 {
     test_codec();
+    test_cached_config_reads();
     test_whole_bench_reply();
     test_storage();
     puts("whole configuration host model passed");

@@ -27,7 +27,8 @@ uint8_t configured = 'A';
 uint8_t result = 0;
 ConfigStore full = config_store_default;
 int fullWrites = 0;
-ConfigStoreResult loadFull(ConfigStore *c) { *c = full; return CONFIG_STORE_OK; }
+ConfigStoreResult fullReadResult = CONFIG_STORE_OK;
+ConfigStoreResult loadFull(ConfigStore *c) { *c = full; return fullReadResult; }
 ConfigStoreResult saveFull(const ConfigStore *c) { ++fullWrites; full = *c; return CONFIG_STORE_OK; }
 uint8_t persist(uint8_t node)
 {
@@ -155,6 +156,11 @@ int main(int argc, char **argv)
     assert(done() && writes == 4 && configured == 'B' && !write->isEnabled());
     assert(status->text().contains(QStringLiteral("未能确认持久化")));
     fullSupport = true;
+    fullReadResult = CONFIG_STORE_INVALID;
+    read->click();
+    assert(done() && !write->isEnabled() && !restore->isEnabled());
+    assert(status->text().contains(QStringLiteral("原有配置缺失或无效")));
+    fullReadResult = CONFIG_STORE_OK;
     read->click();
     assert(done() && write->isEnabled());
     auto *smoke = view.findChild<QSpinBox *>("configField0");

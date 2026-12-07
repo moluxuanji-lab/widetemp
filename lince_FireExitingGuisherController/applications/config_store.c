@@ -195,3 +195,29 @@ size_t config_store_reply(const uint8_t *r, size_t n, ConfigStoreRead read,
     out[8] = result == CONFIG_STORE_INVALID ? 3 : result == CONFIG_STORE_BUSY ? 6 : 4;
     return 9;
 }
+
+void config_store_cache_seed(ConfigStoreCache *cache, ConfigStoreResult result, bool present,
+                             const ConfigStore *stored, const ConfigStore *fallback)
+{
+    const ConfigStore *candidate = present ? stored : fallback;
+    cache->result = result;
+    if (result == CONFIG_STORE_OK && config_store_valid(candidate))
+        cache->value = *candidate;
+    else if (result == CONFIG_STORE_OK)
+        cache->result = CONFIG_STORE_INVALID;
+}
+
+ConfigStoreResult config_store_cache_read(const ConfigStoreCache *cache, ConfigStore *out)
+{
+    if (cache->result == CONFIG_STORE_OK)
+        *out = cache->value;
+    return cache->result;
+}
+
+void config_store_cache_commit(ConfigStoreCache *cache, ConfigStoreResult result, const ConfigStore *value)
+{
+    if (result == CONFIG_STORE_OK && config_store_valid(value)) {
+        cache->value = *value;
+        cache->result = CONFIG_STORE_OK;
+    }
+}

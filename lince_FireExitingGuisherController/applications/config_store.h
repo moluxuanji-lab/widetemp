@@ -39,4 +39,12 @@ typedef ConfigStoreResult (*ConfigStoreWrite)(const ConfigStore *);
 size_t config_store_reply(const uint8_t *frame, size_t length, ConfigStoreRead read,
                           ConfigStoreWrite write, uint8_t response[CONFIG_STORE_REPLY_CAPACITY]);
 ConfigStoreResult config_store_load_present(const ConfigStoreSlots *, ConfigStore *, bool *);
+typedef struct {
+    ConfigStore value;
+    ConfigStoreResult result;
+} ConfigStoreCache;
+void config_store_cache_seed(ConfigStoreCache *, ConfigStoreResult, bool,
+                             const ConfigStore *stored, const ConfigStore *fallback);
+ConfigStoreResult config_store_cache_read(const ConfigStoreCache *, ConfigStore *);
+void config_store_cache_commit(ConfigStoreCache *, ConfigStoreResult, const ConfigStore *);
 #endif

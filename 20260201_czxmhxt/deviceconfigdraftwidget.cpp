@@ -160,7 +160,9 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
                 if (response != (function | 0x80)) { fail(); return; }
                 if (!writing && function == 3 && whole && bytes.at(8) == 2) {
                     if (!send(oldRead)) fail();
-                } else if (writing && bytes.at(8) == 6)
+                } else if (!writing && whole && bytes.at(8) == 3)
+                    finish(tr("设备原有配置缺失或无效。请先核对设备配置，禁止写入。"));
+                else if (writing && bytes.at(8) == 6)
                     finish(tr("设备忙，请读取后再操作。"));
                 else if (writing && function != 3)
                     finish(tr("设备拒绝写入或未能确认持久化，请重新读取。"));
@@ -204,7 +206,9 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             if (configured && active && configured != active) message += tr("\n重启后生效。");
             finish(message, schema);
         });
-        timer->start(3000);
+        // A first whole transaction may scan absent FlashDB keys and erase/program.
+        // Never retransmit a write on timeout; re-read state once the device is ready.
+        timer->start(batch ? 15000 : 3000);
         sock->connectToHost(address, port);
     };
     connect(read, &QPushButton::clicked, this, [=] { transact(-1, {}); });

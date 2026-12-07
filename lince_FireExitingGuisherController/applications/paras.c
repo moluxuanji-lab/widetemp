@@ -38,7 +38,7 @@ Q_DEFINE_THIS_FILE
 static struct rt_mutex bench_db_lock;
 static volatile uint8_t bench_saved_node;
 #ifdef WIDETEMP_MODBUS_CONFIG_FULL_BENCH
-static ConfigStore bench_boot_config;
+static ConfigStoreCache bench_whole_cache = { .result = CONFIG_STORE_IO_ERROR };
 static bool bench_using_whole_config;
 #endif
 #endif
@@ -111,14 +111,8 @@ ConfigStoreResult paras_config_store_load(ConfigStore *out)
     if (rt_mutex_take(&bench_db_lock, 0) != RT_EOK)
         return CONFIG_STORE_BUSY;
 #ifdef WIDETEMP_MODBUS_CONFIG_FULL_BENCH
-    bool present = false;
-    ConfigStoreResult result = config_store_flashdb_load_present(&paras_inst.db, out, &present);
-    if (result == CONFIG_STORE_OK && !present) {
-        if (config_store_valid(&bench_boot_config))
-            *out = bench_boot_config;
-        else
-            result = CONFIG_STORE_IO_ERROR;
-    }
+    /* The socket must not crawl the external FlashDB for absent keys. */
+    const ConfigStoreResult result = config_store_cache_read(&bench_whole_cache, out);
 #else
     const ConfigStoreResult result = config_store_flashdb_load(&paras_inst.db, out);
 #endif
@@ -130,7 +124,18 @@ ConfigStoreResult paras_config_store_save(const ConfigStore *next)
 {
     if (rt_mutex_take(&bench_db_lock, 0) != RT_EOK)
         return CONFIG_STORE_BUSY;
+#ifdef WIDETEMP_MODBUS_CONFIG_FULL_BENCH
+    if (bench_whole_cache.result != CONFIG_STORE_OK) {
+        const ConfigStoreResult unavailable = bench_whole_cache.result;
+        rt_mutex_release(&bench_db_lock);
+        return unavailable;
+    }
+#endif
     const ConfigStoreResult result = config_store_flashdb_save(&paras_inst.db, next);
+#ifdef WIDETEMP_MODBUS_CONFIG_FULL_BENCH
+    /* Save returns OK only after verification; no publication to the live AO. */
+    config_store_cache_commit(&bench_whole_cache, result, next);
+#endif
     rt_mutex_release(&bench_db_lock);
     return result;
 }
@@ -586,7 +591,8 @@ int db_paras_init(void) {
     bool present = false;
     ConfigStore staged;
     struct setting *p = &me->setting;
-    if (config_store_flashdb_load_present(&me->db, &staged, &present) == CONFIG_STORE_OK && present) {
+    const ConfigStoreResult load_result = config_store_flashdb_load_present(&me->db, &staged, &present);
+    if (load_result == CONFIG_STORE_OK && present) {
         bench_using_whole_config = true;
         p->node = (uint8_t)staged.node;
         p->smokepre = staged.smoke;
@@ -597,8 +603,9 @@ int db_paras_init(void) {
         p->cabinet_id = (uint8_t)staged.cabinet;
         p->bright = (uint8_t)staged.brightness;
     }
-    bench_boot_config = (ConfigStore){p->node, p->smokepre, p->tempWarn, p->tempAlarm,
+    const ConfigStore fallback = {p->node, p->smokepre, p->tempWarn, p->tempAlarm,
         (uint16_t)(p->detector_mask >> 16), (uint16_t)p->detector_mask, p->bms_mask, p->cabinet_id, p->bright};
+    config_store_cache_seed(&bench_whole_cache, load_result, present, &staged, &fallback);
     bench_saved_node = p->node;
 #endif
 #endif
