@@ -7,6 +7,11 @@
 #include <lwip/sockets.h>
 #include <lwip/inet.h>
 #include "modbus_uptime_protocol.h"
+#include "config.h"
+
+#if SOFT_VERSION > UINT16_MAX
+#error "SOFT_VERSION exceeds Modbus version register width"
+#endif
 #ifdef WIDETEMP_MODBUS_CONFIG_FULL_BENCH
 #include "config_store.h"
 extern ConfigStoreResult paras_config_store_load(ConfigStore *);
@@ -36,6 +41,8 @@ void modbus_note_active_node(uint8_t node)
 static struct rt_timer uptime_timer;
 static rt_tick_t last_tick;
 static uint64_t elapsed_ticks;
+static struct modbus_boot_version boot_version;
+static int boot_version_valid;
 
 /* Sample periodically even when nobody is connected, so RT-Thread tick wraps
  * do not reset the uptime. Reads and updates are atomic on this F407 BSP. */
@@ -92,7 +99,7 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
 #ifdef WIDETEMP_MODBUS_CONFIG_FULL_BENCH
     uint8_t response[CONFIG_STORE_REPLY_CAPACITY];
 #else
-    uint8_t response[MODBUS_CONFIG_RESPONSE_CAPACITY];
+    uint8_t response[MODBUS_VERSION_RESPONSE_CAPACITY];
 #endif
 
     if (lwip_setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0 ||
@@ -114,13 +121,16 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
         if (reply_length != 0)
             ++counters->accepted_requests;
         else
-            reply_length = modbus_config_reply(request, length, uptime_seconds(), configured, active, counters, response);
+            reply_length = modbus_config_versioned_reply(request, length, uptime_seconds(), configured, active, NULL, SOFT_VERSION,
+                boot_version_valid ? &boot_version : RT_NULL, counters, response);
 #elif defined(WIDETEMP_MODBUS_CONFIG_WRITE_BENCH)
         const uint8_t saved = paras_modbus_config_saved_node();
-        reply_length = modbus_config_reply_with_writer(request, length, uptime_seconds(),
-                        saved != 0 ? saved : configured, active, paras_modbus_config_store_node, counters, response);
+        reply_length = modbus_config_versioned_reply(request, length, uptime_seconds(),
+                        saved != 0 ? saved : configured, active, paras_modbus_config_store_node, SOFT_VERSION,
+                        boot_version_valid ? &boot_version : RT_NULL, counters, response);
 #else
-        reply_length = modbus_config_reply(request, length, uptime_seconds(), configured, active, counters, response);
+        reply_length = modbus_config_versioned_reply(request, length, uptime_seconds(), configured, active, NULL, SOFT_VERSION,
+                boot_version_valid ? &boot_version : RT_NULL, counters, response);
 #endif
         if (reply_length == 0 || !send_exact(fd, response, reply_length))
             return;
@@ -159,6 +169,8 @@ static void modbus_run(void *parameter)
 static int modbus_uptime_start(void)
 {
     rt_thread_t worker;
+    boot_version_valid = modbus_read_boot_version(
+        (const uint8_t *)(uintptr_t)0x08000000u, 0x00020000u, &boot_version);
     last_tick = rt_tick_get();
     elapsed_ticks = last_tick;
     rt_timer_init(&uptime_timer, "mbtime", uptime_sample, RT_NULL, RT_TICK_PER_SECOND,

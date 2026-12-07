@@ -15,6 +15,7 @@ struct modbus_uptime_counters {
     uint32_t exception_responses;
 };
 #define MODBUS_CONFIG_RESPONSE_CAPACITY MODBUS_UPTIME_RESPONSE_CAPACITY
+#define MODBUS_VERSION_RESPONSE_CAPACITY 21
 #define MODBUS_CONFIG_DEFAULT_NODE 'A'
 
 /* Durable writer returns 0 on verified success, 4 on failure, or 6 when busy. */
@@ -46,6 +47,28 @@ size_t modbus_config_reply_with_writer(const uint8_t *request, size_t request_si
                                       uint8_t active_node, ModbusConfigStoreNode writer,
                                       struct modbus_uptime_counters *counters,
                                       uint8_t response[MODBUS_CONFIG_RESPONSE_CAPACITY]);
+
+/* FC03 0x0004..0x0009: schema, app raw version, boot-valid flags,
+ * Bootloader major/minor/patch. Absent metadata clears the validity flag. */
+struct modbus_boot_version {
+    uint16_t major, minor, patch;
+};
+
+/* Decode the installed STM32F407 Bootloader image, not the application. */
+int modbus_read_boot_version(const uint8_t *flash, size_t size,
+                             struct modbus_boot_version *version);
+
+size_t modbus_versioned_reply(const uint8_t *request, size_t request_size,
+                              uint32_t uptime_seconds, uint16_t application_version,
+                              const struct modbus_boot_version *boot,
+                              struct modbus_uptime_counters *counters,
+                              uint8_t response[MODBUS_VERSION_RESPONSE_CAPACITY]);
+size_t modbus_config_versioned_reply(const uint8_t *request, size_t request_size,
+                                     uint32_t uptime_seconds, uint8_t configured_node, uint8_t active_node,
+                                     ModbusConfigStoreNode writer, uint16_t application_version,
+                                     const struct modbus_boot_version *boot,
+                                     struct modbus_uptime_counters *counters,
+                                     uint8_t response[MODBUS_VERSION_RESPONSE_CAPACITY]);
 
 #ifdef WIDETEMP_MODBUS_BENCH
 /* Board-side snapshots and explicitly enabled bench persistence. */

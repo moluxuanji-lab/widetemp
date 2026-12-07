@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(20260201_czxmhxt VERSION 0.1 LANGUAGES CXX)
+project(20260201_czxmhxt VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTOMOC ON)
@@ -82,6 +82,8 @@ else()
     endif()
 endif()
 
+target_compile_definitions(20260201_czxmhxt PRIVATE WIDETEMP_DESKTOP_VERSION="${PROJECT_VERSION}")
+
 target_link_libraries(20260201_czxmhxt PRIVATE Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Sql)
 
 find_package(CURL 8.14 REQUIRED)
@@ -96,7 +98,7 @@ endif()
 set_target_properties(20260201_czxmhxt PROPERTIES
     ${BUNDLE_ID_OPTION}
     MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
-    MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
+    MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
     MACOSX_BUNDLE TRUE
     WIN32_EXECUTABLE TRUE
 )
@@ -129,6 +131,7 @@ if(WIDETEMP_BUILD_MODBUS_TESTS)
     target_include_directories(modbus_uptime_widget_test PRIVATE "${MODBUS_FW_DIR}")
     target_link_libraries(modbus_uptime_widget_test PRIVATE
         Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Test)
+    target_compile_definitions(modbus_uptime_widget_test PRIVATE WIDETEMP_DESKTOP_VERSION="${PROJECT_VERSION}")
     add_test(NAME modbus_uptime_widget COMMAND modbus_uptime_widget_test)
     set_tests_properties(modbus_uptime_widget PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(modbus_config_widget_test
