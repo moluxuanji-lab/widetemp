@@ -4,6 +4,7 @@
 
 #include <QLabel>
 #include <QList>
+#include <QSignalSpy>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QMessageBox>
@@ -147,7 +148,13 @@ private slots:
                         socket->write(frame.left(2) + QByteArray::fromHex("000000070103040000002a"));
                     else if (frame.mid(7, 5) == QByteArray::fromHex("0300040006"))
                         socket->write(frame.left(2) + QByteArray::fromHex("00000003018302"));
-                    else if (frame.mid(7, 5) == QByteArray::fromHex("0303100001"))
+                    else if (frame.mid(7, 5) == QByteArray::fromHex("030080002a")) {
+                        // Continue the real telemetry polling sequence on this same loopback socket.
+                        QByteArray payload(DetectorTelemetry::PayloadBytes, '\0');
+                        payload[1] = 1; // Version 1.
+                        payload[3] = 8; // Eight offline slots.
+                        socket->write(frame.left(2) + QByteArray::fromHex("00000057010354") + payload);
+                    } else if (frame.mid(7, 5) == QByteArray::fromHex("0303100001"))
                         socket->write(frame.left(2) + (armed ? QByteArray::fromHex("000000050103020001")
                                                                : QByteArray::fromHex("000000050103020000")));
                     else if (frame.mid(7, 5) == QByteArray::fromHex("0603100001")) {
@@ -165,7 +172,9 @@ private slots:
         auto *connectButton = page.findChild<QPushButton *>(QStringLiteral("modbusUptimeConnect"));
         auto *state = page.findChild<QLabel *>(QStringLiteral("modbusUptimeState"));
         QVERIFY(button && connectButton && state);
+        QSignalSpy snapshots(&page, &ModbusUptimeWidget::detectorSnapshotReceived);
         connectButton->click();
+        QTRY_VERIFY(snapshots.size() >= 1);
         QTRY_VERIFY(button->isEnabled());
         button->click();
         auto *dialog = confirmation(*button);

@@ -18,6 +18,11 @@ ${PROJECT_SOURCE_DIR}/Header\ Files
 )
 
 set(RESTART_UI_SOURCES devicerestartbutton.h devicerestartbutton.cpp)
+set(MODBUS_QT_SOURCES
+        modbusuptimewidget.h modbusuptimewidget.cpp
+        detectortelemetry.h detectortelemetry.cpp
+        detectorpanel.h detectorpanel.cpp
+)
 
 set(PROJECT_SOURCES
         ${RESTART_UI_SOURCES}
@@ -25,8 +30,7 @@ set(PROJECT_SOURCES
         mainwindow.cpp
         mainwindow.h
         mainwindow.ui
-        modbusuptimewidget.cpp
-        modbusuptimewidget.h
+        ${MODBUS_QT_SOURCES}
 )
 
 if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
@@ -120,20 +124,23 @@ if(QT_VERSION_MAJOR EQUAL 6)
     qt_finalize_executable(20260201_czxmhxt)
 endif()
 
-option(WIDETEMP_BUILD_MODBUS_TESTS "Build loopback Modbus uptime tests" OFF)
+option(WIDETEMP_BUILD_MODBUS_TESTS "Build loopback Modbus monitoring tests" OFF)
 if(WIDETEMP_BUILD_MODBUS_TESTS)
     enable_language(C)
     enable_testing()
     find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Test)
     set(MODBUS_FW_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../lince_FireExitingGuisherController/applications")
     set(MODBUS_TEST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../tests/modbus")
+    set(MODBUS_PROTOCOL_SOURCES
+        "${MODBUS_FW_DIR}/modbus_uptime_protocol.c"
+        "${MODBUS_FW_DIR}/modbus_detector_telemetry.c")
     add_executable(modbus_uptime_protocol_test
-        "${MODBUS_TEST_DIR}/protocol_test.c" "${MODBUS_FW_DIR}/modbus_uptime_protocol.c")
+        "${MODBUS_TEST_DIR}/protocol_test.c" ${MODBUS_PROTOCOL_SOURCES})
     target_include_directories(modbus_uptime_protocol_test PRIVATE "${MODBUS_FW_DIR}")
     add_test(NAME modbus_uptime_protocol COMMAND modbus_uptime_protocol_test)
     add_executable(modbus_uptime_widget_test
-        "${MODBUS_TEST_DIR}/widget_test.cpp" "${MODBUS_FW_DIR}/modbus_uptime_protocol.c"
-        modbusuptimewidget.h modbusuptimewidget.cpp ${RESTART_UI_SOURCES})
+        "${MODBUS_TEST_DIR}/widget_test.cpp" ${MODBUS_PROTOCOL_SOURCES}
+        ${MODBUS_QT_SOURCES} ${RESTART_UI_SOURCES})
     target_include_directories(modbus_uptime_widget_test PRIVATE "${MODBUS_FW_DIR}")
     target_link_libraries(modbus_uptime_widget_test PRIVATE
         Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Test)
@@ -148,7 +155,7 @@ if(WIDETEMP_BUILD_RESTART_TESTS)
     find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Test)
     add_executable(widetemp_restart_button_test
         "${CMAKE_CURRENT_SOURCE_DIR}/../tests/restart/widget_test.cpp"
-        ${RESTART_UI_SOURCES} modbusuptimewidget.h modbusuptimewidget.cpp)
+        ${RESTART_UI_SOURCES} ${MODBUS_QT_SOURCES})
     target_link_libraries(widetemp_restart_button_test PRIVATE
         Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Test)
     target_compile_definitions(widetemp_restart_button_test PRIVATE WIDETEMP_RESTART_BENCH)
