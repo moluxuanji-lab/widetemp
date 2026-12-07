@@ -146,6 +146,8 @@ private slots:
                     pending.remove(0, 12);
                     if (frame.mid(7, 5) == QByteArray::fromHex("0300420002"))
                         socket->write(frame.left(2) + QByteArray::fromHex("000000070103040000002a"));
+                    else if (frame.mid(7, 5) == QByteArray::fromHex("0300400004"))
+                        socket->write(frame.left(2) + QByteArray::fromHex("0000000b010308800080000000002a"));
                     else if (frame.mid(7, 5) == QByteArray::fromHex("0300040006"))
                         socket->write(frame.left(2) + QByteArray::fromHex("00000003018302"));
                     else if (frame.mid(7, 5) == QByteArray::fromHex("030080002a")) {

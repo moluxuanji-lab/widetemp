@@ -7,6 +7,10 @@
 #include <lwip/sockets.h>
 #include <lwip/inet.h>
 #include "modbus_uptime_protocol.h"
+
+/* Defined by the existing CCU observer. */
+extern uint32_t ccu_modbus_diagnostic_state(void);
+
 #include "config.h"
 
 #if SOFT_VERSION > UINT16_MAX
@@ -129,7 +133,7 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
     const struct timeval timeout = { MODBUS_IO_TIMEOUT_SECONDS, 0 };
     uint8_t request[MODBUS_TCP_MAX_ADU_SIZE];
     uint8_t response[MODBUS_DETECTOR_REPLY_CAPACITY];
-    ModbusDetectorSnapshot snapshot;
+    ModbusDetectorSnapshot detector_snapshot;
 
     if (lwip_setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0 ||
         lwip_setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) != 0)
@@ -159,13 +163,19 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
         }
 #endif
         if (modbus_detector_request(request, length)) {
-            Detector_getModbusSnapshot(&snapshot);
-            reply_length = modbus_readonly_reply(request, length, 0, &snapshot, response, sizeof(response));
+            Detector_getModbusSnapshot(&detector_snapshot);
+            reply_length = modbus_readonly_reply(request, length, 0, &detector_snapshot, response, sizeof(response));
             if (reply_length != 0)
                 ++counters->accepted_requests;
         } else {
-            reply_length = modbus_versioned_reply(request, length, uptime_seconds(), SOFT_VERSION,
-                                                 boot_version_valid ? &boot_version : RT_NULL, counters, response);
+            const uint32_t ccu = ccu_modbus_diagnostic_state();
+            const modbus_diagnostic_snapshot snapshot = {
+                .status = (uint16_t)(ccu >> 16),
+                .faults = (uint16_t)ccu,
+                .uptime = uptime_seconds()
+            };
+            reply_length = modbus_status_versioned_reply(request, length, &snapshot, SOFT_VERSION,
+                                boot_version_valid ? &boot_version : RT_NULL, counters, response);
         }
         if (reply_length == 0 || !send_exact(fd, response, reply_length))
             return;
