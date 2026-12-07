@@ -27,8 +27,10 @@ QByteArray reply(const QByteArray &request, quint32 seconds, modbus_uptime_count
     modbus_uptime_counters unused{};
     if (!counters)
         counters = &unused;
-    const size_t count = modbus_uptime_reply(reinterpret_cast<const uint8_t *>(request.constData()),
-                                            request.size(), seconds, counters, bytes);
+    const modbus_diagnostic_snapshot snapshot{
+        MODBUS_CCU_SNAPSHOT_VALID | 1u, MODBUS_CCU_SNAPSHOT_VALID | 0x20u, seconds};
+    const size_t count = modbus_diagnostic_reply(reinterpret_cast<const uint8_t *>(request.constData()),
+                                                 request.size(), &snapshot, counters, bytes);
     modbus_uptime_response_sent(counters, bytes, count);
     return QByteArray(reinterpret_cast<const char *>(bytes), static_cast<int>(count));
 }
@@ -146,7 +148,7 @@ private slots:
         auto *peer = server.nextPendingConnection();
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         const auto uptime = peer->readAll();
-        QCOMPARE(uptime.mid(2).toHex(), QByteArray("00000006010300420002"));
+        QCOMPARE(uptime.mid(2).toHex(), QByteArray("00000006010300400004"));
         peer->write(reply(uptime, 1234));
         rejectLegacyVersion(peer);
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
@@ -206,7 +208,7 @@ private slots:
         // A display setting changes only the PC, not requests or collected slots.
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         const auto nextUptime = peer->readAll();
-        QCOMPARE(nextUptime.mid(2).toHex(), QByteArray("00000006010300420002"));
+        QCOMPARE(nextUptime.mid(2).toHex(), QByteArray("00000006010300400004"));
         peer->write(reply(nextUptime, 1235));
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         const auto nextTelemetry = peer->readAll();
@@ -324,19 +326,19 @@ private slots:
         auto *peer = server.nextPendingConnection();
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         QByteArray request = peer->readAll();
-        QCOMPARE(request.mid(2).toHex(), QByteArray("00000006010300420002"));
+        QCOMPARE(request.mid(2).toHex(), QByteArray("00000006010300400004"));
 
         // Use the actual firmware responder, but intentionally fragment TCP delivery.
         QByteArray first = reply(request, 65538);
-        QCOMPARE(first.size(), 13);
+        QCOMPARE(first.size(), 17);
         peer->write(first.left(5));
         peer->flush();
         QTest::qWait(20);
         QCOMPARE(value->text(), Unavailable);
         peer->write(first.mid(5));
         QTRY_COMPARE(value->text(), QStringLiteral("65538"));
-        QCOMPARE(state->text(), QStringLiteral("在线，数据有效"));
         rejectLegacyVersion(peer);
+        QCOMPARE(state->text(), QStringLiteral("在线，数据有效"));
 
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         request = peer->readAll();
@@ -346,12 +348,18 @@ private slots:
         peer->write(unsupported);
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         request = peer->readAll();
-        QCOMPARE(request.mid(2).toHex(), QByteArray("00000006010300420002"));
+        QCOMPARE(request.mid(2).toHex(), QByteArray("00000006010300400004"));
         peer->write(reply(request, 65539));
         QTRY_COMPARE(value->text(), QStringLiteral("65539"));
+        auto *status = widget.findChild<QLabel *>("modbusBoardStatus");
+        auto *faults = widget.findChild<QLabel *>("modbusBoardFaults");
+        QCOMPARE(status->text(), QStringLiteral("一级报警"));
+        QCOMPARE(faults->text(), QStringLiteral("CCU 离线"));
         peer->disconnectFromHost();
         QTRY_COMPARE(value->text(), Unavailable);
         QVERIFY(state->text().contains(QStringLiteral("数据失效")));
+        QCOMPARE(status->text(), Unavailable);
+        QCOMPARE(faults->text(), Unavailable);
         QVERIFY(!start->isEnabled());
         QVERIFY(state->text().contains(QStringLiteral("1 秒后重连")));
         QTRY_VERIFY(server.hasPendingConnections());
@@ -452,7 +460,7 @@ private slots:
         QTRY_VERIFY(server.hasPendingConnections());
         auto *silentPeer = server.nextPendingConnection();
         QTRY_COMPARE(silentPeer->bytesAvailable(), qint64(12));
-        QCOMPARE(silentPeer->readAll().mid(2).toHex(), QByteArray("00000006010300420002"));
+        QCOMPARE(silentPeer->readAll().mid(2).toHex(), QByteArray("00000006010300400004"));
         QCOMPARE(value->text(), Unavailable);
         QVERIFY(!refresh->isEnabled());
         QTRY_VERIFY(state->text().contains(QStringLiteral("读取超时")));
@@ -497,6 +505,29 @@ private slots:
         QVERIFY(!server.hasPendingConnections());
         QVERIFY(start->isEnabled());
         QVERIFY(!stop->isEnabled());
+    }
+
+    void readsUptimeFromLegacyFirmware()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        ModbusUptimeWidget widget(nullptr, QHostAddress::LocalHost, server.serverPort());
+        widget.findChild<QPushButton *>("modbusUptimeConnect")->click();
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *peer = server.nextPendingConnection();
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        const QByteArray board = peer->readAll();
+        QCOMPARE(board.mid(2).toHex(), QByteArray("00000006010300400004"));
+        QByteArray unsupported = board.left(7);
+        unsupported[5] = 3;
+        unsupported += QByteArray::fromHex("8302");
+        peer->write(unsupported);
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        const auto uptime = peer->readAll();
+        QCOMPARE(uptime.mid(2).toHex(), QByteArray("00000006010300420002"));
+        peer->write(reply(uptime, 77));
+        QTRY_COMPARE(widget.findChild<QLabel *>("modbusUptimeValue")->text(), QStringLiteral("77"));
+        QCOMPARE(widget.findChild<QLabel *>("modbusBoardStatus")->text(), QStringLiteral("旧版固件不支持"));
     }
 
     void rejectsMismatchedTransaction()
@@ -611,7 +642,7 @@ private slots:
         peer->write(reply(detectorProbe, 124));
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         const QByteArray nextUptime = peer->readAll();
-        QCOMPARE(nextUptime.mid(2).toHex(), QByteArray("00000006010300420002"));
+        QCOMPARE(nextUptime.mid(2).toHex(), QByteArray("00000006010300400004"));
         peer->write(reply(nextUptime, 124));
         QTRY_COMPARE(uptime->text(), QStringLiteral("124"));
     }
