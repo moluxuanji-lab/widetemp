@@ -33,7 +33,7 @@ signals:
 private:
     enum class ConnectionState { Idle, Connecting, Connected, RetryWait };
 
-    enum class Read { None, Uptime, Diagnostics, Detectors };
+    enum class Read { None, Uptime, Diagnostics, Detectors, Versions };
 
     void startConnection();
     void connectSocket();
@@ -54,6 +54,8 @@ private:
     const quint16 m_port;
     QLabel *m_value;
     QLabel *m_state;
+    QLabel *m_appVersion;
+    QLabel *m_bootVersion;
     QPushButton *m_connectButton;
     QPushButton *m_disconnectButton;
     QLabel *m_requests;
@@ -64,6 +66,7 @@ private:
     bool m_detectorStreamActive = false;
     bool m_telemetryUnsupported = false;
     bool m_detectorNext = false;
+    bool m_versionRead = false;
     QByteArray m_response;
     quint16 m_transaction = 0;
     ConnectionState m_connectionState = ConnectionState::Idle;

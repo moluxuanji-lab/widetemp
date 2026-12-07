@@ -35,10 +35,83 @@ size_t modbus_uptime_request_size(const uint8_t header[MODBUS_TCP_HEADER_SIZE])
     return 6 + length;
 }
 
+/* F407 vector table: 16 core vectors plus 82 external IRQs. The anchor
+ * lies in the first erase sector, so legacy images cannot inherit it after
+ * a normal sector-erasing bootloader reflash. */
+#define BOOT_FLASH_BASE UINT32_C(0x08000000)
+#define BOOT_FLASH_SIZE UINT32_C(0x00020000)
+#define BOOT_ANCHOR (98u * 4u)
+#define BOOT_RECORD_SIZE 40u
+
+static uint32_t read_le_u32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
 static void write_u16(uint8_t *p, uint16_t value)
 {
     p[0] = (uint8_t)(value >> 8);
     p[1] = (uint8_t)value;
+}
+
+static int version_component(const uint8_t **cursor, const uint8_t *end, uint16_t *value)
+{
+    const uint8_t *p = *cursor;
+    uint32_t decimal = 0;
+    if (p == end || *p < '0' || *p > '9')
+        return 0;
+    do {
+        decimal = decimal * 10u + (uint32_t)(*p++ - '0');
+        if (decimal > UINT16_MAX)
+            return 0;
+    } while (p < end && *p >= '0' && *p <= '9');
+    *cursor = p;
+    *value = (uint16_t)decimal;
+    return 1;
+}
+
+int modbus_read_boot_version(const uint8_t *flash, size_t size,
+                             struct modbus_boot_version *version)
+{
+    static const char prefix[] = "WTBOOT1:";
+    const uint8_t *record, *p, *end;
+    struct modbus_boot_version parsed = {0, 0, 0};
+    uint32_t address, offset;
+    if (!flash || !version || size < BOOT_ANCHOR + 12u || size > BOOT_FLASH_SIZE ||
+        read_le_u32(flash + BOOT_ANCHOR) != UINT32_C(0x57544256) ||
+        read_le_u32(flash + BOOT_ANCHOR + 4u) != UINT32_C(0xD4A01C37))
+        return 0;
+    address = read_le_u32(flash + BOOT_ANCHOR + 8u);
+    if (address < BOOT_FLASH_BASE + BOOT_ANCHOR + 12u)
+        return 0;
+    offset = address - BOOT_FLASH_BASE;
+    if (offset > size || size - offset < BOOT_RECORD_SIZE)
+        return 0;
+    record = flash + offset;
+    for (size_t i = 0; i < sizeof(prefix) - 1u; ++i)
+        if (record[i] != (uint8_t)prefix[i])
+            return 0;
+    p = record + sizeof(prefix) - 1u;
+    end = p;
+    while (end < record + BOOT_RECORD_SIZE && *end != 0)
+        ++end;
+    if (end == record + BOOT_RECORD_SIZE || p == end || (*p != 'v' && *p != 'V'))
+        return 0;
+    ++p;
+    if (!version_component(&p, end, &parsed.major) || p == end || *p++ != '.' ||
+        !version_component(&p, end, &parsed.minor))
+        return 0;
+    if (p < end && *p == '.') {
+        ++p;
+        if (!version_component(&p, end, &parsed.patch))
+            return 0;
+    }
+    /* The existing product version may append a date after a space. */
+    if (p < end && *p != ' ')
+        return 0;
+    *version = parsed;
+    return 1;
 }
 
 static int contains_detector_range(uint16_t start, uint16_t count)
@@ -151,12 +224,14 @@ size_t modbus_readonly_reply(const uint8_t *request, size_t request_size,
     return response_length;
 }
 
-size_t modbus_uptime_reply(const uint8_t *request, size_t request_size,
-                          uint32_t uptime_seconds, struct modbus_uptime_counters *counters,
-                          uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY])
+static size_t reply(const uint8_t *request, size_t request_size,
+                    uint32_t uptime_seconds, uint16_t application_version,
+                    const struct modbus_boot_version *boot,
+                    uint8_t *response, int version_supported, struct modbus_uptime_counters *counters)
 {
     uint8_t function;
     uint8_t exception = 0;
+    int versions = 0;
     uint8_t data_bytes = UPTIME_REGISTERS * 2;
 
     if (request_size < MODBUS_TCP_HEADER_SIZE + 1 ||
@@ -177,6 +252,8 @@ size_t modbus_uptime_reply(const uint8_t *request, size_t request_size,
         const uint16_t quantity = read_u16(request + 10);
         if (address == DIAGNOSTICS_ADDRESS && quantity == DIAGNOSTICS_REGISTERS)
             data_bytes = DIAGNOSTICS_REGISTERS * 2;
+        else if (version_supported && address == 0x0004 && quantity == 6)
+            versions = 1;
         else if (address != UPTIME_ADDRESS || quantity != UPTIME_REGISTERS)
             exception = ILLEGAL_DATA_ADDRESS;
     }
@@ -193,6 +270,20 @@ size_t modbus_uptime_reply(const uint8_t *request, size_t request_size,
         return EXCEPTION_RESPONSE_SIZE;
     }
 
+    if (versions) {
+        response[5] = 15;
+        response[7] = READ_HOLDING_REGISTERS;
+        response[8] = 12;
+        response[9] = 0;
+        response[10] = 1; /* schema */
+        response[11] = (uint8_t)(application_version >> 8);
+        response[12] = (uint8_t)application_version;
+        write_u16(response + 13, boot != NULL);
+        write_u16(response + 15, boot ? boot->major : 0);
+        write_u16(response + 17, boot ? boot->minor : 0);
+        write_u16(response + 19, boot ? boot->patch : 0);
+        return MODBUS_VERSION_RESPONSE_CAPACITY;
+    }
     response[5] = 3 + data_bytes;
     response[7] = READ_HOLDING_REGISTERS;
     response[8] = data_bytes;
@@ -211,4 +302,20 @@ void modbus_uptime_response_sent(struct modbus_uptime_counters *counters,
 {
     if (response_size == EXCEPTION_RESPONSE_SIZE && (response[7] & EXCEPTION_MASK) != 0)
         ++counters->exception_responses;
+}
+
+size_t modbus_uptime_reply(const uint8_t *request, size_t request_size,
+                         uint32_t uptime_seconds, struct modbus_uptime_counters *counters,
+                         uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY])
+{
+    return reply(request, request_size, uptime_seconds, 0, NULL, response, 0, counters);
+}
+
+size_t modbus_versioned_reply(const uint8_t *request, size_t request_size,
+                             uint32_t uptime_seconds, uint16_t application_version,
+                             const struct modbus_boot_version *boot,
+                             struct modbus_uptime_counters *counters,
+                             uint8_t response[MODBUS_VERSION_RESPONSE_CAPACITY])
+{
+    return reply(request, request_size, uptime_seconds, application_version, boot, response, 1, counters);
 }

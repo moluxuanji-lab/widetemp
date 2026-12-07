@@ -7,6 +7,11 @@
 #include <lwip/sockets.h>
 #include <lwip/inet.h>
 #include "modbus_uptime_protocol.h"
+#include "config.h"
+
+#if SOFT_VERSION > UINT16_MAX
+#error "SOFT_VERSION exceeds Modbus version register width"
+#endif
 
 #define MODBUS_PORT 502
 #define MODBUS_IO_TIMEOUT_SECONDS 3
@@ -14,6 +19,8 @@
 static struct rt_timer uptime_timer;
 static rt_tick_t last_tick;
 static uint64_t elapsed_ticks;
+static struct modbus_boot_version boot_version;
+static int boot_version_valid;
 
 /* Sample periodically even when nobody is connected, so RT-Thread tick wraps
  * do not reset the uptime. Reads and updates are atomic on this F407 BSP. */
@@ -86,7 +93,8 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
             if (reply_length != 0)
                 ++counters->accepted_requests;
         } else {
-            reply_length = modbus_uptime_reply(request, length, uptime_seconds(), counters, response);
+            reply_length = modbus_versioned_reply(request, length, uptime_seconds(), SOFT_VERSION,
+                                                 boot_version_valid ? &boot_version : RT_NULL, counters, response);
         }
         if (reply_length == 0 || !send_exact(fd, response, reply_length))
             return;
@@ -125,6 +133,8 @@ static void modbus_run(void *parameter)
 static int modbus_uptime_start(void)
 {
     rt_thread_t worker;
+    boot_version_valid = modbus_read_boot_version(
+        (const uint8_t *)(uintptr_t)0x08000000u, 0x00020000u, &boot_version);
     last_tick = rt_tick_get();
     elapsed_ticks = last_tick;
     rt_timer_init(&uptime_timer, "mbtime", uptime_sample, RT_NULL, RT_TICK_PER_SECOND,
