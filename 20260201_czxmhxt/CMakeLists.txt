@@ -29,6 +29,10 @@ set(PROJECT_SOURCES
         mainwindow.h
         mainwindow.ui
         ${MODBUS_QT_SOURCES}
+        historydata.cpp
+        historydata.h
+        historywidget.cpp
+        historywidget.h
 )
 
 if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
