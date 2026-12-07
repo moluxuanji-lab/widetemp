@@ -63,12 +63,26 @@ private slots:
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
         ModbusUptimeWidget widget(nullptr, QHostAddress::LocalHost, server.serverPort());
+        constexpr int NarrowViewportWidth = 360;
+        // Simulate a host area narrower than the Windows monitoring page.
+        widget.resize(NarrowViewportWidth, 650);
         widget.show();
         auto *button = widget.findChild<QPushButton *>("modbusDetectorSettings");
         auto *settings = widget.findChild<QDialog *>("modbusDetectorSettingsDialog");
         auto *count = widget.findChild<QSpinBox *>("modbusDetectorDisplayCount");
-        QVERIFY(button && settings && count);
+        auto *summaryState = widget.findChild<QLabel *>("modbusDetectorState");
+        QVERIFY(button && settings && count && summaryState);
         QVERIFY(button->isVisible());
+        const int stateLeft = summaryState->mapTo(&widget, QPoint(0, 0)).x();
+        const int buttonLeft = button->mapTo(&widget, QPoint(0, 0)).x();
+        const int buttonRight = buttonLeft + button->width();
+        QVERIFY(buttonRight <= stateLeft);
+        QVERIFY(stateLeft - buttonRight <= 24);
+        QVERIFY2(buttonRight <= NarrowViewportWidth, "Settings must remain within the left part of a clipped host");
+        summaryState->setText(QString(300, QLatin1Char('L')));
+        QCoreApplication::processEvents();
+        QCOMPARE(button->mapTo(&widget, QPoint(0, 0)).x(), buttonLeft);
+        QVERIFY(button->mapTo(&widget, QPoint(button->width(), 0)).x() <= NarrowViewportWidth);
         QVERIFY(!settings->isVisible());
         QCOMPARE(count->parentWidget(), settings);
         button->click();

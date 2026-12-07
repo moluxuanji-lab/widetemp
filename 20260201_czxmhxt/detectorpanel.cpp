@@ -149,11 +149,11 @@ DetectorPanel::DetectorPanel(QWidget *parent)
     auto *summary = new QHBoxLayout;
     m_state->setObjectName(QStringLiteral("modbusDetectorState"));
     summary->addWidget(new QLabel(tr("探测器数据"), this));
-    summary->addWidget(m_state);
-    summary->addStretch();
     auto *openSettings = new QPushButton(tr("设置"), this);
     openSettings->setObjectName(QStringLiteral("modbusDetectorSettings"));
     summary->addWidget(openSettings);
+    summary->addWidget(m_state);
+    summary->addStretch();
     layout->addLayout(summary);
 
     auto *settings = new QDialog(this);
