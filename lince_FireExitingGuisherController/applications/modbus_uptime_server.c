@@ -68,7 +68,7 @@ static int send_exact(int fd, const uint8_t *buffer, size_t length)
     return 1;
 }
 
-static void serve_client(int fd)
+static void serve_client(int fd, struct modbus_uptime_counters *counters)
 {
     const struct timeval timeout = { MODBUS_IO_TIMEOUT_SECONDS, 0 };
     uint8_t request[MODBUS_TCP_MAX_ADU_SIZE];
@@ -93,15 +93,18 @@ static void serve_client(int fd)
                 widetemp_modbus_raw_reset_flags, widetemp_modbus_reset_origin),
             .reset_flags = widetemp_modbus_raw_reset_flags
         };
-        reply_length = modbus_diagnostic_reply(request, length, &snapshot, response);
+        reply_length = modbus_diagnostic_reply(request, length, &snapshot, counters, response);
         if (reply_length == 0 || !send_exact(fd, response, reply_length))
             return;
+        modbus_uptime_response_sent(counters, response, reply_length);
     }
 }
 
 static void modbus_run(void *parameter)
 {
     struct sockaddr_in address = {0};
+    /* One worker serializes requests and their responses, even across reconnects. */
+    struct modbus_uptime_counters counters = {0};
     (void)parameter;
     address.sin_family = AF_INET;
     address.sin_port = htons(MODBUS_PORT);
@@ -115,7 +118,7 @@ static void modbus_run(void *parameter)
                 int client;
                 while ((client = lwip_accept(listener, RT_NULL, RT_NULL)) >= 0) {
                     /* One bounded diagnostic socket; existing service sockets are untouched. */
-                    serve_client(client);
+                    serve_client(client, &counters);
                     lwip_close(client);
                 }
             }

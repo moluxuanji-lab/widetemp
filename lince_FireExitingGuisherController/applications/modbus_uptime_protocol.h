@@ -35,16 +35,27 @@ typedef struct {
     uint16_t reset_flags;
 } modbus_diagnostic_snapshot;
 
+/* The bench server owns this state in one worker. It is not reset per socket. */
+struct modbus_uptime_counters {
+    uint32_t accepted_requests;
+    uint32_t exception_responses;
+};
+
 /* Returns zero for an invalid MBAP header. The returned size includes the header. */
 size_t modbus_uptime_request_size(const uint8_t header[MODBUS_TCP_HEADER_SIZE]);
 
 /* FC03 only; supports each aligned pair or a single read of all six registers. */
 size_t modbus_diagnostic_reply(const uint8_t *request, size_t request_size,
                                const modbus_diagnostic_snapshot *snapshot,
+                               struct modbus_uptime_counters *counters,
                                uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY]);
 
-/* Compatibility helper for uptime-only consumers and their tests. */
+/* A nonzero result counts one accepted request, including a diagnostics read. */
 size_t modbus_uptime_reply(const uint8_t *request, size_t request_size,
-                          uint32_t uptime_seconds,
+                          uint32_t uptime_seconds, struct modbus_uptime_counters *counters,
                           uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY]);
+
+/* Call only after the complete returned response was handed to the TCP stack. */
+void modbus_uptime_response_sent(struct modbus_uptime_counters *counters,
+                                const uint8_t *response, size_t response_size);
 #endif
