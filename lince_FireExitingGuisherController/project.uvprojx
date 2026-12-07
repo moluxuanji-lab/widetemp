@@ -340,7 +340,7 @@
               <MiscControls></MiscControls>
               <Define>RT_USING_LIBC, RT_USING_ARMLIBC, __STDC_LIMIT_MACROS, STM32F407xx, __CLK_TCK=RT_TICK_PER_SECOND, __RTTHREAD__, USE_HAL_DRIVER, LFS_CONFIG=lfs_config.h</Define>
               <Undefine></Undefine>
-              <IncludePath>packages\FlashDB-latest\inc;rt-thread\components\drivers\spi;rt-thread\include;rt-thread\libcpu\arm\common;rt-thread\components\finsh;rt-thread\components\libc\posix\io\epoll;packages\RyanW5500-latest\ioLibrary\wizchip;rt-thread\components\net\sal\impl;rt-thread\libcpu\arm\cortex-m4;rt-thread\components\libc\posix\io\eventfd;packages\qpc-latest\ports\rt-thread;rt-thread\components\libc\compilers\common\extension;board\ports;rt-thread\components\fal\samples\porting;rt-thread\components\net\sal\include\socket;rt-thread\components\drivers\include;rt-thread\components\net\sal\include\socket\sys_socket;packages\RyanW5500-latest\platform\RT-Thread;rt-thread\components\fal\inc;rt-thread\components\net\sal\include\dfs_net;packages\qpc-latest\include;libraries\HAL_Drivers\drivers\config;rt-thread\components\drivers\include;packages\syswatch-latest\inc;packages\RyanW5500-latest\ioLibrary\W5500;board\CubeMX_Config\Core\Inc;rt-thread\components\libc\posix\io\poll;rt-thread\components\drivers\include;rt-thread\components\drivers\include;applications;rt-thread\components\drivers\include;rt-thread\components\drivers\include;.;packages\qpc-latest\src;rt-thread\components\drivers\usb\usbhost;rt-thread\components\net\netdev\include;rt-thread\components\libc\compilers\common\include;rt-thread\components\libc\posix\ipc;rt-thread\components\net\lwip\lwip-2.1.2\src\include;packages\RyanW5500-latest\ioLibrary\DHCP;board;libraries\STM32F4xx_HAL\STM32F4xx_HAL_Driver\Inc;packages\RyanW5500-latest\common;rt-thread\components\net\sal\include;rt-thread\components\net\lwip\lwip-2.1.2\src\include\netif;packages\RyanW5500-latest\ioLibrary;rt-thread\components\drivers\include;libraries\HAL_Drivers\drivers;packages\RyanW5500-latest\W5500Client;rt-thread\components\net\lwip\port;rt-thread\components\libc\compilers\common\extension\fcntl\octal;rt-thread\components\dfs\dfs_v1\filesystems\elmfat;libraries\HAL_Drivers;packages\littlefs-latest;rt-thread\components\dfs\dfs_v1\filesystems\devfs;packages\rs485-latest\inc;rt-thread\components\dfs\dfs_v1\include;libraries\STM32F4xx_HAL\CMSIS\Device\ST\STM32F4xx\Include;libraries\HAL_Drivers\drivers\drv_flash;rt-thread\components\drivers\usb\usbhost\class;rt-thread\components\drivers\include;rt-thread\components\drivers\usb\usbhost\core;rt-thread\components\utilities\ulog;packages\netutils-latest\tftp;rt-thread\components\drivers\usb\usbhost\include;rt-thread\components\utilities\ulog\backend;rt-thread\components\drivers\spi\sfud\inc;rt-thread\components\drivers\include;rt-thread\components\drivers\include;packages\RyanW5500-latest\ioLibrary\DNS;libraries\HAL_Drivers\CMSIS\Include</IncludePath>
+              <IncludePath>packages\FlashDB-latest\inc;rt-thread\components\drivers\spi;rt-thread\include;rt-thread\libcpu\arm\common;rt-thread\components\finsh;rt-thread\components\libc\posix\io\epoll;packages\RyanW5500-latest\ioLibrary\wizchip;rt-thread\components\net\sal\impl;rt-thread\libcpu\arm\cortex-m4;rt-thread\components\libc\posix\io\eventfd;packages\qpc-latest\ports\rt-thread;rt-thread\components\libc\compilers\common\extension;board\ports;rt-thread\components\fal\samples\porting;rt-thread\components\net\sal\include\socket;rt-thread\components\drivers\include;rt-thread\components\net\sal\include\socket\sys_socket;packages\RyanW5500-latest\platform\RT-Thread;rt-thread\components\fal\inc;rt-thread\components\net\sal\include\dfs_net;packages\qpc-latest\include;libraries\HAL_Drivers\drivers\config;rt-thread\components\drivers\include;packages\syswatch-latest\inc;packages\RyanW5500-latest\ioLibrary\W5500;board\CubeMX_Config\Core\Inc;rt-thread\components\libc\posix\io\poll;rt-thread\components\drivers\include;rt-thread\components\drivers\include;applications;rt-thread\components\drivers\include;rt-thread\components\drivers\include;.;packages\qpc-latest\src;rt-thread\components\drivers\usb\usbhost;rt-thread\components\net\netdev\include;rt-thread\components\libc\compilers\common\include;rt-thread\components\libc\posix\ipc;rt-thread\components\net\lwip\lwip-2.1.2\src\include;packages\RyanW5500-latest\ioLibrary\DHCP;board;libraries\STM32F4xx_HAL\STM32F4xx_HAL_Driver\Inc;packages\RyanW5500-latest\common;rt-thread\components\net\sal\include;rt-thread\components\net\lwip\lwip-2.1.2\src\include\netif;packages\RyanW5500-latest\ioLibrary;rt-thread\components\drivers\include;libraries\HAL_Drivers\drivers;packages\RyanW5500-latest\W5500Client;rt-thread\components\net\lwip\port;rt-thread\components\libc\compilers\common\extension\fcntl\octal;rt-thread\components\dfs\dfs_v1\filesystems\elmfat;libraries\HAL_Drivers;packages\littlefs-latest;rt-thread\components\dfs\dfs_v1\filesystems\devfs;rt-thread\components\dfs\dfs_v1\include;libraries\STM32F4xx_HAL\CMSIS\Device\ST\STM32F4xx\Include;libraries\HAL_Drivers\drivers\drv_flash;rt-thread\components\drivers\usb\usbhost\class;rt-thread\components\drivers\include;rt-thread\components\drivers\usb\usbhost\core;rt-thread\components\utilities\ulog;packages\netutils-latest\tftp;rt-thread\components\drivers\usb\usbhost\include;rt-thread\components\utilities\ulog\backend;rt-thread\components\drivers\spi\sfud\inc;rt-thread\components\drivers\include;rt-thread\components\drivers\include;packages\RyanW5500-latest\ioLibrary\DNS;libraries\HAL_Drivers\CMSIS\Include</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -3339,36 +3339,6 @@
               <FileName>qf_qact.c</FileName>
               <FileType>1</FileType>
               <FilePath>packages\qpc-latest\src\qf\qf_qact.c</FilePath>
-            </File>
-          </Files>
-        </Group>
-        <Group>
-          <GroupName>rs485</GroupName>
-          <Files>
-            <File>
-              <FileName>rs485_sample_slave.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>packages\rs485-latest\src\rs485_sample_slave.c</FilePath>
-            </File>
-            <File>
-              <FileName>rs485_sample_master.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>packages\rs485-latest\src\rs485_sample_master.c</FilePath>
-            </File>
-            <File>
-              <FileName>rs485.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>packages\rs485-latest\src\rs485.c</FilePath>
-            </File>
-            <File>
-              <FileName>rs485_dev.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>packages\rs485-latest\src\rs485_dev.c</FilePath>
-            </File>
-            <File>
-              <FileName>rs485_test.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>packages\rs485-latest\src\rs485_test.c</FilePath>
             </File>
           </Files>
         </Group>

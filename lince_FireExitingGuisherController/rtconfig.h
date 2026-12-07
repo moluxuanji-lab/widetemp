@@ -456,9 +456,6 @@
 /* touch drivers */
 
 /* end of touch drivers */
-#define PKG_USING_RS485
-#define RS485_SW_DLY_US 0
-#define PKG_USING_RS485_LATEST_VERSION
 /* end of peripheral libraries and drivers */
 
 /* AI packages */
@@ -545,8 +542,6 @@
 #define BSP_USING_W5500
 #define BSP_USING_FS
 #define BSP_USING_SPI_FLASH_LITTLEFS
-#define BSP_USING_485
-#define BSP_USING_485_A
 /* end of Onboard Peripheral Drivers */
 
 /* On-chip Peripheral Drivers */
@@ -555,8 +550,6 @@
 #define BSP_USING_GPIO
 #define BSP_USING_UART
 #define BSP_USING_UART1
-#define BSP_USING_UART3
-#define BSP_USING_UART6
 #define BSP_USING_ONCHIP_RTC
 #define BSP_RTC_USING_LSE
 #define BSP_USING_CAN
