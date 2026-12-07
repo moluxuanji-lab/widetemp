@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <rtthread.h>
-
-#ifdef WIDETEMP_MODBUS_BENCH
-
+#include <rthw.h>
 #include <sys/time.h>
 #include <lwip/sockets.h>
 #include <lwip/inet.h>
 #include "modbus_uptime_protocol.h"
+#include "modbus_restart.h"
 
 /* Defined by the existing CCU observer. */
 extern uint32_t ccu_modbus_diagnostic_state(void);
@@ -25,6 +24,7 @@ extern ConfigStoreResult paras_config_store_save(const ConfigStore *);
 #define MODBUS_PORT 502
 #define MODBUS_IO_TIMEOUT_SECONDS 3
 
+#ifdef WIDETEMP_MODBUS_BENCH
 static volatile uint8_t configured_node;
 static volatile uint8_t active_node;
 
@@ -41,6 +41,8 @@ void modbus_note_active_node(uint8_t node)
     active_node = node;
     rt_hw_interrupt_enable(level);
 }
+
+#endif
 
 static struct rt_timer uptime_timer;
 static rt_tick_t last_tick;
@@ -113,6 +115,21 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
         if (length == 0 ||
             !read_exact(fd, request + MODBUS_TCP_HEADER_SIZE, length - MODBUS_TCP_HEADER_SIZE))
             return;
+        {
+            int restart;
+            reply_length = wd_restart_reply(request, length, response, &restart);
+            if (reply_length != 0) {
+                if (!send_exact(fd, response, reply_length))
+                    return;
+                if (restart) {
+                    rt_kprintf("System reset by Modbus request\n");
+                    rt_thread_mdelay(100);
+                    rt_hw_cpu_reset();
+                    return;
+                }
+                continue;
+            }
+        }
         if (modbus_detector_request(request, length)) {
             Detector_getModbusSnapshot(&detector_snapshot);
             reply_length = modbus_readonly_reply(request, length, 0, &detector_snapshot, response, sizeof(response));
@@ -125,6 +142,7 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
                 .faults = (uint16_t)ccu,
                 .uptime = uptime_seconds()
             };
+#ifdef WIDETEMP_MODBUS_BENCH
             const rt_base_t level = rt_hw_interrupt_disable();
             const uint8_t configured = configured_node;
             const uint8_t active = active_node;
@@ -144,6 +162,10 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
 #else
             reply_length = modbus_config_versioned_reply(request, length, &snapshot, configured, active, NULL, SOFT_VERSION,
                     boot_version_valid ? &boot_version : RT_NULL, counters, response);
+#endif
+#else
+            reply_length = modbus_status_versioned_reply(request, length, &snapshot, SOFT_VERSION,
+                                boot_version_valid ? &boot_version : RT_NULL, counters, response);
 #endif
         }
         if (reply_length == 0 || !send_exact(fd, response, reply_length))
@@ -199,5 +221,3 @@ static int modbus_uptime_start(void)
     return rt_thread_startup(worker);
 }
 INIT_APP_EXPORT(modbus_uptime_start);
-
-#endif /* WIDETEMP_MODBUS_BENCH */
