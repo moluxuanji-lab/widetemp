@@ -59,28 +59,6 @@ menu "Onboard Peripheral Drivers"
                 default n
         endif
 	
-	menuconfig BSP_USING_485
-		bool "Enable 485"
-		select PKG_USING_RS485
-		default n
-		if BSP_USING_485
-			config BSP_USING_485_A
-			bool "Enable 485 Mod A"
-			select BSP_USING_UART6
-			select BSP_USING_UART
-			default n
-			
-			config BSP_USING_485_B
-			bool "Enable 485 Mod B"
-			select BSP_USING_UART3
-			select BSP_USING_UART
-			default n
-			
-			config RS485_SW_DLY_US
-			int "Transmit Pin Control Switching Delay"
-			default 0
-			
-		endif
 endmenu
 
 menu "On-chip Peripheral Drivers"
@@ -116,7 +94,7 @@ menu "On-chip Peripheral Drivers"
 			
 			config BSP_USING_UART3
                 bool "Enable UART3"
-                default y
+                default n
 			
             config BSP_UART3_RX_USING_DMA
                 bool "Enable UART3 RX DMA"
@@ -130,7 +108,7 @@ menu "On-chip Peripheral Drivers"
 				
 			config BSP_USING_UART6
                 bool "Enable UART6"
-                default y
+                default n
 			
             config BSP_UART6_RX_USING_DMA
                 bool "Enable UART6 RX DMA"
