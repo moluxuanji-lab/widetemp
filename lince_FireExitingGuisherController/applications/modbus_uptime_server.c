@@ -74,7 +74,8 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
 {
     const struct timeval timeout = { MODBUS_IO_TIMEOUT_SECONDS, 0 };
     uint8_t request[MODBUS_TCP_MAX_ADU_SIZE];
-    uint8_t response[MODBUS_VERSION_RESPONSE_CAPACITY];
+    uint8_t response[MODBUS_DETECTOR_REPLY_CAPACITY];
+    ModbusDetectorSnapshot snapshot;
 
     if (lwip_setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0 ||
         lwip_setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) != 0)
@@ -86,8 +87,15 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
         if (length == 0 ||
             !read_exact(fd, request + MODBUS_TCP_HEADER_SIZE, length - MODBUS_TCP_HEADER_SIZE))
             return;
-        reply_length = modbus_versioned_reply(request, length, uptime_seconds(), SOFT_VERSION,
-                                             boot_version_valid ? &boot_version : RT_NULL, counters, response);
+        if (modbus_detector_request(request, length)) {
+            Detector_getModbusSnapshot(&snapshot);
+            reply_length = modbus_readonly_reply(request, length, 0, &snapshot, response, sizeof(response));
+            if (reply_length != 0)
+                ++counters->accepted_requests;
+        } else {
+            reply_length = modbus_versioned_reply(request, length, uptime_seconds(), SOFT_VERSION,
+                                                 boot_version_valid ? &boot_version : RT_NULL, counters, response);
+        }
         if (reply_length == 0 || !send_exact(fd, response, reply_length))
             return;
         modbus_uptime_response_sent(counters, response, reply_length);

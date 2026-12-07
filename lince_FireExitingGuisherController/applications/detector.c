@@ -23,6 +23,26 @@ Q_DEFINE_THIS_FILE
 
 #define DETECTOR_OFFLINE_MS             (DETECTOR_REQ_INTERVAL_MS * DETECTOR_DEF_NUM * 3U)
 
+#ifdef WIDETEMP_MODBUS_BENCH
+#include "modbus_detector_telemetry.h"
+
+typedef char DetectorModbusCountIsRepresentable[
+    (DETECTOR_DEF_NUM > 0 && DETECTOR_DEF_NUM <= MODBUS_DETECTOR_MAX) ? 1 : -1];
+static ModbusDetectorState modbus_detectors[DETECTOR_DEF_NUM];
+
+void Detector_getModbusSnapshot(ModbusDetectorSnapshot *snapshot)
+{
+   ModbusDetectorState observations[DETECTOR_DEF_NUM];
+   rt_base_t level = rt_hw_interrupt_disable();
+   rt_tick_t now = rt_tick_get();
+   rt_memcpy(observations, modbus_detectors, sizeof(observations));
+   rt_hw_interrupt_enable(level);
+
+   modbus_detector_snapshot(observations, DETECTOR_DEF_NUM, now,
+                            rt_tick_from_millisecond(DETECTOR_OFFLINE_MS), snapshot);
+}
+#endif
+
 /**
 * @brief 单个探测器的运行数据
 */
@@ -447,6 +467,20 @@ static void Detector_processRx(Detector * const me, CanRxEvt const * const e){
    d->smoke        = newSmoke;
    d->co           = newCo;
    d->sensorFault = (uint8_t)((data[0] >> 3) & 0x1FU);
+
+#ifdef WIDETEMP_MODBUS_BENCH
+   if(e->msg.ide == RT_CAN_EXTID && e->msg.rtr == RT_CAN_DTR &&
+      (e->port == CAN_PORT_1 || e->port == CAN_PORT_2)){
+       const ModbusDetectorReading reading = {
+           newTemp, newSmoke, newCo, d->sensorFault
+       };
+       const ModbusDetectorReading *complete =
+           (e->msg.len >= 7U && e->msg.len <= 8U) ? &reading : RT_NULL;
+       rt_base_t level = rt_hw_interrupt_disable();
+       modbus_detector_note_reply(&modbus_detectors[idx], e->port == CAN_PORT_2, now, complete);
+       rt_hw_interrupt_enable(level);
+   }
+#endif
    
    /* 收到当前等待的探头回包：结束等待 */
    if(idx == me->pollIndex){
@@ -532,6 +566,14 @@ static void Detector_resetOne(Detector * const me, uint8_t idx){
    d->smoke        = 0U;
    d->co           = 0U;
    d->sensorFault  = 0U;
+
+#ifdef WIDETEMP_MODBUS_BENCH
+   {
+       rt_base_t level = rt_hw_interrupt_disable();
+       modbus_detector_invalidate(&modbus_detectors[idx]);
+       rt_hw_interrupt_enable(level);
+   }
+#endif
    
    /* 强制下次发布 */
    d->lastPublishedStatus = 0xFFFFFFFFU;
@@ -561,6 +603,18 @@ static void Detector_processCheck(Detector * const me){
    for(uint8_t i = 0U; i < DETECTOR_DEF_NUM; ++i){
        Detector_publishStatusIfChanged(me, i);
    }
+
+#ifdef WIDETEMP_MODBUS_BENCH
+   {
+       rt_tick_t maxAge = rt_tick_from_millisecond(DETECTOR_OFFLINE_MS);
+       rt_base_t level = rt_hw_interrupt_disable();
+       rt_tick_t now = rt_tick_get();
+       for(uint8_t i = 0U; i < DETECTOR_DEF_NUM; ++i){
+           modbus_detector_expire(&modbus_detectors[i], now, maxAge);
+       }
+       rt_hw_interrupt_enable(level);
+   }
+#endif
 }
 
 static uint8_t Detector_shouldBeMasked(Detector * const me, uint8_t idx){
@@ -599,6 +653,13 @@ static void Detector_processMask(Detector * const me, uint8_t idx){
            LOG_I("[%d] unmasked", (int)(idx + 1));
        }
        d->isMasked = shouldMask;
+#ifdef WIDETEMP_MODBUS_BENCH
+       {
+           rt_base_t level = rt_hw_interrupt_disable();
+           modbus_detector_set_masked(&modbus_detectors[idx], shouldMask);
+           rt_hw_interrupt_enable(level);
+       }
+#endif
        Detector_publishStatusIfChanged(me, idx);
    }
 }
