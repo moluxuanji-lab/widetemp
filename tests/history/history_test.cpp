@@ -58,6 +58,26 @@ private slots:
         QCOMPARE(read(active), mcuLine() + mcuLine("2025-02-29 14:30:01") + mcuLine().chopped(2));
     }
 
+    void mcuAcceptsSingleLeadingNulButRejectsBinaryOrUnknownRecords()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("data.log");
+        const QByteArray nul(1, '\0');
+        auto internal = mcuLine();
+        internal.insert(internal.indexOf(',') + 1, nul);
+        const auto legacy = mcuLine().split(',').mid(0, 14).join(",") + "\r\n";
+        const auto raw = mcuLine() + nul + mcuLine() + nul + nul + mcuLine() +
+                         internal + nul + legacy + nul + "\n" + nul;
+        write(path, raw);
+        const auto result = History::importMcuLogs({path});
+        QCOMPARE(result.records.size(), 2);
+        QCOMPARE(result.records.at(1).line, 2);
+        QCOMPARE(result.records.at(1).detectorTemperature, result.records.at(0).detectorTemperature);
+        QCOMPARE(result.rejectedLines, 5);
+        QCOMPARE(read(path), raw);
+    }
+
     void mcuRejectsOutOfRangeAndLongLines()
     {
         QTemporaryDir dir;

@@ -447,6 +447,13 @@ McuImport importMcuLogs(const QStringList &filenames)
             }
             line.chop(1);
             if (line.endsWith('\r')) line.chop(1);
+            // Observed MCU files can have one separator NUL before a record.
+            // Keep strict validation for everything after that one byte.
+            if (line.startsWith('\0')) line.remove(0, 1);
+            if (line.contains('\0')) {
+                ++out.rejectedLines;
+                continue;
+            }
             McuRecord row;
             row.filename = info.fileName();
             row.line = lineNumber;
