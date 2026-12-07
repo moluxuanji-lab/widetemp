@@ -7,6 +7,7 @@ extern "C" {
 }
 
 #include <QLabel>
+#include <QRegularExpression>
 #include <QPushButton>
 #include <QTcpServer>
 #include <QTest>
@@ -28,6 +29,15 @@ QByteArray reply(const QByteArray &request, quint32 seconds, modbus_uptime_count
     modbus_uptime_response_sent(counters, bytes, count);
     return QByteArray(reinterpret_cast<const char *>(bytes), static_cast<int>(count));
 }
+}
+
+// Single-socket fixtures must finish the automatic version request before manual diagnostics.
+void rejectLegacyVersion(QTcpSocket *peer)
+{
+    QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+    const QByteArray rx = peer->readAll();
+    QCOMPARE(rx.mid(2).toHex(), QByteArray("00000006010300040006"));
+    peer->write(reply(rx, 0));
 }
 
 class ModbusUptimeWidgetTest : public QObject
@@ -70,6 +80,7 @@ private slots:
         QCOMPARE(value->text(), Unavailable);
         peer->write(first.mid(5));
         QTRY_COMPARE(value->text(), QStringLiteral("65538"));
+        rejectLegacyVersion(peer);
         QCOMPARE(state->text(), QStringLiteral("在线，数据有效"));
 
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
@@ -93,6 +104,44 @@ private slots:
         QTRY_COMPARE(value->text(), QStringLiteral("65540"));
     }
 
+    void displaysThreePartDesktopBuildVersion()
+    {
+        const auto version = QStringLiteral(WIDETEMP_DESKTOP_VERSION);
+        const QRegularExpression threeParts(QStringLiteral(R"(^[0-9]+\.[0-9]+\.[0-9]+$)"));
+        QVERIFY(threeParts.match(version).hasMatch());
+        QCoreApplication::setApplicationVersion(version);
+        ModbusUptimeWidget widget;
+        const auto *label = widget.findChild<QLabel *>("modbusDesktopVersion");
+        QVERIFY(label);
+        QCOMPARE(label->text(), QCoreApplication::applicationVersion());
+    }
+
+    void displaysInstalledBootloaderVersion()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        ModbusUptimeWidget widget(nullptr, QHostAddress::LocalHost, server.serverPort());
+        auto *bootLabel = widget.findChild<QLabel *>("modbusBootVersion");
+        QVERIFY(bootLabel);
+        widget.findChild<QPushButton *>("modbusUptimeConnect")->click();
+
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *peer = server.nextPendingConnection();
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        peer->write(reply(peer->readAll(), 12));
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        const QByteArray request = peer->readAll();
+        uint8_t bytes[MODBUS_VERSION_RESPONSE_CAPACITY] = {0};
+        struct modbus_uptime_counters counters{};
+        const struct modbus_boot_version boot = {12, 34, 56};
+        QCOMPARE(modbus_versioned_reply(reinterpret_cast<const uint8_t *>(request.constData()),
+                                       request.size(), 12, 101, &boot, &counters, bytes), sizeof(bytes));
+        peer->write(reinterpret_cast<const char *>(bytes), sizeof(bytes));
+        QTRY_COMPARE(bootLabel->text(), QStringLiteral("12.34.56"));
+        peer->disconnectFromHost();
+        QTRY_COMPARE(bootLabel->text(), QStringLiteral("未读取"));
+    }
+
     void readTimeoutInvalidatesOldValue()
     {
         QTcpServer server;
@@ -107,6 +156,7 @@ private slots:
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         peer->write(reply(peer->readAll(), 123));
         QTRY_COMPARE(value->text(), QStringLiteral("123"));
+        rejectLegacyVersion(peer);
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         QTRY_VERIFY(state->text().contains(QStringLiteral("读取超时")));
         QCOMPARE(value->text(), Unavailable);
@@ -156,7 +206,8 @@ private slots:
         QCOMPARE(value->text(), Unavailable);
         recovered->write(reply(recovered->readAll(), 29));
         QTRY_COMPARE(value->text(), QStringLiteral("29"));
-        QVERIFY(refresh->isEnabled());
+        rejectLegacyVersion(recovered);
+        QTRY_VERIFY(refresh->isEnabled());
     }
 
     void manualDisconnectStopsBackoff()
@@ -253,7 +304,8 @@ private slots:
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         peer->write(reply(peer->readAll(), 123, &counters));
         QTRY_COMPARE(uptime->text(), QStringLiteral("123"));
-        QVERIFY(refresh->isEnabled());
+        rejectLegacyVersion(peer);
+        QTRY_VERIFY(refresh->isEnabled());
         QCOMPARE(requests->text(), Unavailable);
         QCOMPARE(exceptions->text(), Unavailable);
 
@@ -303,6 +355,8 @@ private slots:
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         peer->write(reply(peer->readAll(), 123));
         QTRY_COMPARE(uptime->text(), QStringLiteral("123"));
+        rejectLegacyVersion(peer);
+        QTRY_VERIFY(refresh->isEnabled());
         refresh->click();
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         const QByteArray request = peer->readAll();
@@ -340,6 +394,7 @@ private slots:
         modbus_uptime_counters counters{5, 1};
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         peer->write(reply(peer->readAll(), 10, &counters));
+        rejectLegacyVersion(peer);
         QTRY_VERIFY(refresh->isEnabled());
 
         refresh->click();

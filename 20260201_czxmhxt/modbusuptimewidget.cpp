@@ -3,6 +3,7 @@
 
 #include <array>
 
+#include <QCoreApplication>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -55,6 +56,8 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     , m_port(port)
     , m_value(new QLabel(this))
     , m_state(new QLabel(tr("未连接"), this))
+    , m_appVersion(new QLabel(tr("未读取"), this))
+    , m_bootVersion(new QLabel(tr("未读取"), this))
     , m_boardStatus(new QLabel(this))
     , m_boardFaults(new QLabel(this))
     , m_bootCause(new QLabel(this))
@@ -74,6 +77,7 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     m_disconnectButton->setObjectName(QStringLiteral("modbusUptimeDisconnect"));
     m_value->setObjectName(QStringLiteral("modbusUptimeValue"));
     m_state->setObjectName(QStringLiteral("modbusUptimeState"));
+    m_bootVersion->setObjectName(QStringLiteral("modbusBootVersion"));
     m_boardStatus->setObjectName(QStringLiteral("modbusBoardStatus"));
     m_boardFaults->setObjectName(QStringLiteral("modbusBoardFaults"));
     m_bootCause->setObjectName(QStringLiteral("modbusBootCause"));
@@ -88,6 +92,11 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     form->addRow(tr("板卡状态（CCU 快照）"), m_boardStatus);
     form->addRow(tr("板卡故障（CCU 快照）"), m_boardFaults);
     form->addRow(tr("启动原因"), m_bootCause);
+    form->addRow(tr("应用固件"), m_appVersion);
+    form->addRow(tr("Bootloader"), m_bootVersion);
+    auto *desktopVersion = new QLabel(QCoreApplication::applicationVersion(), this);
+    desktopVersion->setObjectName(QStringLiteral("modbusDesktopVersion"));
+    form->addRow(tr("本地上位机"), desktopVersion);
     form->addRow(buttons);
 
     m_requests->setObjectName(QStringLiteral("modbusDiagnosticsRequests"));
@@ -202,6 +211,7 @@ void ModbusUptimeWidget::sendRead(Read read)
     const bool diagnostics = read == Read::Diagnostics;
     // MBAP + FC03 only: either 0x0042 / 2 or a whole diagnostics snapshot at 0x0300 / 4.
     QByteArray request = QByteArray::fromHex(diagnostics ? "000000000006010303000004"
+                                                        : read == Read::Versions ? "000000000006010300040006"
                                                         : m_uptimeOnly ? "000000000006010300420002"
                                                                        : "000000000006010300400006");
     if (diagnostics)
@@ -230,7 +240,8 @@ void ModbusUptimeWidget::receiveRead()
     if (m_response.size() < 7)
         return;
     const bool diagnostics = m_pending == Read::Diagnostics;
-    const int dataBytes = diagnostics ? DiagnosticsDataBytes : m_uptimeOnly ? UptimeDataBytes : BoardDataBytes;
+    const bool versions = m_pending == Read::Versions;
+    const int dataBytes = diagnostics ? DiagnosticsDataBytes : versions ? 12 : m_uptimeOnly ? UptimeDataBytes : BoardDataBytes;
     const int normalLength = 3 + dataBytes;
     const quint16 length = word(m_response, 4);
     if (word(m_response, 0) != m_transaction || word(m_response, 2) != 0 ||
@@ -241,6 +252,33 @@ void ModbusUptimeWidget::receiveRead()
     }
     if (m_response.size() < 6 + length)
         return;
+
+    if (versions) {
+        m_pending = Read::None;
+        m_deadline.stop();
+        m_refreshDiagnosticsButton->setEnabled(true);
+        if (length == 3 && octet(m_response, 7) == 0x83 && octet(m_response, 8) == 2) {
+            m_appVersion->setText(tr("固件未提供版本"));
+            m_bootVersion->setText(tr("未报告"));
+            return;
+        }
+        if (length != normalLength || octet(m_response, 7) != 3 || octet(m_response, 8) != 12) {
+            stopConnection(tr("版本响应格式错误，数据失效"));
+            return;
+        }
+        if (word(m_response, 9) != 1) {
+            m_appVersion->setText(tr("版本格式不支持"));
+            m_bootVersion->setText(tr("未报告"));
+            return;
+        }
+        m_appVersion->setText(QString::number(word(m_response, 11)));
+        if (word(m_response, 13) & 1)
+            m_bootVersion->setText(QStringLiteral("%1.%2.%3").arg(word(m_response, 15))
+                                   .arg(word(m_response, 17)).arg(word(m_response, 19)));
+        else
+            m_bootVersion->setText(tr("未报告"));
+        return;
+    }
 
     if (length == 3 && octet(m_response, 7) == 0x83) {
         const quint8 code = octet(m_response, 8);
@@ -314,6 +352,11 @@ void ModbusUptimeWidget::receiveRead()
     }
     m_pending = Read::None;
     m_deadline.stop();
+    if (!diagnostics && !m_versionRead) {
+        m_versionRead = true;
+        sendRead(Read::Versions);
+        return;
+    }
     m_refreshDiagnosticsButton->setEnabled(true);
 }
 
@@ -326,6 +369,9 @@ void ModbusUptimeWidget::resetSocket()
     m_refreshDiagnosticsButton->setEnabled(false);
     resetDiagnostics(tr("未连接"));
     clearBoardStatus();
+    m_versionRead = false;
+    m_appVersion->setText(tr("未读取"));
+    m_bootVersion->setText(tr("未读取"));
     m_socket.abort();
 }
 

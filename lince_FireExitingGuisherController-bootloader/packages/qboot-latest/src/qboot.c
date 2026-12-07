@@ -25,6 +25,9 @@
 #include "crc32.h"
 #include "dev_led.h"
 
+/* The STM32F407 vector-tail anchor retains this read-only record. */
+const char widetemp_boot_version[40] = "WTBOOT1:" QBOOT_PRODUCT_VER;
+
 #ifdef QBOOT_USING_STATUS_LED
 #include <qled.h>
 #endif
