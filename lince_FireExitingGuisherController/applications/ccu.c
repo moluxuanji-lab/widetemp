@@ -602,8 +602,35 @@ static void process_chk(CCU *me) {
 }
 
 /* ==================== ·¢ËÍ´¦Àí ==================== */
+#ifdef WIDETEMP_MODBUS_BENCH
+#include "modbus_uptime_protocol.h"
+/* Read-only copy of the CCU's existing transmitted state. A single aligned
+ * Cortex-M4 word lets Modbus observe both registers from the same CCU sample. */
+static volatile uint32_t modbus_diagnostic_state;
+
+uint32_t ccu_modbus_diagnostic_state(void)
+{
+    return modbus_diagnostic_state;
+}
+
+static void cache_modbus_diagnostic_state(const CCU *me)
+{
+    const uint16_t status = MODBUS_CCU_SNAPSHOT_VALID | (me->alarmL1 << 0) |
+                            (me->alarmL2 << 1) | (me->valve << 2);
+    const uint16_t faults = MODBUS_CCU_SNAPSHOT_VALID | (me->busOpen << 0) |
+                            (me->bmsCommTimeout << 1) | (me->fault_pressure << 2) |
+                            (me->actErr << 3) | (me->fault_fb << 4) |
+                            (me->err.offline << 5) | (me->err.tx_err << 6) |
+                            (me->err.rx_err << 7) | (me->err.chk_err << 8);
+    modbus_diagnostic_state = ((uint32_t)status << 16) | faults;
+}
+#endif
+
 static void process_tx(CCU *me) {
     FCU_Data data;
+#ifdef WIDETEMP_MODBUS_BENCH
+    cache_modbus_diagnostic_state(me);
+#endif
     rt_memset(&data, 0, sizeof(data));
 
     data.header = CCU_FRAME_HEADER;
@@ -770,6 +797,9 @@ static QState CCU_active(CCU *me, QEvt const * const e){
             return Q_HANDLED();
        
        case Q_EXIT_SIG:
+#ifdef WIDETEMP_MODBUS_BENCH
+           modbus_diagnostic_state = 0;
+#endif
            QTimeEvt_disarm(&me->tx_tmr);
            QTimeEvt_disarm(&me->chk_tmr);
            return Q_HANDLED();

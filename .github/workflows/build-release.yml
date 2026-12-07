@@ -107,7 +107,7 @@ jobs:
           Copy-Item README.md, LICENSE -Destination $package.FullName
           Copy-Item $curlNotice.FullName -Destination (Join-Path $package.FullName 'LICENSE-libcurl.txt')
           windeployqt --release --compiler-runtime --no-translations "$($package.FullName)/20260201_czxmhxt.exe"
-          foreach ($file in 'Qt6Widgets.dll', 'platforms/qwindows.dll', 'libstdc++-6.dll') {
+          foreach ($file in 'Qt6Widgets.dll', 'platforms/qwindows.dll', 'libstdc++-6.dll', 'Qt6Sql.dll', 'sqldrivers/qsqlite.dll') {
             if (-not (Test-Path (Join-Path $package.FullName $file))) {
               throw "Missing runtime file $file"
             }
@@ -141,6 +141,21 @@ jobs:
             ctest --test-dir build/modbus-ci --output-on-failure --no-tests=error -R ('^' + $testName + '$')
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+
+
+      - name: Run history and SQLite widget tests
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          $compiler = (Get-Command g++.exe -ErrorAction Stop).Source
+          cmake -S tests/history -B build/history-ci -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$compiler"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          cmake --build build/history-ci --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          ctest --test-dir build/history-ci --output-on-failure --no-tests=error
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   release:
     name: Publish GitHub Release

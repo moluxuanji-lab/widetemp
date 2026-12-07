@@ -7,6 +7,10 @@
 #include <lwip/sockets.h>
 #include <lwip/inet.h>
 #include "modbus_uptime_protocol.h"
+
+/* Defined by the existing CCU observer. */
+extern uint32_t ccu_modbus_diagnostic_state(void);
+
 #include "config.h"
 
 #if SOFT_VERSION > UINT16_MAX
@@ -97,7 +101,7 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
     const struct timeval timeout = { MODBUS_IO_TIMEOUT_SECONDS, 0 };
     uint8_t request[MODBUS_TCP_MAX_ADU_SIZE];
     uint8_t response[MODBUS_DETECTOR_REPLY_CAPACITY];
-    ModbusDetectorSnapshot snapshot;
+    ModbusDetectorSnapshot detector_snapshot;
 
     if (lwip_setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0 ||
         lwip_setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) != 0)
@@ -110,11 +114,17 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
             !read_exact(fd, request + MODBUS_TCP_HEADER_SIZE, length - MODBUS_TCP_HEADER_SIZE))
             return;
         if (modbus_detector_request(request, length)) {
-            Detector_getModbusSnapshot(&snapshot);
-            reply_length = modbus_readonly_reply(request, length, 0, &snapshot, response, sizeof(response));
+            Detector_getModbusSnapshot(&detector_snapshot);
+            reply_length = modbus_readonly_reply(request, length, 0, &detector_snapshot, response, sizeof(response));
             if (reply_length != 0)
                 ++counters->accepted_requests;
         } else {
+            const uint32_t ccu = ccu_modbus_diagnostic_state();
+            const modbus_diagnostic_snapshot snapshot = {
+                .status = (uint16_t)(ccu >> 16),
+                .faults = (uint16_t)ccu,
+                .uptime = uptime_seconds()
+            };
             const rt_base_t level = rt_hw_interrupt_disable();
             const uint8_t configured = configured_node;
             const uint8_t active = active_node;
@@ -124,15 +134,15 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
             if (reply_length != 0)
                 ++counters->accepted_requests;
             else
-                reply_length = modbus_config_versioned_reply(request, length, uptime_seconds(), configured, active, NULL, SOFT_VERSION,
+                reply_length = modbus_config_versioned_reply(request, length, &snapshot, configured, active, NULL, SOFT_VERSION,
                     boot_version_valid ? &boot_version : RT_NULL, counters, response);
 #elif defined(WIDETEMP_MODBUS_CONFIG_WRITE_BENCH)
             const uint8_t saved = paras_modbus_config_saved_node();
-            reply_length = modbus_config_versioned_reply(request, length, uptime_seconds(),
+            reply_length = modbus_config_versioned_reply(request, length, &snapshot,
                             saved != 0 ? saved : configured, active, paras_modbus_config_store_node, SOFT_VERSION,
                             boot_version_valid ? &boot_version : RT_NULL, counters, response);
 #else
-            reply_length = modbus_config_versioned_reply(request, length, uptime_seconds(), configured, active, NULL, SOFT_VERSION,
+            reply_length = modbus_config_versioned_reply(request, length, &snapshot, configured, active, NULL, SOFT_VERSION,
                     boot_version_valid ? &boot_version : RT_NULL, counters, response);
 #endif
         }

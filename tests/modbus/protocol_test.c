@@ -228,6 +228,67 @@ static void check_diagnostics(void)
     assert(memcmp(response + 9, (const uint8_t[]){0, 0, 0, 1, 0, 0, 0, 0}, 8) == 0);
 }
 
+static void check_board_status(void)
+{
+    uint8_t request[12] = {0xAB, 0xCD, 0, 0, 0, 6, 1, 3, 0, 0, 0, 0};
+    uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY];
+    struct modbus_uptime_counters counters = {0};
+    const modbus_diagnostic_snapshot diag = {
+        MODBUS_CCU_SNAPSHOT_VALID | 2, MODBUS_CCU_SNAPSHOT_VALID | 0x100,
+        0x12345678
+    };
+    const uint8_t all[] = {
+        0xab, 0xcd, 0, 0, 0, 11, 1, 3, 8,
+        0x80, 0x02, 0x81, 0x00, 0x12, 0x34, 0x56, 0x78
+    };
+    request[9] = 0x40;
+    request[11] = 4;
+    assert(modbus_diagnostic_reply(request, sizeof(request), &diag, &counters, response) == sizeof(all));
+    assert(memcmp(all, response, sizeof(all)) == 0);
+
+    request[11] = 2;
+    for (unsigned pair = 0; pair < 2; ++pair) {
+        request[9] = (uint8_t)(0x40 + pair * 2);
+        assert(modbus_diagnostic_reply(request, sizeof(request), &diag, &counters, response) == 13);
+        assert(memcmp(all + 9 + pair * 4, response + 9, 4) == 0);
+    }
+    request[9] = 0x41; /* No overlapping or unaligned reads. */
+    assert(modbus_diagnostic_reply(request, sizeof(request), &diag, &counters, response) == 9);
+    assert(response[7] == 0x83 && response[8] == 2);
+    request[9] = 0x40;
+    request[7] = 6;
+    assert(modbus_diagnostic_reply(request, sizeof(request), &diag, &counters, response) == 9);
+    assert(response[7] == 0x86 && response[8] == 1);
+    request[7] = 3;
+    request[9] = 0x44;
+    assert(modbus_diagnostic_reply(request, sizeof(request), &diag, &counters, response) == 9);
+    assert(response[7] == 0x83 && response[8] == 2);
+    request[9] = 0x40;
+    request[11] = 6;
+    assert(modbus_diagnostic_reply(request, sizeof(request), &diag, &counters, response) == 9);
+    assert(response[7] == 0x83 && response[8] == 2);
+}
+
+static void check_combined_status_and_versions(void)
+{
+    uint8_t request[12] = {0xab, 0xcd, 0, 0, 0, 6, 1, 3, 0, 4, 0, 6};
+    uint8_t response[MODBUS_VERSION_RESPONSE_CAPACITY];
+    const struct modbus_boot_version boot = {1, 2, 3};
+    const modbus_diagnostic_snapshot board = {0, 0, 42};
+    struct modbus_uptime_counters counters = {0};
+    assert(modbus_status_versioned_reply(request, sizeof(request), &board, 101, &boot, &counters, response) == 21);
+    assert(response[12] == 101 && response[14] == 1 && response[16] == 1 && response[18] == 2 && response[20] == 3);
+    request[9] = 0x40;
+    request[11] = 4;
+    assert(modbus_status_versioned_reply(request, sizeof(request), &board, 101, &boot, &counters, response) == 17);
+    assert(response[16] == 42);
+    request[8] = 3;
+    request[9] = 0;
+    request[11] = 4;
+    assert(modbus_status_versioned_reply(request, sizeof(request), &board, 101, &boot, &counters, response) == 17);
+    assert(response[12] == 3 && response[16] == 0);
+}
+
 static void observation_state_test(void)
 {
     enum { AGE = 10 };
@@ -362,20 +423,28 @@ static void test_config_and_versions_on_one_responder(void)
     uint8_t request[] = {0, 1, 0, 0, 0, 6, 1, 3, 0, 4, 0, 6};
     uint8_t response[MODBUS_VERSION_RESPONSE_CAPACITY];
     struct modbus_uptime_counters counters = {0};
-    assert(modbus_config_versioned_reply(request, sizeof(request), 42, 'B', 'A', NULL, 101, NULL,
+    const modbus_diagnostic_snapshot snapshot = { .status = 0x8003, .faults = 0x0200, .uptime = 42 };
+    assert(modbus_config_versioned_reply(request, sizeof(request), &snapshot, 'B', 'A', NULL, 101, NULL,
            &counters, response) == 21);
     assert(response[12] == 101 && response[14] == 0 && counters.accepted_requests == 1);
     request[8] = 1;
     request[9] = 0;
     request[11] = 3;
-    assert(modbus_config_versioned_reply(request, sizeof(request), 42, 'B', 'A', NULL, 101, NULL,
+    assert(modbus_config_versioned_reply(request, sizeof(request), &snapshot, 'B', 'A', NULL, 101, NULL,
            &counters, response) == 15);
     assert(response[10] == 1 && response[12] == 'B' && response[14] == 'A');
+    request[8] = 0;
+    request[9] = 0x40;
+    request[11] = 4;
+    assert(modbus_config_versioned_reply(request, sizeof(request), &snapshot, 'B', 'A', NULL, 101, NULL,
+           &counters, response) == 17);
+    assert(at_word(response, 0) == 0x8003 && at_word(response, 1) == 0x0200 && at_word(response, 3) == 42);
     request[7] = 6;
+    request[8] = 1;
     request[9] = 3;
-    assert(modbus_config_versioned_reply(request, sizeof(request), 42, 'B', 'A', NULL, 101, NULL,
+    assert(modbus_config_versioned_reply(request, sizeof(request), &snapshot, 'B', 'A', NULL, 101, NULL,
            &counters, response) == 9);
-    assert(response[7] == 0x86 && response[8] == 1 && counters.accepted_requests == 3);
+    assert(response[7] == 0x86 && response[8] == 1 && counters.accepted_requests == 4);
 }
 
 int main(void)
@@ -387,6 +456,8 @@ int main(void)
     check_uptime_and_exceptions();
     test_config_and_versions_on_one_responder();
     check_diagnostics();
+    check_board_status();
+    check_combined_status_and_versions();
     observation_state_test();
     detector_wire_test();
     puts("Modbus uptime and diagnostics protocol tests passed");

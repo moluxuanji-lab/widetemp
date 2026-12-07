@@ -12,7 +12,13 @@ extern "C" {
 
 #define MODBUS_TCP_HEADER_SIZE 7
 #define MODBUS_TCP_MAX_ADU_SIZE 260
-#define MODBUS_UPTIME_RESPONSE_CAPACITY 17
+#define MODBUS_UPTIME_RESPONSE_CAPACITY 21
+#define MODBUS_CCU_SNAPSHOT_VALID 0x8000u
+typedef struct {
+    uint16_t status;
+    uint16_t faults;
+    uint32_t uptime;
+} modbus_diagnostic_snapshot;
 
 /* The bench server owns this state in one worker. It is not reset per socket. */
 struct modbus_uptime_counters {
@@ -28,6 +34,12 @@ typedef uint8_t (*ModbusConfigStoreNode)(uint8_t node);
 
 /* Returns zero for an invalid MBAP header. The returned size includes the header. */
 size_t modbus_uptime_request_size(const uint8_t header[MODBUS_TCP_HEADER_SIZE]);
+
+/* FC03 only; supports each aligned pair or a single read of all four registers. */
+size_t modbus_diagnostic_reply(const uint8_t *request, size_t request_size,
+                               const modbus_diagnostic_snapshot *snapshot,
+                               struct modbus_uptime_counters *counters,
+                               uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY]);
 
 int modbus_detector_request(const uint8_t *request, size_t request_size);
 size_t modbus_readonly_reply(const uint8_t *request, size_t request_size,
@@ -74,7 +86,7 @@ size_t modbus_versioned_reply(const uint8_t *request, size_t request_size,
                               struct modbus_uptime_counters *counters,
                               uint8_t response[MODBUS_VERSION_RESPONSE_CAPACITY]);
 size_t modbus_config_versioned_reply(const uint8_t *request, size_t request_size,
-                                     uint32_t uptime_seconds, uint8_t configured_node, uint8_t active_node,
+                                     const modbus_diagnostic_snapshot *snapshot, uint8_t configured_node, uint8_t active_node,
                                      ModbusConfigStoreNode writer, uint16_t application_version,
                                      const struct modbus_boot_version *boot,
                                      struct modbus_uptime_counters *counters,
@@ -89,6 +101,13 @@ uint8_t paras_modbus_config_store_node(uint8_t node);
 uint8_t paras_modbus_config_saved_node(void);
 #endif
 #endif
+
+size_t modbus_status_versioned_reply(const uint8_t *request, size_t request_size,
+                                     const modbus_diagnostic_snapshot *snapshot,
+                                     uint16_t application_version, const struct modbus_boot_version *boot,
+                                     struct modbus_uptime_counters *counters,
+                                     uint8_t response[MODBUS_VERSION_RESPONSE_CAPACITY]);
+
 #ifdef __cplusplus
 }
 #endif
