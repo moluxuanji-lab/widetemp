@@ -28,10 +28,5 @@
   "name": "QPC",
   "path": "/packages/system/qpc",
   "ver": "latest"
- },
- {
-  "name": "RS485",
-  "path": "/packages/peripherals/rs485",
-  "ver": "latest"
  }
 ]
