@@ -96,11 +96,8 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
 {
     const struct timeval timeout = { MODBUS_IO_TIMEOUT_SECONDS, 0 };
     uint8_t request[MODBUS_TCP_MAX_ADU_SIZE];
-#ifdef WIDETEMP_MODBUS_CONFIG_FULL_BENCH
-    uint8_t response[CONFIG_STORE_REPLY_CAPACITY];
-#else
-    uint8_t response[MODBUS_VERSION_RESPONSE_CAPACITY];
-#endif
+    uint8_t response[MODBUS_DETECTOR_REPLY_CAPACITY];
+    ModbusDetectorSnapshot snapshot;
 
     if (lwip_setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0 ||
         lwip_setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) != 0)
@@ -112,26 +109,33 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
         if (length == 0 ||
             !read_exact(fd, request + MODBUS_TCP_HEADER_SIZE, length - MODBUS_TCP_HEADER_SIZE))
             return;
-        const rt_base_t level = rt_hw_interrupt_disable();
-        const uint8_t configured = configured_node;
-        const uint8_t active = active_node;
-        rt_hw_interrupt_enable(level);
+        if (modbus_detector_request(request, length)) {
+            Detector_getModbusSnapshot(&snapshot);
+            reply_length = modbus_readonly_reply(request, length, 0, &snapshot, response, sizeof(response));
+            if (reply_length != 0)
+                ++counters->accepted_requests;
+        } else {
+            const rt_base_t level = rt_hw_interrupt_disable();
+            const uint8_t configured = configured_node;
+            const uint8_t active = active_node;
+            rt_hw_interrupt_enable(level);
 #ifdef WIDETEMP_MODBUS_CONFIG_FULL_BENCH
-        reply_length = config_store_reply(request, length, paras_config_store_load, paras_config_store_save, response);
-        if (reply_length != 0)
-            ++counters->accepted_requests;
-        else
-            reply_length = modbus_config_versioned_reply(request, length, uptime_seconds(), configured, active, NULL, SOFT_VERSION,
-                boot_version_valid ? &boot_version : RT_NULL, counters, response);
+            reply_length = config_store_reply(request, length, paras_config_store_load, paras_config_store_save, response);
+            if (reply_length != 0)
+                ++counters->accepted_requests;
+            else
+                reply_length = modbus_config_versioned_reply(request, length, uptime_seconds(), configured, active, NULL, SOFT_VERSION,
+                    boot_version_valid ? &boot_version : RT_NULL, counters, response);
 #elif defined(WIDETEMP_MODBUS_CONFIG_WRITE_BENCH)
-        const uint8_t saved = paras_modbus_config_saved_node();
-        reply_length = modbus_config_versioned_reply(request, length, uptime_seconds(),
-                        saved != 0 ? saved : configured, active, paras_modbus_config_store_node, SOFT_VERSION,
-                        boot_version_valid ? &boot_version : RT_NULL, counters, response);
+            const uint8_t saved = paras_modbus_config_saved_node();
+            reply_length = modbus_config_versioned_reply(request, length, uptime_seconds(),
+                            saved != 0 ? saved : configured, active, paras_modbus_config_store_node, SOFT_VERSION,
+                            boot_version_valid ? &boot_version : RT_NULL, counters, response);
 #else
-        reply_length = modbus_config_versioned_reply(request, length, uptime_seconds(), configured, active, NULL, SOFT_VERSION,
-                boot_version_valid ? &boot_version : RT_NULL, counters, response);
+            reply_length = modbus_config_versioned_reply(request, length, uptime_seconds(), configured, active, NULL, SOFT_VERSION,
+                    boot_version_valid ? &boot_version : RT_NULL, counters, response);
 #endif
+        }
         if (reply_length == 0 || !send_exact(fd, response, reply_length))
             return;
         modbus_uptime_response_sent(counters, response, reply_length);
