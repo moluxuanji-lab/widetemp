@@ -37,6 +37,10 @@ Q_DEFINE_THIS_FILE
 #define KV_BENCH_POSITION_NAME          "bench_mb_node"
 static struct rt_mutex bench_db_lock;
 static volatile uint8_t bench_saved_node;
+#ifdef WIDETEMP_MODBUS_CONFIG_FULL_BENCH
+static ConfigStore bench_boot_config;
+static bool bench_using_whole_config;
+#endif
 #endif
 
 /* ========================= flash worker cfg ========================= */
@@ -106,7 +110,18 @@ ConfigStoreResult paras_config_store_load(ConfigStore *out)
 {
     if (rt_mutex_take(&bench_db_lock, 0) != RT_EOK)
         return CONFIG_STORE_BUSY;
+#ifdef WIDETEMP_MODBUS_CONFIG_FULL_BENCH
+    bool present = false;
+    ConfigStoreResult result = config_store_flashdb_load_present(&paras_inst.db, out, &present);
+    if (result == CONFIG_STORE_OK && !present) {
+        if (config_store_valid(&bench_boot_config))
+            *out = bench_boot_config;
+        else
+            result = CONFIG_STORE_IO_ERROR;
+    }
+#else
     const ConfigStoreResult result = config_store_flashdb_load(&paras_inst.db, out);
+#endif
     rt_mutex_release(&bench_db_lock);
     return result;
 }
@@ -157,6 +172,16 @@ uint8_t paras_modbus_config_store_node(uint8_t node)
 }
 #endif
 
+static rt_err_t write_legacy_setting(Paras *me, const struct setting *setting)
+{
+#ifdef WIDETEMP_MODBUS_CONFIG_FULL_BENCH
+    /* Never let an overlay get persisted into the release firmware's fallback. */
+    if (bench_using_whole_config)
+        return RT_EOK;
+#endif
+    return fdb_write_kv_blob(me, KV_SETTING_BLOB_NAME, setting, sizeof(*setting));
+}
+
 /* ========================= flash worker (merge/overwrite) ========================= */
 #define PFLAG_RECORD        (1u<<0)
 #define PFLAG_RUNNING       (1u<<1)
@@ -194,7 +219,7 @@ static void paras_flash_thread_entry(void *parameter) {
         if (recved & PFLAG_RESET_ALL) {
             fdb_write_kv_blob(me, KV_RECORD_BLOB_NAME,  &l_record,  sizeof(l_record));
             fdb_write_kv_blob(me, KV_RUNNING_BLOB_NAME, &l_running, sizeof(l_running));
-            fdb_write_kv_blob(me, KV_SETTING_BLOB_NAME, &l_setting, sizeof(l_setting));
+            write_legacy_setting(me, &l_setting);
            continue;
        }
 
@@ -202,7 +227,7 @@ static void paras_flash_thread_entry(void *parameter) {
             fdb_write_kv_blob(me, KV_RECORD_BLOB_NAME, &l_record, sizeof(l_record));
        }
        if (recved & PFLAG_SETTING) {
-            fdb_write_kv_blob(me, KV_SETTING_BLOB_NAME, &l_setting, sizeof(l_setting));
+            write_legacy_setting(me, &l_setting);
        }
        if (recved & PFLAG_RUNNING) {
             fdb_write_kv_blob(me, KV_RUNNING_BLOB_NAME, &l_running, sizeof(l_running));
@@ -555,6 +580,27 @@ int db_paras_init(void) {
     bench_saved_node = read_bench_node(me);
     if (bench_saved_node != 0)
         me->setting.node = bench_saved_node;
+#ifdef WIDETEMP_MODBUS_CONFIG_FULL_BENCH
+    /* At boot, logical A/B configuration keys still take precedence only when
+     * no verified whole-configuration record exists. Never migrate by writing. */
+    bool present = false;
+    ConfigStore staged;
+    struct setting *p = &me->setting;
+    if (config_store_flashdb_load_present(&me->db, &staged, &present) == CONFIG_STORE_OK && present) {
+        bench_using_whole_config = true;
+        p->node = (uint8_t)staged.node;
+        p->smokepre = staged.smoke;
+        p->tempWarn = (uint8_t)staged.warn;
+        p->tempAlarm = (uint8_t)staged.alarm;
+        p->detector_mask = staged.mask_lo;
+        p->bms_mask = (uint8_t)staged.bms_mask;
+        p->cabinet_id = (uint8_t)staged.cabinet;
+        p->bright = (uint8_t)staged.brightness;
+    }
+    bench_boot_config = (ConfigStore){p->node, p->smokepre, p->tempWarn, p->tempAlarm,
+        (uint16_t)(p->detector_mask >> 16), (uint16_t)p->detector_mask, p->bms_mask, p->cabinet_id, p->bright};
+    bench_saved_node = p->node;
+#endif
 #endif
     wr_record   = me->record;
     wr_running  = me->running;

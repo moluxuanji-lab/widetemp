@@ -98,9 +98,53 @@ static void test_storage(void)
     assert(config_store_load(&storage, &out) == CONFIG_STORE_IO_ERROR && out.node == 'B');
 }
 
+static ConfigStore observed;
+static unsigned saved_requests;
+static ConfigStoreResult writer_result;
+
+static ConfigStoreResult reply_read(ConfigStore *c)
+{
+    *c = observed;
+    return CONFIG_STORE_OK;
+}
+
+static ConfigStoreResult reply_write(const ConfigStore *c)
+{
+    ++saved_requests;
+    if (writer_result == CONFIG_STORE_OK)
+        observed = *c;
+    return writer_result;
+}
+
+static void test_whole_bench_reply(void)
+{
+    uint8_t full[] = {1, 0x37, 0, 0, 0, 25, 1, 16, 1, 0x10, 0, 9, 18,
+        0, 'B', 2, 8, 0, 80, 0, 120, 0, 0, 0, 0x80, 0, 1, 0, 3, 0, 100};
+    uint8_t read[] = {2, 0x46, 0, 0, 0, 6, 1, 3, 1, 0x10, 0, 9};
+    uint8_t out[CONFIG_STORE_REPLY_CAPACITY];
+#define REPLY(f) config_store_reply(f, sizeof(f), reply_read, reply_write, out)
+    writer_result = CONFIG_STORE_BUSY;
+    assert(REPLY(full) == 9 && out[7] == 0x90 && out[8] == 6 && saved_requests == 1);
+    writer_result = CONFIG_STORE_IO_ERROR;
+    assert(REPLY(full) == 9 && out[8] == 4 && saved_requests == 2);
+    full[30] = 101;
+    assert(REPLY(full) == 9 && out[8] == 3 && saved_requests == 2);
+    full[30] = 100;
+    writer_result = CONFIG_STORE_OK;
+    assert(REPLY(full) == 12 && out[7] == 16 && out[11] == 9 && saved_requests == 3);
+    assert(REPLY(read) == 27 && out[0] == 2 && out[1] == 0x46 && out[8] == 18);
+    assert(memcmp(out + 9, full + 13, 18) == 0);
+    read[11] = 1;
+    assert(REPLY(read) == 9 && out[7] == 0x83 && out[8] == 3);
+    read[9] = 0;
+    assert(REPLY(read) == 0);
+#undef REPLY
+}
+
 int main(void)
 {
     test_codec();
+    test_whole_bench_reply();
     test_storage();
     puts("whole configuration host model passed");
 }

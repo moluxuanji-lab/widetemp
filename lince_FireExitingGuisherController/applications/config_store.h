@@ -32,4 +32,11 @@ bool config_store_valid(const ConfigStore *config);
 bool config_store_decode_fc16(const uint8_t *frame, size_t length, ConfigStore *config);
 ConfigStoreResult config_store_load(const ConfigStoreSlots *slots, ConfigStore *active);
 ConfigStoreResult config_store_save(const ConfigStoreSlots *slots, const ConfigStore *next);
+/* Full-bench-only service: FC16 stages a complete configuration; FC03 reads it back. */
+typedef ConfigStoreResult (*ConfigStoreRead)(ConfigStore *);
+typedef ConfigStoreResult (*ConfigStoreWrite)(const ConfigStore *);
+#define CONFIG_STORE_REPLY_CAPACITY 27
+size_t config_store_reply(const uint8_t *frame, size_t length, ConfigStoreRead read,
+                          ConfigStoreWrite write, uint8_t response[CONFIG_STORE_REPLY_CAPACITY]);
+ConfigStoreResult config_store_load_present(const ConfigStoreSlots *, ConfigStore *, bool *);
 #endif

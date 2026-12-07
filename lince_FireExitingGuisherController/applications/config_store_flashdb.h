@@ -6,6 +6,7 @@
 #include "config_store.h"
 
 /* Caller serializes this transaction with all other mutations in the same DB. */
+ConfigStoreResult config_store_flashdb_load_present(fdb_kvdb_t db, ConfigStore *out, bool *present);
 ConfigStoreResult config_store_flashdb_load(fdb_kvdb_t db, ConfigStore *out);
 ConfigStoreResult config_store_flashdb_save(fdb_kvdb_t db, const ConfigStore *next);
 

@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "deviceconfigdraftwidget.h"
+#include "deviceconfigdraft.h"
 extern "C" {
 #include "modbus_uptime_protocol.h"
+#include "config_store.h"
 }
 #include <QApplication>
+#include <QTemporaryDir>
+#include <QFile>
 #include <QComboBox>
 #include <QLabel>
 #include <QMessageBox>
@@ -11,6 +15,7 @@ extern "C" {
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTest>
+#include <QSpinBox>
 #include <QTimer>
 
 #undef NDEBUG
@@ -20,6 +25,10 @@ namespace {
 int writes = 0;
 uint8_t configured = 'A';
 uint8_t result = 0;
+ConfigStore full = config_store_default;
+int fullWrites = 0;
+ConfigStoreResult loadFull(ConfigStore *c) { *c = full; return CONFIG_STORE_OK; }
+ConfigStoreResult saveFull(const ConfigStore *c) { ++fullWrites; full = *c; return CONFIG_STORE_OK; }
 uint8_t persist(uint8_t node)
 {
     ++writes;
@@ -32,9 +41,38 @@ uint8_t persist(uint8_t node)
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
+    {
+        using namespace DeviceConfigDraft;
+        QTemporaryDir dir;
+        assert(dir.isValid());
+        const auto file = dir.filePath("group.wdcfg.json");
+        const auto legacy = dir.filePath("legacy.wdcfg.json");
+        FullConfig expected{'B', 520, 41, 152, 0, 131, 1, 3, 22}, actual{};
+        QString error;
+        assert(saveFull(file, expected, error));
+        assert(loadFull(file, actual, error) && expected == actual);
+        Position legacyValue = Position::A;
+        assert(!load(file, legacyValue, error) && legacyValue == Position::A);
+        assert(save(legacy, Position::B, error));
+        assert(!loadFull(legacy, actual, error) && expected == actual);
+        assert(load(legacy, legacyValue, error) && legacyValue == Position::B);
+        auto invalid = expected;
+        invalid[3] = invalid[2];
+        assert(!saveFull(file, invalid, error));
+        assert(loadFull(file, actual, error) && expected == actual);
+        QFile edited(file);
+        assert(edited.open(QIODevice::ReadOnly));
+        const auto corrupted = edited.readAll().replace(": 22", ": 22.5");
+        edited.close();
+        assert(edited.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        assert(edited.write(corrupted) == corrupted.size());
+        edited.close();
+        assert(!loadFull(file, actual, error) && expected == actual);
+    }
+
     QTcpServer server;
     assert(server.listen(QHostAddress::LocalHost));
-    bool support = false;
+    bool support = false, fullSupport = false;
     bool mismatch = false;
 
     QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
@@ -43,11 +81,17 @@ int main(int argc, char **argv)
         QObject::connect(peer, &QTcpSocket::disconnected, peer, &QObject::deleteLater);
         QObject::connect(peer, &QTcpSocket::readyRead, peer, [&, peer] {
             while (peer->bytesAvailable() >= 12) {
-                auto pdu = peer->read(12);
-                uint8_t response[MODBUS_CONFIG_RESPONSE_CAPACITY]{};
+                auto prefix = peer->peek(7);
+                const auto len = modbus_uptime_request_size(reinterpret_cast<const uint8_t *>(prefix.constData()));
+                assert(len != 0);
+                if (peer->bytesAvailable() < qint64(len))
+                    return;
+                auto pdu = peer->read(len);
+                uint8_t response[CONFIG_STORE_REPLY_CAPACITY]{};
                 const auto rx = reinterpret_cast<const uint8_t *>(pdu.constData());
                 const auto reported = mismatch ? uint8_t('A') : configured;
-                const auto n = modbus_config_reply_with_writer(rx, pdu.size(), 42,
+                auto n = fullSupport ? config_store_reply(rx, pdu.size(), loadFull, saveFull, response) : 0;
+                if (n == 0) n = modbus_config_reply_with_writer(rx, pdu.size(), 42,
                                 reported, 'A', support ? persist : nullptr, response);
                 assert(n >= 9);
                 const QByteArray bytes(reinterpret_cast<const char *>(response), qsizetype(n));
@@ -110,4 +154,21 @@ int main(int argc, char **argv)
     write->click();
     assert(done() && writes == 4 && configured == 'B' && !write->isEnabled());
     assert(status->text().contains(QStringLiteral("未能确认持久化")));
+    fullSupport = true;
+    read->click();
+    assert(done() && write->isEnabled());
+    auto *smoke = view.findChild<QSpinBox *>("configField0");
+    assert(smoke && smoke->value() == 300);
+    smoke->setValue(520);
+    choice->setCurrentIndex(2);
+    write->click();
+    assert(done() && fullWrites == 1 && full.node == 'B' && full.smoke == 520);
+    assert(status->text().contains(QStringLiteral("整组配置已保存并读回确认")));
+    select(QMessageBox::Cancel);
+    restore->click();
+    assert(fullWrites == 1);
+    select(QMessageBox::Yes);
+    restore->click();
+    assert(done() && fullWrites == 2 && full.node == 'A' && full.smoke == 300);
+    assert(writes == 4);
 }

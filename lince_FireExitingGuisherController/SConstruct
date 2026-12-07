@@ -19,6 +19,13 @@ except:
     print(RTT_ROOT)
     exit(-1)
 
+# Optional GCC Release sizing profile; only the lwIP core is compiled with LTO.
+if ARGUMENTS.get('lwip_core_lto') == '1':
+    if rtconfig.PLATFORM != 'gcc' or rtconfig.BUILD != 'release':
+        print('lwip_core_lto requires a GCC Release application build')
+        Exit(2)
+    rtconfig.LFLAGS += ' -flto'
+
 TARGET = 'rt-thread.' + rtconfig.TARGET_EXT
 
 DefaultEnvironment(tools=[])
@@ -36,6 +43,11 @@ if ARGUMENTS.get('modbus_config_write_bench') == '1':
         print('modbus_config_write_bench requires the isolated modbus_bench profile')
         Exit(2)
     env.AppendUnique(CPPDEFINES=['WIDETEMP_MODBUS_CONFIG_WRITE_BENCH'])
+if ARGUMENTS.get('modbus_config_full_bench') == '1':
+    if ARGUMENTS.get('modbus_config_write_bench') != '1':
+        print('modbus_config_full_bench requires explicit bench write enablement')
+        Exit(2)
+    env.AppendUnique(CPPDEFINES=['WIDETEMP_MODBUS_CONFIG_FULL_BENCH'])
 if ARGUMENTS.get('modbus_bench') == '1':
     env.Append(CPPDEFINES=['WIDETEMP_MODBUS_BENCH'])
 

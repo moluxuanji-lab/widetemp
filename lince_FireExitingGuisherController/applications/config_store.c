@@ -119,7 +119,7 @@ static int active_slot(const ConfigStoreSlots *slots, uint8_t records[2][CONFIG_
     return difference < (UINT32_C(1) << 31) ? 1 : 0;
 }
 
-ConfigStoreResult config_store_load(const ConfigStoreSlots *slots, ConfigStore *config)
+ConfigStoreResult config_store_load_present(const ConfigStoreSlots *slots, ConfigStore *config, bool *present)
 {
     if (config == NULL)
         return CONFIG_STORE_INVALID;
@@ -127,6 +127,8 @@ ConfigStoreResult config_store_load(const ConfigStoreSlots *slots, ConfigStore *
     const int active = active_slot(slots, records);
     if (active < 0)
         return CONFIG_STORE_IO_ERROR;
+    if (present != NULL)
+        *present = active != 2;
     *config = active == 2 ? config_store_default : decode_words(records[active] + 6);
     return CONFIG_STORE_OK;
 }
@@ -153,4 +155,43 @@ ConfigStoreResult config_store_save(const ConfigStoreSlots *slots, const ConfigS
         memcmp(records[target], encoded, sizeof(encoded)) != 0)
         return CONFIG_STORE_IO_ERROR;
     return CONFIG_STORE_OK;
+}
+
+ConfigStoreResult config_store_load(const ConfigStoreSlots *slots, ConfigStore *config)
+{
+    return config_store_load_present(slots, config, NULL);
+}
+
+size_t config_store_reply(const uint8_t *r, size_t n, ConfigStoreRead read,
+                          ConfigStoreWrite write, uint8_t out[CONFIG_STORE_REPLY_CAPACITY])
+{
+    if (r == NULL || out == NULL || n < 10 || get16(r + 2) != 0 ||
+        get16(r + 4) != n - 6 || r[6] != 1 || get16(r + 8) != CONFIG_STORE_FC16_FIRST ||
+        (r[7] != 3 && r[7] != 16))
+        return 0;
+    ConfigStore cfg;
+    ConfigStoreResult result;
+    memcpy(out, r, 8);
+    if (r[7] == 3) {
+        if (n != 12 || get16(r + 10) != CONFIG_STORE_FIELDS)
+            result = CONFIG_STORE_INVALID;
+        else if ((result = read(&cfg)) == CONFIG_STORE_OK) {
+            out[5] = 21;
+            out[8] = 18;
+            encode_words(out + 9, &cfg);
+            return CONFIG_STORE_REPLY_CAPACITY;
+        }
+    } else {
+        if (!config_store_decode_fc16(r, n, &cfg))
+            result = CONFIG_STORE_INVALID;
+        else if ((result = write(&cfg)) == CONFIG_STORE_OK) {
+            out[5] = 6;
+            memcpy(out + 8, r + 8, 4);
+            return 12;
+        }
+    }
+    out[5] = 3;
+    out[7] |= 0x80;
+    out[8] = result == CONFIG_STORE_INVALID ? 3 : result == CONFIG_STORE_BUSY ? 6 : 4;
+    return 9;
 }

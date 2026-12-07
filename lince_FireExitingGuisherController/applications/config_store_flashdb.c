@@ -26,12 +26,12 @@ static bool write_slot(void *context, unsigned slot, const uint8_t data[CONFIG_S
                           fdb_blob_make(&blob, data, CONFIG_STORE_RECORD_SIZE)) == FDB_NO_ERR;
 }
 
-ConfigStoreResult config_store_flashdb_load(fdb_kvdb_t db, ConfigStore *out)
+ConfigStoreResult config_store_flashdb_load_present(fdb_kvdb_t db, ConfigStore *out, bool *present)
 {
     if (!db || !db->parent.init_ok)
         return CONFIG_STORE_IO_ERROR;
     const ConfigStoreSlots slots = { db, read_slot, write_slot };
-    return config_store_load(&slots, out);
+    return config_store_load_present(&slots, out, present);
 }
 
 ConfigStoreResult config_store_flashdb_save(fdb_kvdb_t db, const ConfigStore *next)
@@ -40,5 +40,12 @@ ConfigStoreResult config_store_flashdb_save(fdb_kvdb_t db, const ConfigStore *ne
         return CONFIG_STORE_IO_ERROR;
     const ConfigStoreSlots slots = { db, read_slot, write_slot };
     return config_store_save(&slots, next);
+}
+#endif
+
+#if defined(WIDETEMP_MODBUS_CONFIG_WRITE_BENCH) || defined(WIDETEMP_CONFIG_STORE_HOST_TEST)
+ConfigStoreResult config_store_flashdb_load(fdb_kvdb_t db, ConfigStore *out)
+{
+    return config_store_flashdb_load_present(db, out, NULL);
 }
 #endif

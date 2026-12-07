@@ -36,6 +36,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y gcc-arm-none-eabi libnewlib-arm-none-eabi
           python -m pip install scons==4.8.1
+      - name: Run configuration storage regressions
+        if: github.event_name == 'pull_request' && matrix.target == 'application'
+        run: |
+          cmake -S tests/modbus/config-shadow -B build/config-storage-ci -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/config-storage-ci --parallel
+          ctest --test-dir build/config-storage-ci --output-on-failure --no-tests=error
       - name: Build firmware
         working-directory: ${{ matrix.project }}
         env:
@@ -128,10 +134,10 @@ jobs:
           cmake -S 20260201_czxmhxt -B build/modbus-ci -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_COMPILER=$cCompiler" "-DCMAKE_CXX_COMPILER=$cxxCompiler" "-DCURL_DIR=$env:WIDETEMP_CURL_DIR" -DWIDETEMP_BUILD_MODBUS_TESTS=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          cmake --build build/modbus-ci --parallel --target modbus_uptime_protocol_test modbus_uptime_widget_test
+          cmake --build build/modbus-ci --parallel --target modbus_uptime_protocol_test modbus_uptime_widget_test modbus_config_widget_test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          foreach ($testName in 'modbus_uptime_protocol', 'modbus_uptime_widget') {
+          foreach ($testName in 'modbus_uptime_protocol', 'modbus_uptime_widget', 'modbus_config_widget') {
             ctest --test-dir build/modbus-ci --output-on-failure --no-tests=error -R ('^' + $testName + '$')
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }

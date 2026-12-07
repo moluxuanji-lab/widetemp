@@ -7,6 +7,11 @@
 #include <lwip/sockets.h>
 #include <lwip/inet.h>
 #include "modbus_uptime_protocol.h"
+#ifdef WIDETEMP_MODBUS_CONFIG_FULL_BENCH
+#include "config_store.h"
+extern ConfigStoreResult paras_config_store_load(ConfigStore *);
+extern ConfigStoreResult paras_config_store_save(const ConfigStore *);
+#endif
 
 #define MODBUS_PORT 502
 #define MODBUS_IO_TIMEOUT_SECONDS 3
@@ -84,7 +89,11 @@ static void serve_client(int fd)
 {
     const struct timeval timeout = { MODBUS_IO_TIMEOUT_SECONDS, 0 };
     uint8_t request[MODBUS_TCP_MAX_ADU_SIZE];
+#ifdef WIDETEMP_MODBUS_CONFIG_FULL_BENCH
+    uint8_t response[CONFIG_STORE_REPLY_CAPACITY];
+#else
     uint8_t response[MODBUS_CONFIG_RESPONSE_CAPACITY];
+#endif
 
     if (lwip_setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0 ||
         lwip_setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) != 0)
@@ -100,7 +109,11 @@ static void serve_client(int fd)
         const uint8_t configured = configured_node;
         const uint8_t active = active_node;
         rt_hw_interrupt_enable(level);
-#ifdef WIDETEMP_MODBUS_CONFIG_WRITE_BENCH
+#ifdef WIDETEMP_MODBUS_CONFIG_FULL_BENCH
+        reply_length = config_store_reply(request, length, paras_config_store_load, paras_config_store_save, response);
+        if (reply_length == 0)
+            reply_length = modbus_config_reply(request, length, uptime_seconds(), configured, active, response);
+#elif defined(WIDETEMP_MODBUS_CONFIG_WRITE_BENCH)
         const uint8_t saved = paras_modbus_config_saved_node();
         reply_length = modbus_config_reply_with_writer(request, length, uptime_seconds(),
                         saved != 0 ? saved : configured, active, paras_modbus_config_store_node, response);
