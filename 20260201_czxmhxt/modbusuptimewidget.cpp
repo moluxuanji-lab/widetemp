@@ -7,9 +7,14 @@
 
 #include <QCoreApplication>
 #include <QFormLayout>
+#include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QResizeEvent>
+#include <QScrollArea>
+#include <QVBoxLayout>
 
 namespace {
 constexpr int ConnectTimeoutMs = 3000;
@@ -21,6 +26,90 @@ constexpr int DiagnosticsDataBytes = 8;
 constexpr int VersionDataBytes = 12;
 constexpr int MaxResponseSize = 9 + DetectorTelemetry::PayloadBytes;
 constexpr quint8 UnitId = 1;
+
+// View layout only. Keep the system palette and native controls, including
+// their focus, disabled and high-contrast states.
+QLabel *heading(const QString &text, int extraPoints, QWidget *parent)
+{
+    auto *label = new QLabel(text, parent);
+    QFont font = label->font();
+    if (font.pointSizeF() > 0)
+        font.setPointSizeF(font.pointSizeF() + extraPoints);
+    else if (font.pixelSize() > 0)
+        font.setPixelSize(font.pixelSize() + extraPoints);
+    font.setWeight(QFont::DemiBold);
+    label->setFont(font);
+    label->setWordWrap(true);
+    return label;
+}
+
+QFormLayout *card(const QString &title, const QString &name, QWidget *parent)
+{
+    auto *frame = new QFrame(parent);
+    frame->setObjectName(name);
+    frame->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Maximum);
+    frame->setProperty("maintenanceCard", true);
+    auto *stack = new QVBoxLayout(frame);
+    stack->setContentsMargins(16, 13, 16, 15);
+    stack->setSpacing(10);
+    stack->addWidget(heading(title, 2, frame));
+    auto *rows = new QFormLayout;
+    rows->setContentsMargins(0, 0, 0, 0);
+    rows->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    rows->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    rows->setLabelAlignment(Qt::AlignLeft | Qt::AlignTop);
+    rows->setVerticalSpacing(7);
+    rows->setHorizontalSpacing(14);
+    stack->addLayout(rows);
+    stack->addStretch();
+    return rows;
+}
+
+class DetailCards final : public QWidget
+{
+public:
+    explicit DetailCards(QWidget *parent) : QWidget(parent), grid(new QGridLayout(this))
+    {
+        grid->setContentsMargins(0, 0, 0, 0);
+        grid->setSpacing(12);
+    }
+
+    void setCards(QWidget *versions, QWidget *diagnostics)
+    {
+        first = versions;
+        second = diagnostics;
+        arrange(width());
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QWidget::resizeEvent(event);
+        arrange(event->size().width());
+    }
+
+private:
+    void arrange(int availableWidth)
+    {
+        const bool wide = availableWidth >= 660;
+        if (!first || !second || (placed && wide == columns))
+            return;
+        placed = true;
+        columns = wide;
+        grid->removeWidget(first);
+        grid->removeWidget(second);
+        grid->setColumnStretch(0, 1);
+        grid->setColumnStretch(1, wide ? 1 : 0);
+        grid->addWidget(first, 0, 0, Qt::AlignTop);
+        grid->addWidget(second, wide ? 0 : 1, wide ? 1 : 0, Qt::AlignTop);
+    }
+
+    QGridLayout *grid;
+    QWidget *first = nullptr;
+    QWidget *second = nullptr;
+    bool placed = false;
+    bool columns = false;
+};
 
 quint8 octet(const QByteArray &bytes, int index)
 {
@@ -55,11 +144,50 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     , m_detectorPanel(new DetectorPanel(this))
 {
     qRegisterMetaType<DetectorTelemetry::Snapshot>();
-    auto *layout = new QVBoxLayout(this);
-    auto *form = new QFormLayout;
-    layout->addLayout(form);
-    layout->addWidget(m_detectorPanel, 1);
+    auto *root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    auto *scroll = new QScrollArea(this);
+    scroll->setObjectName(QStringLiteral("maintenanceOverviewScroll"));
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    auto *page = new QWidget(scroll);
+    page->setObjectName(QStringLiteral("maintenanceOverviewPage"));
+    auto *panels = new QVBoxLayout(page);
+    panels->setContentsMargins(20, 16, 20, 20);
+    panels->setSpacing(12);
+    panels->addWidget(heading(tr("Modbus 维护"), 7, page));
+    scroll->setWidget(page);
+    root->addWidget(scroll);
+
+    // Color comes from the current Qt palette, not a separate app theme.
+    page->setStyleSheet(QStringLiteral(
+        "QWidget#maintenanceOverviewPage { background-color: palette(window); }"
+        "QFrame[maintenanceCard=true] { background-color: palette(base);"
+        " border: 1px solid palette(mid); border-radius: 8px; }"
+        "QLabel#modbusUptimeState { background-color: palette(alternate-base); color: palette(text);"
+        " border-radius: 6px; padding: 3px 8px; }"
+        "QPushButton#modbusUptimeConnect:enabled { background-color: palette(highlight);"
+        " color: palette(highlighted-text); border: 2px solid palette(highlight); border-radius: 5px;"
+        " padding: 2px 12px; }"
+        "QPushButton#modbusUptimeConnect:hover:enabled { border-color: palette(highlighted-text); }"
+        "QPushButton#modbusUptimeConnect:pressed:enabled { background-color: palette(button);"
+        " color: palette(button-text); border-color: palette(highlight); }"
+        "QPushButton#modbusUptimeConnect:focus:enabled { border-color: palette(highlighted-text); }"));
+
+    auto *connection = card(tr("连接"), QStringLiteral("maintenanceConnectionCard"), page);
+    auto *detail = new DetailCards(page);
+    auto *versions = card(tr("版本信息"), QStringLiteral("maintenanceVersionsCard"), detail);
+    auto *diagnostics = card(tr("通信诊断"), QStringLiteral("maintenanceDiagnosticsCard"), detail);
+    panels->addWidget(connection->parentWidget());
+    detail->setCards(versions->parentWidget(), diagnostics->parentWidget());
+    panels->addWidget(detail);
+    panels->addWidget(m_detectorPanel);
+    panels->addStretch(1);
+
     auto *buttons = new QHBoxLayout;
+    buttons->setSpacing(8);
+    m_connectButton->setMinimumHeight(32);
+    m_disconnectButton->setMinimumHeight(32);
     buttons->addWidget(m_connectButton);
     buttons->addWidget(m_disconnectButton);
     buttons->addStretch();
@@ -69,27 +197,42 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     m_state->setObjectName(QStringLiteral("modbusUptimeState"));
     m_value->setText(QStringLiteral("—"));
     m_state->setTextFormat(Qt::PlainText);
+    m_state->setWordWrap(true);
+    auto stateFont = m_state->font();
+    stateFont.setWeight(QFont::DemiBold);
+    m_state->setFont(stateFont);
     m_disconnectButton->setEnabled(false);
-    form->addRow(tr("通信状态"), m_state);
-    form->addRow(tr("运行时间（秒）"), m_value);
+    auto *status = new QHBoxLayout;
+    status->addWidget(m_state);
+    status->addStretch();
+    connection->addRow(tr("通信状态"), status);
+    connection->addRow(tr("运行时间（秒）"), m_value);
+    connection->addRow(buttons);
+
+    versions->addRow(tr("应用固件"), m_appVersion);
     m_bootVersion->setObjectName(QStringLiteral("modbusBootVersion"));
-    form->addRow(tr("应用固件"), m_appVersion);
-    form->addRow(tr("Bootloader"), m_bootVersion);
+    versions->addRow(tr("Bootloader"), m_bootVersion);
     auto *desktopVersion = new QLabel(QCoreApplication::applicationVersion(), this);
     desktopVersion->setObjectName(QStringLiteral("modbusDesktopVersion"));
-    form->addRow(tr("本地上位机"), desktopVersion);
-    form->addRow(buttons);
+    versions->addRow(tr("本地上位机"), desktopVersion);
 
     m_requests->setObjectName(QStringLiteral("modbusDiagnosticsRequests"));
     m_exceptions->setObjectName(QStringLiteral("modbusDiagnosticsExceptions"));
     m_diagnosticsState->setObjectName(QStringLiteral("modbusDiagnosticsState"));
+    m_diagnosticsState->setWordWrap(true);
     m_refreshDiagnosticsButton->setObjectName(QStringLiteral("modbusDiagnosticsRefresh"));
     resetDiagnostics(tr("未连接"));
     m_refreshDiagnosticsButton->setEnabled(false);
-    form->addRow(tr("诊断状态"), m_diagnosticsState);
-    form->addRow(tr("已接收请求"), m_requests);
-    form->addRow(tr("异常响应"), m_exceptions);
-    form->addRow(m_refreshDiagnosticsButton);
+    diagnostics->addRow(tr("诊断状态"), m_diagnosticsState);
+    diagnostics->addRow(tr("已接收请求"), m_requests);
+    diagnostics->addRow(tr("异常响应"), m_exceptions);
+    auto *diagnosticAction = new QHBoxLayout;
+    m_refreshDiagnosticsButton->setMinimumHeight(32);
+    diagnosticAction->addWidget(m_refreshDiagnosticsButton);
+    diagnosticAction->addStretch();
+    diagnostics->addRow(diagnosticAction);
+    QWidget::setTabOrder(m_connectButton, m_disconnectButton);
+    QWidget::setTabOrder(m_disconnectButton, m_refreshDiagnosticsButton);
 
     m_socket.setReadBufferSize(MaxResponseSize + 1);
     m_pollTimer.setInterval(PollIntervalMs);

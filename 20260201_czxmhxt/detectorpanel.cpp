@@ -148,6 +148,7 @@ DetectorPanel::DetectorPanel(QWidget *parent)
     layout->setContentsMargins(0, 0, 0, 0);
     auto *summary = new QHBoxLayout;
     m_state->setObjectName(QStringLiteral("modbusDetectorState"));
+    m_state->setWordWrap(true);
     summary->addWidget(new QLabel(tr("探测器数据"), this));
     auto *openSettings = new QPushButton(tr("设置"), this);
     openSettings->setObjectName(QStringLiteral("modbusDetectorSettings"));
@@ -204,18 +205,20 @@ DetectorPanel::DetectorPanel(QWidget *parent)
     scroll->setWidget(cards);
     layout->addWidget(scroll, 1);
 
-    auto *select = new QHBoxLayout;
-    select->addWidget(new QLabel(tr("实时曲线"), this));
-    select->addWidget(m_detector);
+    auto *select = new QGridLayout;
+    select->addWidget(new QLabel(tr("实时曲线"), this), 0, 0);
+    select->addWidget(m_detector, 0, 1);
     m_detector->setObjectName(QStringLiteral("modbusTrendDetector"));
     m_field->setObjectName(QStringLiteral("modbusTrendField"));
     m_field->addItem(tr("温度（℃）"), int(Field::Temperature));
     m_field->addItem(tr("烟雾（mg/m³）"), int(Field::Smoke));
     m_field->addItem(tr("CO（ppm）"), int(Field::Co));
     m_field->addItem(tr("自报故障位码（十进制）"), int(Field::Fault));
-    select->addWidget(m_field);
-    select->addWidget(new QLabel(tr("横轴：PC 接收时刻"), this));
-    select->addStretch();
+    select->addWidget(m_field, 1, 1);
+    auto *axisNote = new QLabel(tr("横轴：PC 接收时刻"), this);
+    axisNote->setWordWrap(true);
+    select->addWidget(axisNote, 1, 0);
+    select->setColumnStretch(1, 1);
     layout->addLayout(select);
     layout->addWidget(m_trend);
 
