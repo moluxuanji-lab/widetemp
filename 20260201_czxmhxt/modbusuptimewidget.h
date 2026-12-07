@@ -42,6 +42,7 @@ private:
     void sendRead(Read read);
     void receiveRead();
     void stopConnection(const QString &status);
+    void clearBoardStatus();
     void resetDiagnostics(const QString &status);
 
     void invalidateDetectors(const QString &reason);
@@ -56,6 +57,8 @@ private:
     QLabel *m_state;
     QLabel *m_appVersion;
     QLabel *m_bootVersion;
+    QLabel *m_boardStatus;
+    QLabel *m_boardFaults;
     QPushButton *m_connectButton;
     QPushButton *m_disconnectButton;
     QLabel *m_requests;
@@ -72,6 +75,7 @@ private:
     ConnectionState m_connectionState = ConnectionState::Idle;
     int m_retryIndex = 0;
     bool m_hadConnection = false;
+    bool m_uptimeOnly = false;
     Read m_pending = Read::None;
 };
 
