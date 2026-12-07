@@ -80,13 +80,15 @@ Qt 先尝试读六个寄存器；旧版固件返回非法地址时，本次连�
 
 ### Startup reason provenance
 
-Hardware reset flags are captured before clearing the hardware latch and remain
-available as the current boot's report. QBoot consumes a one-shot software
-restart source from the STM32F407 backup domain (BKP18R/BKP19R) on entry and
-hands it off to the app using a distinct stage tag. The app consumes that
-handoff at startup. A reset during QBoot or a failed handoff must not label a
-later reset with the previous request. These scratch registers are separate
-from the RTC calendar backup registers and are not used as an event log.
+QBoot snapshots the shifted hardware reset flags early in board initialization.
+After standard HAL clock deinitialization, it passes that snapshot and any
+matching one-shot software source to the application through the STM32F407
+backup-domain pair BKP18R/BKP19R. A stage tag and complemented value distinguish
+the saved hardware observation from a pending software request and reject partial
+writes. QBoot accepts only pending requests at entry; the application accepts
+only a handoff it can clear. If direct flags remain set, they take precedence
+without a source claim. Without direct flags or an accepted handoff, the cause
+is unknown. The scratch slots do not overlap the RTC calendar backup slots.
 
 The existing long-press button and CCU reset command still log and reset as
 before. Cause 8 identifies the button, 9 the separate host restart backend

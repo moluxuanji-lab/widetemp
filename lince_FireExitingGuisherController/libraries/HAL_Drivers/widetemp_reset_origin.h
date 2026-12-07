@@ -8,7 +8,7 @@
 #define WIDETEMP_RESET_FROM_HOST 2u
 #define WIDETEMP_RESET_FROM_CCU 3u
 #define WIDETEMP_RESET_APP_PENDING UINT32_C(0x57545000)
-#define WIDETEMP_RESET_BOOT_HANDOFF UINT32_C(0x57544800)
+#define WIDETEMP_RESET_BOOT_HANDOFF UINT32_C(0x57520000)
 
 /* RCC_CSR flags are shifted down by 24; reserve exact software reset or
  * software + pin (the reset pin can reflect an internally generated reset).
@@ -22,6 +22,30 @@ static inline uint16_t widetemp_reset_origin(uint16_t flags, uint32_t stage,
         source < WIDETEMP_RESET_FROM_BUTTON || source > WIDETEMP_RESET_FROM_CCU)
         return 0;
     return (uint16_t)source;
+}
+
+/* The handoff stage carries the full shifted RCC reset snapshot, including
+ * ambiguous combinations. A nonzero direct application sample always wins:
+ * the standard HAL clock deinit clears these flags on a normal QBoot jump. */
+static inline uint32_t widetemp_boot_handoff_token(uint16_t flags, uint16_t origin)
+{
+    return WIDETEMP_RESET_BOOT_HANDOFF | ((uint32_t)flags << 8) | origin;
+}
+
+static inline uint16_t widetemp_decode_boot_handoff(uint16_t direct,
+                                                  uint32_t token, uint32_t check,
+                                                  int consumed, uint16_t *origin)
+{
+    uint16_t flags = (uint16_t)((token >> 8) & 0xffu);
+    uint16_t source = (uint16_t)(token & 0xffu);
+    *origin = 0;
+    if (direct || !consumed || check != ~token ||
+        (token & UINT32_C(0xffff0000)) != WIDETEMP_RESET_BOOT_HANDOFF ||
+        (flags & 1u) || source > WIDETEMP_RESET_FROM_CCU)
+        return direct;
+    if (flags == 0x10u || flags == 0x14u)
+        *origin = source;
+    return flags;
 }
 
 #if defined(STM32F407xx) && defined(WIDETEMP_RESET_ORIGIN_HW)
@@ -52,13 +76,11 @@ static inline int widetemp_reset_token_write(uint32_t token)
     return ok;
 }
 
-static inline uint16_t widetemp_reset_token_consume(uint16_t flags, uint32_t stage)
+static inline int widetemp_reset_token_take(uint32_t *token, uint32_t *check)
 {
-    uint32_t token = RTC->BKP18R;
-    uint32_t check = RTC->BKP19R;
-    if ((token || check) && !widetemp_reset_token_write(0u))
-        return 0;
-    return widetemp_reset_origin(flags, stage, token, check);
+    *token = RTC->BKP18R;
+    *check = RTC->BKP19R;
+    return (*token == 0u && *check == 0u) || widetemp_reset_token_write(0u);
 }
 #endif
 

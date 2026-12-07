@@ -174,15 +174,15 @@ void rt_hw_us_delay(rt_uint32_t us)
  * This function will initial STM32 board.
  */
 #ifdef STM32F407xx
+static uint16_t widetemp_raw_reset_flags;
 static uint16_t widetemp_pending_origin;
 
-void widetemp_publish_reset_origin_for_app(void)
+void widetemp_publish_reset_status_for_app(void)
 {
-    if (widetemp_pending_origin)
-    {
-        (void)widetemp_reset_token_write(WIDETEMP_RESET_BOOT_HANDOFF | widetemp_pending_origin);
-        widetemp_pending_origin = 0;
-    }
+    if (!widetemp_reset_token_write(
+            widetemp_boot_handoff_token(widetemp_raw_reset_flags, widetemp_pending_origin)))
+        (void)widetemp_reset_token_write(0u); /* Fail closed on an incomplete write. */
+    widetemp_pending_origin = 0;
 }
 #endif
 
@@ -191,8 +191,11 @@ rt_weak void rt_hw_board_init(void)
 #ifdef STM32F407xx
     /* Consume the request on Bootloader entry, not just on app entry.
      * A Bootloader reset before the app starts must not reuse it. */
-    widetemp_pending_origin = widetemp_reset_token_consume(
-        (uint16_t)((RCC->CSR >> 24) & 0xfeu), WIDETEMP_RESET_APP_PENDING);
+    uint32_t token, check;
+    widetemp_raw_reset_flags = (uint16_t)((RCC->CSR >> 24) & 0xfeu);
+    if (widetemp_reset_token_take(&token, &check))
+        widetemp_pending_origin = widetemp_reset_origin(
+            widetemp_raw_reset_flags, WIDETEMP_RESET_APP_PENDING, token, check);
 #endif
 #ifdef BSP_SCB_ENABLE_I_CACHE
     /* Enable I-Cache---------------------------------------------------------*/

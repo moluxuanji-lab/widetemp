@@ -218,25 +218,26 @@ static void check_board_status(void)
     assert(modbus_boot_cause(0x30) == MODBUS_BOOT_CAUSE_UNKNOWN);
     assert(modbus_boot_cause(0x06) == MODBUS_BOOT_CAUSE_UNKNOWN);
     const uint32_t pending = WIDETEMP_RESET_APP_PENDING | WIDETEMP_RESET_FROM_BUTTON;
-    const uint32_t handoff = WIDETEMP_RESET_BOOT_HANDOFF | WIDETEMP_RESET_FROM_BUTTON;
-    const uint32_t handoff_host = WIDETEMP_RESET_BOOT_HANDOFF | WIDETEMP_RESET_FROM_HOST;
-    const uint32_t handoff_ccu = WIDETEMP_RESET_BOOT_HANDOFF | WIDETEMP_RESET_FROM_CCU;
+    const uint32_t handoff = widetemp_boot_handoff_token(0x14, WIDETEMP_RESET_FROM_BUTTON);
+    uint16_t origin = 0;
     assert(widetemp_reset_origin(0x10, WIDETEMP_RESET_APP_PENDING, pending, ~pending) ==
            WIDETEMP_RESET_FROM_BUTTON);
-    assert(widetemp_reset_origin(0x10, WIDETEMP_RESET_BOOT_HANDOFF, handoff, ~handoff) ==
-           WIDETEMP_RESET_FROM_BUTTON);
-    /* Simulated interruption, stale stages, missing marker and competing flags. */
     assert(widetemp_reset_origin(0x10, WIDETEMP_RESET_APP_PENDING, handoff, ~handoff) == 0);
-    assert(widetemp_reset_origin(0x10, WIDETEMP_RESET_BOOT_HANDOFF, pending, ~pending) == 0);
-    assert(widetemp_reset_origin(0x10, WIDETEMP_RESET_BOOT_HANDOFF, handoff, 0) == 0);
-    assert(widetemp_reset_origin(0x10, WIDETEMP_RESET_BOOT_HANDOFF, 0, 0) == 0);
-    assert(widetemp_reset_origin(0x30, WIDETEMP_RESET_BOOT_HANDOFF, handoff, ~handoff) == 0);
-    assert(widetemp_reset_origin(0x04, WIDETEMP_RESET_BOOT_HANDOFF, handoff, ~handoff) == 0);
-    assert(widetemp_reset_origin(0x14, WIDETEMP_RESET_BOOT_HANDOFF, handoff_host, ~handoff_host) ==
-           WIDETEMP_RESET_FROM_HOST);
-    assert(widetemp_reset_origin(0x10, WIDETEMP_RESET_BOOT_HANDOFF, handoff_ccu, ~handoff_ccu) ==
-           WIDETEMP_RESET_FROM_CCU);
-    assert(modbus_boot_cause_from_origin(0x10, WIDETEMP_RESET_FROM_BUTTON) == MODBUS_BOOT_CAUSE_BUTTON);
+    assert(widetemp_reset_origin(0x30, WIDETEMP_RESET_APP_PENDING, pending, ~pending) == 0);
+    assert(widetemp_reset_origin(0x04, WIDETEMP_RESET_APP_PENDING, pending, ~pending) == 0);
+    assert(widetemp_decode_boot_handoff(0, handoff, ~handoff, 1, &origin) == 0x14);
+    assert(modbus_boot_cause_from_origin(0x14, origin) == MODBUS_BOOT_CAUSE_BUTTON);
+    assert(widetemp_decode_boot_handoff(0, pending, ~pending, 1, &origin) == 0 && origin == 0);
+    assert(widetemp_decode_boot_handoff(0, handoff, 0, 1, &origin) == 0 && origin == 0);
+    assert(widetemp_decode_boot_handoff(0, handoff, ~handoff, 0, &origin) == 0 && origin == 0);
+    assert(widetemp_decode_boot_handoff(0x04, handoff, ~handoff, 1, &origin) == 0x04 && origin == 0);
+    assert(widetemp_decode_boot_handoff(0x14, handoff, ~handoff, 1, &origin) == 0x14 && origin == 0);
+    const uint32_t ambiguous = widetemp_boot_handoff_token(0x30, WIDETEMP_RESET_FROM_HOST);
+    assert(widetemp_decode_boot_handoff(0, ambiguous, ~ambiguous, 1, &origin) == 0x30 && origin == 0);
+    assert(modbus_boot_cause_from_origin(0x30, origin) == MODBUS_BOOT_CAUSE_UNKNOWN);
+    const uint32_t por = widetemp_boot_handoff_token(0x0a, 0);
+    assert(widetemp_decode_boot_handoff(0, por, ~por, 1, &origin) == 0x0a && origin == 0);
+    assert(modbus_boot_cause_from_origin(0x0a, origin) == MODBUS_BOOT_CAUSE_POWER_ON);
     assert(modbus_boot_cause_from_origin(0x10, WIDETEMP_RESET_FROM_HOST) == MODBUS_BOOT_CAUSE_HOST);
     assert(modbus_boot_cause_from_origin(0x10, WIDETEMP_RESET_FROM_CCU) == MODBUS_BOOT_CAUSE_CCU);
     assert(modbus_boot_cause_from_origin(0x10, 0) == MODBUS_BOOT_CAUSE_SOFTWARE);

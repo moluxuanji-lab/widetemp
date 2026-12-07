@@ -206,17 +206,19 @@ void widetemp_restart_from_host(void)
 rt_weak void rt_hw_board_init(void)
 {
 #ifdef WIDETEMP_MODBUS_BENCH
-    /* QBoot leaves sticky flags intact until this early application sample. */
     widetemp_modbus_raw_reset_flags = (uint16_t)((RCC->CSR >> 24) & 0xfeu);
+#endif
 #ifdef STM32F407xx
-    widetemp_modbus_reset_origin = widetemp_reset_token_consume(
-        widetemp_modbus_raw_reset_flags, WIDETEMP_RESET_BOOT_HANDOFF);
+    uint32_t token, check;
+    int consumed = widetemp_reset_token_take(&token, &check);
+#ifdef WIDETEMP_MODBUS_BENCH
+    widetemp_modbus_raw_reset_flags = widetemp_decode_boot_handoff(
+        widetemp_modbus_raw_reset_flags, token, check, consumed, &widetemp_modbus_reset_origin);
+#else
+    (void)consumed; /* Do not retain a stale handoff in non-bench profiles. */
 #endif
-#elif defined(STM32F407xx)
-    (void)widetemp_reset_token_consume(0u, WIDETEMP_RESET_BOOT_HANDOFF);
 #endif
-    /* Establish a clean baseline for the next boot, including non-bench builds.
-     * Do not move this before the sample or into the Bootloader app jump. */
+    /* Establish a clean baseline after capturing the current observation. */
     __HAL_RCC_CLEAR_RESET_FLAGS();
 #ifdef BSP_SCB_ENABLE_I_CACHE
     /* Enable I-Cache---------------------------------------------------------*/
