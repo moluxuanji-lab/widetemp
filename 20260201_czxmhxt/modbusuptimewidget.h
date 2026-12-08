@@ -4,6 +4,7 @@
 
 #include "maintenanceendpoint.h"
 #include "detectortelemetry.h"
+#include "modbusreadtags.h"
 
 class DetectorPanel;
 
@@ -40,6 +41,7 @@ private:
     void connectSocket();
     void handleConnectionLoss(const QString &reason);
     void resetSocket();
+    ModbusReadTags::Block readBlock(Read read) const;
     void sendRead(Read read);
     void receiveRead();
     void stopConnection(const QString &status);
