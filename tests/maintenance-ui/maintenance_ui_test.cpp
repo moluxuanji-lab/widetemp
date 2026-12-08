@@ -60,14 +60,14 @@ private slots:
         auto *scroll = page.findChild<QScrollArea *>("maintenanceOverviewScroll");
         auto *connection = page.findChild<QWidget *>("maintenanceConnectionCard");
         auto *versions = page.findChild<QWidget *>("maintenanceVersionsCard");
-        auto *diagnostics = page.findChild<QWidget *>("maintenanceDiagnosticsCard");
         auto *state = page.findChild<QLabel *>("modbusUptimeState");
         auto *uptime = page.findChild<QLabel *>("modbusUptimeValue");
         auto *connectButton = page.findChild<QPushButton *>("modbusUptimeConnect");
         auto *disconnectButton = page.findChild<QPushButton *>("modbusUptimeDisconnect");
-        auto *readButton = page.findChild<QPushButton *>("modbusDiagnosticsRefresh");
-        QVERIFY(scroll && connection && versions && diagnostics && state && uptime);
-        QVERIFY(connectButton && disconnectButton && readButton);
+        QVERIFY(scroll && connection && versions && state && uptime);
+        QVERIFY(connectButton && disconnectButton);
+        QVERIFY(!page.findChild<QWidget *>("maintenanceDiagnosticsCard"));
+        QVERIFY(!page.findChild<QPushButton *>("modbusDiagnosticsRefresh"));
         auto *restartButton = page.findChild<QPushButton *>(QStringLiteral("deviceRestartButton"));
         auto *commands = page.findChild<QWidget *>(QStringLiteral("maintenanceCommands"));
         QVERIFY(restartButton && commands);
@@ -90,19 +90,13 @@ private slots:
         QCOMPARE(state->text(), QStringLiteral("未连接"));
         QVERIFY(connectButton->isEnabled());
         QVERIFY(!disconnectButton->isEnabled());
-        QVERIFY(!readButton->isEnabled());
         QVERIFY(contrast(state->palette().color(QPalette::WindowText),
                          connection->palette().color(QPalette::Base)) >= 4.5);
 
         const auto versionPos = versions->mapTo(scroll->widget(), QPoint{0, 0});
-        const auto diagnosticPos = diagnostics->mapTo(scroll->widget(), QPoint{0, 0});
-        if (width < 500) {
-            QCOMPARE(versionPos.x(), diagnosticPos.x());
-            QVERIFY(versionPos.y() < diagnosticPos.y());
-        } else {
-            QCOMPARE(versionPos.y(), diagnosticPos.y());
-            QVERIFY(versionPos.x() < diagnosticPos.x());
-        }
+        const auto connectionPos = connection->mapTo(scroll->widget(), QPoint{0, 0});
+        QCOMPARE(versionPos.x(), connectionPos.x());
+        QVERIFY(versionPos.y() > connectionPos.y());
 
         connectButton->setFocus(Qt::TabFocusReason); // do not activate controls or open any connection
         QTRY_VERIFY(connectButton->hasFocus());
