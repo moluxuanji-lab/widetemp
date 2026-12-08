@@ -98,6 +98,17 @@ inline QIcon pageIcon(int page, const QColor &color)
         case 7:
             p.drawRoundedRect(QRectF(2.5,3,13,12),2,2);
             p.drawPolyline(QPolygonF({QPointF(4.5,9),QPointF(7,9),QPointF(8,6.5),QPointF(10,11),QPointF(11,9),QPointF(13.5,9)}));break;
+        case 8: // Device configuration (separate from the application settings gear).
+            p.drawLine(QPointF(3,5), QPointF(7,5));
+            p.drawLine(QPointF(10,5), QPointF(15,5));
+            p.drawEllipse(QPointF(8.5,5), 1.5, 1.5);
+            p.drawLine(QPointF(3,9), QPointF(10,9));
+            p.drawLine(QPointF(13,9), QPointF(15,9));
+            p.drawEllipse(QPointF(11.5,9), 1.5, 1.5);
+            p.drawLine(QPointF(3,13), QPointF(5,13));
+            p.drawLine(QPointF(8,13), QPointF(15,13));
+            p.drawEllipse(QPointF(6.5,13), 1.5, 1.5);
+            break;
         default: break;
     }
     return QIcon(pixmap);
