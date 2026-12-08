@@ -59,9 +59,7 @@ cansenderwidget::cansenderwidget(QWidget *parent) :
     });
     timerPreview->start(1000);
 
-    QTimer::singleShot(0, this, [this](){
-        on_btnStartSend_clicked();
-    });//程序启动后自动开始持续发送
+    StyleHelper::setLabelTextColor(ui->lblSendStatus, tr("未开始发送"), QStringLiteral("gray"));
 }
 
 cansenderwidget::~cansenderwidget()
