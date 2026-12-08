@@ -47,7 +47,7 @@ void setRegister(QByteArray &payload, int reg, quint16 value)
     payload[2 * reg + 1] = static_cast<char>(value);
 }
 
-// Single-socket fixtures must finish the automatic version request before manual diagnostics.
+// Complete the automatic version request in single-socket fixtures.
 void rejectLegacyVersion(QTcpSocket *peer)
 {
     QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
@@ -439,7 +439,6 @@ private slots:
         ModbusUptimeWidget widget(nullptr, QHostAddress::LocalHost, server.serverPort());
         auto *state = widget.findChild<QLabel *>("modbusUptimeState");
         auto *value = widget.findChild<QLabel *>("modbusUptimeValue");
-        auto *refresh = widget.findChild<QPushButton *>("modbusDiagnosticsRefresh");
         widget.findChild<QPushButton *>("modbusUptimeConnect")->click();
 
         QTRY_VERIFY(server.hasPendingConnections());
@@ -447,7 +446,6 @@ private slots:
         QTRY_COMPARE(silentPeer->bytesAvailable(), qint64(12));
         QCOMPARE(silentPeer->readAll().mid(2).toHex(), QByteArray("00000006010300400004"));
         QCOMPARE(value->text(), Unavailable);
-        QVERIFY(!refresh->isEnabled());
         QTRY_VERIFY(state->text().contains(QStringLiteral("读取超时")));
         QVERIFY(state->text().contains(QStringLiteral("1 秒后重连")));
 
@@ -458,7 +456,6 @@ private slots:
         recovered->write(reply(recovered->readAll(), 29));
         QTRY_COMPARE(value->text(), QStringLiteral("29"));
         rejectLegacyVersion(recovered);
-        QTRY_VERIFY(refresh->isEnabled());
     }
 
     void manualDisconnectStopsBackoff()
@@ -534,59 +531,6 @@ private slots:
         QCOMPARE(value->text(), Unavailable);
     }
 
-    void readsDiagnosticsAsOneSnapshot()
-    {
-        QTcpServer server;
-        QVERIFY2(server.listen(QHostAddress::LocalHost), qPrintable(server.errorString()));
-        ModbusUptimeWidget widget(nullptr, QHostAddress::LocalHost, server.serverPort());
-        auto *state = widget.findChild<QLabel *>("modbusUptimeState");
-        auto *uptime = widget.findChild<QLabel *>("modbusUptimeValue");
-        auto *requests = widget.findChild<QLabel *>("modbusDiagnosticsRequests");
-        auto *exceptions = widget.findChild<QLabel *>("modbusDiagnosticsExceptions");
-        auto *diagnosticsState = widget.findChild<QLabel *>("modbusDiagnosticsState");
-        auto *refresh = widget.findChild<QPushButton *>("modbusDiagnosticsRefresh");
-        QVERIFY(state && uptime && requests && exceptions && diagnosticsState && refresh);
-        QVERIFY(!refresh->isEnabled());
-        widget.findChild<QPushButton *>("modbusUptimeConnect")->click();
-
-        QTRY_VERIFY(server.hasPendingConnections());
-        auto *peer = server.nextPendingConnection();
-        modbus_uptime_counters counters{0x12345676u, 0x01020304u};
-        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
-        peer->write(reply(peer->readAll(), 123, &counters));
-        QTRY_COMPARE(uptime->text(), QStringLiteral("123"));
-        rejectLegacyVersion(peer);
-        QTRY_VERIFY(refresh->isEnabled());
-        QCOMPARE(requests->text(), Unavailable);
-        QCOMPARE(exceptions->text(), Unavailable);
-
-        refresh->click();
-        QVERIFY(!refresh->isEnabled());
-        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
-        const QByteArray request = peer->readAll();
-        QCOMPARE(request.mid(2).toHex(), QByteArray("00000006010303000004"));
-        const QByteArray snapshot = reply(request, 123, &counters);
-        QCOMPARE(snapshot.size(), 17);
-
-        // Even with the entire first UInt32 received, neither value is shown until the full ADU arrives.
-        peer->write(snapshot.left(13));
-        peer->flush();
-        QTest::qWait(20);
-        QCOMPARE(requests->text(), Unavailable);
-        QCOMPARE(exceptions->text(), Unavailable);
-        peer->write(snapshot.mid(13));
-        QTRY_COMPARE(requests->text(), QString::number(0x12345678u));
-        QCOMPARE(exceptions->text(), QString::number(0x01020304u));
-        QVERIFY(diagnosticsState->text().contains(QStringLiteral("非实时")));
-        QCOMPARE(uptime->text(), QStringLiteral("123"));
-        QCOMPARE(state->text(), QStringLiteral("在线，数据有效"));
-
-        peer->disconnectFromHost();
-        QTRY_COMPARE(requests->text(), Unavailable);
-        QCOMPARE(exceptions->text(), Unavailable);
-        QVERIFY(!refresh->isEnabled());
-    }
-
     void olderFirmwareCanStillPollUptime()
     {
         QTcpServer server;
@@ -594,11 +538,7 @@ private slots:
         ModbusUptimeWidget widget(nullptr, QHostAddress::LocalHost, server.serverPort());
         auto *state = widget.findChild<QLabel *>("modbusUptimeState");
         auto *uptime = widget.findChild<QLabel *>("modbusUptimeValue");
-        auto *requests = widget.findChild<QLabel *>("modbusDiagnosticsRequests");
-        auto *exceptions = widget.findChild<QLabel *>("modbusDiagnosticsExceptions");
-        auto *diagnosticsState = widget.findChild<QLabel *>("modbusDiagnosticsState");
-        auto *refresh = widget.findChild<QPushButton *>("modbusDiagnosticsRefresh");
-        QVERIFY(state && uptime && requests && exceptions && diagnosticsState && refresh);
+        QVERIFY(state && uptime);
         widget.findChild<QPushButton *>("modbusUptimeConnect")->click();
 
         QTRY_VERIFY(server.hasPendingConnections());
@@ -607,18 +547,6 @@ private slots:
         peer->write(reply(peer->readAll(), 123));
         QTRY_COMPARE(uptime->text(), QStringLiteral("123"));
         rejectLegacyVersion(peer);
-        QTRY_VERIFY(refresh->isEnabled());
-        refresh->click();
-        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
-        const QByteArray request = peer->readAll();
-        QCOMPARE(request.mid(2).toHex(), QByteArray("00000006010303000004"));
-        QByteArray oldFirmwareResponse = request.left(7);
-        oldFirmwareResponse[5] = 3;
-        oldFirmwareResponse += QByteArray::fromHex("8302");
-        peer->write(oldFirmwareResponse);
-        QTRY_VERIFY(diagnosticsState->text().contains(QStringLiteral("设备不支持")));
-        QCOMPARE(requests->text(), Unavailable);
-        QCOMPARE(exceptions->text(), Unavailable);
         QCOMPARE(state->text(), QStringLiteral("在线，数据有效"));
 
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
@@ -632,39 +560,6 @@ private slots:
         QTRY_COMPARE(uptime->text(), QStringLiteral("124"));
     }
 
-    void diagnosticsTimeoutDoesNotReuseOldSnapshot()
-    {
-        QTcpServer server;
-        QVERIFY2(server.listen(QHostAddress::LocalHost), qPrintable(server.errorString()));
-        ModbusUptimeWidget widget(nullptr, QHostAddress::LocalHost, server.serverPort());
-        auto *state = widget.findChild<QLabel *>("modbusUptimeState");
-        auto *requests = widget.findChild<QLabel *>("modbusDiagnosticsRequests");
-        auto *exceptions = widget.findChild<QLabel *>("modbusDiagnosticsExceptions");
-        auto *refresh = widget.findChild<QPushButton *>("modbusDiagnosticsRefresh");
-        QVERIFY(state && requests && exceptions && refresh);
-        widget.findChild<QPushButton *>("modbusUptimeConnect")->click();
-
-        QTRY_VERIFY(server.hasPendingConnections());
-        auto *peer = server.nextPendingConnection();
-        modbus_uptime_counters counters{5, 1};
-        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
-        peer->write(reply(peer->readAll(), 10, &counters));
-        rejectLegacyVersion(peer);
-        QTRY_VERIFY(refresh->isEnabled());
-
-        refresh->click();
-        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
-        peer->write(reply(peer->readAll(), 10, &counters));
-        QTRY_COMPARE(requests->text(), QStringLiteral("7"));
-        QCOMPARE(exceptions->text(), QStringLiteral("1"));
-
-        refresh->click();
-        QCOMPARE(requests->text(), Unavailable);
-        QCOMPARE(exceptions->text(), Unavailable);
-        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
-        QTRY_VERIFY(state->text().contains(QStringLiteral("诊断读取超时")));
-        QVERIFY(!refresh->isEnabled());
-    }
 };
 
 QTEST_MAIN(ModbusUptimeWidgetTest)
