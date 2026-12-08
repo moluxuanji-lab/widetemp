@@ -97,9 +97,13 @@ static bool valid_record(const uint8_t record[CONFIG_STORE_RECORD_SIZE])
 }
 
 /* 0/1: active; 2: both erased/invalid; -1: inconsistent metadata or I/O. */
-static int active_slot(const ConfigStoreSlots *slots, uint8_t records[2][CONFIG_STORE_RECORD_SIZE])
+static int active_slot(const ConfigStoreSlots *slots, uint8_t records[2][CONFIG_STORE_RECORD_SIZE],
+                       bool *both_invalid)
 {
     bool valid[2] = {false, false};
+    unsigned invalid_records = 0;
+    if (both_invalid != NULL)
+        *both_invalid = false;
     if (slots == NULL || slots->read == NULL)
         return -1;
     for (unsigned i = 0; i < 2; ++i) {
@@ -107,7 +111,11 @@ static int active_slot(const ConfigStoreSlots *slots, uint8_t records[2][CONFIG_
         if (result < 0)
             return -1;
         valid[i] = result == 1 && valid_record(records[i]);
+        if (result == 1 && !valid[i])
+            ++invalid_records;
     }
+    if (both_invalid != NULL)
+        *both_invalid = invalid_records == 2;
     if (!valid[0] || !valid[1])
         return valid[0] ? 0 : valid[1] ? 1 : 2;
 
@@ -119,12 +127,15 @@ static int active_slot(const ConfigStoreSlots *slots, uint8_t records[2][CONFIG_
     return difference < (UINT32_C(1) << 31) ? 1 : 0;
 }
 
-ConfigStoreResult config_store_load_present(const ConfigStoreSlots *slots, ConfigStore *config, bool *present)
+ConfigStoreResult config_store_load_state(const ConfigStoreSlots *slots, ConfigStore *config,
+                                          bool *present, bool *both_invalid)
 {
+    if (both_invalid != NULL)
+        *both_invalid = false;
     if (config == NULL)
         return CONFIG_STORE_INVALID;
     uint8_t records[2][CONFIG_STORE_RECORD_SIZE];
-    const int active = active_slot(slots, records);
+    const int active = active_slot(slots, records, both_invalid);
     if (active < 0)
         return CONFIG_STORE_IO_ERROR;
     if (present != NULL)
@@ -133,12 +144,17 @@ ConfigStoreResult config_store_load_present(const ConfigStoreSlots *slots, Confi
     return CONFIG_STORE_OK;
 }
 
+ConfigStoreResult config_store_load_present(const ConfigStoreSlots *slots, ConfigStore *config, bool *present)
+{
+    return config_store_load_state(slots, config, present, NULL);
+}
+
 ConfigStoreResult config_store_save(const ConfigStoreSlots *slots, const ConfigStore *next)
 {
     if (!config_store_valid(next))
         return CONFIG_STORE_INVALID;
     uint8_t records[2][CONFIG_STORE_RECORD_SIZE];
-    const int active = active_slot(slots, records);
+    const int active = active_slot(slots, records, NULL);
     if (active < 0 || slots->write == NULL)
         return CONFIG_STORE_IO_ERROR;
 
