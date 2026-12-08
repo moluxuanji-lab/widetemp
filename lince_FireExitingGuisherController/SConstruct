@@ -30,32 +30,6 @@ env = Environment(tools = ['mingw'],
     LINK = rtconfig.LINK, LINKFLAGS = rtconfig.LFLAGS)
 env.PrependENVPath('PATH', rtconfig.EXEC_PATH)
 
-# Isolated verification of production-domain loading; no network writer.
-if ARGUMENTS.get('config_startup_read') == '1':
-    if ARGUMENTS.get('modbus_bench') == '1':
-        print('config_startup_read cannot be combined with modbus_bench')
-        Exit(2)
-    env.AppendUnique(CPPDEFINES=['WIDETEMP_CONFIG_STARTUP_READ'])
-
-# Default distribution: reuse exactly the maintenance configuration path
-# exercised by the isolated board. Test profiles never use production writes.
-elif ARGUMENTS.get('modbus_bench') != '1':
-    env.AppendUnique(CPPDEFINES=['WIDETEMP_CONFIG_STARTUP_READ', 'WIDETEMP_CONFIG_PRODUCTION'])
-
-# Explicit opt-in for the isolated native Ethernet test profile.
-if ARGUMENTS.get('modbus_config_write_bench') == '1':
-    if ARGUMENTS.get('modbus_bench') != '1':
-        print('modbus_config_write_bench requires the isolated modbus_bench profile')
-        Exit(2)
-    env.AppendUnique(CPPDEFINES=['WIDETEMP_MODBUS_CONFIG_WRITE_BENCH'])
-if ARGUMENTS.get('modbus_config_full_bench') == '1':
-    if ARGUMENTS.get('modbus_config_write_bench') != '1':
-        print('modbus_config_full_bench requires explicit bench write enablement')
-        Exit(2)
-    env.AppendUnique(CPPDEFINES=['WIDETEMP_MODBUS_CONFIG_FULL_BENCH'])
-if ARGUMENTS.get('modbus_bench') == '1':
-    env.Append(CPPDEFINES=['WIDETEMP_MODBUS_BENCH'])
-
 if rtconfig.PLATFORM in ['iccarm']:
     env.Replace(CCCOM = ['$CC $CFLAGS $CPPFLAGS $_CPPDEFFLAGS $_CPPINCFLAGS -o $TARGET $SOURCES'])
     env.Replace(ARFLAGS = [''])

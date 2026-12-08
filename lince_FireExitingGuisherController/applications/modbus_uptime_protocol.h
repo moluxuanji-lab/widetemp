@@ -92,15 +92,6 @@ size_t modbus_config_versioned_reply(const uint8_t *request, size_t request_size
                                      struct modbus_uptime_counters *counters,
                                      uint8_t response[MODBUS_VERSION_RESPONSE_CAPACITY]);
 
-#ifdef WIDETEMP_MODBUS_BENCH
-/* Board-side snapshots and explicitly enabled bench persistence. */
-void modbus_note_configured_node(uint8_t node);
-void modbus_note_active_node(uint8_t node);
-#ifdef WIDETEMP_MODBUS_CONFIG_WRITE_BENCH
-uint8_t paras_modbus_config_store_node(uint8_t node);
-uint8_t paras_modbus_config_saved_node(void);
-#endif
-#endif
 
 size_t modbus_status_versioned_reply(const uint8_t *request, size_t request_size,
                                      const modbus_diagnostic_snapshot *snapshot,

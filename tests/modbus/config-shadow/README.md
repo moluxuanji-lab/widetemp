@@ -15,16 +15,7 @@ The test and production namespaces use separate versioned key pairs. The
 file-mode test verifies that each namespace reopens its own record and that
 a damaged test record cannot change production readback.
 
-The non-default firmware build option `config_startup_read=1` is an isolated
-read-only candidate. At startup it overlays verified production records in
-memory without reading the bench configuration into production or writing the
-overlay back to legacy keys. Without a verified production record, the existing
-boot settings remain in effect. The candidate cannot be combined with
-`modbus_bench=1`. It does not wire any network configuration writer into the
-default or candidate build, and is not a field release candidate.
-
-The default firmware adds staging and readback on the native maintenance TCP
-listener. The read-only diagnostic build and the bench Modbus profile do not
-enable the production writer. The host test verifies complete write/readback
-against the production FlashDB namespace across database reopen. It does not
-replace a maintenance-PC write, MCU reboot, or physical power-cycle test.
+The normal firmware build loads verified production configuration at startup
+and supports whole-configuration write/readback via the native maintenance
+listener. No extra firmware build option is needed. Tests use their own key
+namespace and the host tests do not replace board or power-cycle verification.

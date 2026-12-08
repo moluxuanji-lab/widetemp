@@ -15,13 +15,7 @@ extern uint32_t ccu_modbus_diagnostic_state(void);
 #if SOFT_VERSION > UINT16_MAX
 #error "SOFT_VERSION exceeds Modbus version register width"
 #endif
-#ifdef WIDETEMP_MODBUS_CONFIG_FULL_BENCH
-#include "config_store.h"
-extern ConfigStoreResult paras_config_store_load(ConfigStore *);
-extern ConfigStoreResult paras_config_store_save(const ConfigStore *);
-#endif
 
-#ifdef WIDETEMP_CONFIG_PRODUCTION
 #include <lwip/netif.h>
 #include <lwip/tcpip.h>
 #include "config_store.h"
@@ -30,30 +24,10 @@ extern ConfigStoreResult paras_production_config_write(const ConfigStore *);
 #if IP_FORWARD || LWIP_NETIF_LOOPBACK || LWIP_HAVE_LOOPIF || !LWIP_TCPIP_CORE_LOCKING
 #error "Production configuration requires an isolated native maintenance stack"
 #endif
-#endif
 
 #define MODBUS_PORT 502
 #define MODBUS_IO_TIMEOUT_SECONDS 3
 
-#ifdef WIDETEMP_MODBUS_BENCH
-static volatile uint8_t configured_node;
-static volatile uint8_t active_node;
-
-void modbus_note_configured_node(uint8_t node)
-{
-    rt_base_t level = rt_hw_interrupt_disable();
-    configured_node = node;
-    rt_hw_interrupt_enable(level);
-}
-
-void modbus_note_active_node(uint8_t node)
-{
-    rt_base_t level = rt_hw_interrupt_disable();
-    active_node = node;
-    rt_hw_interrupt_enable(level);
-}
-
-#endif
 
 static struct rt_timer uptime_timer;
 static rt_tick_t last_tick;
@@ -109,7 +83,6 @@ static int send_exact(int fd, const uint8_t *buffer, size_t length)
     return 1;
 }
 
-#ifdef WIDETEMP_CONFIG_PRODUCTION
 static bool is_maintenance_socket(int fd)
 {
     /* e0 is the only driver registered in the native lwIP stack in this
@@ -133,7 +106,6 @@ static bool is_maintenance_socket(int fd)
     UNLOCK_TCPIP_CORE();
     return isolated;
 }
-#endif
 
 static void serve_client(int fd, struct modbus_uptime_counters *counters)
 {
@@ -141,9 +113,7 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
     uint8_t request[MODBUS_TCP_MAX_ADU_SIZE];
     uint8_t response[MODBUS_DETECTOR_REPLY_CAPACITY];
     ModbusDetectorSnapshot detector_snapshot;
-#ifdef WIDETEMP_CONFIG_PRODUCTION
     const bool maintenance = is_maintenance_socket(fd);
-#endif
 
     if (lwip_setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0 ||
         lwip_setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) != 0)
@@ -182,38 +152,13 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
                 .faults = (uint16_t)ccu,
                 .uptime = uptime_seconds()
             };
-#ifdef WIDETEMP_MODBUS_BENCH
-            const rt_base_t level = rt_hw_interrupt_disable();
-            const uint8_t configured = configured_node;
-            const uint8_t active = active_node;
-            rt_hw_interrupt_enable(level);
-#ifdef WIDETEMP_MODBUS_CONFIG_FULL_BENCH
-            reply_length = config_store_reply(request, length, paras_config_store_load, paras_config_store_save, response);
-            if (reply_length != 0)
-                ++counters->accepted_requests;
-            else
-                reply_length = modbus_config_versioned_reply(request, length, &snapshot, configured, active, NULL, SOFT_VERSION,
-                    boot_version_valid ? &boot_version : RT_NULL, counters, response);
-#elif defined(WIDETEMP_MODBUS_CONFIG_WRITE_BENCH)
-            const uint8_t saved = paras_modbus_config_saved_node();
-            reply_length = modbus_config_versioned_reply(request, length, &snapshot,
-                            saved != 0 ? saved : configured, active, paras_modbus_config_store_node, SOFT_VERSION,
-                            boot_version_valid ? &boot_version : RT_NULL, counters, response);
-#else
-            reply_length = modbus_config_versioned_reply(request, length, &snapshot, configured, active, NULL, SOFT_VERSION,
-                    boot_version_valid ? &boot_version : RT_NULL, counters, response);
-#endif
-#else
-#ifdef WIDETEMP_CONFIG_PRODUCTION
             reply_length = maintenance ? config_store_reply(request, length,
                 paras_production_config_read, paras_production_config_write, response) : 0;
             if (reply_length != 0)
                 ++counters->accepted_requests;
             else
-#endif
                 reply_length = modbus_status_versioned_reply(request, length, &snapshot, SOFT_VERSION,
                                     boot_version_valid ? &boot_version : RT_NULL, counters, response);
-#endif
         }
         if (reply_length == 0 || !send_exact(fd, response, reply_length))
             return;

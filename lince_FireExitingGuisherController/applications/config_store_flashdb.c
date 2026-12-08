@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#if defined(WIDETEMP_MODBUS_CONFIG_WRITE_BENCH) || defined(WIDETEMP_CONFIG_STORE_HOST_TEST) || defined(WIDETEMP_CONFIG_STARTUP_READ)
 #include "config_store_flashdb.h"
 
 static const char *const bench_keys[2] = { "bench_cfg_v1_0", "bench_cfg_v1_1" };
@@ -84,4 +83,3 @@ ConfigStoreResult config_store_flashdb_load(fdb_kvdb_t db, ConfigStore *out)
 {
     return config_store_flashdb_load_present(db, out, NULL);
 }
-#endif
