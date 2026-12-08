@@ -37,7 +37,7 @@ signals:
 private:
     enum class ConnectionState { Idle, Connecting, Connected, RetryWait };
 
-    enum class Read { None, Uptime, Diagnostics, Detectors, Versions, Capability, Restart };
+    enum class Read { None, Uptime, Detectors, Versions, Capability, Restart };
 
     void startConnection();
     void connectSocket();
@@ -48,7 +48,6 @@ private:
     void receiveRead();
     void stopConnection(const QString &status);
     void clearBoardStatus();
-    void resetDiagnostics(const QString &status);
 
     void invalidateDetectors(const QString &reason);
 
@@ -66,10 +65,6 @@ private:
     QLabel *m_boardFaults;
     QPushButton *m_connectButton;
     QPushButton *m_disconnectButton;
-    QLabel *m_requests;
-    QLabel *m_exceptions;
-    QLabel *m_diagnosticsState;
-    QPushButton *m_refreshDiagnosticsButton;
     DetectorPanel *m_detectorPanel;
     bool m_detectorStreamActive = false;
     bool m_telemetryUnsupported = false;
