@@ -38,6 +38,8 @@ typedef ConfigStoreResult (*ConfigStoreWrite)(const ConfigStore *);
 #define CONFIG_STORE_REPLY_CAPACITY 27
 size_t config_store_reply(const uint8_t *frame, size_t length, ConfigStoreRead read,
                           ConfigStoreWrite write, uint8_t response[CONFIG_STORE_REPLY_CAPACITY]);
+/* both_invalid is true only when both records were found and failed validation. */
+ConfigStoreResult config_store_load_state(const ConfigStoreSlots *, ConfigStore *, bool *present, bool *both_invalid);
 ConfigStoreResult config_store_load_present(const ConfigStoreSlots *, ConfigStore *, bool *);
 typedef struct {
     ConfigStore value;
