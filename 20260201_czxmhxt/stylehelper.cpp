@@ -1,73 +1,31 @@
 #include "stylehelper.h"
+#include <QStyle>
+#include <QVariant>
 
-void StyleHelper::setLabelTextColor(QLabel* label, const QString& text, bool isProblem)
+namespace {
+void status(QLabel *label, const QString &text, const QString &color)
 {
     if (!label) return;
+    const auto value = color.toLower();
+    const auto tone = value=="red" ? "danger" : value=="green" ? "ok" :
+                      value=="orange" ? "warning" : value=="gray" ? "muted" :
+                      value=="blue" ? "accent" : "normal";
+    label->setTextFormat(Qt::PlainText);
     label->setText(text);
-
-    QString textColor = isProblem ? "red" : "#ecf0f1";
-    label->setStyleSheet(QString(
-                             "QLabel {"
-                             "background-color: #2c3e50;"
-                             "color: %1;"
-                             "font-family: 'Microsoft YaHei';"
-                             "font-size: 18px;"
-                             "font-weight: bold;"
-                             "border: 2px solid #34495e;"
-                             "border-radius: 6px;"
-                             "padding: 4px;"
-                             "}"
-                             "QLabel:hover {"
-                             "background-color: #3d566e;"
-                             "color: #ffffff;"
-                             "}"
-                             ).arg(textColor));
+    if (label->property("tone").toString() != QLatin1String(tone)) {
+        label->setProperty("tone", QString::fromLatin1(tone));
+        label->style()->unpolish(label);
+        label->style()->polish(label);
+        label->update();
+    }
 }
-
-void StyleHelper::setLabelTextColor(QLabel* label, const QString& text, const QString& color)
-{
-    if (!label) return;
-    label->setText(text);
-
-    label->setStyleSheet(QString(
-                             "QLabel {"
-                             "background-color: #2c3e50;"
-                             "color: %1;"
-                             "font-family: 'Microsoft YaHei';"
-                             "font-size: 18px;"
-                             "font-weight: bold;"
-                             "border: 2px solid #34495e;"
-                             "border-radius: 6px;"
-                             "padding: 4px;"
-                             "}"
-                             "QLabel:hover {"
-                             "background-color: #3d566e;"
-                             "color: #ffffff;"
-                             "}"
-                             ).arg(color));
 }
-
-void StyleHelper::setLabelTextColor_Arial1(QLabel* label, const QString& text, const QString& color)
-{
-    if (!label) return;
-    label->setText(text);
-
-    label->setStyleSheet(QString(
-                             "QLabel {"
-                             "background-color: #2c3e50;"
-                             "color: %1;"
-                             "font-family: 'Microsoft YaHei';"
-                             "font-size: 14px;"
-                             "font-weight: bold;"
-                             "border: 2px solid #34495e;"
-                             "border-radius: 6px;"
-                             "}"
-                             "QLabel:hover {"
-                             "background-color: #3d566e;"
-                             "color: #ffffff;"
-                             "}"
-                             ).arg(color));
-}
+void StyleHelper::setLabelTextColor(QLabel *label, const QString &text, bool problem)
+{ status(label,text,problem ? QStringLiteral("red") : QStringLiteral("white")); }
+void StyleHelper::setLabelTextColor(QLabel *label, const QString &text, const QString &color)
+{ status(label,text,color); }
+void StyleHelper::setLabelTextColor_Arial1(QLabel *label, const QString &text, const QString &color)
+{ status(label,text,color); }
 
 void StyleHelper::setButtonStyle(QPushButton* button, const QString& bgColor, const QString& textColor)
 {

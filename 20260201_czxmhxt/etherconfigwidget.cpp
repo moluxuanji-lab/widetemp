@@ -2,6 +2,9 @@
 #include "ui_etherconfigwidget.h"
 
 #include <QDateTime>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include "fluentui.h"
 #include <QHostAddress>
 #include <QNetworkProxy>
 
@@ -20,6 +23,36 @@ etherconfigwidget::etherconfigwidget(QWidget *parent) :
     m_sock(new QTcpSocket(this))
 {
     ui->setupUi(this);
+    auto *page=new QVBoxLayout(this);
+    page->setContentsMargins(24,20,24,24);
+    page->setSpacing(12);
+    page->addWidget(FluentUI::title(tr("控制器配置"),"page",this));
+    auto *config=FluentUI::card(tr("连接与配置"),this);
+    auto *form=new QFormLayout;
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    ui->label->setText(tr("服务器 IP")); ui->label->setBuddy(ui->lineEditIp);
+    ui->label_2->setText(tr("服务器端口")); ui->label_2->setBuddy(ui->spinBoxPort);
+    ui->label_3->setText(tr("BMS IP")); ui->label_3->setBuddy(ui->cmbBMSip);
+    for(auto *field : {static_cast<QWidget *>(ui->lineEditIp),
+                       static_cast<QWidget *>(ui->spinBoxPort),static_cast<QWidget *>(ui->cmbBMSip)})
+        field->setMaximumWidth(260);
+    form->addRow(ui->label,ui->lineEditIp);
+    form->addRow(ui->label_2,ui->spinBoxPort);
+    form->addRow(ui->label_3,ui->cmbBMSip);
+    config->addLayout(form);
+    auto *buttons=new QHBoxLayout;
+    buttons->addWidget(ui->btnConnect); buttons->addWidget(ui->btnSendAll);
+    buttons->addStretch();
+    config->addLayout(buttons);
+    config->addWidget(ui->checkAutoOnStart);
+    page->addWidget(config->parentWidget());
+    auto *log=FluentUI::card(tr("通信日志"),this);
+    log->addWidget(ui->btnClearLog,0,Qt::AlignRight);
+    ui->textEditLog->setMinimumHeight(100);
+    ui->textEditLog->setMaximumHeight(260);
+    log->addWidget(ui->textEditLog);
+    page->addWidget(log->parentWidget());
+    page->addStretch();
     ui->checkAutoOnStart->setChecked(false);
     ui->checkAutoOnStart->setEnabled(false);
 

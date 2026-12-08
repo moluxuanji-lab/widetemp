@@ -1,3 +1,7 @@
+#include <QHBoxLayout>
+#include <QFormLayout>
+#include "fluentui.h"
+#include "stylehelper.h"
 #include "tftpclientwidget.h"
 #include "ui_tftpclientwidget.h"
 #include "maintenanceendpoint.h"
@@ -26,7 +30,54 @@ TftpClientWidget::TftpClientWidget(QWidget *parent)
     , m_worker(new TftpClientWorker(this))
 {
     ui->setupUi(this);
+    auto *outer=new QVBoxLayout(this);
+    outer->setContentsMargins(24,20,24,24);
+    outer->setSpacing(12);
+    outer->addWidget(FluentUI::title(tr("文件传输"),"page",this));
+    // Old groups used fixed geometry; reparent actual controls into flow layouts.
+    auto *upload=FluentUI::card(tr("上传"),this);
+    auto *uploadForm=new QFormLayout;
+    uploadForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    uploadForm->addRow(tr("程序类型"),ui->cmbProgramType);
+    uploadForm->addRow(tr("已选文件"),ui->lblFilePath);
+    ui->lblFilePath->setWordWrap(true);
+    upload->addLayout(uploadForm);
+    auto *upActions=new QHBoxLayout;
+    upActions->addWidget(ui->btnSelectFile);
+    upActions->addWidget(ui->btnSend);
+    upActions->addStretch();
+    upload->addLayout(upActions);
+    outer->addWidget(upload->parentWidget());
+    auto *download=FluentUI::card(tr("日志下载"),this);
+    download->addWidget(ui->label_5);
+    ui->label_5->setWordWrap(true);
+    auto *downActions=new QHBoxLayout;
+    downActions->addWidget(ui->btnSelectFile_2);
+    downActions->addWidget(ui->btnDownloadSelectedLog);
+    downActions->addStretch();
+    download->addLayout(downActions);
+    outer->addWidget(download->parentWidget());
+    ui->groupBox->hide();
+    ui->groupBox_2->hide();
+    auto *state=FluentUI::card(tr("任务状态"),this);
+    auto *progressRow=new QHBoxLayout;
+    progressRow->addWidget(ui->label_6);
+    progressRow->addWidget(ui->progressBar,1);
+    progressRow->addWidget(ui->btnStop);
+    state->addLayout(progressRow);
+    state->addWidget(ui->label_result);
+    outer->addWidget(state->parentWidget());
+    auto *logs=FluentUI::card(tr("传输日志"),this);
+    logs->addWidget(ui->btnStop_2,0,Qt::AlignRight);
+    ui->logText->setMinimumHeight(100);
+    ui->logText->setMaximumHeight(220);
+    logs->addWidget(ui->logText);
+    outer->addWidget(logs->parentWidget());
+    outer->addStretch();
+    ui->progressBar->reset();
     ui->label_result->setTextFormat(Qt::PlainText);
+    ui->label_result->setWordWrap(true);
+    ui->label_result->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     setTransferActive(false);
 
     m_resultTimer.setSingleShot(true);
@@ -116,12 +167,8 @@ void TftpClientWidget::showResultTip(const QString& text, bool ok, bool cancelle
     ui->label_result->setText(text);
     ui->label_result->setVisible(true);
     //红色醒目字体
-    QFont f = ui->label_result->font();
-    f.setBold(true);
-    f.setPointSize(12);
-    ui->label_result->setFont(f);
-    ui->label_result->setStyleSheet(cancelled ? "QLabel{color:#d69d00;}"
-                                            : ok ? "QLabel{color:green;}" : "QLabel{color:red;}");
+    StyleHelper::setLabelTextColor(ui->label_result,text,
+        cancelled ? QStringLiteral("orange") : ok ? QStringLiteral("green") : QStringLiteral("red"));
     //5秒后隐藏
     m_resultTimer.start(5000);
 }

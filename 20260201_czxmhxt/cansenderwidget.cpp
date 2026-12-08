@@ -1,3 +1,7 @@
+#include <QHBoxLayout>
+#include <QFormLayout>
+#include "fluentui.h"
+#include "stylehelper.h"
 #include "cansenderwidget.h"
 #include "ui_cansenderwidget.h"
 #include "cansender.h"
@@ -9,6 +13,33 @@ cansenderwidget::cansenderwidget(QWidget *parent) :
     ui(new Ui::cansenderwidget)
 {
     ui->setupUi(this);
+    auto *outer=new QVBoxLayout(this);
+    outer->setContentsMargins(24,20,24,24);
+    outer->setSpacing(12);
+    outer->addWidget(FluentUI::title(tr("CAN 发送"),"page",this));
+    auto *config=FluentUI::card(tr("发送参数"),this);
+    auto *form=new QFormLayout;
+    form->addRow(tr("温度值"),ui->spinTemp);
+    form->addRow(tr("电磁柜编号"),ui->comboCabinet);
+    form->addRow(tr("本机时间"),ui->lblTimePreview);
+    ui->spinTemp->setMaximumWidth(180);
+    ui->comboCabinet->setMaximumWidth(180);
+    config->addLayout(form);
+    auto *buttons=new QHBoxLayout;
+    buttons->setSpacing(8);
+    buttons->addWidget(ui->btnStartSend);
+    buttons->addWidget(ui->btnstopsend);
+    buttons->addStretch();
+    config->addLayout(buttons);
+    outer->addWidget(config->parentWidget());
+    auto *status=FluentUI::card(tr("发送状态"),this);
+    status->addWidget(ui->lblSendStatus);
+    status->addWidget(ui->lblSendStatus1);
+    outer->addWidget(status->parentWidget());
+    outer->addStretch();
+    ui->verticalLayoutWidget->hide();
+    ui->verticalLayoutWidget_2->hide();
+    ui->label_3->hide();
 
     //温度设置控件初始化
     ui->spinTemp->setRange(0, 200);
@@ -27,11 +58,6 @@ cansenderwidget::cansenderwidget(QWidget *parent) :
         ui->lblTimePreview->setText(now.toString("yyyy-MM-dd HH:mm:ss"));
     });
     timerPreview->start(1000);
-    ui->lblSendStatus->setStyleSheet(
-        "QLabel { "
-        "font-size: 18px; font-weight: bold; color: white; "
-        "background-color: #2c3e50; border: 2px solid #34495e; border-radius: 6px;"
-        "padding: 6px; }");
 
     QTimer::singleShot(0, this, [this](){
         on_btnStartSend_clicked();
@@ -47,7 +73,6 @@ void cansenderwidget::on_btnStartSend_clicked()
 {
     if (!m_sender) {
         ui->lblSendStatus->setText("Sender未初始化");
-        ui->lblSendStatus->setStyleSheet("color:red;font-size:14px;font-weight:bold;");
         return;
     }
 
@@ -61,7 +86,6 @@ void cansenderwidget::on_btnStartSend_clicked()
                 m_sender->sendTemperature(tempRaw, cabinetNo);
                 ui->lblSendStatus1->setText(
                     QString("发送温度: 原始值=%1, 柜号=%2").arg(tempRaw).arg(cabinetNo));
-                ui->lblSendStatus1->setStyleSheet("color:white;font-size:14px;font-weight:bold;");
             } else {
                 //发送时间报文
                 QDateTime now = QDateTime::currentDateTime();
@@ -75,42 +99,19 @@ void cansenderwidget::on_btnStartSend_clicked()
                     );
                 ui->lblSendStatus1->setText(
                     QString("发送时间: %1").arg(now.toString("yyyy-MM-dd HH:mm:ss")));
-                ui->lblSendStatus1->setStyleSheet("color:white;font-size:14px;font-weight:bold;");
             }
             m_sendTempFirst = !m_sendTempFirst;
         });
     }
 
     m_sendTimer->start(1000); //每秒调用一次 timeout（交替发送）
-    ui->lblSendStatus->setText("▶ 持续发送已启动");
-    ui->lblSendStatus->setStyleSheet("color:white;font-size:14px;font-weight:bold;");
+    StyleHelper::setLabelTextColor(ui->lblSendStatus, tr("正在发送"), QStringLiteral("blue"));
 
-    if (!m_animTimer) {
-        m_animTimer = new QTimer(this);
-        connect(m_animTimer, &QTimer::timeout, this, [this]() {
-            static const QStringList frames = {
-                ":/init/image/icon/sending1.png",
-                ":/init/image/icon/sending2.png",
-                ":/init/image/icon/sending3.png"
-            };
-            ui->lblSendStatus->setText(
-                QString("<img src='%1' style='max-width:30px;max-height:30px;'> "
-                        "<span style='color:white;font-weight:bold;font-size:20px;'>正在发送...</span>")
-                    .arg(frames[m_animFrame]));
-            m_animFrame = (m_animFrame + 1) % frames.size();
-        });
-    }
-    m_animFrame = 0;
-    m_animTimer->start(400);   //每0.4s切换一帧图标
 }
 
 void cansenderwidget::on_btnstopsend_clicked()
 {
     if (m_sendTimer && m_sendTimer->isActive()) m_sendTimer->stop();
-    if (m_animTimer && m_animTimer->isActive()) m_animTimer->stop();
 
-    ui->lblSendStatus->setText(
-        QString("<img src=':/init/image/icon/stopsend.png' "
-                "style='max-width:30px;max-height:30px;'> "
-                "<span style='color:orange;font-weight:bold;font-size:20px;'>持续发送已停止</span>"));
+    StyleHelper::setLabelTextColor(ui->lblSendStatus, tr("持续发送已停止"), QStringLiteral("orange"));
 }

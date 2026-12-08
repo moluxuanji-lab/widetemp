@@ -28,8 +28,6 @@ private:
     CanSender* m_sender = nullptr;
     QTimer* m_sendTimer = nullptr;
     bool m_sendTempFirst = true;
-    QTimer* m_animTimer = nullptr;
-    int m_animFrame = 0;
 };
 
 #endif // CANSENDERWIDGET_H

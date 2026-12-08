@@ -221,6 +221,7 @@ static LocalSample readLocalRow(const QSqlQuery &q)
     if (!q.isNull(4)) s.co = q.value(4).toDouble();
     if (!q.isNull(5)) s.statusCode = quint16(q.value(5).toUInt());
     s.statusText = q.value(6).toString();
+    s.rowId = q.value(7).toLongLong();
     return s;
 }
 
@@ -231,7 +232,7 @@ static bool safeCsvDestination(const QString &name)
 
 static QString selectLocalRows()
 {
-    return QStringLiteral("SELECT observed_utc,detector,temperature,smoke,co,status_code,status_text FROM sample_v1");
+    return QStringLiteral("SELECT observed_utc,detector,temperature,smoke,co,status_code,status_text,id FROM sample_v1");
 }
 
 QVector<LocalSample> LocalStore::recent(QString &error) const

@@ -15,3 +15,6 @@ target_include_directories(maintenance_ui_test PRIVATE "${APP}")
 target_link_libraries(maintenance_ui_test PRIVATE Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Test)
 add_test(NAME maintenance_ui COMMAND maintenance_ui_test)
 set_tests_properties(maintenance_ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# Link the restart UI dependency of ModbusUptimeWidget.
+target_sources(maintenance_ui_test PRIVATE "${APP}/devicerestartbutton.cpp" "${APP}/devicerestartbutton.h")

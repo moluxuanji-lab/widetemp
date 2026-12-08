@@ -22,23 +22,6 @@
      <height>91</height>
     </rect>
    </property>
-   <property name="styleSheet">
-    <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 18px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-    border-radius: 6px;          /* 圆角 */
-    padding: 4px;                /* 内边距 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-   </property>
    <property name="text">
     <string/>
    </property>
@@ -51,23 +34,6 @@ QLabel:hover {
      <width>261</width>
      <height>37</height>
     </rect>
-   </property>
-   <property name="styleSheet">
-    <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 18px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-    border-radius: 6px;          /* 圆角 */
-    padding: 4px;                /* 内边距 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
    </property>
    <property name="text">
     <string>——</string>
@@ -82,32 +48,6 @@ QLabel:hover {
      <height>31</height>
     </rect>
    </property>
-   <property name="styleSheet">
-    <string notr="true">QPushButton {
-    background-color: #3498db;   /* 按钮背景颜色 */
-    color: white;                /* 字体颜色 */
-    border-radius: 8px;          /* 圆角 */
-    border: 2px solid #2980b9;   /* 边框 */
-    font-size: 16px;             /* 字体大小 */
-    padding: 6px 12px;           /* 内边距 */
-}
-
-QPushButton:hover {
-    background-color: #5dade2;   /* 鼠标悬停背景颜色 */
-    border: 2px solid #3498db;
-}
-
-QPushButton:pressed {
-    background-color: #2e86c1;   /* 按下时背景颜色 */
-    border: 2px solid #1f618d;
-}
-
-QPushButton:disabled {
-    background-color: #bdc3c7;   /* 禁用状态颜色 */
-    color: #7f8c8d;
-    border: 2px solid #95a5a6;
-}</string>
-   </property>
    <property name="text">
     <string>开始发送</string>
    </property>
@@ -120,32 +60,6 @@ QPushButton:disabled {
      <width>111</width>
      <height>31</height>
     </rect>
-   </property>
-   <property name="styleSheet">
-    <string notr="true">QPushButton {
-    background-color: #3498db;   /* 按钮背景颜色 */
-    color: white;                /* 字体颜色 */
-    border-radius: 8px;          /* 圆角 */
-    border: 2px solid #2980b9;   /* 边框 */
-    font-size: 16px;             /* 字体大小 */
-    padding: 6px 12px;           /* 内边距 */
-}
-
-QPushButton:hover {
-    background-color: #5dade2;   /* 鼠标悬停背景颜色 */
-    border: 2px solid #3498db;
-}
-
-QPushButton:pressed {
-    background-color: #2e86c1;   /* 按下时背景颜色 */
-    border: 2px solid #1f618d;
-}
-
-QPushButton:disabled {
-    background-color: #bdc3c7;   /* 禁用状态颜色 */
-    color: #7f8c8d;
-    border: 2px solid #95a5a6;
-}</string>
    </property>
    <property name="text">
     <string>停止发送</string>
@@ -163,23 +77,6 @@ QPushButton:disabled {
    <layout class="QVBoxLayout" name="verticalLayout">
     <item>
      <widget class="QLabel" name="label">
-      <property name="styleSheet">
-       <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 18px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-    border-radius: 6px;          /* 圆角 */
-    padding: 4px;                /* 内边距 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-      </property>
       <property name="text">
        <string>温度值</string>
       </property>
@@ -187,23 +84,6 @@ QLabel:hover {
     </item>
     <item>
      <widget class="QLabel" name="label_2">
-      <property name="styleSheet">
-       <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 18px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-    border-radius: 6px;          /* 圆角 */
-    padding: 4px;                /* 内边距 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-      </property>
       <property name="text">
        <string>电磁柜编号</string>
       </property>
@@ -223,22 +103,6 @@ QLabel:hover {
    <layout class="QVBoxLayout" name="verticalLayout_2">
     <item>
      <widget class="QSpinBox" name="spinTemp">
-      <property name="styleSheet">
-       <string notr="true">QSpinBox {
-    background-color: #2c3e50;   /* 深色背景 */
-    color: #ffffff;              /* 白色文字 */
-font-size: 18px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 深灰色边框 */
-    border-radius: 4px;          /* 边角圆润 */
-    padding: 5px;
-}
-
-QSpinBox:hover {
-    border: 2px solid #3498db;   /* 悬停时蓝色边框 */
-}
-</string>
-      </property>
       <property name="maximum">
        <number>200</number>
       </property>
@@ -246,22 +110,6 @@ QSpinBox:hover {
     </item>
     <item>
      <widget class="QComboBox" name="comboCabinet">
-      <property name="styleSheet">
-       <string notr="true">QComboBox {
-    background-color: #2c3e50;   /* 深色背景 */
-    color: #ffffff;              /* 白色文字 */
-font-size: 18px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 深灰色边框 */
-    border-radius: 4px;          /* 边角圆润 */
-    padding: 5px;
-}
-
-QComboBox {
-    border: 2px solid #3498db;   /* 悬停时蓝色边框 */
-}
-</string>
-      </property>
      </widget>
     </item>
    </layout>
@@ -275,23 +123,6 @@ QComboBox {
      <height>37</height>
     </rect>
    </property>
-   <property name="styleSheet">
-    <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 18px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-    border-radius: 6px;          /* 圆角 */
-    padding: 4px;                /* 内边距 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-   </property>
    <property name="text">
     <string>本机时间</string>
    </property>
@@ -304,23 +135,6 @@ QLabel:hover {
      <width>431</width>
      <height>91</height>
     </rect>
-   </property>
-   <property name="styleSheet">
-    <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 18px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-    border-radius: 6px;          /* 圆角 */
-    padding: 4px;                /* 内边距 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
    </property>
    <property name="text">
     <string/>
