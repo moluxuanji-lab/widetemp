@@ -24,11 +24,8 @@
 #endif
 #include <dirent.h>
 #include <fal.h>
+#include <dfs.h>
 #include "tftp.h"
-#include "qpc.h"
-#include "signals.h"
-#include "events.h"
-#include "paras.h"
 #include "config.h"
 
 #define DBG_TAG    "tftp"
@@ -162,7 +159,6 @@ typedef enum {
     UPGRADE_TYPE_NONE = 0,
     UPGRADE_TYPE_APP,       /* /download -> UPGRADE_PART_NAME, 重启 */
     UPGRADE_TYPE_FACTORY,   /* /factory  -> FACTORY_PART_NAME, 不重启 */
-    UPGRADE_TYPE_CONFIG,    /* /config/cfg.json -> 解析配置 */
 } upgrade_type_t;
 
 /* 升级任务参数 */
@@ -176,221 +172,6 @@ static char g_current_filename[256] = {0};
 static int  g_current_is_write = 0;
 static int  g_current_is_vfile = 0;  /* 是否为虚拟文件 */
 
-/*==========================================================================*/
-/* 配置解析相关 */
-/*==========================================================================*/
-
-/* 配置项类型 */
-typedef enum {
-    CFG_TYPE_STR,
-    CFG_TYPE_INT,
-    CFG_TYPE_FLOAT,
-    CFG_TYPE_CHAR,
-} cfg_type_t;
-
-/* 配置项定义 */
-typedef struct {
-    const char *key;
-    cfg_type_t type;
-    void *ptr;
-    rt_size_t size;
-} cfg_item_t;
-
-/* 配置存储结构 */
-static struct {
-    char node;              /* 节点 A/B */
-    int cabinet;            /* 柜号 */
-    /* 新增字段 */
-} g_sys_cfg;
-
-/* 配置表 */
-static const cfg_item_t cfg_table[] = {
-    { "node",    CFG_TYPE_CHAR, &g_sys_cfg.node,    0 },
-    { "cabinet", CFG_TYPE_INT,  &g_sys_cfg.cabinet, 0 },
-    /* 新增字段加这里 */
-};
-
-#define CFG_TABLE_SIZE  (sizeof(cfg_table) / sizeof(cfg_table[0]))
-
-/*---------------- 轻量 JSON 解析 ----------------*/
-static const char *json_find_value(const char *json, const char *key) {
-    char pat[32];
-    rt_snprintf(pat, sizeof(pat), "\"%s\":", key);
-    
-    const char *p = strstr(json, pat);
-    if (!p) return RT_NULL;
-    
-    p += strlen(pat);
-    while (*p == ' ' || *p == '\t') p++;
-    
-    return p;
-}
-
-static void json_parse_item(const char *json, const cfg_item_t *item) {
-    const char *p = json_find_value(json, item->key);
-    if (!p) return;
-    
-    switch (item->type) {
-    case CFG_TYPE_INT:
-        *(int *)item->ptr = atoi(p);
-        break;
-        
-    case CFG_TYPE_FLOAT:
-        *(float *)item->ptr = (float)atof(p);
-        break;
-        
-    case CFG_TYPE_CHAR:
-        if (*p == '"') p++;
-        *(char *)item->ptr = *p;
-        break;
-        
-    case CFG_TYPE_STR:
-        if (*p == '"') {
-            p++;
-            char *dst = (char *)item->ptr;
-            rt_size_t i = 0;
-            while (*p && *p != '"' && i < item->size - 1) {
-                dst[i++] = *p++;
-            }
-            dst[i] = '\0';
-        }
-        break;
-    }
-}
-
-/*---------------- 配置文件处理 ----------------*/
-static rt_err_t config_parse_file(const char *file_path) {
-    int fd;
-    char buf[512];
-    rt_ssize_t len;
-    struct stat st;
-    uint16_t change_flags = CFG_CHG_NONE;
-    
-    if (stat(file_path, &st) < 0) {
-        LOG_E("Config file not found: %s", file_path);
-        return -RT_ERROR;
-    }
-    
-    if (st.st_size >= sizeof(buf)) {
-        LOG_E("Config file too large! (%d >= %d)", (int)st.st_size, (int)sizeof(buf));
-        return -RT_ERROR;
-    }
-    
-    fd = open(file_path, O_RDONLY);
-    if (fd < 0) {
-        LOG_E("Open config file failed!");
-        return -RT_ERROR;
-    }
-    
-    len = read(fd, buf, sizeof(buf) - 1);
-    close(fd);
-    
-    if (len <= 0) {
-        LOG_E("Read config file failed!");
-        return -RT_ERROR;
-    }
-    
-    buf[len] = '\0';
-    
-    /* 去除换行符 */
-    for (int i = 0; i < len; i++) {
-        if (buf[i] == '\n' || buf[i] == '\r') {
-            buf[i] = ' ';
-        }
-    }
-    
-    LOG_D("Parsing config: %s", buf);
-    
-    /* 清空临时配置 */
-    rt_memset(&g_sys_cfg, 0, sizeof(g_sys_cfg));
-    
-    /* 解析所有配置项 */
-    for (rt_size_t i = 0; i < CFG_TABLE_SIZE; i++) {
-        json_parse_item(buf, &cfg_table[i]);
-    }
-    
-    /* 打印解析结果 */
-    LOG_I("=== Config Loaded ===");
-    LOG_I("  node:    %c", g_sys_cfg.node);
-    LOG_I("  cabinet: %d", g_sys_cfg.cabinet);
-    LOG_I("=====================");
-    
-    /* ========== 发布配置到参数模块 ========== */
-    
-    /* 检查 AO 是否就绪 */
-    if (AO_Paras == RT_NULL || AO_Paras->prio == 0) {
-        LOG_W("AO_Paras not ready, skip publish");
-        return RT_EOK;
-    }
-    
-    /* 构造配置更新事件 */
-    ParasSetEvt *evt = Q_NEW(ParasSetEvt, PARAS_SET_REQ_SIG);
-    if (evt == RT_NULL) {
-        LOG_E("Alloc ParasSetEvt failed!");
-        return -RT_ENOMEM;
-    }
-    
-    /* node 字段 */
-    if (g_sys_cfg.node == 'A' || g_sys_cfg.node == 'B') {
-        evt->setting.node = g_sys_cfg.node;
-        change_flags |= CFG_CHG_NODE;
-    }
-    
-    /* cabinet 字段 */
-    if (g_sys_cfg.cabinet >= 1 && g_sys_cfg.cabinet <= 3) {
-        evt->setting.cabinet_id = (uint8_t)g_sys_cfg.cabinet;
-        change_flags |= CFG_CHG_CAB_NO;
-    }
-    
-    /* 没有有效配置项 */
-    if (change_flags == CFG_CHG_NONE) {
-        LOG_W("No valid config item to update");
-        QF_gc(&evt->super);  /* 回收事件 */
-        return RT_EOK;
-    }
-    
-    evt->change_flags = change_flags;
-    evt->reply_to = RT_NULL;  /* 不需要回复 */
-    QACTIVE_POST(AO_Paras, &evt->super, RT_NULL);
-    LOG_D("Config published to Paras, flags=0x%04X", change_flags);
-    
-    return RT_EOK;
-}
-
-/*---------------- 配置文件处理线程 ----------------*/
-static void do_config_process(void *param) {
-    upgrade_param_t *upgrade = (upgrade_param_t *)param;
-    const char *file_path = upgrade->filename;
-    const char *basename;
-    
-    rt_thread_mdelay(200);  /* 等待文件系统同步 */
-    
-    /* 获取文件名（不含路径） */
-    basename = strrchr(file_path, '/');
-    basename = basename ? (basename + 1) : file_path;
-    
-    /* 检查文件名是否为 cfg.json */
-    if (strcmp(basename, "cfg.json") != 0) {
-        LOG_W("Invalid config filename: %s (expected: cfg.json)", basename);
-        unlink(file_path);  /* 只删除无效文件 */
-        goto _exit;
-    }
-    
-    LOG_I("Valid config file detected: %s", file_path);
-    
-    /* 解析配置 */
-    if (config_parse_file(file_path) == RT_EOK) {
-        LOG_I("========================================");
-        LOG_I("Config file processed successfully!");
-        LOG_I("========================================");
-    } else {
-        LOG_E("Config parse failed!");
-    }
-    
-_exit:
-    rt_free(upgrade);
-}
-
 /*---------------- 判断升级类型 ----------------*/
 static upgrade_type_t get_upgrade_type(const char *filename) {
     const char *ext;
@@ -402,11 +183,6 @@ static upgrade_type_t get_upgrade_type(const char *filename) {
     /* 跳过开头的多余斜杠 */
     while (*path == '/')
         path++;
-    
-    /* 检查是否为 config 目录 */
-    if (strncmp(path, "config/", 7) == 0) {
-        return UPGRADE_TYPE_CONFIG;
-    }
     
     /* 检查后缀 */
     ext = strrchr(filename, '.');
@@ -588,10 +364,6 @@ static void check_auto_upgrade(const char *filename, int is_write) {
         LOG_I("Target partition: %s (no reboot)", FACTORY_PART_NAME);
         thread_func = do_firmware_copy;
         thread_name = "fw_copy";
-    } else if (type == UPGRADE_TYPE_CONFIG) {
-        LOG_I("CONFIG file detected: %s", filename);
-        thread_func = do_config_process;
-        thread_name = "cfg_proc";
     } else {
         return;
     }
@@ -623,6 +395,19 @@ static void check_auto_upgrade(const char *filename, int is_write) {
 /* TFTP 文件操作接口 */
 /*==========================================================================*/
 
+/* Preserve existing legacy files without exposing the retired upload entry.
+ * Use the same path normalization as DFS before checking the namespace. */
+static rt_bool_t tftp_can_write(const char *filename)
+{
+    char *path = dfs_normalize_path(RT_NULL, filename);
+    if (path == RT_NULL)
+        return RT_FALSE;
+    const rt_bool_t allowed = rt_strcmp(path, "/config") != 0 &&
+                              rt_strncmp(path, "/config/", 8) != 0;
+    rt_free(path);
+    return allowed;
+}
+
 RT_WEAK void *tftp_file_open(const char *fname, const char *mode, int is_write)
 {
     int fd = -1;
@@ -630,6 +415,8 @@ RT_WEAK void *tftp_file_open(const char *fname, const char *mode, int is_write)
     if (!rt_strcmp(mode, "octet")) {
         if (is_write) {
             /* 写入操作 - 正常打开文件 */
+            if (!tftp_can_write(fname))
+                return RT_NULL;
             fd = open(fname, O_WRONLY | O_CREAT | O_TRUNC, 0);
             g_current_is_vfile = 0;
         } else {

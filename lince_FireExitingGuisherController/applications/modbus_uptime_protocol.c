@@ -3,6 +3,8 @@
 
 enum {
     READ_HOLDING_REGISTERS = 0x03,
+    WRITE_SINGLE_REGISTER = 0x06,
+    CONFIG_NODE_COMMAND = 0x0103,
     UPTIME_ADDRESS = 0x0042,
     UPTIME_REGISTERS = 2,
     DIAGNOSTICS_ADDRESS = 0x0300,
@@ -226,12 +228,15 @@ size_t modbus_readonly_reply(const uint8_t *request, size_t request_size,
 
 static size_t reply(const uint8_t *request, size_t request_size,
                     const modbus_diagnostic_snapshot *snapshot, int uptime_only,
+                    uint8_t configured_node, uint8_t active_node, int config_supported,
+                    ModbusConfigStoreNode writer,
                     int version_supported, uint16_t application_version, const struct modbus_boot_version *boot,
                     struct modbus_uptime_counters *counters,
                           uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY])
 {
     uint8_t function;
     uint8_t exception = 0;
+    int config_request = 0;
     uint8_t data_bytes = UPTIME_REGISTERS * 2;
     int diagnostics = 0;
     int versions = 0;
@@ -245,7 +250,27 @@ static size_t reply(const uint8_t *request, size_t request_size,
     if (function == 0 || function >= EXCEPTION_MASK)
         return 0;
     ++counters->accepted_requests;
-    if (function != READ_HOLDING_REGISTERS) {
+    if (function == WRITE_SINGLE_REGISTER && writer != NULL) {
+        if (request_size != 12 || request[6] != 1)
+            exception = ILLEGAL_DATA_VALUE;
+        else if (read_u16(request + 8) != CONFIG_NODE_COMMAND)
+            exception = ILLEGAL_DATA_ADDRESS;
+        else {
+            const uint16_t value = read_u16(request + 10);
+            if (value != 'A' && value != 'B' && value != 0)
+                exception = ILLEGAL_DATA_VALUE;
+            else {
+                const uint8_t result = writer(value == 0 ? MODBUS_CONFIG_DEFAULT_NODE : (uint8_t)value);
+                if (result == 0) {
+                    for (size_t i = 0; i < 12; ++i)
+                        response[i] = request[i];
+                    return 12;
+                }
+                exception = result == 6 ? 6 : 4;
+            }
+        }
+    }
+    else if (function != READ_HOLDING_REGISTERS) {
         exception = ILLEGAL_FUNCTION;
     } else if (request_size != 12 || read_u16(request + 10) == 0 ||
                read_u16(request + 10) > 125) {
@@ -260,6 +285,8 @@ static size_t reply(const uint8_t *request, size_t request_size,
             data_bytes = DIAGNOSTICS_REGISTERS * 2;
         } else if (!uptime_only && (address == 0x0040 && (quantity == 2 || quantity == 4))) {
             data_bytes = (uint8_t)(2 * quantity);
+        } else if (config_supported && address == 0x0100 && quantity == 3) {
+            config_request = 1;
         }
         else if (address != UPTIME_ADDRESS || quantity != UPTIME_REGISTERS)
             exception = ILLEGAL_DATA_ADDRESS;
@@ -291,6 +318,20 @@ static size_t reply(const uint8_t *request, size_t request_size,
         write_u16(response + 19, boot ? boot->patch : 0);
         return MODBUS_VERSION_RESPONSE_CAPACITY;
     }
+
+    if (config_request) {
+        response[5] = 9;
+        response[7] = READ_HOLDING_REGISTERS;
+        response[8] = 6;
+        response[9] = 0;
+        response[10] = writer != NULL ? 2 : 1;
+        response[11] = 0;
+        response[12] = configured_node == 'A' || configured_node == 'B' ? configured_node : 0;
+        response[13] = 0;
+        response[14] = active_node == 'A' || active_node == 'B' ? active_node : 0;
+        return 15;
+    }
+
     response[5] = 3 + data_bytes;
     response[7] = READ_HOLDING_REGISTERS;
     response[8] = data_bytes;
@@ -322,7 +363,7 @@ size_t modbus_diagnostic_reply(const uint8_t *request, size_t request_size,
                                struct modbus_uptime_counters *counters,
                                uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY])
 {
-    return reply(request, request_size, snapshot, 0, 0, 0, NULL, counters, response);
+    return reply(request, request_size, snapshot, 0, 0, 0, 0, NULL, 0, 0, NULL, counters, response);
 }
 
 size_t modbus_uptime_reply(const uint8_t *request, size_t request_size,
@@ -330,7 +371,27 @@ size_t modbus_uptime_reply(const uint8_t *request, size_t request_size,
                           uint8_t response[MODBUS_UPTIME_RESPONSE_CAPACITY])
 {
     const modbus_diagnostic_snapshot snapshot = { .uptime = uptime_seconds };
-    return reply(request, request_size, &snapshot, 1, 0, 0, NULL, counters, response);
+    return reply(request, request_size, &snapshot, 1, 0, 0, 0, NULL, 0, 0, NULL, counters, response);
+}
+
+size_t modbus_config_reply(const uint8_t *request, size_t request_size,
+                          uint32_t uptime_seconds, uint8_t configured_node, uint8_t active_node,
+                          struct modbus_uptime_counters *counters,
+                          uint8_t response[MODBUS_CONFIG_RESPONSE_CAPACITY])
+{
+    const modbus_diagnostic_snapshot snapshot = { .uptime = uptime_seconds };
+    return reply(request, request_size, &snapshot, 1, configured_node, active_node, 1, NULL, 0, 0, NULL, counters, response);
+}
+
+
+size_t modbus_config_reply_with_writer(const uint8_t *request, size_t request_size,
+                                      uint32_t uptime_seconds, uint8_t configured_node,
+                                      uint8_t active_node, ModbusConfigStoreNode writer,
+                                      struct modbus_uptime_counters *counters,
+                                      uint8_t response[MODBUS_CONFIG_RESPONSE_CAPACITY])
+{
+    const modbus_diagnostic_snapshot snapshot = { .uptime = uptime_seconds };
+    return reply(request, request_size, &snapshot, 1, configured_node, active_node, 1, writer, 0, 0, NULL, counters, response);
 }
 
 size_t modbus_versioned_reply(const uint8_t *request, size_t request_size,
@@ -340,7 +401,7 @@ size_t modbus_versioned_reply(const uint8_t *request, size_t request_size,
                              uint8_t response[MODBUS_VERSION_RESPONSE_CAPACITY])
 {
     const modbus_diagnostic_snapshot snapshot = { .uptime = uptime_seconds };
-    return reply(request, request_size, &snapshot, 1, 1, application_version, boot, counters, response);
+    return reply(request, request_size, &snapshot, 1, 0, 0, 0, NULL, 1, application_version, boot, counters, response);
 }
 
 size_t modbus_status_versioned_reply(const uint8_t *request, size_t request_size,
@@ -349,5 +410,16 @@ size_t modbus_status_versioned_reply(const uint8_t *request, size_t request_size
                                      struct modbus_uptime_counters *counters,
                                      uint8_t response[MODBUS_VERSION_RESPONSE_CAPACITY])
 {
-    return reply(request, request_size, snapshot, 0, 1, application_version, boot, counters, response);
+    return reply(request, request_size, snapshot, 0, 0, 0, 0, NULL, 1, application_version, boot, counters, response);
+}
+
+size_t modbus_config_versioned_reply(const uint8_t *request, size_t request_size,
+                                     const modbus_diagnostic_snapshot *snapshot, uint8_t configured_node, uint8_t active_node,
+                                     ModbusConfigStoreNode writer, uint16_t application_version,
+                                     const struct modbus_boot_version *boot,
+                                     struct modbus_uptime_counters *counters,
+                                     uint8_t response[MODBUS_VERSION_RESPONSE_CAPACITY])
+{
+    return reply(request, request_size, snapshot, 0, configured_node, active_node, 1,
+                 writer, 1, application_version, boot, counters, response);
 }

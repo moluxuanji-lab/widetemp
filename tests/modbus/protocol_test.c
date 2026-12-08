@@ -67,6 +67,67 @@ static void test_installed_bootloader_record(void)
     assert(!modbus_read_boot_version(flash, sizeof(flash), &version));
 }
 
+static void test_read_only_config(void)
+{
+    uint8_t request[] = {0x12, 0x34, 0, 0, 0, 6, 1, 3, 1, 0, 0, 3};
+    uint8_t response[MODBUS_CONFIG_RESPONSE_CAPACITY];
+    struct modbus_uptime_counters counters = {0};
+    const uint8_t expected[] = {0x12, 0x34, 0, 0, 0, 9, 1, 3, 6, 0, 1, 0, 'B', 0, 'A'};
+    assert(modbus_config_reply(request, sizeof(request), 12, 'B', 'A', &counters, response) == sizeof(expected));
+    assert(memcmp(response, expected, sizeof(expected)) == 0);
+    assert(modbus_config_reply(request, sizeof(request), 12, 'X', 0, &counters, response) == sizeof(expected));
+    assert(response[12] == 0 && response[14] == 0);
+    assert(modbus_uptime_reply(request, sizeof(request), 12, &counters, response) == 9);
+    assert(response[7] == 0x83 && response[8] == 2);
+    request[7] = 6;
+    assert(modbus_config_reply(request, sizeof(request), 12, 'A', 'A', &counters, response) == 9);
+    assert(response[7] == 0x86 && response[8] == 1);
+}
+
+static unsigned writes;
+static uint8_t saved;
+static uint8_t storage_result;
+
+static uint8_t save_node(uint8_t node)
+{
+    ++writes;
+    if (storage_result == 0)
+        saved = node;
+    return storage_result;
+}
+
+static void test_bench_config_writer(void)
+{
+    uint8_t r[] = {0x12, 0x34, 0, 0, 0, 6, 1, 6, 1, 3, 0, 'B'};
+    uint8_t out[MODBUS_CONFIG_RESPONSE_CAPACITY];
+    struct modbus_uptime_counters counters = {0};
+#define CALL() modbus_config_reply_with_writer(r, sizeof(r), 42, saved, 'A', save_node, &counters, out)
+    assert(CALL() == sizeof(r) && !memcmp(r, out, sizeof(r)));
+    assert(writes == 1 && saved == 'B');
+    r[11] = 0;
+    storage_result = 4;
+    assert(CALL() == 9 && out[7] == 0x86 && out[8] == 4);
+    assert(writes == 2 && saved == 'B');
+    storage_result = 6;
+    assert(CALL() == 9 && out[8] == 6);
+    assert(writes == 3 && saved == 'B');
+    storage_result = 0;
+    assert(CALL() == sizeof(r) && saved == 'A');
+    r[11] = 'X';
+    assert(CALL() == 9 && out[8] == 3 && writes == 4);
+    r[11] = 'B';
+    r[6] = 0;
+    assert(CALL() == 9 && out[8] == 3 && writes == 4);
+    r[6] = 1;
+    r[9] = 0x42;
+    assert(CALL() == 9 && out[8] == 2 && writes == 4);
+    r[7] = 3;
+    r[9] = 0x00;
+    r[11] = 3;
+    assert(CALL() == 15 && out[10] == 2 && out[12] == 'A' && out[14] == 'A');
+#undef CALL
+}
+
 static void check_uptime_and_exceptions(void)
 {
     uint8_t request[12] = { 0xAB, 0xCD, 0, 0, 0, 6, 1, 3, 0, 0x42, 0, 2 };
@@ -357,11 +418,43 @@ static void detector_wire_test(void)
                                  sizeof(response)) == 9 && response[8] == 2);
 }
 
+static void test_config_and_versions_on_one_responder(void)
+{
+    uint8_t request[] = {0, 1, 0, 0, 0, 6, 1, 3, 0, 4, 0, 6};
+    uint8_t response[MODBUS_VERSION_RESPONSE_CAPACITY];
+    struct modbus_uptime_counters counters = {0};
+    const modbus_diagnostic_snapshot snapshot = { .status = 0x8003, .faults = 0x0200, .uptime = 42 };
+    assert(modbus_config_versioned_reply(request, sizeof(request), &snapshot, 'B', 'A', NULL, 101, NULL,
+           &counters, response) == 21);
+    assert(response[12] == 101 && response[14] == 0 && counters.accepted_requests == 1);
+    request[8] = 1;
+    request[9] = 0;
+    request[11] = 3;
+    assert(modbus_config_versioned_reply(request, sizeof(request), &snapshot, 'B', 'A', NULL, 101, NULL,
+           &counters, response) == 15);
+    assert(response[10] == 1 && response[12] == 'B' && response[14] == 'A');
+    request[8] = 0;
+    request[9] = 0x40;
+    request[11] = 4;
+    assert(modbus_config_versioned_reply(request, sizeof(request), &snapshot, 'B', 'A', NULL, 101, NULL,
+           &counters, response) == 17);
+    assert(at_word(response, 0) == 0x8003 && at_word(response, 1) == 0x0200 && at_word(response, 3) == 42);
+    request[7] = 6;
+    request[8] = 1;
+    request[9] = 3;
+    assert(modbus_config_versioned_reply(request, sizeof(request), &snapshot, 'B', 'A', NULL, 101, NULL,
+           &counters, response) == 9);
+    assert(response[7] == 0x86 && response[8] == 1 && counters.accepted_requests == 4);
+}
+
 int main(void)
 {
     test_installed_bootloader_record();
     test_version_block();
+    test_read_only_config();
+    test_bench_config_writer();
     check_uptime_and_exceptions();
+    test_config_and_versions_on_one_responder();
     check_diagnostics();
     check_board_status();
     check_combined_status_and_versions();

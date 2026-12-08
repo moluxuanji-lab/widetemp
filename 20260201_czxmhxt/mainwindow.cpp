@@ -10,6 +10,7 @@
 #include "tftpclientwidget.h"
 #include "etherconfigwidget.h"
 #include "modbusuptimewidget.h"
+#include "deviceconfigdraftwidget.h"
 #include "historywidget.h"
 #include <QTimer>
 
@@ -130,6 +131,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(modbus, &ModbusUptimeWidget::detectorStreamInterrupted,
             history, &HistoryWidget::recordDetectorGap);
     ui->tabWidget->addTab(modbus, tr("Modbus 监测"));
+    ui->tabWidget->addTab(new DeviceConfigDraftWidget(this), tr("设备配置"));
 }
 
 MainWindow::~MainWindow()

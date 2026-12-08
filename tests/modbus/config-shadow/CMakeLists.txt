@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.16)
+project(widetemp_config_store LANGUAGES C)
+enable_testing()
+set(fw "${CMAKE_CURRENT_LIST_DIR}/../../../lince_FireExitingGuisherController")
+set(app "${fw}/applications")
+set(fdb "${fw}/packages/FlashDB-latest")
+add_executable(widetemp_config_shadow_test "${app}/config_store.c" config_shadow_test.c)
+target_include_directories(widetemp_config_shadow_test PRIVATE "${app}")
+set_target_properties(widetemp_config_shadow_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+add_test(NAME widetemp_config_shadow COMMAND widetemp_config_shadow_test)
+if(UNIX)
+    add_executable(widetemp_config_flashdb_test config_flashdb_test.c
+        "${app}/config_store.c" "${app}/config_store_flashdb.c"
+        "${fdb}/src/fdb.c" "${fdb}/src/fdb_kvdb.c" "${fdb}/src/fdb_utils.c" "${fdb}/src/fdb_file.c")
+    target_include_directories(widetemp_config_flashdb_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${app}" "${fdb}/inc")
+    target_compile_definitions(widetemp_config_flashdb_test PRIVATE WIDETEMP_CONFIG_STORE_HOST_TEST)
+    add_test(NAME widetemp_config_flashdb COMMAND widetemp_config_flashdb_test)
+endif()

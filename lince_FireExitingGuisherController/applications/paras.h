@@ -9,6 +9,7 @@
 #ifndef _PARAS_H
 #define _PARAS_H
 
+
 extern QActive * const AO_Paras;
 
 void Paras_ctor(void);

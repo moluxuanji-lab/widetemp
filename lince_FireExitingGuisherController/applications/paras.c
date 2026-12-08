@@ -22,6 +22,11 @@ Q_DEFINE_THIS_FILE
 #define DBG_TAG     "paras"
 #define DBG_LVL     DBG_INFO
 #include <rtdbg.h>
+#include "config_store_flashdb.h"
+static bool production_config_loaded;
+static struct rt_mutex production_db_lock;
+static bool production_config_ready;
+static ConfigStoreCache production_config_cache = { .result = CONFIG_STORE_IO_ERROR };
 
 /* ========================= KV keys ========================= */
 #define KV_FIRST_NAME                   "kv_first"
@@ -68,7 +73,11 @@ static struct fdb_default_kv_node default_kv_set[] = {
 static rt_err_t fdb_write_kv_blob(Paras *me, const char *key, const void *buf, size_t len) {
    struct fdb_blob blob;
 
-   if (fdb_kv_set_blob(&me->db, key, fdb_blob_make(&blob, buf, len)) != FDB_NO_ERR) {
+   if (rt_mutex_take(&production_db_lock, RT_WAITING_FOREVER) != RT_EOK)
+       return -RT_ERROR;
+   const fdb_err_t status = fdb_kv_set_blob(&me->db, key, fdb_blob_make(&blob, buf, len));
+   rt_mutex_release(&production_db_lock);
+   if (status != FDB_NO_ERR) {
        LOG_E("wr %s", key);
        return -RT_ERROR;
    }
@@ -82,6 +91,41 @@ static size_t fdb_read_kv_blob(Paras *me, const char *key, void *buf, size_t len
        LOG_W("rd %s exp=%u got=%u", key, (unsigned)len, (unsigned)rlen);
    }
    return rlen;
+}
+
+
+ConfigStoreResult paras_production_config_read(ConfigStore *out)
+{
+    if (!production_config_ready)
+        return CONFIG_STORE_IO_ERROR;
+    if (rt_mutex_take(&production_db_lock, 0) != RT_EOK)
+        return CONFIG_STORE_BUSY;
+    const ConfigStoreResult result = config_store_cache_read(&production_config_cache, out);
+    rt_mutex_release(&production_db_lock);
+    return result;
+}
+
+ConfigStoreResult paras_production_config_write(const ConfigStore *next)
+{
+    if (!production_config_ready)
+        return CONFIG_STORE_IO_ERROR;
+    if (rt_mutex_take(&production_db_lock, 0) != RT_EOK)
+        return CONFIG_STORE_BUSY;
+    ConfigStoreResult result = production_config_cache.result;
+    if (result == CONFIG_STORE_OK) {
+        result = config_store_flashdb_save_domain(&paras_inst.db, CONFIG_STORE_FLASHDB_PRODUCTION, next);
+        config_store_cache_commit(&production_config_cache, result, next);
+    }
+    rt_mutex_release(&production_db_lock);
+    return result;
+}
+
+static rt_err_t write_legacy_setting(Paras *me, const struct setting *setting)
+{
+    /* An isolated read candidate must not persist its overlay to fallback keys. */
+    if (production_config_loaded)
+        return RT_EOK;
+    return fdb_write_kv_blob(me, KV_SETTING_BLOB_NAME, setting, sizeof(*setting));
 }
 
 /* ========================= flash worker (merge/overwrite) ========================= */
@@ -121,7 +165,7 @@ static void paras_flash_thread_entry(void *parameter) {
         if (recved & PFLAG_RESET_ALL) {
             fdb_write_kv_blob(me, KV_RECORD_BLOB_NAME,  &l_record,  sizeof(l_record));
             fdb_write_kv_blob(me, KV_RUNNING_BLOB_NAME, &l_running, sizeof(l_running));
-            fdb_write_kv_blob(me, KV_SETTING_BLOB_NAME, &l_setting, sizeof(l_setting));
+            write_legacy_setting(me, &l_setting);
            continue;
        }
 
@@ -129,7 +173,7 @@ static void paras_flash_thread_entry(void *parameter) {
             fdb_write_kv_blob(me, KV_RECORD_BLOB_NAME, &l_record, sizeof(l_record));
        }
        if (recved & PFLAG_SETTING) {
-            fdb_write_kv_blob(me, KV_SETTING_BLOB_NAME, &l_setting, sizeof(l_setting));
+            write_legacy_setting(me, &l_setting);
        }
        if (recved & PFLAG_RUNNING) {
             fdb_write_kv_blob(me, KV_RUNNING_BLOB_NAME, &l_running, sizeof(l_running));
@@ -437,6 +481,8 @@ void Paras_start(QPrioSpec const prioSpec,
 int db_paras_init(void) {
     Paras *me = &paras_inst;
     
+    if (rt_mutex_init(&production_db_lock, "pcfg", RT_IPC_FLAG_PRIO) != RT_EOK)
+        return -RT_ERROR;
     struct fdb_default_kv defkv;
     defkv.kvs = default_kv_set;
     defkv.num = sizeof(default_kv_set)/sizeof(default_kv_set[0]);
@@ -468,6 +514,31 @@ int db_paras_init(void) {
             (unsigned)me->setting.detector_mask,(unsigned)me->setting.bms_mask);
     }
     
+    ConfigStore stored;
+    bool present = false;
+    const ConfigStoreResult status = config_store_flashdb_load_domain(
+        &me->db, CONFIG_STORE_FLASHDB_PRODUCTION, &stored, &present);
+    if (status == CONFIG_STORE_OK && present) {
+        production_config_loaded = true;
+        me->setting.node = (uint8_t)stored.node;
+        me->setting.smokepre = stored.smoke;
+        me->setting.tempWarn = (uint8_t)stored.warn;
+        me->setting.tempAlarm = (uint8_t)stored.alarm;
+        me->setting.detector_mask = stored.mask_lo;
+        me->setting.bms_mask = (uint8_t)stored.bms_mask;
+        me->setting.cabinet_id = (uint8_t)stored.cabinet;
+        me->setting.bright = (uint8_t)stored.brightness;
+        LOG_I("production configuration loaded");
+    } else if (status != CONFIG_STORE_OK) {
+        LOG_W("production configuration unavailable: %d", (int)status);
+    }
+    const ConfigStore active = {
+        me->setting.node, me->setting.smokepre, me->setting.tempWarn, me->setting.tempAlarm,
+        (uint16_t)(me->setting.detector_mask >> 16), (uint16_t)me->setting.detector_mask,
+        me->setting.bms_mask, me->setting.cabinet_id, me->setting.bright
+    };
+    config_store_cache_seed(&production_config_cache, status, present, &stored, &active);
+    production_config_ready = true;
     wr_record   = me->record;
     wr_running  = me->running;
     wr_setting  = me->setting;

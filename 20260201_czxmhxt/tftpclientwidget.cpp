@@ -8,12 +8,6 @@
 #include <QDir>
 #include <QFile>
 #include <QTextStream>
-#include <QJsonDocument>
-#include <QJsonArray>
-#include <QJsonObject>
-#include <QJsonParseError>
-#include <QRegularExpression>
-#include <algorithm>
 #include <QTextCursor>
 #include <QTextCharFormat>
 #include <QDialog>
@@ -55,7 +49,6 @@ TftpClientWidget::TftpClientWidget(QWidget *parent)
     ui->cmbProgramType->clear();
     ui->cmbProgramType->addItem("出厂程序", "factory");
     ui->cmbProgramType->addItem("应用程序", "download");
-    ui->cmbProgramType->addItem("配置文件", "config");
     //确保下载目录存在
     QDir().mkpath(downloadDir());
 
@@ -72,95 +65,6 @@ static bool isSafeLogFileName(const QString& name)
     //只允许 .log / .txt
     QString lower = n.toLower();
     if (!(lower.endsWith(".log") || lower.endsWith(".txt"))) return false;
-    return true;
-}
-
-static bool isValidNode(const QString& n) {
-    return n == "A" || n == "B" || n == "C" || n == "D";
-}
-static bool isValidCabinet(int c) {
-    return c >= 1 && c <= 4;
-}
-
-static bool validateCfgJsonFile(const QString& path, QString* errMsg)
-{
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        if (errMsg) *errMsg = "无法打开cfg.json进行校验";
-        return false;
-    }
-    QString s = QString::fromUtf8(f.readAll());
-    f.close();
-
-    s = s.trimmed();
-    if (s.isEmpty()) {
-        if (errMsg) *errMsg = "cfg.json 为空";
-        return false;
-    }
-    // 允许外层 { }，有就去掉一层
-    if (s.startsWith('{') && s.endsWith('}')) {
-        s = s.mid(1, s.size() - 2).trimmed();
-    }
-    //普通字符串写法（避免 raw string 终止符问题）
-    QRegularExpression reNode("\\\"node\\\"\\s*:\\s*\\\"([ABCD])\\\"");
-    QRegularExpression reCab ("\\\"cabinet\\\"\\s*:\\s*([1-4])");
-
-    struct Token {
-        QString type;
-        QString val;
-        qsizetype pos;
-    };
-    QList<Token> tokens;
-    //node
-    for (auto it = reNode.globalMatch(s); it.hasNext(); ) {
-        auto m = it.next();
-        Token t;
-        t.type = "node";
-        t.val  = m.captured(1);
-        t.pos  = m.capturedStart(0);
-        tokens.append(t);
-    }
-    //cabinet
-    for (auto it = reCab.globalMatch(s); it.hasNext(); ) {
-        auto m = it.next();
-        Token t;
-        t.type = "cabinet";
-        t.val  = m.captured(1);
-        t.pos  = m.capturedStart(0);
-        tokens.append(t);
-    }
-
-    if (tokens.isEmpty()) {
-        if (errMsg) *errMsg = "未找到任何 node/cabinet 字段";
-        return false;
-    }
-    std::sort(tokens.begin(), tokens.end(),
-              [](const Token& a, const Token& b){ return a.pos < b.pos; });
-    if (tokens.size() % 2 != 0) {
-        if (errMsg) *errMsg = "node/cabinet 数量不成对";
-        return false;
-    }
-    int pairIndex = 0;
-    for (int i = 0; i < tokens.size(); i += 2) {
-        const Token& t1 = tokens[i];
-        const Token& t2 = tokens[i + 1];
-        if (!(t1.type == "node" && t2.type == "cabinet")) {
-            if (errMsg) *errMsg = QString("第%1组字段顺序错误：必须 node 后紧跟 cabinet").arg(pairIndex + 1);
-            return false;
-        }
-        const QString node = t1.val;     // A/B/C/D
-        const int cabinet = t2.val.toInt(); // 1-4
-        if (!(node == "A" || node == "B" || node == "C" || node == "D")) {
-            if (errMsg) *errMsg = QString("第%1组 node 非法").arg(pairIndex + 1);
-            return false;
-        }
-        if (cabinet < 1 || cabinet > 4) {
-            if (errMsg) *errMsg = QString("第%1组 cabinet 非法").arg(pairIndex + 1);
-            return false;
-        }
-
-        pairIndex++;
-    }
     return true;
 }
 
@@ -234,33 +138,13 @@ QString TftpClientWidget::downloadDir() const
 
 void TftpClientWidget::on_btnSelectFile_clicked()
 {
-    QString type = ui->cmbProgramType->currentData().toString();
-
-    QString filter;
-    if (type == "config") {
-        filter = "Config File (cfg.json);;JSON Files (*.json)";
-    } else {
-        filter = "RBL Files (*.rbl)";
-    }
-
     QString fn = QFileDialog::getOpenFileName(
         this,
         "选择要上传的文件",
         QDir::rootPath(),
-        filter
+        "RBL Files (*.rbl)"
         );
     if (fn.isEmpty()) return;
-    if (type == "config") {
-        if (QFileInfo(fn).fileName() != "cfg.json") {
-            onLogMessage("配置文件必须命名为 cfg.json");
-            return;
-        }
-        QString err;
-        if (!validateCfgJsonFile(fn, &err)) {
-            onLogMessage("cfg.json 校验失败：" + err);
-            return;
-        }
-    }
     ui->lblFilePath->setText(fn);
 }
 
@@ -274,29 +158,13 @@ void TftpClientWidget::on_btnSend_clicked()
     }
 
     QString type = ui->cmbProgramType->currentData().toString();
-    //记录本次是“上传程序”
-    m_lastKind = UiTransferKind::UploadProgram;
-    if (type == "factory") m_lastUploadTypeText = "出厂程序";
-    else if (type == "download") m_lastUploadTypeText = "应用程序";
-    else if (type == "config") m_lastUploadTypeText = "配置文件";
-    else m_lastUploadTypeText = "未知类型";
-
-    QString remotePath;
-    if (type == "config") {
-        if (QFileInfo(localFile).fileName() != "cfg.json") {
-            onLogMessage("配置文件必须是 cfg.json");
-            return;
-        }
-        QString err;
-        if (!validateCfgJsonFile(localFile, &err)) {
-            onLogMessage("cfg.json 校验失败：" + err);
-            return;
-        }
-        remotePath = "config/cfg.json";   // TFTP一般不需要前导 '/'
-    } else {
-        QString remoteDir = type; // factory / download
-        remotePath = remoteDir + "/" + QFileInfo(localFile).fileName();
+    if (type != "factory" && type != "download") {
+        onLogMessage("请选择程序类型");
+        return;
     }
+    m_lastKind = UiTransferKind::UploadProgram;
+    m_lastUploadTypeText = type == "factory" ? "出厂程序" : "应用程序";
+    const QString remotePath = type + "/" + QFileInfo(localFile).fileName();
 
     m_worker->setMaxUploadBytes(MAX_UPLOAD_BYTES);
     setTransferActive(true);
