@@ -274,11 +274,12 @@ MainWindow::MainWindow(QWidget *parent)
     count->setValue(modbus->displayCount());
     auto *countRow=new QHBoxLayout;
     auto *countLabel=new QLabel(tr("本机显示数量"),settingsPage);
-    countLabel->setBuddy(count);
     countRow->addWidget(countLabel);
     countRow->addStretch();
     auto *countBox=FluentUI::numberBox(count,tr("减少探测器显示数量"),tr("增加探测器显示数量"),
                                         QStringLiteral("detectorDisplay"));
+    countLabel->setBuddy(countBox->focusProxy());
+    countBox->focusProxy()->setAccessibleName(countLabel->text());
     countBox->setMaximumWidth(160);
     countRow->addWidget(countBox);
     display->addLayout(countRow);
@@ -396,6 +397,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
     applyRail(initiallyCompact);
     const auto updateTheme=[this,gear,nav](int index){
+        FluentUI::setTitleBarColorScheme(index);
         const bool dark=FluentUI::useDark(index);
         FluentUI::applyTheme(dark);
         FluentUI::applyNativeTitleBar(*this,dark);

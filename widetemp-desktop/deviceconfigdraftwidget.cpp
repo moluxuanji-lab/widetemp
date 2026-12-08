@@ -224,7 +224,15 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
     auto *load = new QPushButton(tr("载入"), local);
     auto *save = new QPushButton(tr("保存"), local);
     save->setEnabled(false);
-    localLayout->addRow(load, save);
+    auto *fileActions = new QHBoxLayout;
+    fileActions->setSpacing(8);
+    for (auto *button : {load, save}) {
+        button->setMinimumSize(104, 32);
+        button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        fileActions->addWidget(button);
+    }
+    fileActions->addStretch();
+    localLayout->addRow(fileActions);
     auto *status = new QLabel(tr("载入文件不会写入设备。"), local);
     status->setWordWrap(true);
     localLayout->addRow(status);

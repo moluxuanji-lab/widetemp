@@ -15,8 +15,11 @@ int main(int argc, char *argv[])
     ConfigManager::instance()->loadConfig();  //初始化配置加载
     a.setStyle(new FluentUI::WidgetStyle);
     // Use the desktop font, including its user-configured text size.
-    FluentUI::applyTheme(FluentUI::useDark(FluentUI::choice()));
+    const auto themeChoice=FluentUI::choice();
+    FluentUI::setTitleBarColorScheme(themeChoice);
+    FluentUI::applyTheme(FluentUI::useDark(themeChoice));
     MainWindow w;
+    FluentUI::configureNativeTitleBar(w);
     QScreen *screen = QGuiApplication::screenAt(QCursor::pos());
     if (!screen) screen = QGuiApplication::primaryScreen();
     const QRect available = screen ? screen->availableGeometry() : QRect(0,0,960,640);

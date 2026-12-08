@@ -13,6 +13,10 @@
 #include <QProxyStyle>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QLineEdit>
+#include <QKeyEvent>
+#include <QIntValidator>
+#include <QOperatingSystemVersion>
 #include <QSettings>
 #include <QStyleHints>
 #include <QVBoxLayout>
@@ -37,6 +41,58 @@ public:
         return QProxyStyle::styleHint(hint, option, widget, result);
     }
 };
+class NumberEdit final : public QLineEdit
+{
+public:
+    explicit NumberEdit(QSpinBox *model,QWidget *parent)
+        : QLineEdit(parent), m_model(model),
+          m_validator(new QIntValidator(model->minimum(),model->maximum(),this))
+    {
+        setAlignment(Qt::AlignHCenter);
+        setMinimumWidth(54);
+        setMinimumHeight(32);
+        setObjectName(model->objectName());
+        setValidator(m_validator);
+        setText(QString::number(model->value()));
+        connect(model,QOverload<int>::of(&QSpinBox::valueChanged),this,[this](int value) {
+            m_validator->setRange(m_model->minimum(),m_model->maximum());
+            if (text()!=QString::number(value))
+                setText(QString::number(value));
+        });
+        connect(this,&QLineEdit::textEdited,this,[this](const QString &text) {
+            bool ok=false;
+            const int value=text.toInt(&ok);
+            if (ok && value>=m_model->minimum() && value<=m_model->maximum())
+                m_model->setValue(value);
+        });
+    }
+
+protected:
+    void keyPressEvent(QKeyEvent *event) override
+    {
+        if (event->key()==Qt::Key_Up || event->key()==Qt::Key_Down) {
+            if (event->key()==Qt::Key_Up)
+                m_model->stepUp();
+            else
+                m_model->stepDown();
+            setText(QString::number(m_model->value()));
+            event->accept();
+            return;
+        }
+        QLineEdit::keyPressEvent(event);
+    }
+
+    void focusOutEvent(QFocusEvent *event) override
+    {
+        setText(QString::number(m_model->value()));
+        QLineEdit::focusOutEvent(event);
+    }
+
+private:
+    QSpinBox *m_model;
+    QIntValidator *m_validator;
+};
+
 inline QWidget *numberBox(QSpinBox *input, const QString &lessName, const QString &moreName,
                           const QString &controlPrefix)
 {
@@ -44,10 +100,13 @@ inline QWidget *numberBox(QSpinBox *input, const QString &lessName, const QStrin
     auto *row = new QHBoxLayout(box);
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(4);
-    input->setButtonSymbols(QAbstractSpinBox::NoButtons);
-    input->setAlignment(Qt::AlignHCenter);
-    input->setMinimumWidth(54);
-    row->addWidget(input, 1);
+    input->setParent(box);
+    input->hide();
+    input->setFocusPolicy(Qt::NoFocus);
+    // Use a standalone line edit, not the platform spin box's inner edit.
+    auto *edit=new NumberEdit(input,box);
+    box->setFocusProxy(edit);
+    row->addWidget(edit,1);
     const auto stepButton = [box, row, &controlPrefix](const QString &sign,
                                                       const QString &name, const QString &suffix) {
         auto *button = new QPushButton(sign, box);
@@ -251,10 +310,54 @@ inline bool highContrast()
 #endif
 }
 
-// Keep the system frame and caption controls; only align their colors.
+inline bool usesExtendedTitleBar()
+{
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6,9,0)
+    const auto os=QOperatingSystemVersion::current();
+    return os>=QOperatingSystemVersion::Windows10 && os<QOperatingSystemVersion::Windows11;
+#else
+    return false;
+#endif
+}
+
+inline void configureNativeTitleBar(QWidget &window)
+{
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6,9,0)
+    if (usesExtendedTitleBar() && !highContrast())
+        window.setWindowFlags(window.windowFlags() | Qt::ExpandedClientAreaHint |
+                              Qt::NoTitleBarBackgroundHint);
+#else
+    Q_UNUSED(window);
+#endif
+}
+
+inline void setTitleBarColorScheme(int choice)
+{
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6,9,0)
+    if (!usesExtendedTitleBar())
+        return;
+    const auto scheme=choice==2 || highContrast() ? Qt::ColorScheme::Unknown :
+                       choice==1 ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light;
+    // Changes can themselves emit colorSchemeChanged. Do not set the same request twice.
+    const auto previous=qApp->property("titleBarColorScheme");
+    if (previous.isValid() && previous.toInt()==static_cast<int>(scheme))
+        return;
+    qApp->setProperty("titleBarColorScheme",static_cast<int>(scheme));
+    QGuiApplication::styleHints()->setColorScheme(scheme);
+#else
+    Q_UNUSED(choice);
+#endif
+}
+
+// Retain the platform's caption controls. Windows 10 uses Qt's extended client area;
+// newer Windows can color the native caption directly.
 inline void applyNativeTitleBar(QWidget &window, bool dark)
 {
 #ifdef Q_OS_WIN
+    if (usesExtendedTitleBar()) {
+        window.update();
+        return;
+    }
     const auto handle = reinterpret_cast<HWND>(window.winId());
     const bool contrast = highContrast();
     // Public DWM attributes, expressed numerically for older Windows SDKs.

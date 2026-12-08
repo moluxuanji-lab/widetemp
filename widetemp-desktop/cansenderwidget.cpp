@@ -24,8 +24,8 @@ cansenderwidget::cansenderwidget(QWidget *parent) :
                                               QStringLiteral("canTemperature"));
     const auto temperatureName=tr("温度值（℃）");
     auto *temperatureLabel=new QLabel(temperatureName);
-    temperatureLabel->setBuddy(ui->spinTemp);
-    ui->spinTemp->setAccessibleName(temperatureName);
+    temperatureLabel->setBuddy(temperatureBox->focusProxy());
+    temperatureBox->focusProxy()->setAccessibleName(temperatureName);
     form->addRow(temperatureLabel,temperatureBox);
     form->addRow(tr("电磁柜编号"),ui->comboCabinet);
     form->addRow(tr("本机时间"),ui->lblTimePreview);
