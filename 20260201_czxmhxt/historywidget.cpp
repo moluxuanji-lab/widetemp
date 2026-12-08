@@ -1,3 +1,4 @@
+#include "fluentui.h"
 #include "historywidget.h"
 
 #if __has_include("detectortelemetry.h")
@@ -13,6 +14,9 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QMessageBox>
+#include <QItemSelectionModel>
+#include <QScrollBar>
+#include <QSet>
 #include <QPushButton>
 #include <QPainter>
 #include <QPainterPath>
@@ -247,6 +251,8 @@ HistoryWidget::HistoryWidget(QWidget *parent, const QString &databasePath)
 {
     auto tabs = new QTabWidget(this);
     auto outer = new QVBoxLayout(this);
+    outer->setContentsMargins(24,20,24,24);
+    outer->addWidget(FluentUI::title(tr("历史记录"),"page",this));
     outer->addWidget(tabs);
 
     auto local = new QWidget(tabs);
@@ -260,7 +266,8 @@ HistoryWidget::HistoryWidget(QWidget *parent, const QString &databasePath)
     localLayout->addWidget(m_localHint);
     localLayout->addLayout(localActions);
     addPlot(local, localLayout, m_localTable, nullptr);
-    localLayout->addWidget(tableFor(local, m_localTable));
+    m_localView = tableFor(local, m_localTable);
+    localLayout->addWidget(m_localView);
     tabs->addTab(local, tr("本机历史"));
 
     auto mcu = new QWidget(tabs);
@@ -382,7 +389,41 @@ void HistoryWidget::refreshLocal()
         m_localHint->setText(tr("无法读取本机历史：%1").arg(error));
         return;
     }
+    // New samples prepend rows. Keep the records, not the old row numbers,
+    // selected after replacement; the bounded list can evict old records.
+    auto *selection = m_localView->selectionModel();
+    const auto rowId = [this](int row) -> qint64 {
+        const auto &rows = m_localTable->rows;
+        return row >= 0 && row < rows.size() ? rows.at(row).rowId : 0;
+    };
+    QSet<qint64> selected;
+    for (const auto &index : selection->selectedRows()) {
+        if (const auto id = rowId(index.row()); id != 0) selected.insert(id);
+    }
+    const auto current = selection->currentIndex();
+    const auto currentId = rowId(current.row());
+    const int currentColumn = current.column();
+    const auto topId = m_localView->verticalScrollBar()->value() != 0
+        ? rowId(m_localView->rowAt(0)) : 0;
     m_localTable->replace(std::move(data));
+
+    if (!selected.isEmpty() || currentId || topId) {
+        QItemSelection restored;
+        QModelIndex currentIndex, topIndex;
+        const int lastColumn = m_localTable->columnCount({}) - 1;
+        for (int row = 0; row < m_localTable->rows.size(); ++row) {
+            const auto id = rowId(row);
+            if (selected.contains(id))
+                restored.select(m_localTable->index(row, 0), m_localTable->index(row, lastColumn));
+            if (currentId && id == currentId)
+                currentIndex = m_localTable->index(row, currentColumn);
+            if (topId && id == topId)
+                topIndex = m_localTable->index(row, 0);
+        }
+        if (!restored.isEmpty()) selection->select(restored, QItemSelectionModel::Select);
+        if (currentIndex.isValid()) selection->setCurrentIndex(currentIndex, QItemSelectionModel::NoUpdate);
+        if (topIndex.isValid()) m_localView->scrollTo(topIndex, QAbstractItemView::PositionAtTop);
+    }
     if (!m_appendError) {
         m_localHint->setText((m_gotLocalSample
             ? tr("仅记录通过校验的卡片数据；缺测留空。")

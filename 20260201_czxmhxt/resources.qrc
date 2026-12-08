@@ -1,15 +1,5 @@
 <RCC>
     <qresource prefix="/init">
         <file>config.json</file>
-        <file>image/icon/start.png</file>
-        <file>image/icon/stop.png</file>
-        <file>image/icon/nostart.png</file>
-        <file>image/icon/offline.png</file>
-        <file>image/icon/online.png</file>
-        <file>image/icon/unknown.png</file>
-        <file>image/icon/sending2.png</file>
-        <file>image/icon/sending3.png</file>
-        <file>image/icon/sending1.png</file>
-        <file>image/icon/stopsend.png</file>
     </qresource>
 </RCC>

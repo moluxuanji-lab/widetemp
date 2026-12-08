@@ -17,6 +17,8 @@ class DetectorPanel : public QWidget
 
 public:
     explicit DetectorPanel(QWidget *parent = nullptr);
+    int displayCount() const { return m_displayCount; }
+    void setDisplayCount(int count);
     void present(const DetectorTelemetry::Snapshot &snapshot);
     void setUnavailable(const QString &reason, const QDateTime &gapAtUtc = {});
 
@@ -33,6 +35,7 @@ private:
     void updateTrendSelection();
 
     std::array<Card, DetectorTelemetry::MaxDetectors> m_cards{};
+    int m_displayCount = 32;
     QLabel *m_state;
     QComboBox *m_detector;
     QComboBox *m_field;
