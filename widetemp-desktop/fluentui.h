@@ -284,6 +284,9 @@ QPushButton#settingsNav { text-align:left; }
 QPushButton#settingsNav[compact="true"] { text-align:center; padding:3px; }
 QPushButton#settingsNav:checked { border:1px solid %7; background:%3; }
 QLineEdit,QSpinBox,QComboBox,QTextEdit,QPlainTextEdit,QDateTimeEdit { border:1px solid %12; border-radius:5px; padding:4px 6px; background:%3; }
+QComboBox QAbstractItemView { background:%3; color:%4; border:1px solid %12; selection-background-color:%7; selection-color:%8; outline:none; }
+QComboBox QAbstractItemView::item { background:%3; color:%4; }
+QComboBox QAbstractItemView::item:selected, QComboBox QAbstractItemView::item:hover { background:%7; color:%8; }
 QPushButton:focus,QToolButton:focus,QLineEdit:focus,QSpinBox:focus,QComboBox:focus,QTextEdit:focus,QPlainTextEdit:focus,QDateTimeEdit:focus,QTableView:focus { border-color:%7; }
 QCheckBox:focus { border:1px solid %7; }
 QTableView { background:%3; alternate-background-color:%2; border:1px solid %12; }
