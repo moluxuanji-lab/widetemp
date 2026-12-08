@@ -37,6 +37,13 @@ env = Environment(tools = ['mingw'],
     LINK = rtconfig.LINK, LINKFLAGS = rtconfig.LFLAGS)
 env.PrependENVPath('PATH', rtconfig.EXEC_PATH)
 
+# Isolated verification of production-domain loading; no network writer.
+if ARGUMENTS.get('config_startup_read') == '1':
+    if ARGUMENTS.get('modbus_bench') == '1':
+        print('config_startup_read cannot be combined with modbus_bench')
+        Exit(2)
+    env.AppendUnique(CPPDEFINES=['WIDETEMP_CONFIG_STARTUP_READ'])
+
 # Explicit opt-in for the isolated native Ethernet test profile.
 if ARGUMENTS.get('modbus_config_write_bench') == '1':
     if ARGUMENTS.get('modbus_bench') != '1':

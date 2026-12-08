@@ -11,6 +11,14 @@ implementation in file mode, including reopen, corruption fallback and leaving
 the legacy settings key untouched. File-mode tests are not physical power-cut
 tests.
 
-This slice does not enable a new network write command, apply staged settings
-at startup, migrate existing settings, or remove the legacy JSON path. Empty
-storage defaults are not a report of the currently active configuration.
+The test and production namespaces use separate versioned key pairs. The
+file-mode test verifies that each namespace reopens its own record and that
+a damaged test record cannot change production readback.
+
+The non-default firmware build option `config_startup_read=1` is an isolated
+read-only candidate. At startup it overlays verified production records in
+memory without reading the bench configuration into production or writing the
+overlay back to legacy keys. Without a verified production record, the existing
+boot settings remain in effect. The candidate cannot be combined with
+`modbus_bench=1`. It does not wire any network configuration writer into the
+default or candidate build, and is not a field release candidate.

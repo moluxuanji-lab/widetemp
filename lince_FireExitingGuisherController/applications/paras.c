@@ -25,6 +25,10 @@ Q_DEFINE_THIS_FILE
 #define DBG_TAG     "paras"
 #define DBG_LVL     DBG_INFO
 #include <rtdbg.h>
+#ifdef WIDETEMP_CONFIG_STARTUP_READ
+#include "config_store_flashdb.h"
+static bool production_config_loaded;
+#endif
 
 /* ========================= KV keys ========================= */
 #define KV_FIRST_NAME                   "kv_first"
@@ -179,6 +183,11 @@ uint8_t paras_modbus_config_store_node(uint8_t node)
 
 static rt_err_t write_legacy_setting(Paras *me, const struct setting *setting)
 {
+#ifdef WIDETEMP_CONFIG_STARTUP_READ
+    /* An isolated read candidate must not persist its overlay to fallback keys. */
+    if (production_config_loaded)
+        return RT_EOK;
+#endif
 #ifdef WIDETEMP_MODBUS_CONFIG_FULL_BENCH
     /* Never let an overlay get persisted into the release firmware's fallback. */
     if (bench_using_whole_config)
@@ -608,6 +617,26 @@ int db_paras_init(void) {
     config_store_cache_seed(&bench_whole_cache, load_result, present, &staged, &fallback);
     bench_saved_node = p->node;
 #endif
+#endif
+#ifdef WIDETEMP_CONFIG_STARTUP_READ
+    ConfigStore stored;
+    bool present = false;
+    const ConfigStoreResult status = config_store_flashdb_load_domain(
+        &me->db, CONFIG_STORE_FLASHDB_PRODUCTION, &stored, &present);
+    if (status == CONFIG_STORE_OK && present) {
+        production_config_loaded = true;
+        me->setting.node = (uint8_t)stored.node;
+        me->setting.smokepre = stored.smoke;
+        me->setting.tempWarn = (uint8_t)stored.warn;
+        me->setting.tempAlarm = (uint8_t)stored.alarm;
+        me->setting.detector_mask = stored.mask_lo;
+        me->setting.bms_mask = (uint8_t)stored.bms_mask;
+        me->setting.cabinet_id = (uint8_t)stored.cabinet;
+        me->setting.bright = (uint8_t)stored.brightness;
+        LOG_I("production configuration loaded");
+    } else if (status != CONFIG_STORE_OK) {
+        LOG_W("production configuration unavailable: %d", (int)status);
+    }
 #endif
     wr_record   = me->record;
     wr_running  = me->running;
