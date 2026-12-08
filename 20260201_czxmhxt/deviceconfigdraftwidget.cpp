@@ -2,6 +2,7 @@
 #include "deviceconfigdraftwidget.h"
 #include "deviceconfigdraft.h"
 
+#include <QByteArray>
 #include <QComboBox>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -19,6 +20,29 @@
 #include <memory>
 
 namespace {
+constexpr quint16 ConfigStartRegister = 0x0110;
+constexpr quint16 ConfigRegisterCount = 9;
+constexpr int ConfigPayloadBytes = 2 * ConfigRegisterCount;
+
+void appendWord(QByteArray &bytes, quint16 value)
+{
+    bytes.append(static_cast<char>(value >> 8));
+    bytes.append(static_cast<char>(value));
+}
+
+QByteArray configRequest(bool writing)
+{
+    QByteArray request = QByteArray::fromHex("00000000");
+    appendWord(request, writing ? 7 + ConfigPayloadBytes : 6);
+    request.append(static_cast<char>(1)); // Unit ID
+    request.append(writing ? char(16) : char(3));
+    appendWord(request, ConfigStartRegister);
+    appendWord(request, ConfigRegisterCount);
+    if (writing)
+        request.append(static_cast<char>(ConfigPayloadBytes));
+    return request;
+}
+
 quint16 word(const QByteArray &bytes, int offset)
 {
     return (quint16(static_cast<quint8>(bytes.at(offset))) << 8)
@@ -121,15 +145,13 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             frame->received.clear();
             return sock->write(request) == request.size();
         };
-        const auto wholeRead = QByteArray::fromHex("000000000006010301100009");
+        const auto wholeRead = configRequest(false);
         connect(sock, &QTcpSocket::connected, this, [=] {
             auto request = wholeRead;
             if (writing) {
-                request = QByteArray::fromHex("00000000001901100110000912");
-                for (quint16 value : values) {
-                    request += static_cast<char>(value >> 8);
-                    request += static_cast<char>(value);
-                }
+                request = configRequest(true);
+                for (quint16 value : values)
+                    appendWord(request, value);
             }
             if (!send(request))
                 fail();
@@ -145,7 +167,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
                 return;
             const auto length = word(bytes, 4);
             const auto function = static_cast<quint8>(request.at(7));
-            const auto expected = function == 3 ? 21 : 6;
+            const auto expected = function == 3 ? 3 + ConfigPayloadBytes : 6;
             if (word(bytes, 0) != word(request, 0) || word(bytes, 2) != 0 || bytes.at(6) != 1 ||
                 (length != 3 && length != expected) || bytes.size() > length + 6) {
                 fail();
@@ -175,7 +197,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
                     fail();
                 return;
             }
-            if (bytes.at(8) != 18) { fail(); return; }
+            if (bytes.at(8) != ConfigPayloadBytes) { fail(); return; }
             Batch info{};
             for (size_t i = 0; i < info.size(); ++i)
                 info[i] = word(bytes, 9 + 2 * static_cast<int>(i));
