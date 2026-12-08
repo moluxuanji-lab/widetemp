@@ -113,10 +113,38 @@ inline QIcon pageIcon(int page, const QColor &color)
     }
     return QIcon(pixmap);
 }
+inline bool highContrast();
 class NavigationLabels final : public QStyledItemDelegate
 {
 public:
     explicit NavigationLabels(QListWidget *list) : QStyledItemDelegate(list), m_list(list) {}
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        QStyledItemDelegate::paint(painter,option,index);
+        const bool selected=option.state.testFlag(QStyle::State_Selected);
+        const bool contrast=highContrast();
+        const auto foreground=option.palette.color(contrast && selected ? QPalette::HighlightedText : QPalette::Text);
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        if (selected) {
+            const QColor marker=contrast ? foreground : option.palette.color(QPalette::Highlight);
+            const qreal height=qMin(16,option.rect.height()-8);
+            if (height>0) {
+                painter->setPen(Qt::NoPen);
+                painter->setBrush(marker);
+                painter->drawRoundedRect(QRectF(option.rect.left()+3,
+                                               option.rect.center().y()-height/2.0,3,height),1.5,1.5);
+            }
+        }
+        if (option.state.testFlag(QStyle::State_HasFocus) &&
+            (option.state.testFlag(QStyle::State_KeyboardFocusChange) ||
+             m_list->testAttribute(Qt::WA_KeyboardFocusChange))) {
+            painter->setPen(QPen(foreground,1,Qt::DashLine));
+            painter->setBrush(Qt::NoBrush);
+            painter->drawRoundedRect(option.rect.adjusted(1,1,-2,-2),4,4);
+        }
+        painter->restore();
+    }
     void initStyleOption(QStyleOptionViewItem *opt, const QModelIndex &index) const override
     {
         QStyledItemDelegate::initStyleOption(opt,index);
@@ -240,8 +268,7 @@ QLabel#modbusUptimeState,QLabel#modbusDetectorState { background:%2; color:%5; b
 QListWidget#primaryNav { background:transparent; border:0; outline:none; }
 QListWidget#primaryNav::item { padding:6px 9px; border:1px solid transparent; border-radius:5px; }
 QListWidget#primaryNav::item:hover { background:%3; }
-QListWidget#primaryNav::item:selected { background:%3; color:%4; border-left:3px solid %7; font-weight:600; }
-QListWidget#primaryNav::item:focus { border-bottom-color:%7; }
+QListWidget#primaryNav::item:selected { background:%3; color:%4; font-weight:600; }
 QTabWidget#workbenchPages::pane { border:0; }
 QTabWidget::pane { background:%3; border:1px solid %6; border-radius:5px; }
 QTabBar::tab { padding:6px 12px; border:1px solid transparent; border-bottom:2px solid transparent; }
