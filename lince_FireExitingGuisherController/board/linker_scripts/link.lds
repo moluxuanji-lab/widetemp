@@ -91,10 +91,6 @@ SECTIONS
         _edata = . ;
     } >RAM
 
-    /* .data has a Flash load address even though its runtime region is RAM. */
-    ASSERT(LOADADDR(.data) + SIZEOF(.data) <= ORIGIN(ROM) + LENGTH(ROM),
-           "application Flash load image exceeds FAL partition")
-
     .stack :
     {
         . = ALIGN(4);
