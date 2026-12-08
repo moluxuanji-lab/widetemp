@@ -33,7 +33,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
     auto *device = new QGroupBox(tr("设备"), this);
     auto *deviceLayout = new QVBoxLayout(device);
     auto *notice = new QLabel(
-        tr("写入仅在支持的隔离台架固件上可用。读取前请先断开运行时间页。"), device);
+        tr("配置写入仅支持维护口。读取前请先断开运行时间页。"), device);
     notice->setWordWrap(true);
     deviceLayout->addWidget(notice);
     auto *position = new QComboBox(device);
@@ -78,13 +78,11 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
 
     using Batch = DeviceConfigDraft::FullConfig;
     const auto valid = DeviceConfigDraft::validFull;
-    auto showingFull = std::make_shared<bool>(false);
-    auto mode = std::make_shared<int>(0); // 1 = legacy read-only, 2 = A/B, 3 = whole configuration
-    auto transact = [=](int command, Batch values) {
-        const bool writing = command >= 0, batch = writing && *mode == 3;
+    auto ready = std::make_shared<bool>(false);
+    auto transact = [=](bool writing, Batch values) {
         constexpr int readDeadlineMs = 3000;
         constexpr int wholeWriteDeadlineMs = 60000;
-        *mode = 0;
+        *ready = false;
         auto *sock = new QTcpSocket(this);
         auto *timer = new QTimer(sock);
         timer->setSingleShot(true);
@@ -93,21 +91,20 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             button->setEnabled(false);
         position->setEnabled(false);
         full->setEnabled(false);
-        snapshot->setText(batch ? tr("正在保存整组配置，等待设备确认。")
-                                : writing ? tr("正在写入设备…") : tr("正在读取设备…"));
-        const auto finish = [=](const QString &message, int capability = 0) {
+        snapshot->setText(writing ? tr("正在保存整组配置，等待设备确认。")
+                                  : tr("正在读取设备…"));
+        const auto finish = [=](const QString &message, bool supported = false) {
             timer->stop();
             sock->disconnect(this);
             sock->abort();
             sock->deleteLater();
-            *mode = capability;
-            *showingFull = capability == 3;
-            full->setVisible(*showingFull);
-            full->setEnabled(capability == 3);
+            *ready = supported;
+            full->setVisible(supported);
+            full->setEnabled(supported);
             position->setEnabled(true);
             read->setEnabled(true);
-            write->setEnabled(capability >= 2);
-            restore->setEnabled(capability >= 2);
+            write->setEnabled(supported);
+            restore->setEnabled(supported);
             snapshot->setText(message);
         };
         const auto fail = [=] {
@@ -125,22 +122,18 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             return sock->write(request) == request.size();
         };
         const auto wholeRead = QByteArray::fromHex("000000000006010301100009");
-        const auto oldRead = QByteArray::fromHex("000000000006010301000003");
         connect(sock, &QTcpSocket::connected, this, [=] {
             auto request = wholeRead;
-            if (batch) {
+            if (writing) {
                 request = QByteArray::fromHex("00000000001901100110000912");
                 for (quint16 value : values) {
                     request += static_cast<char>(value >> 8);
                     request += static_cast<char>(value);
                 }
-            } else if (writing) {
-                request = QByteArray::fromHex("000000000006010601030000");
-                request[11] = static_cast<char>(command);
             }
             if (!send(request))
                 fail();
-            else if (batch)
+            else if (writing)
                 timer->start(wholeWriteDeadlineMs);
         });
         connect(timer, &QTimer::timeout, this, fail);
@@ -152,8 +145,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
                 return;
             const auto length = word(bytes, 4);
             const auto function = static_cast<quint8>(request.at(7));
-            const bool whole = word(request, 8) == 0x0110;
-            const auto expected = function != 3 ? 6 : whole ? 21 : 9;
+            const auto expected = function == 3 ? 21 : 6;
             if (word(bytes, 0) != word(request, 0) || word(bytes, 2) != 0 || bytes.at(6) != 1 ||
                 (length != 3 && length != expected) || bytes.size() > length + 6) {
                 fail();
@@ -164,81 +156,63 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             const auto response = static_cast<quint8>(bytes.at(7));
             if (length == 3) {
                 if (response != (function | 0x80)) { fail(); return; }
-                if (!writing && function == 3 && whole && bytes.at(8) == 2) {
-                    if (!send(oldRead)) fail();
-                } else if (!writing && whole && bytes.at(8) == 3)
+                if (!writing && bytes.at(8) == 2)
+                    finish(tr("此固件不支持整组配置。"));
+                else if (!writing && bytes.at(8) == 3)
                     finish(tr("设备原有配置缺失或无效。请先核对设备配置，禁止写入。"));
                 else if (writing && bytes.at(8) == 6)
                     finish(tr("设备忙，请读取后再操作。"));
                 else if (writing && function != 3)
                     finish(tr("设备拒绝写入或未能确认持久化，请重新读取。"));
-                else if (!writing && !whole && bytes.at(8) == 2)
-                    finish(tr("此固件不支持读取配置快照。"));
                 else
                     fail();
                 return;
             }
             if (response != function) { fail(); return; }
-            if (function != 3) {
-                if (function == 16)
-                    timer->start(readDeadlineMs);
-                if (bytes.mid(8, 4) != request.mid(8, 4) ||
-                    !send(function == 16 ? wholeRead : oldRead))
+            if (function == 16) {
+                timer->start(readDeadlineMs);
+                if (bytes.mid(8, 4) != request.mid(8, 4) || !send(wholeRead))
                     fail();
                 return;
             }
-            if (whole) {
-                if (bytes.at(8) != 18) { fail(); return; }
-                Batch info{};
-                for (size_t i = 0; i < info.size(); ++i)
-                    info[i] = word(bytes, 9 + 2 * static_cast<int>(i));
-                if (!valid(info) || (writing && info != values)) { fail(); return; }
-                position->setCurrentIndex(info[0] == 'A' ? 1 : 2);
-                for (size_t i = 0; i < fields.size(); ++i)
-                    fields[i]->setValue(info[offsets[i]]);
-                finish(writing ? tr("整组配置已保存并读回确认，重启后生效。")
-                               : tr("已读取整组配置，这是保存值。"), 3);
-                return;
-            }
-            const quint16 schema = word(bytes, 9), configured = word(bytes, 11), active = word(bytes, 13);
-            const auto validNode = [](quint16 n) { return n == 0 || n == 'A' || n == 'B'; };
-            if (bytes.at(8) != 6 || (schema != 1 && schema != 2) || !validNode(configured) ||
-                !validNode(active) || (writing && (schema != 2 || configured != (command == 0 ? 'A' : command)))) {
-                fail(); return;
-            }
-            if (configured != 0)
-                position->setCurrentIndex(configured == 'A' ? 1 : 2);
-            const auto label = [](quint16 node) { return node == 0 ? QStringLiteral("?") : QString(QChar(node)); };
-            QString message = tr("设备配置：%1\n当前生效：%2").arg(label(configured), label(active));
-            if (writing) message.prepend(tr("已保存并读回确认。\n"));
-            if (configured && active && configured != active) message += tr("\n重启后生效。");
-            finish(message, schema);
+            if (bytes.at(8) != 18) { fail(); return; }
+            Batch info{};
+            for (size_t i = 0; i < info.size(); ++i)
+                info[i] = word(bytes, 9 + 2 * static_cast<int>(i));
+            if (!valid(info) || (writing && info != values)) { fail(); return; }
+            position->setCurrentIndex(info[0] == 'A' ? 1 : 2);
+            for (size_t i = 0; i < fields.size(); ++i)
+                fields[i]->setValue(info[offsets[i]]);
+            finish(writing ? tr("整组配置已保存并读回确认，重启后生效。")
+                           : tr("已读取整组配置，这是保存值。"), true);
         });
         // Use the normal connection deadline. Only a sent FC16 is given more
-        // time to complete FlashDB work; never retry either write automatically.
+        // time to complete FlashDB work; never retry a write automatically.
         timer->start(readDeadlineMs);
         sock->connectToHost(address, port);
     };
-    connect(read, &QPushButton::clicked, this, [=] { transact(-1, {}); });
-    connect(write, &QPushButton::clicked, this, [=] {
-        if (*mode < 2 || position->currentIndex() == 0) return;
+    connect(read, &QPushButton::clicked, this, [=] { transact(false, {}); });
+    const auto currentValues = [=] {
         Batch values{static_cast<quint16>(position->currentIndex() == 1 ? 'A' : 'B')};
-        if (*mode == 3) {
-            for (size_t i = 0; i < fields.size(); ++i)
-                values[offsets[i]] = static_cast<quint16>(fields[i]->value());
-            if (!valid(values)) {
-                QMessageBox::warning(this, tr("配置无效"), tr("二级温度阈值必须高于一级。"));
-                return;
-            }
+        for (size_t i = 0; i < fields.size(); ++i)
+            values[offsets[i]] = static_cast<quint16>(fields[i]->value());
+        return values;
+    };
+    connect(write, &QPushButton::clicked, this, [=] {
+        if (!*ready || position->currentIndex() == 0) return;
+        const auto values = currentValues();
+        if (!valid(values)) {
+            QMessageBox::warning(this, tr("配置无效"), tr("二级温度阈值必须高于一级。"));
+            return;
         }
-        transact(values[0], values);
+        transact(true, values);
     });
     connect(restore, &QPushButton::clicked, this, [=] {
-        if (*mode < 2) return;
-        const auto scope = *mode == 3 ? tr("将整组配置恢复为默认值？") : tr("将业务位置恢复为默认值？");
-        if (QMessageBox::question(this, tr("恢复默认"), scope, QMessageBox::Yes | QMessageBox::Cancel,
+        if (!*ready) return;
+        if (QMessageBox::question(this, tr("恢复默认"), tr("将整组配置恢复为默认值？"),
+                                  QMessageBox::Yes | QMessageBox::Cancel,
                                   QMessageBox::Cancel) == QMessageBox::Yes)
-            transact(0, DeviceConfigDraft::Defaults);
+            transact(true, DeviceConfigDraft::Defaults);
     });
 
     auto *local = new QGroupBox(tr("配置文件"), this);
@@ -263,35 +237,21 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
                                                         tr("Widetemp 草稿 (*.wdcfg.json)"));
         if (path.isEmpty())
             return;
-        QString fullError, oldError;
-        Batch nextFull{};
-        DeviceConfigDraft::Position next{};
-        if (DeviceConfigDraft::loadFull(path, nextFull, fullError)) {
-            const bool incompatible = *mode == 1 || *mode == 2;
-            if (incompatible) {
-                *mode = 0;
-                write->setEnabled(false);
-                restore->setEnabled(false);
-            }
-            *showingFull = true;
-            full->show();
-            full->setEnabled(true);
-            position->setCurrentIndex(nextFull[0] == 'A' ? 1 : 2);
-            for (size_t i = 0; i < fields.size(); ++i)
-                fields[i]->setValue(nextFull[offsets[i]]);
-            status->setText(incompatible ? tr("已载入整组配置，当前固件不支持整组写入。")
-                                         : tr("已载入整组配置，未写入设备。"));
+        QString error;
+        Batch values{};
+        if (!DeviceConfigDraft::loadFull(path, values, error)) {
+            QMessageBox::warning(this, tr("载入失败"), error);
             return;
         }
-        if (!DeviceConfigDraft::load(path, next, oldError)) {
-            QMessageBox::warning(this, tr("载入失败"), fullError);
-            return;
-        }
-        position->setCurrentIndex(next == DeviceConfigDraft::Position::A ? 1 : 2);
-        status->setText(tr("已载入 A/B 位，其他参数未改动，未写入设备。"));
+        full->show();
+        full->setEnabled(true);
+        position->setCurrentIndex(values[0] == 'A' ? 1 : 2);
+        for (size_t i = 0; i < fields.size(); ++i)
+            fields[i]->setValue(values[offsets[i]]);
+        status->setText(tr("已载入整组配置，未写入设备。"));
     });
     connect(save, &QPushButton::clicked, this, [=] {
-        if (!read->isEnabled() || position->currentIndex() == 0)
+        if (!read->isEnabled() || full->isHidden() || position->currentIndex() == 0)
             return;
         QFileDialog dialog(this, tr("保存本机配置草稿"), {}, tr("Widetemp 草稿 (*.wdcfg.json)"));
         dialog.setAcceptMode(QFileDialog::AcceptSave);
@@ -299,16 +259,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
         if (dialog.exec() != QDialog::Accepted)
             return;
         QString error;
-        const auto value = position->currentIndex() == 1 ? DeviceConfigDraft::Position::A
-                                                         : DeviceConfigDraft::Position::B;
-        const auto path = dialog.selectedFiles().constFirst();
-        Batch values{static_cast<quint16>(value == DeviceConfigDraft::Position::A ? 'A' : 'B')};
-        if (*showingFull)
-            for (size_t i = 0; i < fields.size(); ++i)
-                values[offsets[i]] = static_cast<quint16>(fields[i]->value());
-        const bool ok = *showingFull ? DeviceConfigDraft::saveFull(path, values, error)
-                                     : DeviceConfigDraft::save(path, value, error);
-        if (!ok) {
+        if (!DeviceConfigDraft::saveFull(dialog.selectedFiles().constFirst(), currentValues(), error)) {
             QMessageBox::warning(this, tr("保存失败"), error);
             return;
         }

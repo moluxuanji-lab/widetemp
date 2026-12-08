@@ -22,20 +22,17 @@ extern "C" {
 #include <cassert>
 
 namespace {
-int writes = 0;
-uint8_t configured = 'A';
-uint8_t result = 0;
 ConfigStore full = config_store_default;
 int fullWrites = 0;
 ConfigStoreResult fullReadResult = CONFIG_STORE_OK;
 ConfigStoreResult loadFull(ConfigStore *c) { *c = full; return fullReadResult; }
-ConfigStoreResult saveFull(const ConfigStore *c) { ++fullWrites; full = *c; return CONFIG_STORE_OK; }
-uint8_t persist(uint8_t node)
+ConfigStoreResult fullWriteResult = CONFIG_STORE_OK;
+ConfigStoreResult saveFull(const ConfigStore *c)
 {
-    ++writes;
-    if (!result)
-        configured = node;
-    return result;
+    ++fullWrites;
+    if (fullWriteResult == CONFIG_STORE_OK)
+        full = *c;
+    return fullWriteResult;
 }
 }
 
@@ -52,11 +49,11 @@ int main(int argc, char **argv)
         QString error;
         assert(saveFull(file, expected, error));
         assert(loadFull(file, actual, error) && expected == actual);
-        Position legacyValue = Position::A;
-        assert(!load(file, legacyValue, error) && legacyValue == Position::A);
-        assert(save(legacy, Position::B, error));
+        QFile legacyDraft(legacy);
+        assert(legacyDraft.open(QIODevice::WriteOnly));
+        assert(legacyDraft.write(R"({"schema":"widetemp-device-draft","version":1,"businessEthernetPosition":"B"})") > 0);
+        legacyDraft.close();
         assert(!loadFull(legacy, actual, error) && expected == actual);
-        assert(load(legacy, legacyValue, error) && legacyValue == Position::B);
         auto invalid = expected;
         invalid[3] = invalid[2];
         assert(!saveFull(file, invalid, error));
@@ -73,7 +70,8 @@ int main(int argc, char **argv)
 
     QTcpServer server;
     assert(server.listen(QHostAddress::LocalHost));
-    bool support = false, fullSupport = false;
+    bool fullSupport = false;
+    int requests = 0;
     int wholeAckDelay = 0;
     bool dropWholeAck = false;
     bool mismatch = false;
@@ -92,11 +90,21 @@ int main(int argc, char **argv)
                 auto pdu = peer->read(len);
                 uint8_t response[CONFIG_STORE_REPLY_CAPACITY]{};
                 const auto rx = reinterpret_cast<const uint8_t *>(pdu.constData());
-                const auto reported = mismatch ? uint8_t('A') : configured;
+                assert(pdu.at(7) == 3 || pdu.at(7) == 16);
+                assert(pdu.at(8) == 1 && pdu.at(9) == 0x10);
+                ++requests;
                 auto n = fullSupport ? config_store_reply(rx, pdu.size(), loadFull, saveFull, response) : 0;
-                modbus_uptime_counters counters{};
-                if (n == 0) n = modbus_config_reply_with_writer(rx, pdu.size(), 42,
-                                reported, 'A', support ? persist : nullptr, &counters, response);
+                if (!fullSupport) {
+                    assert(pdu.at(7) == 3);
+                    const QByteArray unsupported = pdu.left(7) + QByteArray::fromHex("8302");
+                    QByteArray reply = unsupported;
+                    reply[4] = 0;
+                    reply[5] = 3;
+                    assert(peer->write(reply) == reply.size());
+                    continue;
+                }
+                if (mismatch && pdu.at(7) == 3 && n == 27)
+                    response[26] ^= 1;
                 assert(n >= 9);
                 const QByteArray bytes(reinterpret_cast<const char *>(response), qsizetype(n));
                 const bool wholeWrite = pdu.at(7) == 16;
@@ -136,39 +144,9 @@ int main(int argc, char **argv)
     };
 
     read->click();
-    assert(done() && choice->currentIndex() == 1 && !write->isEnabled() && !restore->isEnabled());
-    support = true;
-    read->click();
-    assert(done() && write->isEnabled() && restore->isEnabled());
-
-    choice->setCurrentIndex(2);
-    write->click();
-    assert(done() && writes == 1 && configured == 'B');
-    assert(status->text().contains(QStringLiteral("已保存并读回确认")));
-    assert(status->text().contains(QStringLiteral("重启后生效")));
-
-    select(QMessageBox::Cancel);
-    restore->click();
-    assert(writes == 1 && configured == 'B');
-    select(QMessageBox::Yes);
-    restore->click();
-    assert(done() && writes == 2 && configured == 'A' && choice->currentIndex() == 1);
-    assert(!status->text().contains(QStringLiteral("重启后生效")));
-
-    mismatch = true;
-    choice->setCurrentIndex(2);
-    write->click();
-    assert(done() && writes == 3 && configured == 'B' && !write->isEnabled());
-    assert(!status->text().contains(QStringLiteral("已保存并读回确认")));
-
-    mismatch = false;
-    read->click();
-    assert(done() && write->isEnabled());
-    result = 4;
-    choice->setCurrentIndex(1);
-    write->click();
-    assert(done() && writes == 4 && configured == 'B' && !write->isEnabled());
-    assert(status->text().contains(QStringLiteral("未能确认持久化")));
+    assert(done() && requests == 1 && fullWrites == 0);
+    assert(!write->isEnabled() && !restore->isEnabled());
+    assert(status->text().contains(QStringLiteral("不支持整组配置")));
     fullSupport = true;
     fullReadResult = CONFIG_STORE_INVALID;
     read->click();
@@ -204,5 +182,15 @@ int main(int argc, char **argv)
     dropWholeAck = false;
     read->click();
     assert(done() && fullWrites == 3 && write->isEnabled());
-    assert(writes == 4);
+    mismatch = true;
+    write->click();
+    assert(done() && fullWrites == 4 && !write->isEnabled());
+    assert(!status->text().contains(QStringLiteral("已保存并读回确认")));
+    mismatch = false;
+    read->click();
+    assert(done() && write->isEnabled());
+    fullWriteResult = CONFIG_STORE_IO_ERROR;
+    write->click();
+    assert(done() && fullWrites == 5 && !write->isEnabled());
+    assert(status->text().contains(QStringLiteral("未能确认持久化")));
 }
