@@ -44,6 +44,14 @@ if ARGUMENTS.get('config_startup_read') == '1':
         Exit(2)
     env.AppendUnique(CPPDEFINES=['WIDETEMP_CONFIG_STARTUP_READ'])
 
+# Exercise the release configuration path on the isolated bench. It is not
+# enabled in the default release until write/readback/reboot is accepted.
+if ARGUMENTS.get('config_production_candidate') == '1':
+    if ARGUMENTS.get('modbus_bench') == '1':
+        print('config_production_candidate cannot be combined with modbus_bench')
+        Exit(2)
+    env.AppendUnique(CPPDEFINES=['WIDETEMP_CONFIG_STARTUP_READ', 'WIDETEMP_CONFIG_PRODUCTION_CANDIDATE'])
+
 # Explicit opt-in for the isolated native Ethernet test profile.
 if ARGUMENTS.get('modbus_config_write_bench') == '1':
     if ARGUMENTS.get('modbus_bench') != '1':

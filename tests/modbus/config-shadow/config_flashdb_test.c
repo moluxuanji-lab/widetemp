@@ -18,6 +18,17 @@ static void open_db(struct fdb_kvdb *db, const char *path)
     assert(fdb_kvdb_init(db, "params", path, NULL, NULL) == FDB_NO_ERR);
 }
 
+static fdb_kvdb_t protocol_db;
+static ConfigStoreResult read_production(ConfigStore *out)
+{
+    return config_store_flashdb_load_domain(protocol_db, CONFIG_STORE_FLASHDB_PRODUCTION, out, NULL);
+}
+
+static ConfigStoreResult write_production(const ConfigStore *next)
+{
+    return config_store_flashdb_save_domain(protocol_db, CONFIG_STORE_FLASHDB_PRODUCTION, next);
+}
+
 int main(void)
 {
     char dir[] = "/tmp/widetemp-fdb-XXXXXX";
@@ -40,9 +51,18 @@ int main(void)
     assert(config_store_flashdb_save_domain(&db, (ConfigStoreFlashdbDomain)99, &b) == CONFIG_STORE_INVALID);
     assert(config_store_flashdb_load_domain(&db, (ConfigStoreFlashdbDomain)99, &out, &present) == CONFIG_STORE_INVALID);
     assert(config_store_flashdb_save_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &a) == CONFIG_STORE_OK);
-    ConfigStore production = b;
-    production.brightness = 15;
-    assert(config_store_flashdb_save_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &production) == CONFIG_STORE_OK);
+    /* Stage one complete bank on the wire using the production namespace. */
+    protocol_db = &db;
+    const uint8_t write_frame[] = {
+        0x12, 0x34, 0, 0, 0, 25, 1, 16, 1, 0x10, 0, 9, 18,
+        0, 'B', 1, 244, 0, 100, 0, 140, 0, 0, 0, 0x80, 0, 1, 0, 2, 0, 15
+    };
+    const uint8_t read_frame[] = {0x12, 0x35, 0, 0, 0, 6, 1, 3, 1, 0x10, 0, 9};
+    uint8_t reply[CONFIG_STORE_REPLY_CAPACITY];
+    assert(config_store_reply(write_frame, sizeof(write_frame), read_production, write_production, reply) == 12);
+    assert(reply[0] == 0x12 && reply[1] == 0x34 && reply[7] == 16);
+    assert(config_store_reply(read_frame, sizeof(read_frame), read_production, write_production, reply) == sizeof(reply));
+    assert(memcmp(reply + 9, write_frame + 13, 18) == 0);
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
     open_db(&db, dir);
     assert(config_store_flashdb_load(&db, &out) == CONFIG_STORE_OK);
@@ -53,6 +73,8 @@ int main(void)
     assert(strcmp(check, "legacy") == 0);
     assert(config_store_flashdb_load_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out, &present) == CONFIG_STORE_OK);
     assert(present && out.node == 'B' && out.brightness == 15);
+    assert(config_store_reply(read_frame, sizeof(read_frame), read_production, write_production, reply) == sizeof(reply));
+    assert(memcmp(reply + 9, write_frame + 13, 18) == 0); /* Cold reopen reads the same nine words. */
     char corrupt[CONFIG_STORE_RECORD_SIZE] = {0};
     assert(fdb_kv_set_blob(&db, "bench_cfg_v1_1", fdb_blob_make(&legacy, corrupt, sizeof(corrupt))) == FDB_NO_ERR);
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);

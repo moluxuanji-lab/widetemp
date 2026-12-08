@@ -21,6 +21,17 @@ extern ConfigStoreResult paras_config_store_load(ConfigStore *);
 extern ConfigStoreResult paras_config_store_save(const ConfigStore *);
 #endif
 
+#ifdef WIDETEMP_CONFIG_PRODUCTION_CANDIDATE
+#include <lwip/netif.h>
+#include <lwip/tcpip.h>
+#include "config_store.h"
+extern ConfigStoreResult paras_production_config_read(ConfigStore *);
+extern ConfigStoreResult paras_production_config_write(const ConfigStore *);
+#if IP_FORWARD || LWIP_NETIF_LOOPBACK || LWIP_HAVE_LOOPIF || !LWIP_TCPIP_CORE_LOCKING
+#error "Production configuration requires an isolated native maintenance stack"
+#endif
+#endif
+
 #define MODBUS_PORT 502
 #define MODBUS_IO_TIMEOUT_SECONDS 3
 
@@ -98,12 +109,41 @@ static int send_exact(int fd, const uint8_t *buffer, size_t length)
     return 1;
 }
 
+#ifdef WIDETEMP_CONFIG_PRODUCTION_CANDIDATE
+static bool is_maintenance_socket(int fd)
+{
+    /* e0 is the only driver registered in the native lwIP stack in this
+     * BSP. W5500 e1 uses its own SAL socket family. Require the fixed
+     * maintenance endpoint as well; never fall back to a wildcard. */
+    struct sockaddr_in local = {0};
+    socklen_t size = sizeof(local);
+    if (lwip_getsockname(fd, (struct sockaddr *)&local, &size) != 0 ||
+        size != sizeof(local) || local.sin_family != AF_INET ||
+        local.sin_port != htons(MODBUS_PORT) ||
+        local.sin_addr.s_addr != inet_addr(RT_LWIP_IPADDR))
+        return false;
+
+    struct netif *it;
+    unsigned count = 0;
+    LOCK_TCPIP_CORE();
+    const struct netif *native = netif_find("e0");
+    NETIF_FOREACH(it) { ++count; }
+    const bool isolated = count == 1 && native && netif_is_up(native) &&
+        netif_is_link_up(native) && ip4_addr_get_u32(netif_ip4_addr(native)) == local.sin_addr.s_addr;
+    UNLOCK_TCPIP_CORE();
+    return isolated;
+}
+#endif
+
 static void serve_client(int fd, struct modbus_uptime_counters *counters)
 {
     const struct timeval timeout = { MODBUS_IO_TIMEOUT_SECONDS, 0 };
     uint8_t request[MODBUS_TCP_MAX_ADU_SIZE];
     uint8_t response[MODBUS_DETECTOR_REPLY_CAPACITY];
     ModbusDetectorSnapshot detector_snapshot;
+#ifdef WIDETEMP_CONFIG_PRODUCTION_CANDIDATE
+    const bool maintenance = is_maintenance_socket(fd);
+#endif
 
     if (lwip_setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0 ||
         lwip_setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) != 0)
@@ -164,8 +204,15 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
                     boot_version_valid ? &boot_version : RT_NULL, counters, response);
 #endif
 #else
-            reply_length = modbus_status_versioned_reply(request, length, &snapshot, SOFT_VERSION,
-                                boot_version_valid ? &boot_version : RT_NULL, counters, response);
+#ifdef WIDETEMP_CONFIG_PRODUCTION_CANDIDATE
+            reply_length = maintenance ? config_store_reply(request, length,
+                paras_production_config_read, paras_production_config_write, response) : 0;
+            if (reply_length != 0)
+                ++counters->accepted_requests;
+            else
+#endif
+                reply_length = modbus_status_versioned_reply(request, length, &snapshot, SOFT_VERSION,
+                                    boot_version_valid ? &boot_version : RT_NULL, counters, response);
 #endif
         }
         if (reply_length == 0 || !send_exact(fd, response, reply_length))

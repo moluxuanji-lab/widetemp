@@ -28,6 +28,11 @@ Q_DEFINE_THIS_FILE
 #ifdef WIDETEMP_CONFIG_STARTUP_READ
 #include "config_store_flashdb.h"
 static bool production_config_loaded;
+#ifdef WIDETEMP_CONFIG_PRODUCTION_CANDIDATE
+static struct rt_mutex production_db_lock;
+static bool production_config_ready;
+static ConfigStoreCache production_config_cache = { .result = CONFIG_STORE_IO_ERROR };
+#endif
 #endif
 
 /* ========================= KV keys ========================= */
@@ -88,10 +93,15 @@ static rt_err_t fdb_write_kv_blob(Paras *me, const char *key, const void *buf, s
 
 #if defined(WIDETEMP_MODBUS_BENCH) && defined(WIDETEMP_MODBUS_CONFIG_WRITE_BENCH)
    rt_mutex_take(&bench_db_lock, RT_WAITING_FOREVER);
+#elif defined(WIDETEMP_CONFIG_PRODUCTION_CANDIDATE)
+   if (rt_mutex_take(&production_db_lock, RT_WAITING_FOREVER) != RT_EOK)
+       return -RT_ERROR;
 #endif
    const fdb_err_t status = fdb_kv_set_blob(&me->db, key, fdb_blob_make(&blob, buf, len));
 #if defined(WIDETEMP_MODBUS_BENCH) && defined(WIDETEMP_MODBUS_CONFIG_WRITE_BENCH)
    rt_mutex_release(&bench_db_lock);
+#elif defined(WIDETEMP_CONFIG_PRODUCTION_CANDIDATE)
+   rt_mutex_release(&production_db_lock);
 #endif
    if (status != FDB_NO_ERR) {
        LOG_E("wr %s", key);
@@ -177,6 +187,34 @@ uint8_t paras_modbus_config_store_node(uint8_t node)
     }
     rt_mutex_release(&bench_db_lock);
     /* Never update the active network or restart in this handler. */
+    return result;
+}
+#endif
+
+#ifdef WIDETEMP_CONFIG_PRODUCTION_CANDIDATE
+ConfigStoreResult paras_production_config_read(ConfigStore *out)
+{
+    if (!production_config_ready)
+        return CONFIG_STORE_IO_ERROR;
+    if (rt_mutex_take(&production_db_lock, 0) != RT_EOK)
+        return CONFIG_STORE_BUSY;
+    const ConfigStoreResult result = config_store_cache_read(&production_config_cache, out);
+    rt_mutex_release(&production_db_lock);
+    return result;
+}
+
+ConfigStoreResult paras_production_config_write(const ConfigStore *next)
+{
+    if (!production_config_ready)
+        return CONFIG_STORE_IO_ERROR;
+    if (rt_mutex_take(&production_db_lock, 0) != RT_EOK)
+        return CONFIG_STORE_BUSY;
+    ConfigStoreResult result = production_config_cache.result;
+    if (result == CONFIG_STORE_OK) {
+        result = config_store_flashdb_save_domain(&paras_inst.db, CONFIG_STORE_FLASHDB_PRODUCTION, next);
+        config_store_cache_commit(&production_config_cache, result, next);
+    }
+    rt_mutex_release(&production_db_lock);
     return result;
 }
 #endif
@@ -556,6 +594,9 @@ int db_paras_init(void) {
 #if defined(WIDETEMP_MODBUS_BENCH) && defined(WIDETEMP_MODBUS_CONFIG_WRITE_BENCH)
     if (rt_mutex_init(&bench_db_lock, "mbcfg", RT_IPC_FLAG_PRIO) != RT_EOK)
         return -RT_ERROR;
+#elif defined(WIDETEMP_CONFIG_PRODUCTION_CANDIDATE)
+    if (rt_mutex_init(&production_db_lock, "pcfg", RT_IPC_FLAG_PRIO) != RT_EOK)
+        return -RT_ERROR;
 #endif
     struct fdb_default_kv defkv;
     defkv.kvs = default_kv_set;
@@ -637,6 +678,15 @@ int db_paras_init(void) {
     } else if (status != CONFIG_STORE_OK) {
         LOG_W("production configuration unavailable: %d", (int)status);
     }
+#ifdef WIDETEMP_CONFIG_PRODUCTION_CANDIDATE
+    const ConfigStore active = {
+        me->setting.node, me->setting.smokepre, me->setting.tempWarn, me->setting.tempAlarm,
+        (uint16_t)(me->setting.detector_mask >> 16), (uint16_t)me->setting.detector_mask,
+        me->setting.bms_mask, me->setting.cabinet_id, me->setting.bright
+    };
+    config_store_cache_seed(&production_config_cache, status, present, &stored, &active);
+    production_config_ready = true;
+#endif
 #endif
     wr_record   = me->record;
     wr_running  = me->running;
