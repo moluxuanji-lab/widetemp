@@ -1,5 +1,6 @@
 #include <QHBoxLayout>
 #include <QFormLayout>
+#include <QLabel>
 #include "fluentui.h"
 #include "stylehelper.h"
 #include "cansenderwidget.h"
@@ -21,7 +22,11 @@ cansenderwidget::cansenderwidget(QWidget *parent) :
     auto *form=new QFormLayout;
     auto *temperatureBox=FluentUI::numberBox(ui->spinTemp,tr("降低温度值"),tr("提高温度值"),
                                               QStringLiteral("canTemperature"));
-    form->addRow(tr("温度值"),temperatureBox);
+    const auto temperatureName=tr("温度值（℃）");
+    auto *temperatureLabel=new QLabel(temperatureName);
+    temperatureLabel->setBuddy(ui->spinTemp);
+    ui->spinTemp->setAccessibleName(temperatureName);
+    form->addRow(temperatureLabel,temperatureBox);
     form->addRow(tr("电磁柜编号"),ui->comboCabinet);
     form->addRow(tr("本机时间"),ui->lblTimePreview);
     temperatureBox->setMaximumWidth(240);
