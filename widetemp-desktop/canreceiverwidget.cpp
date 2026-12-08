@@ -261,9 +261,14 @@ void canreceiverwidget::updateHeartbeat(quint8 hb, const QString& senderIp)
                                    QString("white"));
     StyleHelper::setLabelTextColor(ui->lblSourceIP, senderIp, QString("white"));
 
-    if (m_monitoring) {
-        StyleHelper::setLabelTextColor(ui->label_CANtoUDP, tr("已接收CAN数据"), QStringLiteral("green"));
-    }
+}
+
+void canreceiverwidget::showCommonPending()
+{
+    if (m_monitoring)
+        StyleHelper::setLabelTextColor(ui->label_CANtoUDP,
+                                       tr("探测器数据待一致，保留上次确认值"),
+                                       QStringLiteral("orange"));
 }
 
 void canreceiverwidget::on_pushButton_startMonitor_clicked()

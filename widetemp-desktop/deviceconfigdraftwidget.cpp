@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "deviceconfigdraftwidget.h"
 #include "deviceconfigdraft.h"
+#include "fluentui.h"
 
 #include <QComboBox>
 #include <QFileDialog>
@@ -30,6 +31,9 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
     : QWidget(parent)
 {
     auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(24,20,24,24);
+    layout->setSpacing(12);
+    layout->addWidget(FluentUI::title(tr("设备配置"),"page",this));
     auto *device = new QGroupBox(tr("设备"), this);
     auto *deviceLayout = new QVBoxLayout(device);
     auto *notice = new QLabel(

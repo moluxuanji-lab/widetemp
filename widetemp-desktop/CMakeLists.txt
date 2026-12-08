@@ -30,6 +30,7 @@ set(PROJECT_SOURCES
         mainwindow.cpp
         mainwindow.h
         mainwindow.ui
+        fluent-icons.qrc
         deviceconfigdraft.h deviceconfigdraft.cpp
         deviceconfigdraftwidget.h deviceconfigdraftwidget.cpp
         ${MODBUS_QT_SOURCES}
@@ -99,6 +100,9 @@ target_link_libraries(Widetemp PRIVATE Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VER
 
 find_package(CURL 8.14 REQUIRED)
 target_link_libraries(Widetemp PRIVATE CURL::libcurl)
+if(WIN32)
+    target_link_libraries(Widetemp PRIVATE dwmapi)
+endif()
 
 # Qt for iOS sets MACOSX_BUNDLE_GUI_IDENTIFIER automatically since Qt 6.1.
 # If you are developing for iOS or macOS you should consider setting an

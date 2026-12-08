@@ -25,5 +25,6 @@ int main(int argc, char *argv[])
              qMin(780,qMax(1,available.height()-2*margin)));
     w.move(available.center()-QPoint(w.width()/2,w.height()/2));
     w.show();
+    FluentUI::applyNativeTitleBar(w, FluentUI::useDark(FluentUI::choice()));
     return a.exec();
 }

@@ -22,6 +22,7 @@ public slots:
     void updateUi(const CanProbePacket& pkt,
                   const QString& senderIp);
     void initCanStatusUi();
+    void showCommonPending();
     void updateHeartbeat(quint8 hb, const QString& senderIp);
 
 

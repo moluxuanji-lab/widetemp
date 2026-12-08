@@ -21,6 +21,7 @@
 #endif
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
+#include <dwmapi.h>
 #endif
 namespace FluentUI {
 class WidgetStyle final : public QProxyStyle
@@ -250,6 +251,38 @@ inline bool highContrast()
 #endif
 }
 
+// Keep the system frame and caption controls; only align their colors.
+inline void applyNativeTitleBar(QWidget &window, bool dark)
+{
+#ifdef Q_OS_WIN
+    const auto handle = reinterpret_cast<HWND>(window.winId());
+    const bool contrast = highContrast();
+    // Public DWM attributes, expressed numerically for older Windows SDKs.
+    constexpr DWORD immersiveDark = 20;
+    constexpr DWORD borderColor = 34;
+    constexpr DWORD captionColor = 35;
+    constexpr DWORD textColor = 36;
+    constexpr COLORREF systemDefault = 0xffffffffUL;
+    const BOOL useDark = dark && !contrast;
+    DwmSetWindowAttribute(handle, immersiveDark, &useDark, sizeof(useDark));
+
+    const auto rgb = [](const QColor &color) {
+        return RGB(color.red(), color.green(), color.blue());
+    };
+    const auto palette = qApp->palette();
+    const COLORREF caption = contrast ? systemDefault : rgb(palette.color(QPalette::Window));
+    const COLORREF text = contrast ? systemDefault : rgb(palette.color(QPalette::WindowText));
+    const COLORREF border = contrast ? systemDefault : rgb(palette.color(QPalette::Mid));
+    // Windows 10 may reject custom colors and then retains the native frame.
+    DwmSetWindowAttribute(handle, borderColor, &border, sizeof(border));
+    DwmSetWindowAttribute(handle, captionColor, &caption, sizeof(caption));
+    DwmSetWindowAttribute(handle, textColor, &text, sizeof(text));
+#else
+    Q_UNUSED(window);
+    Q_UNUSED(dark);
+#endif
+}
+
 inline void applyTheme(bool dark)
 {
     const bool contrast=highContrast();
@@ -335,14 +368,24 @@ QPushButton#settingsNav { text-align:left; }
 QPushButton#settingsNav[compact="true"] { text-align:center; padding:3px; }
 QPushButton#settingsNav:checked { border:1px solid %7; background:%3; }
 QLineEdit,QSpinBox,QComboBox,QTextEdit,QPlainTextEdit,QDateTimeEdit { border:1px solid %12; border-radius:5px; padding:4px 6px; background:%3; }
+QAbstractSpinBox { min-height:20px; color:%4; selection-background-color:%7; selection-color:%8; }
+QAbstractSpinBox QLineEdit { margin:0; border:0; padding:0; background:transparent; color:%4; selection-background-color:%7; selection-color:%8; }
+QAbstractSpinBox QLineEdit:disabled { color:%5; }
 QComboBox QAbstractItemView { background:%3; color:%4; border:1px solid %12; selection-background-color:%7; selection-color:%8; outline:none; }
 QComboBox QAbstractItemView::item { background:%3; color:%4; }
 QComboBox { padding-right:28px; }
 QComboBox::drop-down { subcontrol-origin:padding; subcontrol-position:top right; width:26px; border:0; background:transparent; }
+QComboBox::down-arrow { image:url(:/fluent/fluent-icons/arrow-%13.xpm); width:12px; height:8px; }
 QComboBox QAbstractItemView::item:hover { background:%2; color:%4; }
 QComboBox QAbstractItemView::item:selected { background:%7; color:%8; }
 QPushButton:focus,QToolButton:focus,QLineEdit:focus,QSpinBox:focus,QComboBox:focus,QTextEdit:focus,QPlainTextEdit:focus,QDateTimeEdit:focus,QTableView:focus { border-color:%7; }
-QCheckBox:focus { border:1px solid %7; }
+QCheckBox { spacing:8px; border:1px solid transparent; border-radius:4px; padding:2px; }
+QCheckBox:focus { border-color:%7; }
+QCheckBox::indicator { width:15px; height:15px; border-radius:3px; border:1px solid %12; background:%3; }
+QCheckBox::indicator:enabled:hover { border-color:%4; }
+QCheckBox::indicator:checked { border-color:%7; background:%7; image:url(:/fluent/fluent-icons/check-%14.xpm); }
+QCheckBox::indicator:disabled { border-color:%6; }
+QCheckBox::indicator:disabled:checked { background:%5; }
 QTableView { background:%3; alternate-background-color:%2; border:1px solid %12; }
 QHeaderView::section { background:%2; border:0; border-bottom:1px solid %6; padding:6px; }
 QScrollBar:vertical { width:10px; background:transparent; }
@@ -360,6 +403,11 @@ QPushButton:disabled { border-style:dashed; }
 )");
     for (const auto &c : {bg,pane,surface,text,muted,border,accent,onAccent,alert,success,warning,controlBorder})
         css=css.arg(c.name());
+    // Use the palette luminance to keep the small glyphs readable in custom contrast themes.
+    const auto glyphTone = [](const QColor &background) {
+        return qGray(background.rgb()) > 130 ? QStringLiteral("ink") : QStringLiteral("paper");
+    };
+    css=css.arg(glyphTone(surface),glyphTone(accent));
     qApp->setStyleSheet(css);
 }
 }

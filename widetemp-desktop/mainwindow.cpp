@@ -96,6 +96,8 @@ MainWindow::MainWindow(QWidget *parent)
             &CanReceiver::signalCanHeartbeat,
             canRxWidget,
             &canreceiverwidget::updateHeartbeat);
+    connect(m_controller->m_canReceiver, &CanReceiver::signalCanCommonPending,
+            canRxWidget, &canreceiverwidget::showCommonPending);
 
     connect(m_controller->m_canReceiver, &CanReceiver::signalCanOffline,
             canRxWidget, &canreceiverwidget::initCanStatusUi);
@@ -393,8 +395,10 @@ MainWindow::MainWindow(QWidget *parent)
         applyRail(compact);
     });
     applyRail(initiallyCompact);
-    const auto updateTheme=[gear,nav](int index){
-        FluentUI::applyTheme(FluentUI::useDark(index));
+    const auto updateTheme=[this,gear,nav](int index){
+        const bool dark=FluentUI::useDark(index);
+        FluentUI::applyTheme(dark);
+        FluentUI::applyNativeTitleBar(*this,dark);
         const auto color=qApp->palette().windowText().color();
         gear->setIcon(FluentUI::gear(color));
         for(int i=0;i<nav->count();++i) nav->item(i)->setIcon(FluentUI::pageIcon(i,color));

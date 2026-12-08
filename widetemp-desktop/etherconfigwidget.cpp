@@ -170,7 +170,7 @@ void etherconfigwidget::on_btnClearLog_clicked()
 void etherconfigwidget::onSocketConnected()
 {
     logLine("TCP 已连接。");
-    ui->btnConnect->setText("Disconnect");
+    ui->btnConnect->setText(tr("断开"));
 
     if (ui->checkAutoOnStart->isChecked()) {
         startSequence(true);
@@ -180,7 +180,7 @@ void etherconfigwidget::onSocketConnected()
 void etherconfigwidget::onSocketDisconnected()
 {
     logLine("TCP 已断开。");
-    ui->btnConnect->setText("Connect");
+    ui->btnConnect->setText(tr("连接"));
     m_rxBuffer.clear();
     m_lastSent.clear();
     m_stepTimer.stop();
