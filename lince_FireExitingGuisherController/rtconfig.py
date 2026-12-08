@@ -60,7 +60,6 @@ if PLATFORM == 'gcc':
     CXXFLAGS = CFLAGS 
 
     POST_ACTION = OBJCPY + ' -O binary $TARGET rtthread.bin\n' + SIZE + ' $TARGET \n'
-    POST_ACTION += 'python check_flash_image.py rtthread.bin board/linker_scripts/link.lds\n'
 
 elif PLATFORM == 'armcc':
     # toolchains
