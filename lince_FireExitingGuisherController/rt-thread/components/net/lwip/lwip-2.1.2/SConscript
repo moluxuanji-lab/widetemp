@@ -254,11 +254,6 @@ if GetDepend(['RT_USING_LWIP_IPV6']):
 if GetDepend(['RT_LWIP_USING_PING']):
     src += lwipping_SRCS
 
-# Keep the RT-Thread port (which shares the normal lwIP group) out of LTO.
-if ARGUMENTS.get('lwip_core_lto') == '1':
-    group = DefineGroup('lwIPCoreLTO', src, depend = ['RT_USING_LWIP', 'RT_USING_LWIP212'],
-                        CPPPATH = path, LOCAL_CFLAGS = ' -flto')
-else:
-    group = DefineGroup('lwIP', src, depend = ['RT_USING_LWIP', 'RT_USING_LWIP212'], CPPPATH = path)
+group = DefineGroup('lwIP', src, depend = ['RT_USING_LWIP', 'RT_USING_LWIP212'], CPPPATH = path)
 
 Return('group')

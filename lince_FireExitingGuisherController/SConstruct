@@ -19,13 +19,6 @@ except:
     print(RTT_ROOT)
     exit(-1)
 
-# Optional GCC Release sizing profile; only the lwIP core is compiled with LTO.
-if ARGUMENTS.get('lwip_core_lto') == '1':
-    if rtconfig.PLATFORM != 'gcc' or rtconfig.BUILD != 'release':
-        print('lwip_core_lto requires a GCC Release application build')
-        Exit(2)
-    rtconfig.LFLAGS += ' -flto'
-
 TARGET = 'rt-thread.' + rtconfig.TARGET_EXT
 
 DefaultEnvironment(tools=[])
