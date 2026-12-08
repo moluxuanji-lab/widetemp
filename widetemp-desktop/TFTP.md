@@ -19,7 +19,7 @@ TFTP 页面不显示服务器地址或端口。应用固件统一使用板上原
 
 ```powershell
 $curlDir = & .github/scripts/build-windows-tftp-curl.ps1 -WorkDirectory "$PWD/build/curl" -CCompiler (Get-Command gcc.exe).Source
-cmake -S 20260201_czxmhxt -B build/desktop -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$((Get-Command g++.exe).Source)" "-DCURL_DIR=$curlDir"
+cmake -S widetemp-desktop -B build/desktop -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$((Get-Command g++.exe).Source)" "-DCURL_DIR=$curlDir"
 cmake --build build/desktop --parallel
 ```
 
