@@ -23,9 +23,8 @@ boot settings remain in effect. The candidate cannot be combined with
 `modbus_bench=1`. It does not wire any network configuration writer into the
 default or candidate build, and is not a field release candidate.
 
-A separate opt-in build `config_production_candidate=1` adds staging and
-readback on the native maintenance TCP listener. It is mutually exclusive
-with the bench Modbus profile and not enabled in the default firmware.
-The host test verifies complete write/readback against the production FlashDB
-namespace across database reopen. It does not replace a maintenance-PC write,
-an MCU reboot or a physical power-cycle test.
+The default firmware adds staging and readback on the native maintenance TCP
+listener. The read-only diagnostic build and the bench Modbus profile do not
+enable the production writer. The host test verifies complete write/readback
+against the production FlashDB namespace across database reopen. It does not
+replace a maintenance-PC write, MCU reboot, or physical power-cycle test.

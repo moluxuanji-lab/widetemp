@@ -28,7 +28,7 @@ Q_DEFINE_THIS_FILE
 #ifdef WIDETEMP_CONFIG_STARTUP_READ
 #include "config_store_flashdb.h"
 static bool production_config_loaded;
-#ifdef WIDETEMP_CONFIG_PRODUCTION_CANDIDATE
+#ifdef WIDETEMP_CONFIG_PRODUCTION
 static struct rt_mutex production_db_lock;
 static bool production_config_ready;
 static ConfigStoreCache production_config_cache = { .result = CONFIG_STORE_IO_ERROR };
@@ -93,14 +93,14 @@ static rt_err_t fdb_write_kv_blob(Paras *me, const char *key, const void *buf, s
 
 #if defined(WIDETEMP_MODBUS_BENCH) && defined(WIDETEMP_MODBUS_CONFIG_WRITE_BENCH)
    rt_mutex_take(&bench_db_lock, RT_WAITING_FOREVER);
-#elif defined(WIDETEMP_CONFIG_PRODUCTION_CANDIDATE)
+#elif defined(WIDETEMP_CONFIG_PRODUCTION)
    if (rt_mutex_take(&production_db_lock, RT_WAITING_FOREVER) != RT_EOK)
        return -RT_ERROR;
 #endif
    const fdb_err_t status = fdb_kv_set_blob(&me->db, key, fdb_blob_make(&blob, buf, len));
 #if defined(WIDETEMP_MODBUS_BENCH) && defined(WIDETEMP_MODBUS_CONFIG_WRITE_BENCH)
    rt_mutex_release(&bench_db_lock);
-#elif defined(WIDETEMP_CONFIG_PRODUCTION_CANDIDATE)
+#elif defined(WIDETEMP_CONFIG_PRODUCTION)
    rt_mutex_release(&production_db_lock);
 #endif
    if (status != FDB_NO_ERR) {
@@ -191,7 +191,7 @@ uint8_t paras_modbus_config_store_node(uint8_t node)
 }
 #endif
 
-#ifdef WIDETEMP_CONFIG_PRODUCTION_CANDIDATE
+#ifdef WIDETEMP_CONFIG_PRODUCTION
 ConfigStoreResult paras_production_config_read(ConfigStore *out)
 {
     if (!production_config_ready)
@@ -594,7 +594,7 @@ int db_paras_init(void) {
 #if defined(WIDETEMP_MODBUS_BENCH) && defined(WIDETEMP_MODBUS_CONFIG_WRITE_BENCH)
     if (rt_mutex_init(&bench_db_lock, "mbcfg", RT_IPC_FLAG_PRIO) != RT_EOK)
         return -RT_ERROR;
-#elif defined(WIDETEMP_CONFIG_PRODUCTION_CANDIDATE)
+#elif defined(WIDETEMP_CONFIG_PRODUCTION)
     if (rt_mutex_init(&production_db_lock, "pcfg", RT_IPC_FLAG_PRIO) != RT_EOK)
         return -RT_ERROR;
 #endif
@@ -678,7 +678,7 @@ int db_paras_init(void) {
     } else if (status != CONFIG_STORE_OK) {
         LOG_W("production configuration unavailable: %d", (int)status);
     }
-#ifdef WIDETEMP_CONFIG_PRODUCTION_CANDIDATE
+#ifdef WIDETEMP_CONFIG_PRODUCTION
     const ConfigStore active = {
         me->setting.node, me->setting.smokepre, me->setting.tempWarn, me->setting.tempAlarm,
         (uint16_t)(me->setting.detector_mask >> 16), (uint16_t)me->setting.detector_mask,

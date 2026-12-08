@@ -21,7 +21,7 @@ extern ConfigStoreResult paras_config_store_load(ConfigStore *);
 extern ConfigStoreResult paras_config_store_save(const ConfigStore *);
 #endif
 
-#ifdef WIDETEMP_CONFIG_PRODUCTION_CANDIDATE
+#ifdef WIDETEMP_CONFIG_PRODUCTION
 #include <lwip/netif.h>
 #include <lwip/tcpip.h>
 #include "config_store.h"
@@ -109,7 +109,7 @@ static int send_exact(int fd, const uint8_t *buffer, size_t length)
     return 1;
 }
 
-#ifdef WIDETEMP_CONFIG_PRODUCTION_CANDIDATE
+#ifdef WIDETEMP_CONFIG_PRODUCTION
 static bool is_maintenance_socket(int fd)
 {
     /* e0 is the only driver registered in the native lwIP stack in this
@@ -141,7 +141,7 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
     uint8_t request[MODBUS_TCP_MAX_ADU_SIZE];
     uint8_t response[MODBUS_DETECTOR_REPLY_CAPACITY];
     ModbusDetectorSnapshot detector_snapshot;
-#ifdef WIDETEMP_CONFIG_PRODUCTION_CANDIDATE
+#ifdef WIDETEMP_CONFIG_PRODUCTION
     const bool maintenance = is_maintenance_socket(fd);
 #endif
 
@@ -204,7 +204,7 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
                     boot_version_valid ? &boot_version : RT_NULL, counters, response);
 #endif
 #else
-#ifdef WIDETEMP_CONFIG_PRODUCTION_CANDIDATE
+#ifdef WIDETEMP_CONFIG_PRODUCTION
             reply_length = maintenance ? config_store_reply(request, length,
                 paras_production_config_read, paras_production_config_write, response) : 0;
             if (reply_length != 0)
