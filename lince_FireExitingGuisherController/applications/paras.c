@@ -47,8 +47,8 @@ struct record {
 };
 
 struct running {
-   rt_uint64_t run_time;      /* µ¥Î»£º·ÖÖÓ */
-   rt_uint64_t fault_time;    /* µ¥Î»£º·ÖÖÓ */
+   rt_uint64_t run_time;      /* å•ä½ï¼šåˆ†é’Ÿ */
+   rt_uint64_t fault_time;    /* å•ä½ï¼šåˆ†é’Ÿ */
    rt_uint32_t reboot_times;
 };
 
@@ -138,7 +138,7 @@ static rt_thread_t paras_flash_th = RT_NULL;
 static rt_event_t paras_evt = RT_NULL;
 static rt_mutex_t paras_wlock = RT_NULL;
 
-/* »º´æÇø£º±£´æ"×îĞÂÒªĞ´ÈëflashµÄÊı¾İ" */
+/* ç¼“å­˜åŒºï¼šä¿å­˜"æœ€æ–°è¦å†™å…¥flashçš„æ•°æ®" */
 static struct record  wr_record;
 static struct running wr_running;
 static struct setting wr_setting;
@@ -234,7 +234,7 @@ static void paras_flash_post_reset_all(Paras *me) {
    rt_event_send(paras_evt, PFLAG_RESET_ALL);
 }
 
-/* ======================== ÅäÖÃ±ä»¯¼ì²â ======================== */
+/* ======================== é…ç½®å˜åŒ–æ£€æµ‹ ======================== */
 
 static uint16_t setting_diff(const struct setting *old_cfg, const struct setting *new_cfg) {
     uint16_t flags = CFG_CHG_NONE;
@@ -515,10 +515,10 @@ int db_paras_init(void) {
     }
     
     ConfigStore stored;
-    bool present = false;
-    const ConfigStoreResult status = config_store_flashdb_load_domain(
-        &me->db, CONFIG_STORE_FLASHDB_PRODUCTION, &stored, &present);
-    if (status == CONFIG_STORE_OK && present) {
+    bool present = false, both_invalid = false;
+    const ConfigStoreResult status = config_store_flashdb_load_state(
+        &me->db, CONFIG_STORE_FLASHDB_PRODUCTION, &stored, &present, &both_invalid);
+    if (status == CONFIG_STORE_OK && (present || both_invalid)) {
         production_config_loaded = true;
         me->setting.node = (uint8_t)stored.node;
         me->setting.smokepre = stored.smoke;
@@ -528,7 +528,10 @@ int db_paras_init(void) {
         me->setting.bms_mask = (uint8_t)stored.bms_mask;
         me->setting.cabinet_id = (uint8_t)stored.cabinet;
         me->setting.bright = (uint8_t)stored.brightness;
-        LOG_I("production configuration loaded");
+        if (both_invalid)
+            LOG_W("both saved production configurations are invalid; using built-in defaults");
+        else
+            LOG_I("production configuration loaded");
     } else if (status != CONFIG_STORE_OK) {
         LOG_W("production configuration unavailable: %d", (int)status);
     }
@@ -548,12 +551,12 @@ int db_paras_init(void) {
 INIT_ENV_EXPORT(db_paras_init);
 
 /*==========================================================================*/
-/* MSH µ÷ÊÔÃüÁî */
+/* MSH è°ƒè¯•å‘½ä»¤ */
 /*==========================================================================*/
 #define PARAS_USING_MSH
 #if defined(FINSH_USING_MSH) && defined(PARAS_USING_MSH)
 
-/* ¸ñÊ½»¯Ê±¼ä£º·ÖÖÓ -> "Xd HH:MM" */
+/* æ ¼å¼åŒ–æ—¶é—´ï¼šåˆ†é’Ÿ -> "Xd HH:MM" */
 static void fmt_time(rt_uint64_t mins, char *buf, size_t len) {
     rt_uint32_t d = (rt_uint32_t)(mins / 1440);
     rt_uint32_t h = (rt_uint32_t)((mins % 1440) / 60);
