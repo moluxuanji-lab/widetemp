@@ -6,6 +6,7 @@ namespace DetectorTelemetry { struct Snapshot; }
 #include <memory>
 
 class QLabel;
+class QTableView;
 class QTimer;
 class HistoryLocalTable;
 class HistoryMcuTable;
@@ -29,6 +30,7 @@ private:
     void exportMcu();
 
     HistoryLocalTable *m_localTable;
+    QTableView *m_localView = nullptr;
     HistoryMcuTable *m_mcuTable;
     QLabel *m_localHint;
     QLabel *m_mcuHint;

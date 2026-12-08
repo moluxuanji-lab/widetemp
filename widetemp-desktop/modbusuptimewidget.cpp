@@ -3,7 +3,7 @@
 #include "devicerestartbutton.h"
 #include "detectorpanel.h"
 #include "modbusreadtags.h"
-#include <QVBoxLayout>
+#include "fluentui.h"
 
 #include <array>
 
@@ -115,6 +115,63 @@ private:
     bool columns = false;
 };
 
+// Reflow the existing commands without changing their size, order, or connections.
+class MaintenanceCommands final : public QWidget
+{
+public:
+    explicit MaintenanceCommands(std::array<QPushButton *, 3> buttons, QWidget *parent)
+        : QWidget(parent), buttons(buttons), grid(new QGridLayout(this))
+    {
+        setObjectName(QStringLiteral("maintenanceCommands"));
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+        grid->setContentsMargins(0, 0, 0, 0);
+        grid->setSpacing(8);
+        arrange(1);
+    }
+
+    QSize minimumSizeHint() const override
+    {
+        // The widest individual action, not the three-column arrangement, is
+        // this container's minimum width. It can shrink and reflow.
+        return QSize(commandWidth(), grid->minimumSize().height());
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QWidget::resizeEvent(event);
+        const int unit = commandWidth() + grid->horizontalSpacing();
+        arrange(qBound(1, (event->size().width() + grid->horizontalSpacing()) / unit, 3));
+    }
+
+private:
+    int commandWidth() const
+    {
+        int result = 1;
+        for (auto *button : buttons)
+            result = qMax(result, qMax(button->minimumWidth(), button->minimumSizeHint().width()));
+        return result;
+    }
+
+    void arrange(int count)
+    {
+        if (columns == count)
+            return;
+        columns = count;
+        for (auto *button : buttons)
+            grid->removeWidget(button);
+        for (int i = 0; i <= 3; ++i)
+            grid->setColumnStretch(i, i == columns ? 1 : 0);
+        for (int i = 0; i < int(buttons.size()); ++i)
+            grid->addWidget(buttons[i], i / columns, i % columns);
+        updateGeometry();
+    }
+
+    std::array<QPushButton *, 3> buttons;
+    QGridLayout *grid;
+    int columns = 0;
+};
+
 quint8 octet(const QByteArray &bytes, int index)
 {
     return static_cast<quint8>(bytes.at(index));
@@ -172,25 +229,10 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     auto *panels = new QVBoxLayout(page);
     panels->setContentsMargins(20, 16, 20, 20);
     panels->setSpacing(12);
-    panels->addWidget(heading(tr("Modbus 维护"), 7, page));
     scroll->setWidget(page);
     root->addWidget(scroll);
 
-    // Color comes from the current Qt palette, not a separate app theme.
-    page->setStyleSheet(QStringLiteral(
-        "QWidget#maintenanceOverviewPage { background-color: palette(window); }"
-        "QFrame[maintenanceCard=true] { background-color: palette(base);"
-        " border: 1px solid palette(mid); border-radius: 8px; }"
-        "QLabel#modbusUptimeState { background-color: palette(alternate-base); color: palette(text);"
-        " border-radius: 6px; padding: 3px 8px; }"
-        "QPushButton#modbusUptimeConnect:enabled { background-color: palette(highlight);"
-        " color: palette(highlighted-text); border: 2px solid palette(highlight); border-radius: 5px;"
-        " padding: 2px 12px; }"
-        "QPushButton#modbusUptimeConnect:hover:enabled { border-color: palette(highlighted-text); }"
-        "QPushButton#modbusUptimeConnect:pressed:enabled { background-color: palette(button);"
-        " color: palette(button-text); border-color: palette(highlight); }"
-        "QPushButton#modbusUptimeConnect:focus:enabled { border-color: palette(highlighted-text); }"));
-
+    panels->addWidget(FluentUI::title(tr("Modbus 维护"),"page",page));
     auto *connection = card(tr("连接"), QStringLiteral("maintenanceConnectionCard"), page);
     auto *detail = new DetailCards(page);
     auto *versions = card(tr("版本信息"), QStringLiteral("maintenanceVersionsCard"), detail);
@@ -201,14 +243,13 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     panels->addWidget(m_detectorPanel);
     panels->addStretch(1);
 
-    auto *buttons = new QHBoxLayout;
-    buttons->setSpacing(8);
-    m_connectButton->setMinimumHeight(32);
-    m_disconnectButton->setMinimumHeight(32);
-    buttons->addWidget(m_connectButton);
-    buttons->addWidget(m_disconnectButton);
     auto *restartButton = new DeviceRestartButton(this);
-    buttons->addWidget(restartButton);
+    m_connectButton->setProperty("primary", true);
+    const int buttonWidth=qMax(96,restartButton->sizeHint().width()+12);
+    for(auto *button : {m_connectButton,m_disconnectButton,static_cast<QPushButton *>(restartButton)}) {
+        button->setMinimumSize(buttonWidth,34);
+        button->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Preferred);
+    }
     m_restartButton = restartButton;
     connect(m_restartButton, &DeviceRestartButton::restartRequested, this, [this](quint64 id) {
         if (m_connectionState != ConnectionState::Connected || !m_capable || m_socket.state() != QAbstractSocket::ConnectedState) {
@@ -219,7 +260,6 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
         if (m_pending == Read::None)
             sendRead(Read::Restart);
     });
-    buttons->addStretch();
     m_connectButton->setObjectName(QStringLiteral("modbusUptimeConnect"));
     m_disconnectButton->setObjectName(QStringLiteral("modbusUptimeDisconnect"));
     m_value->setObjectName(QStringLiteral("modbusUptimeValue"));
@@ -243,7 +283,8 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     connection->addRow(tr("运行时间（秒）"), m_value);
     connection->addRow(tr("板卡状态（CCU 快照）"), m_boardStatus);
     connection->addRow(tr("板卡故障（CCU 快照）"), m_boardFaults);
-    connection->addRow(buttons);
+    connection->addRow(new MaintenanceCommands(
+        {m_connectButton, m_disconnectButton, restartButton}, connection->parentWidget()));
 
     versions->addRow(tr("应用固件"), m_appVersion);
     m_bootVersion->setObjectName(QStringLiteral("modbusBootVersion"));
@@ -268,7 +309,8 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     diagnosticAction->addStretch();
     diagnostics->addRow(diagnosticAction);
     QWidget::setTabOrder(m_connectButton, m_disconnectButton);
-    QWidget::setTabOrder(m_disconnectButton, m_refreshDiagnosticsButton);
+    QWidget::setTabOrder(m_disconnectButton, restartButton);
+    QWidget::setTabOrder(restartButton, m_refreshDiagnosticsButton);
 
     m_socket.setReadBufferSize(MaxResponseSize + 1);
     m_pollTimer.setInterval(PollIntervalMs);
@@ -323,6 +365,9 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
             handleConnectionLoss(m_pending == Read::Diagnostics ? tr("诊断读取超时") : tr("读取超时"));
     });
 }
+
+int ModbusUptimeWidget::displayCount() const { return m_detectorPanel->displayCount(); }
+void ModbusUptimeWidget::setDisplayCount(int count) { m_detectorPanel->setDisplayCount(count); }
 
 ModbusUptimeWidget::~ModbusUptimeWidget()
 {

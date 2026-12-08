@@ -20,6 +20,7 @@ struct LocalSample {
     std::optional<quint16> statusCode;
     QString statusText;
     bool streamGap = false;
+    qint64 rowId = 0; // Existing SQLite row key, populated on reads only.
 };
 
 class LocalStore final {

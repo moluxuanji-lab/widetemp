@@ -12,7 +12,6 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
-#include <QScrollArea>
 #include <QSettings>
 #include <QSpinBox>
 #include <QVBoxLayout>
@@ -150,44 +149,26 @@ DetectorPanel::DetectorPanel(QWidget *parent)
     m_state->setObjectName(QStringLiteral("modbusDetectorState"));
     m_state->setWordWrap(true);
     summary->addWidget(new QLabel(tr("探测器数据"), this));
-    auto *openSettings = new QPushButton(tr("设置"), this);
-    openSettings->setObjectName(QStringLiteral("modbusDetectorSettings"));
-    summary->addWidget(openSettings);
-    summary->addWidget(m_state);
     summary->addStretch();
+    summary->addWidget(m_state);
     layout->addLayout(summary);
+    bool ok=false;
+    const int count=detectorSettings().value(SettingsKey, 32).toInt(&ok);
+    m_displayCount=qBound(1,ok ? count : 32,32);
 
-    auto *settings = new QDialog(this);
-    settings->setObjectName(QStringLiteral("modbusDetectorSettingsDialog"));
-    settings->setWindowTitle(tr("探测器设置"));
-    auto *settingsForm = new QFormLayout(settings);
-    auto *cardCount = new QSpinBox(settings);
-    cardCount->setObjectName(QStringLiteral("modbusDetectorDisplayCount"));
-    cardCount->setRange(1, DetectorTelemetry::MaxDetectors);
-    bool settingOk = false;
-    const int count = detectorSettings().value(SettingsKey, DetectorTelemetry::MaxDetectors).toInt(&settingOk);
-    cardCount->setValue(settingOk ? count : DetectorTelemetry::MaxDetectors);
-    settingsForm->addRow(tr("探测器数量"), cardCount);
-    settingsForm->addRow(new QLabel(tr("仅调整本机显示的卡片数量。"), settings));
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, settings);
-    buttons->button(QDialogButtonBox::Close)->setText(tr("关闭"));
-    settingsForm->addRow(buttons);
-    connect(buttons, &QDialogButtonBox::rejected, settings, &QDialog::close);
-    connect(openSettings, &QPushButton::clicked, settings, &QDialog::open);
-
-    auto *cards = new QWidget;
+    auto *cards = new QWidget(this);
     auto *grid = new QGridLayout(cards);
-    auto *scroll = new QScrollArea(this);
-    scroll->setWidgetResizable(true);
-    scroll->setMinimumHeight(140);
+    grid->setContentsMargins(0,0,0,0);
     for (int i = 0; i < DetectorTelemetry::MaxDetectors; ++i) {
         const int number = i + 1;
         auto *group = new QGroupBox(tr("探测器 %1").arg(number), cards);
         group->setObjectName(QStringLiteral("detectorCard%1").arg(number));
         auto *form = new QFormLayout(group);
+        form->setRowWrapPolicy(QFormLayout::WrapLongRows);
         auto add = [&](const QString &label, const QString &name) {
             auto *value = new QLabel(Unavailable, group);
             value->setObjectName(QStringLiteral("detector%1%2").arg(number).arg(name));
+            value->setWordWrap(true);
             form->addRow(label, value);
             return value;
         };
@@ -199,14 +180,15 @@ DetectorPanel::DetectorPanel(QWidget *parent)
         card.co = add(tr("CO（ppm）"), QStringLiteral("Co"));
         card.fault = add(tr("自报故障码"), QStringLiteral("Fault"));
         grid->addWidget(group, i / 2, i % 2);
-        group->setVisible(i < cardCount->value());
+        group->setVisible(i < m_displayCount);
         m_detector->addItem(tr("探测器 %1").arg(number), i);
     }
-    scroll->setWidget(cards);
-    layout->addWidget(scroll, 1);
+    layout->addWidget(cards);
 
     auto *select = new QGridLayout;
-    select->addWidget(new QLabel(tr("实时曲线"), this), 0, 0);
+    auto *detectorLabel=new QLabel(tr("曲线探测器"),this);
+    detectorLabel->setBuddy(m_detector);
+    select->addWidget(detectorLabel,0,0);
     select->addWidget(m_detector, 0, 1);
     m_detector->setObjectName(QStringLiteral("modbusTrendDetector"));
     m_field->setObjectName(QStringLiteral("modbusTrendField"));
@@ -214,19 +196,17 @@ DetectorPanel::DetectorPanel(QWidget *parent)
     m_field->addItem(tr("烟雾（mg/m³）"), int(Field::Smoke));
     m_field->addItem(tr("CO（ppm）"), int(Field::Co));
     m_field->addItem(tr("自报故障位码（十进制）"), int(Field::Fault));
-    select->addWidget(m_field, 1, 1);
+    auto *fieldLabel=new QLabel(tr("曲线字段"),this);
+    fieldLabel->setBuddy(m_field);
+    select->addWidget(fieldLabel,1,0);
+    select->addWidget(m_field,1,1);
     auto *axisNote = new QLabel(tr("横轴：PC 接收时刻"), this);
     axisNote->setWordWrap(true);
-    select->addWidget(axisNote, 1, 0);
+    select->addWidget(axisNote,2,0,1,2);
     select->setColumnStretch(1, 1);
     layout->addLayout(select);
     layout->addWidget(m_trend);
 
-    connect(cardCount, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int visible) {
-        for (int i = 0; i < DetectorTelemetry::MaxDetectors; ++i)
-            m_cards[static_cast<size_t>(i)].box->setVisible(i < visible);
-        detectorSettings().setValue(SettingsKey, visible);
-    });
     connect(m_detector, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, [this] { updateTrendSelection(); });
     connect(m_field, QOverload<int>::of(&QComboBox::currentIndexChanged),
@@ -235,6 +215,13 @@ DetectorPanel::DetectorPanel(QWidget *parent)
     updateCards(nullptr);
 }
 
+void DetectorPanel::setDisplayCount(int count)
+{
+    m_displayCount=qBound(1,count,32);
+    for(int i=0;i<DetectorTelemetry::MaxDetectors;++i)
+        m_cards[static_cast<size_t>(i)].box->setVisible(i<m_displayCount);
+    detectorSettings().setValue(SettingsKey,m_displayCount);
+}
 void DetectorPanel::updateCards(const Snapshot *snapshot)
 {
     for (int i = 0; i < DetectorTelemetry::MaxDetectors; ++i) {

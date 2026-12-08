@@ -13,6 +13,18 @@
 #include "deviceconfigdraftwidget.h"
 #include "historywidget.h"
 #include <QTimer>
+#include <QComboBox>
+#include <QFormLayout>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QListWidget>
+#include <QScrollArea>
+#include <QSpinBox>
+#include <QTabBar>
+#include <QStyle>
+#include <QToolButton>
+#include <QStyleHints>
+#include "fluentui.h"
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -23,16 +35,9 @@ MainWindow::MainWindow(QWidget *parent)
     // 创建主控制器
     m_controller = new MainController(this);
 
-    ui->lblStatus->setText(
-        QString("<img src=':/init/image/icon/nostart.png' style='max-width: 35px; max-height: 35px; width: auto; height: auto;'> "
-                "<span style='color:red; font-weight: bold; line-height: 30px; vertical-align: middle;'>系统未启动</span>")
-        );
+    StyleHelper::setLabelTextColor(ui->lblStatus, tr("系统未启动"), QStringLiteral("red"));
 
-    ui->lblStatus_2->setText(
-        QString("<img src=':/init/image/icon/unknown.png' "
-                "style='max-width: 35px; max-height: 35px; width: auto; height: auto;'> "
-                "<span style='color:gray; font-weight: bold; line-height: 35px; vertical-align: middle;'>等待数据</span>")
-        );
+    StyleHelper::setLabelTextColor(ui->lblStatus_2, tr("等待数据"), QStringLiteral("gray"));
 
 
 
@@ -69,22 +74,14 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_controller->healthMonitor(), &DeviceHealthMonitor::signalDeviceOffline,
             this, [this](const QString& name){
                 Q_UNUSED(name)
-                ui->lblStatus_2->setText(
-                    QString("<img src=':/init/image/icon/offline.png' "
-                            "style='max-width: 35px; max-height: 35px; width: auto; height: auto;'> "
-                            "<span style='color:red; font-weight: bold; line-height: 35px; vertical-align: middle;'>离线</span>")
-                    );
+                StyleHelper::setLabelTextColor(ui->lblStatus_2, tr("离线"), QStringLiteral("red"));
                     resetDeviceStatusUi();
             });
 
     connect(m_controller->healthMonitor(), &DeviceHealthMonitor::signalDeviceOnline,
             this, [this](const QString& name){
                 Q_UNUSED(name)
-                ui->lblStatus_2->setText(
-                    QString("<img src=':/init/image/icon/online.png' "
-                            "style='max-width: 35px; max-height: 35px; width: auto; height: auto;'> "
-                            "<span style='color:green; font-weight: bold; line-height: 35px; vertical-align: middle;'>在线</span>")
-                    );
+                StyleHelper::setLabelTextColor(ui->lblStatus_2, tr("在线"), QStringLiteral("green"));
             });
     initStatusLabels();
 
@@ -120,7 +117,7 @@ MainWindow::MainWindow(QWidget *parent)
     ui->tabWidget->insertTab(4,tftpPage, "文件传输");
 
     auto etherPage = new etherconfigwidget(this);
-    ui->tabWidget->insertTab(5, etherPage, "以太网配置");
+    ui->tabWidget->insertTab(5, etherPage, tr("控制器配置"));
     //QTimer::singleShot(0, etherPage, &etherconfigwidget::startAutoOnAppStart);
 
     auto *history = new HistoryWidget(this);
@@ -130,8 +127,289 @@ MainWindow::MainWindow(QWidget *parent)
             history, &HistoryWidget::recordDetectorSnapshot);
     connect(modbus, &ModbusUptimeWidget::detectorStreamInterrupted,
             history, &HistoryWidget::recordDetectorGap);
-    ui->tabWidget->addTab(modbus, tr("Modbus 监测"));
+    ui->tabWidget->addTab(modbus, tr("Modbus 维护"));
     ui->tabWidget->addTab(new DeviceConfigDraftWidget(this), tr("设备配置"));
+
+    setWindowTitle(tr("宽温灭火上位机"));
+    ui->centralwidget->setObjectName(QStringLiteral("workbench"));
+    ui->tabWidget->setObjectName(QStringLiteral("workbenchPages"));
+    // The hidden tabs must not intercept keyboard navigation between the rail and page.
+    ui->tabWidget->setFocusPolicy(Qt::NoFocus);
+    ui->tabWidget->tabBar()->setFocusPolicy(Qt::NoFocus);
+    ui->tabWidget->tabBar()->hide();
+
+    // Reuse the original readout objects so telemetry and signals are unchanged.
+    auto *overview = new QWidget;
+    auto *contents = new QVBoxLayout(overview);
+    contents->setContentsMargins(24,20,24,24);
+    contents->setSpacing(12);
+    contents->addWidget(FluentUI::title(tr("控制器"),"page",overview));
+
+    auto *live = FluentUI::card(tr("运行概览"),overview);
+    auto *liveLine = new QHBoxLayout;
+    ui->btnStart->setProperty("primary",true);
+    liveLine->addWidget(ui->lblStatus);
+    liveLine->addWidget(ui->lblStatus_2);
+    liveLine->addStretch(1);
+    liveLine->addWidget(ui->btnStart);
+    liveLine->addWidget(ui->btnStop);
+    live->addLayout(liveLine);
+    auto *fields = new QGridLayout;
+    const auto appendField = [this](QGridLayout *grid, int index, int columns,
+                                    const QString &label, QLabel *value) {
+        const int row=index/columns, col=(index%columns)*2;
+        auto *caption=new QLabel(label);
+        caption->setWordWrap(true);
+        caption->setProperty("typeRole","bodyQuiet");
+        grid->addWidget(caption,row,col);
+        grid->addWidget(value,row,col+1);
+        grid->setColumnStretch(col+1,1);
+    };
+    appendField(fields,0,2,tr("心跳"),ui->lblHeartbeat);
+    appendField(fields,1,2,tr("源 IP"),ui->lblDeviceIP);
+    appendField(fields,2,2,tr("电池柜编号"),ui->lblBatteryNo);
+    appendField(fields,3,2,tr("软件版本"),ui->lblVersion);
+    live->addLayout(fields);
+    contents->addWidget(live->parentWidget());
+
+    auto *alerts = FluentUI::card(tr("报警与故障"),overview);
+    auto *alertGrid = new QGridLayout;
+    appendField(alertGrid,0,2,tr("超温一级"),ui->lblAlarmLevel1);
+    appendField(alertGrid,1,2,tr("超温二级"),ui->lblAlarmLevel2);
+    appendField(alertGrid,2,2,tr("BMS 通信"),ui->lblBmsTimeout);
+    appendField(alertGrid,3,2,tr("存储"),ui->lblStorageFault);
+    appendField(alertGrid,4,2,tr("总线短路"),ui->lblBusShort);
+    appendField(alertGrid,5,2,tr("总线开路"),ui->lblBusOpen);
+    appendField(alertGrid,6,2,tr("压力异常"),ui->lblTankPressureAbnormal);
+    appendField(alertGrid,7,2,tr("喷放异常"),ui->lblSprayStateFault);
+    appendField(alertGrid,8,2,tr("电磁阀启动"),ui->lblValveStarted);
+    appendField(alertGrid,9,2,tr("灭火剂喷放"),ui->lblAgentSprayed);
+    alerts->addLayout(alertGrid);
+    contents->addWidget(alerts->parentWidget());
+
+    auto *detectors = FluentUI::card(tr("探测器数据"),overview);
+    auto *table = new QGridLayout;
+    table->setHorizontalSpacing(10);
+    table->setVerticalSpacing(3);
+    const QStringList headers={tr("编号"),tr("状态"),tr("类型"),tr("探测器 °C"),tr("BMS °C"),tr("烟雾"),tr("CO ppm")};
+    for(int i=0;i<headers.size();++i) {
+        auto *label = new QLabel(headers.at(i));
+        label->setProperty("detectorHeading",true);
+        label->setWordWrap(true);
+        table->addWidget(label,0,i);
+        table->setColumnStretch(i,i==0 ? 0 : 1);
+    }
+    const QStringList prefixes={QStringLiteral("lblProbeStatus_"),QStringLiteral("lblProbeType_"),
+        QStringLiteral("label_temp_"),QStringLiteral("label_BMStemp_"),
+        QStringLiteral("label_smoke_"),QStringLiteral("label_COlevel_")};
+    QVector<QList<QWidget *>> detectorRows;
+    for (int number=1;number<=32;++number) {
+        QList<QWidget *> cells;
+        auto *index=new QLabel(QStringLiteral("%1").arg(number,2,10,QLatin1Char('0')));
+        index->setObjectName(QStringLiteral("controllerDetectorRow%1").arg(number));
+        index->setProperty("detectorRow",true);
+        index->setContentsMargins(5,4,0,4);
+        table->addWidget(index,number,0);
+        cells<<index;
+        for(int i=0;i<prefixes.size();++i) {
+            auto *label=findChild<QLabel *>(prefixes.at(i)+QString::number(number));
+            Q_ASSERT(label);
+            if (!label) continue;
+            label->setProperty("detectorRow",true);
+            label->setMinimumSize(0,0);
+            label->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+            label->setWordWrap(true);
+            label->setContentsMargins(5,4,0,4);
+            table->addWidget(label,number,i+1);
+            cells<<label;
+        }
+        detectorRows<<cells;
+    }
+    detectors->addLayout(table);
+    contents->addWidget(detectors->parentWidget());
+    contents->addStretch();
+    ui->scrollArea->setFrameShape(QFrame::NoFrame);
+    ui->scrollArea->setWidgetResizable(true);
+    ui->scrollArea->setSizeAdjustPolicy(QAbstractScrollArea::AdjustIgnored);
+    // Keep the unused Designer widgets owned but out of the focus chain.
+    if (auto *legacyContents=ui->scrollArea->takeWidget()) {
+        legacyContents->hide();
+        legacyContents->setParent(overview);
+    }
+    ui->scrollArea->setWidget(overview);
+    const auto applyCount=[detectorRows](int count) {
+        for(int i=0;i<detectorRows.size();++i)
+            for(auto *cell : detectorRows.at(i))
+                cell->setVisible(i<count);
+    };
+    applyCount(modbus->displayCount());
+
+    auto *settingsPage = new QWidget;
+    settingsPage->setMaximumWidth(1080);
+    auto *settings = new QVBoxLayout(settingsPage);
+    settings->setContentsMargins(24,20,24,24);
+    settings->setSpacing(12);
+    settings->addWidget(FluentUI::title(tr("上位机设置"),"page",settingsPage));
+    settings->addWidget(FluentUI::title(tr("这些设置只保存在本机，不会写入控制器。"),"bodyQuiet",settingsPage));
+    auto *appearance=FluentUI::card(tr("外观"),settingsPage);
+    auto *theme=new QComboBox;
+    theme->setObjectName(QStringLiteral("workbenchTheme"));
+    theme->addItems({tr("浅色"),tr("深色"),tr("跟随系统")});
+    theme->setMinimumWidth(120);
+    theme->setCurrentIndex(FluentUI::choice());
+    auto *themeRow=new QHBoxLayout;
+    auto *themeLabel=new QLabel(tr("应用主题"),settingsPage);
+    themeLabel->setBuddy(theme);
+    themeRow->addWidget(themeLabel);
+    themeRow->addStretch();
+    themeRow->addWidget(theme);
+    appearance->addLayout(themeRow);
+    settings->addWidget(appearance->parentWidget());
+    auto *display=FluentUI::card(tr("探测器显示"),settingsPage);
+    auto *count=new QSpinBox;
+    count->setObjectName(QStringLiteral("modbusDetectorDisplayCount"));
+    count->setRange(1,32);
+    count->setValue(modbus->displayCount());
+    auto *countRow=new QHBoxLayout;
+    auto *countLabel=new QLabel(tr("本机显示数量"),settingsPage);
+    countLabel->setBuddy(count);
+    countRow->addWidget(countLabel);
+    countRow->addStretch();
+    countRow->addWidget(count);
+    display->addLayout(countRow);
+    auto *countSummary=FluentUI::title(QString(),"bodyQuiet",settingsPage);
+    countSummary->setObjectName(QStringLiteral("detectorDisplaySummary"));
+    const auto describeCount=[this,countSummary](int value){
+        const int cards=qMin(value,DetectorTelemetry::MaxDetectors);
+        countSummary->setText(tr("控制器显示 %1 行，Modbus 维护显示 %2 个（协议最多 %3 个）。")
+                              .arg(value).arg(cards).arg(DetectorTelemetry::MaxDetectors));
+    };
+    describeCount(count->value());
+    display->addWidget(countSummary);
+    settings->addWidget(display->parentWidget());
+    auto *about=FluentUI::card(tr("关于"),settingsPage);
+    about->addWidget(new QLabel(tr("宽温灭火上位机 · 版本 %1").arg(QCoreApplication::applicationVersion()),settingsPage));
+    settings->addWidget(about->parentWidget());
+    settings->addStretch();
+
+    // Give legacy pages their own scroll viewport; the app window itself never
+    // inherits the minimum width of a large Designer form.
+    for(int i=0;i<ui->tabWidget->count();++i) {
+        auto *page=ui->tabWidget->widget(i);
+        if (page==ui->tab || page==modbus) continue; // Both already own a scroll viewport.
+        auto *view=new QScrollArea;
+        view->setFrameShape(QFrame::NoFrame);
+        view->setWidgetResizable(true);
+        const auto name=ui->tabWidget->tabText(i);
+        ui->tabWidget->removeTab(i);
+        view->setWidget(page);
+        ui->tabWidget->insertTab(i,view,name);
+    }
+    auto *settingsScroll=new QScrollArea;
+    settingsScroll->setFrameShape(QFrame::NoFrame);
+    settingsScroll->setWidgetResizable(true);
+    settingsScroll->setWidget(settingsPage);
+    const int settingsIndex=ui->tabWidget->addTab(settingsScroll,tr("设置"));
+
+    auto *rail=new QFrame(ui->centralwidget);
+    rail->setObjectName(QStringLiteral("rail"));
+    rail->setFixedWidth(176);
+    auto *railLayout=new QVBoxLayout(rail);
+    railLayout->setContentsMargins(12,16,12,12);
+    railLayout->setSpacing(12);
+    auto *railTitle=FluentUI::title(tr("宽温灭火上位机"),"brand",rail);
+    auto *railHead=new QHBoxLayout;
+    auto *toggle=new QToolButton(rail);
+    toggle->setObjectName(QStringLiteral("navigationToggle"));
+    toggle->setText(QStringLiteral("☰"));
+    toggle->setToolTip(tr("折叠或展开导航"));
+    toggle->setAccessibleName(toggle->toolTip());
+    toggle->setAutoRaise(true);
+    toggle->setFixedSize(34,32);
+    railHead->addWidget(toggle);
+    railHead->addWidget(railTitle,1);
+    railLayout->addLayout(railHead);
+    auto *nav=new QListWidget(rail);
+    nav->setObjectName(QStringLiteral("primaryNav"));
+    nav->setAccessibleName(tr("主导航"));
+    nav->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    for(int i=0;i<settingsIndex;++i) {
+        auto *item=new QListWidgetItem(FluentUI::pageIcon(i,qApp->palette().windowText().color()),
+                                      ui->tabWidget->tabText(i),nav);
+        item->setSizeHint(QSize(0,36));
+        item->setToolTip(item->text());
+        item->setData(Qt::AccessibleTextRole,item->text());
+    }
+    nav->setItemDelegate(new FluentUI::NavigationLabels(nav));
+    railLayout->addWidget(nav,1);
+    auto *gear=new QPushButton(FluentUI::gear(qApp->palette().windowText().color()),tr("设置"),rail);
+    gear->setObjectName(QStringLiteral("settingsNav"));
+    gear->setAccessibleName(tr("上位机设置"));
+    gear->setCheckable(true);
+    gear->setMinimumHeight(36);
+    railLayout->addWidget(gear);
+    ui->gridLayout_5->setContentsMargins(0,0,0,0);
+    ui->gridLayout_5->setSpacing(0);
+    ui->gridLayout_5->removeWidget(ui->tabWidget);
+    ui->gridLayout_5->addWidget(rail,0,0);
+    ui->gridLayout_5->addWidget(ui->tabWidget,0,1);
+    ui->gridLayout_5->setColumnStretch(1,1);
+    connect(nav,&QListWidget::currentRowChanged,this,[this](int row){ if(row>=0)ui->tabWidget->setCurrentIndex(row); });
+    connect(ui->tabWidget,&QTabWidget::currentChanged,this,[nav,gear,settingsIndex](int row){
+        nav->setCurrentRow(row==settingsIndex ? -1 : row);
+        gear->setChecked(row==settingsIndex);
+    });
+    connect(gear,&QPushButton::clicked,this,[this,settingsIndex,gear]{
+        ui->tabWidget->setCurrentIndex(settingsIndex);
+        gear->setChecked(true);
+    });
+    connect(count,QOverload<int>::of(&QSpinBox::valueChanged),this,[modbus,applyCount,describeCount](int value){
+        modbus->setDisplayCount(value);
+        applyCount(value);
+        describeCount(value);
+    });
+    const auto applyRail=[rail,nav,gear,railTitle,toggle](bool compact){
+        toggle->setChecked(compact);
+        if(nav->property("compact").isValid() && nav->property("compact").toBool()==compact) return;
+        rail->setFixedWidth(compact ? 58 : 204);
+        railTitle->setVisible(!compact);
+        nav->setProperty("compact",compact);
+        nav->viewport()->update();
+        gear->setProperty("compact",compact);
+        gear->setText(compact ? QString() : tr("设置"));
+        gear->style()->unpolish(gear);
+        gear->style()->polish(gear);
+    };
+    toggle->setCheckable(true);
+    connect(toggle,&QToolButton::clicked,this,applyRail);
+    const bool initiallyCompact=width()<1008;
+    new FluentUI::ResizeObserver(this,[this,applyRail,lastCompact=initiallyCompact]() mutable {
+        const bool compact=width()<1008;
+        if (compact==lastCompact) return;
+        lastCompact=compact;
+        applyRail(compact);
+    });
+    applyRail(initiallyCompact);
+    const auto updateTheme=[gear,nav](int index){
+        FluentUI::applyTheme(FluentUI::useDark(index));
+        const auto color=qApp->palette().windowText().color();
+        gear->setIcon(FluentUI::gear(color));
+        for(int i=0;i<nav->count();++i) nav->item(i)->setIcon(FluentUI::pageIcon(i,color));
+    };
+    connect(theme,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[updateTheme](int index){
+        FluentUI::settings().setValue(QStringLiteral("appearance/theme"),index);
+        updateTheme(index);
+    });
+#if QT_VERSION >= QT_VERSION_CHECK(6,5,0)
+    connect(QGuiApplication::styleHints(),&QStyleHints::colorSchemeChanged,this,[theme,updateTheme]{
+        if(theme->currentIndex()==2 || FluentUI::highContrast()) updateTheme(theme->currentIndex());
+    });
+#endif
+#if QT_VERSION >= QT_VERSION_CHECK(6,10,0)
+    connect(QGuiApplication::styleHints()->accessibility(), &QAccessibilityHints::contrastPreferenceChanged,
+            this,[theme,updateTheme]{ updateTheme(theme->currentIndex()); });
+#endif
+    nav->setCurrentRow(0);
 }
 
 MainWindow::~MainWindow()
@@ -159,16 +437,10 @@ void MainWindow::updateStatus(const QString &msg)
 {
     if (msg.contains("启动")) {
         // 显示 start 图标 + 文本，并且进行等比例压缩
-        ui->lblStatus->setText(
-            QString("<img src=':/init/image/icon/start.png' style='max-width: 35px; max-height: 35px; width: auto; height: auto;'> "
-                    "<span style='color:green; font-weight: bold; line-height: 30px; vertical-align: middle;'>%1</span>").arg(msg)
-            );
+        StyleHelper::setLabelTextColor(ui->lblStatus, msg, QStringLiteral("green"));
     } else if (msg.contains("停止")) {
         // 显示 stop 图标 + 文本，并且进行等比例压缩
-        ui->lblStatus->setText(
-            QString("<img src=':/init/image/icon/stop.png' style='max-width: 35px; max-height: 35px; width: auto; height: auto;'> "
-                    "<span style='color:red; font-weight: bold; line-height: 30px; vertical-align: middle;'>%1</span>").arg(msg)
-            );
+        StyleHelper::setLabelTextColor(ui->lblStatus, msg, QStringLiteral("red"));
     } else {
         ui->lblStatus->setText(msg);
     }

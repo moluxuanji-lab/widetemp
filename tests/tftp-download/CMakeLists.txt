@@ -21,6 +21,7 @@ find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets)
 add_executable(tftp_widget_test widget_test.cpp
     "${WORKER_DIR}/tftpclientwidget.cpp" "${WORKER_DIR}/tftpclientwidget.h"
     "${WORKER_DIR}/tftpclientwidget.ui"
+    "${WORKER_DIR}/stylehelper.cpp"
     "${WORKER_DIR}/tftpclientworker.cpp" "${WORKER_DIR}/tftpclientworker.h")
 target_include_directories(tftp_widget_test PRIVATE "${WORKER_DIR}")
 target_link_libraries(tftp_widget_test PRIVATE Qt${QT_VERSION_MAJOR}::Widgets

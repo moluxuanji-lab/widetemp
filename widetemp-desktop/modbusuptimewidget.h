@@ -27,6 +27,8 @@ public:
                                 QHostAddress address = QHostAddress(QString::fromLatin1(WidetempMaintenance::Address)),
                                 quint16 port = 502);
     ~ModbusUptimeWidget() override;
+    int displayCount() const;
+    void setDisplayCount(int count);
 
 signals:
     void detectorSnapshotReceived(const DetectorTelemetry::Snapshot &snapshot);

@@ -1,3 +1,6 @@
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include "fluentui.h"
 #include "canreceiverwidget.h"
 #include "ui_canreceiverwidget.h"
 #include "stylehelper.h"
@@ -7,22 +10,81 @@ canreceiverwidget::canreceiverwidget(QWidget *parent) :
     ui(new Ui::canreceiverwidget)
 {
     ui->setupUi(this);
+    delete ui->gridLayout_5;
+    for(auto *old : findChildren<QWidget *>(QString(),Qt::FindDirectChildrenOnly)) old->hide();
+    auto *outer=new QVBoxLayout(this);
+    outer->setContentsMargins(24,20,24,24);
+    outer->setSpacing(12);
+    outer->addWidget(FluentUI::title(tr("CAN 接收"),"page",this));
+    auto *controls=FluentUI::card(tr("运行状态"),this);
+    auto *actions=new QHBoxLayout;
+    for(auto *w : {static_cast<QWidget *>(ui->label_status),static_cast<QWidget *>(ui->label_CANtoUDP),
+                   static_cast<QWidget *>(ui->pushButton_startMonitor),static_cast<QWidget *>(ui->pushButton_stopMonitor)}) {
+        actions->addWidget(w);
+        w->show();
+    }
+    actions->addStretch();
+    controls->addLayout(actions);
+    auto *status=new QGridLayout;
+    const auto add=[status](int i,const QString &caption,QLabel *value){
+        status->addWidget(new QLabel(caption),i/3,(i%3)*2);
+        status->addWidget(value,i/3,(i%3)*2+1);
+        value->setMinimumSize(0,0);
+        value->show();
+        status->setColumnStretch((i%3)*2+1,1);
+    };
+    add(0,tr("来源 IP"),ui->lblSourceIP);
+    add(1,tr("生命信号"),ui->label_lifesignal);
+    add(2,tr("软件版本"),ui->lblSwVersion);
+    add(3,tr("系统报警 1"),ui->lblSysAlarmState1);
+    add(4,tr("系统报警 2"),ui->lblSysAlarmState2);
+    add(5,tr("电磁阀"),ui->lblValveStartedCommon);
+    add(6,tr("探测器离线"),ui->lblProbeOfflineCommon);
+    add(7,tr("灭火剂泄漏"),ui->lblAgentLeak);
+    add(8,tr("温度传感器"),ui->lblTempSensorFaultCommon);
+    add(9,tr("CO 传感器"),ui->lblCoSensorFaultCommon);
+    add(10,tr("烟雾传感器"),ui->lblSmokeSensorFaultCommon);
+    controls->addLayout(status);
+    outer->addWidget(controls->parentWidget());
+
+    auto *detectors=FluentUI::card(tr("探测器数据"),this);
+    auto *grid=new QGridLayout;
+    const QStringList headers={tr("编号"),tr("温度"),tr("CO"),tr("火警"),tr("离线"),tr("温度故障"),tr("烟雾故障"),tr("CO 故障")};
+    const QStringList prefixes={QStringLiteral("lblTemp_"),QStringLiteral("lblCO_"),
+        QStringLiteral("lblProbeFire_"),QStringLiteral("lblProbeOffline_"),
+        QStringLiteral("lblProbeTempFault_"),QStringLiteral("lblProbeSmokeFault_"),
+        QStringLiteral("lblProbeCoFault_")};
+    for(int i=0;i<headers.size();++i){
+        auto *label=new QLabel(headers.at(i));
+        label->setProperty("detectorHeading",true);
+        label->setWordWrap(true);
+        grid->addWidget(label,0,i);
+        grid->setColumnStretch(i,i>0 ? 1 : 0);
+    }
+    for(int n=1;n<=8;++n){
+        grid->addWidget(new QLabel(QStringLiteral("%1").arg(n,2,10,QLatin1Char('0'))),n,0);
+        for(int i=0;i<prefixes.size();++i){
+            auto *label=findChild<QLabel *>(prefixes.at(i)+QString::number(n));
+            if(!label) continue;
+            label->setMinimumSize(0,0);
+            label->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+            label->setWordWrap(true);
+            grid->addWidget(label,n,i+1);
+            label->show();
+        }
+    }
+    detectors->addLayout(grid);
+    outer->addWidget(detectors->parentWidget());
+    outer->addStretch();
+
     ui->lblDiverterValve->setVisible(false);
     ui->label_4->setVisible(false);
     ui->lblBmsOffline->setVisible(false);
     ui->label_11->setVisible(false);
 
-    ui->label_status->setText(
-        QString("<img src=':/init/image/icon/nostart.png' "
-                "style='max-width:35px;max-height:35px;'> "
-                "<span style='color:red;font-weight:bold;'>尚未开始监控</span>")
-        );
+    StyleHelper::setLabelTextColor(ui->label_status, tr("尚未开始监控"), QStringLiteral("red"));
 
-    ui->label_CANtoUDP->setText(
-        QString("<img src=':/init/image/icon/unknown.png' "
-                "style='max-width:35px;max-height:35px;'> "
-                "<span style='color:gray;font-weight:bold;'>等待数据</span>")
-        );
+    StyleHelper::setLabelTextColor(ui->label_CANtoUDP, tr("等待数据"), QStringLiteral("gray"));
     initCanStatusUi();
 }
 
@@ -74,11 +136,7 @@ void canreceiverwidget::initCanStatusUi()
     }
 
     //CAN 接收状态图标（断线/停止时也应回到等待）
-    ui->label_CANtoUDP->setText(
-        QString("<img src=':/init/image/icon/unknown.png' "
-                "style='max-width:35px;max-height:35px;'> "
-                "<span style='color:gray;font-weight:bold;'>等待CAN数据</span>")
-        );
+    StyleHelper::setLabelTextColor(ui->label_CANtoUDP, tr("等待CAN数据"), QStringLiteral("gray"));
 }
 
 void canreceiverwidget::updateUi(const CanProbePacket &pkt,
@@ -170,11 +228,7 @@ void canreceiverwidget::updateUi(const CanProbePacket &pkt,
     StyleHelper::setLabelTextColor(ui->lblSourceIP, senderIp, QString("white"));
     if (m_monitoring)
     {
-        ui->label_CANtoUDP->setText(
-            QString("<img src=':/init/image/icon/online.png' "
-                    "style='max-width:35px;max-height:35px;'> "
-                    "<span style='color:green;font-weight:bold;'>已接收CAN数据</span>")
-            );
+        StyleHelper::setLabelTextColor(ui->label_CANtoUDP, tr("已接收CAN数据"), QStringLiteral("green"));
     }
 }
 
@@ -187,11 +241,7 @@ void canreceiverwidget::updateHeartbeat(quint8 hb, const QString& senderIp)
     StyleHelper::setLabelTextColor(ui->lblSourceIP, senderIp, QString("white"));
 
     if (m_monitoring) {
-        ui->label_CANtoUDP->setText(
-            QString("<img src=':/init/image/icon/online.png' "
-                    "style='max-width:35px;max-height:35px;'> "
-                    "<span style='color:green;font-weight:bold;'>已接收CAN数据</span>")
-            );
+        StyleHelper::setLabelTextColor(ui->label_CANtoUDP, tr("已接收CAN数据"), QStringLiteral("green"));
     }
 }
 
@@ -202,18 +252,10 @@ void canreceiverwidget::on_pushButton_startMonitor_clicked()
     m_controller->startCanMonitoring();
 
     m_monitoring = true;
-    ui->label_status->setText(
-        QString("<img src=':/init/image/icon/start.png' "
-                "style='max-width:35px;max-height:35px;'> "
-                "<span style='color:green;font-weight:bold;'>已开始监控</span>")
-        );
+    StyleHelper::setLabelTextColor(ui->label_status, tr("已开始监控"), QStringLiteral("green"));
 
     // 如果还没有CAN数据，则设置 label_CANtoUDP
-    ui->label_CANtoUDP->setText(
-        QString("<img src=':/init/image/icon/unknown.png' "
-                "style='max-width:35px;max-height:35px;'> "
-                "<span style='color:gray;font-weight:bold;'>等待CAN数据</span>")
-        );
+    StyleHelper::setLabelTextColor(ui->label_CANtoUDP, tr("等待CAN数据"), QStringLiteral("gray"));
 }
 
 void canreceiverwidget::on_pushButton_stopMonitor_clicked()
@@ -223,9 +265,5 @@ void canreceiverwidget::on_pushButton_stopMonitor_clicked()
     m_controller->stopCanMonitoring();
 
     m_monitoring = false;
-    ui->label_status->setText(
-        QString("<img src=':/init/image/icon/stop.png' "
-                "style='max-width:35px;max-height:35px;'> "
-                "<span style='color:red;font-weight:bold;'>已停止监控</span>")
-        );
+    StyleHelper::setLabelTextColor(ui->label_status, tr("已停止监控"), QStringLiteral("red"));
 }

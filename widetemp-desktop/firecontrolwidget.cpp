@@ -1,3 +1,7 @@
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include "fluentui.h"
+#include "stylehelper.h"
 #include "firecontrolwidget.h"
 #include "ui_firecontrolwidget.h"
 #include "firecontrolsender.h"
@@ -8,6 +12,43 @@ firecontrolwidget::firecontrolwidget(QWidget *parent)
     , ui(new Ui::firecontrolwidget)
 {
     ui->setupUi(this);
+    delete ui->gridLayout_2;
+    for(auto *old : findChildren<QWidget *>(QString(),Qt::FindDirectChildrenOnly)) old->hide();
+    auto *outer=new QVBoxLayout(this);
+    outer->setContentsMargins(24,20,24,24);
+    outer->setSpacing(12);
+    outer->addWidget(FluentUI::title(tr("灭火控制与复位"),"page",this));
+    auto *selection=FluentUI::card(tr("控制选项"),this);
+    auto *grid=new QGridLayout;
+    const QStringList headings={tr("灭火"),tr("探测器隔离"),tr("复位")};
+    const QStringList keys={QStringLiteral("chkBatFire_"),QStringLiteral("chkProbeIso_"),QStringLiteral("chkBatReset_")};
+    for(int col=0;col<keys.size();++col){
+        grid->addWidget(FluentUI::title(headings.at(col),"section",this),0,col);
+        for(int i=1;i<=(col==1 ? 8 : 4);++i) {
+            auto *box=findChild<QCheckBox *>(keys.at(col)+QString::number(i));
+            grid->addWidget(box,i,col);
+            box->show();
+        }
+        grid->setColumnStretch(col,1);
+    }
+    selection->addLayout(grid);
+    outer->addWidget(selection->parentWidget());
+    auto *commands=FluentUI::card(tr("发送"),this);
+    ui->lblTargetInfo->setWordWrap(true);
+    commands->addWidget(ui->lblTargetInfo);
+    commands->addWidget(ui->lblSendStatus);
+    ui->lblTargetInfo->show();
+    ui->lblSendStatus->show();
+    auto *buttons=new QHBoxLayout;
+    buttons->setSpacing(8);
+    for(auto *button : {ui->btnSendOnce,ui->btnStartSending,ui->btnStopSending}) {
+        buttons->addWidget(button);
+        button->show();
+    }
+    buttons->addStretch();
+    commands->addLayout(buttons);
+    outer->addWidget(commands->parentWidget());
+    outer->addStretch();
     m_timer = new QTimer(this);
     connect(m_timer, &QTimer::timeout, this, &firecontrolwidget::on_btnSendOnce_clicked);
 }
@@ -57,33 +98,23 @@ void firecontrolwidget::on_btnStartSending_clicked()
 {
     if (!m_sender) {
         ui->lblSendStatus->setText("❌ Sender未初始化");
-        ui->lblSendStatus->setStyleSheet("color:red;");
         return;
     }
 
     m_timer->start(1000);
-    ui->lblSendStatus->setText(
-        QString("<img src=':/init/image/icon/start.png' "
-                "style='max-width:20px;max-height:20px;'> "
-                "<span style='color:blue;font-weight:bold;'>持续发送已启动</span>"));
+    StyleHelper::setLabelTextColor(ui->lblSendStatus, tr("持续发送已启动"), QStringLiteral("blue"));
 }
 
 void firecontrolwidget::on_btnStopSending_clicked()
 {
     m_timer->stop();
-    ui->lblSendStatus->setText(
-        QString("<img src=':/init/image/icon/stop.png' "
-                "style='max-width:20px;max-height:20px;'> "
-                "<span style='color:orange;font-weight:bold;'>持续发送已停止</span>"));
+    StyleHelper::setLabelTextColor(ui->lblSendStatus, tr("持续发送已停止"), QStringLiteral("orange"));
 }
 
 void firecontrolwidget::on_btnSendOnce_clicked()
 {
     if(!m_sender) {
-        ui->lblSendStatus->setText(
-            QString("<img src=':/init/image/icon/error.png' "
-                    "style='max-width:20px;max-height:20px;'> "
-                    "<span style='color:red;font-weight:bold;'>Sender未初始化</span>"));
+        StyleHelper::setLabelTextColor(ui->lblSendStatus, tr("Sender未初始化"), QStringLiteral("red"));
         return;
     }
 
@@ -92,8 +123,5 @@ void firecontrolwidget::on_btnSendOnce_clicked()
     m_sender->setBatteryResetMask(collectBatteryResetMask());
     m_sender->sendPacket();
 
-    ui->lblSendStatus->setText(
-        QString("<img src=':/init/image/icon/send.png' "
-                "style='max-width:20px;max-height:20px;'> "
-                "<span style='color:green;font-weight:bold;'>报文已发送</span>"));
+    StyleHelper::setLabelTextColor(ui->lblSendStatus, tr("报文已发送"), QStringLiteral("green"));
 }

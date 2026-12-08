@@ -7,12 +7,9 @@ extern "C" {
 
 #include <QLabel>
 #include <QRegularExpression>
-#include <QDialog>
-#include <QDialogButtonBox>
 #include <QComboBox>
 #include <QSettings>
 #include <QSignalSpy>
-#include <QSpinBox>
 #include <QTemporaryDir>
 #include <QPushButton>
 #include <QTcpServer>
@@ -79,26 +76,14 @@ private slots:
         // Simulate a host area narrower than the Windows monitoring page.
         widget.resize(NarrowViewportWidth, 650);
         widget.show();
-        auto *button = widget.findChild<QPushButton *>("modbusDetectorSettings");
-        auto *settings = widget.findChild<QDialog *>("modbusDetectorSettingsDialog");
-        auto *count = widget.findChild<QSpinBox *>("modbusDetectorDisplayCount");
-        auto *summaryState = widget.findChild<QLabel *>("modbusDetectorState");
-        QVERIFY(button && settings && count && summaryState);
-        QVERIFY(button->isVisible());
-        const int stateLeft = summaryState->mapTo(&widget, QPoint(0, 0)).x();
-        const int buttonLeft = button->mapTo(&widget, QPoint(0, 0)).x();
-        const int buttonRight = buttonLeft + button->width();
-        QVERIFY(buttonRight <= stateLeft);
-        QVERIFY(stateLeft - buttonRight <= 24);
-        QVERIFY2(buttonRight <= NarrowViewportWidth, "Settings must remain within the left part of a clipped host");
-        summaryState->setText(QString(300, QLatin1Char('L')));
-        QCoreApplication::processEvents();
-        QCOMPARE(button->mapTo(&widget, QPoint(0, 0)).x(), buttonLeft);
-        QVERIFY(button->mapTo(&widget, QPoint(button->width(), 0)).x() <= NarrowViewportWidth);
-        QVERIFY(!settings->isVisible());
-        QCOMPARE(count->parentWidget(), settings);
-        button->click();
-        QTRY_VERIFY(settings->isVisible());
+        QVERIFY(!widget.findChild<QPushButton *>("modbusDetectorSettings"));
+        auto *connect = widget.findChild<QPushButton *>("modbusUptimeConnect");
+        auto *disconnect = widget.findChild<QPushButton *>("modbusUptimeDisconnect");
+        auto *restart = widget.findChild<QPushButton *>("deviceRestartButton");
+        QVERIFY(connect && disconnect && restart);
+        QCOMPARE(connect->size(), disconnect->size());
+        QCOMPARE(connect->size(), restart->size());
+        QVERIFY(!restart->isEnabled());
         auto visibleCards = [](QWidget &page) {
             int visible = 0;
             for (int i = 1; i <= DetectorTelemetry::MaxDetectors; ++i) {
@@ -108,21 +93,17 @@ private slots:
             }
             return visible;
         };
-        count->setValue(3);
+        widget.setDisplayCount(3);
         QCOMPARE(visibleCards(widget), 3);
-        count->setValue(4);
+        widget.setDisplayCount(4);
         QCOMPARE(visibleCards(widget), 4);
-        auto *buttons = settings->findChild<QDialogButtonBox *>();
-        QVERIFY(buttons && buttons->button(QDialogButtonBox::Close));
-        buttons->button(QDialogButtonBox::Close)->click();
-        QVERIFY(!settings->isVisible());
+        widget.setDisplayCount(10);
+        QCOMPARE(visibleCards(widget), 8);
         QVERIFY(!server.hasPendingConnections());
 
         ModbusUptimeWidget reopened;
-        QCOMPARE(visibleCards(reopened), 4);
-        auto *stored = reopened.findChild<QSpinBox *>("modbusDetectorDisplayCount");
-        QVERIFY(stored);
-        QCOMPARE(stored->value(), 4);
+        QCOMPARE(visibleCards(reopened), 8);
+        QCOMPARE(reopened.displayCount(), 10);
     }
 
     void readsActualFlagsAndSamplesOnOneSession()
@@ -134,7 +115,6 @@ private slots:
         ModbusUptimeWidget widget(nullptr, QHostAddress::LocalHost, server.serverPort());
         widget.resize(820, 680);
         widget.show(); // CTest sets QT_QPA_PLATFORM=offscreen.
-        auto *display = widget.findChild<QSpinBox *>("modbusDetectorDisplayCount");
         auto *detector = widget.findChild<QComboBox *>("modbusTrendDetector");
         auto *field = widget.findChild<QComboBox *>("modbusTrendField");
         auto *start = widget.findChild<QPushButton *>("modbusUptimeConnect");
@@ -142,7 +122,7 @@ private slots:
         QSignalSpy snapshots(&widget, &ModbusUptimeWidget::detectorSnapshotReceived);
         QSignalSpy interruptions(&widget, &ModbusUptimeWidget::detectorStreamInterrupted);
 
-        display->setValue(4);
+        widget.setDisplayCount(4);
         start->click();
         QTRY_VERIFY(server.hasPendingConnections());
         auto *peer = server.nextPendingConnection();
@@ -196,14 +176,14 @@ private slots:
         QVERIFY(snapshot.detectors[3].value(Field::Fault) == 5);
         QVERIFY(!snapshot.detectors[3].value(Field::Co));
 
-        display->setValue(2);
+        widget.setDisplayCount(2);
         QVERIFY(widget.findChild<QWidget *>("detectorCard4")->isHidden());
         detector->setCurrentIndex(3);
         field->setCurrentIndex(3);
         QCOMPARE(detector->currentData().toInt(), 3);
         QCOMPARE(field->currentData().toInt(), int(Field::Fault));
         ModbusUptimeWidget reopened;
-        QCOMPARE(reopened.findChild<QSpinBox *>("modbusDetectorDisplayCount")->value(), 2);
+        QCOMPARE(reopened.displayCount(), 2);
 
         // A display setting changes only the PC, not requests or collected slots.
         // The default UI now probes restart support; behave like legacy firmware.

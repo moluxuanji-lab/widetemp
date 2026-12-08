@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include <QApplication>
+#include <QColor>
+#include <QFrame>
+#include <QEvent>
+#include <QListWidget>
+#include <QStyledItemDelegate>
+#include <QToolButton>
+#include <functional>
+#include <QLabel>
+#include <QPainter>
+#include <QSettings>
+#include <QStyleHints>
+#include <QVBoxLayout>
+#if QT_VERSION >= QT_VERSION_CHECK(6,10,0)
+#include <QAccessibilityHints>
+#endif
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+namespace FluentUI {
+inline QSettings settings()
+{
+    return QSettings(QSettings::IniFormat, QSettings::UserScope,
+                     QStringLiteral("widetemp"), QStringLiteral("czxmhxt"));
+}
+inline QLabel *title(const QString &value, const char *role, QWidget *parent)
+{
+    auto *label = new QLabel(value, parent);
+    label->setProperty("typeRole", role);
+    const QByteArray kind(role);
+    const qreal scale=kind=="page" ? 1.9 : kind=="section" ? 1.2 : kind=="brand" ? 1.08 : 1;
+    if (scale!=1) {
+        auto f=label->font();
+        if (f.pointSizeF()>0) f.setPointSizeF(f.pointSizeF()*scale);
+        else if (f.pixelSize()>0) f.setPixelSize(qRound(f.pixelSize()*scale));
+        f.setWeight(QFont::DemiBold);
+        label->setFont(f);
+    }
+    label->setWordWrap(true);
+    return label;
+}
+inline QVBoxLayout *card(const QString &caption, QWidget *parent)
+{
+    auto *frame = new QFrame(parent);
+    frame->setProperty("card", true);
+    auto *layout = new QVBoxLayout(frame);
+    layout->setContentsMargins(16, 16, 16, 16);
+    layout->setSpacing(8);
+    layout->addWidget(title(caption, "section", frame));
+    return layout;
+}
+inline QIcon gear(const QColor &color)
+{
+    QPixmap pixmap(36,36);
+    pixmap.setDevicePixelRatio(2);
+    pixmap.fill(Qt::transparent);
+    QPainter p(&pixmap);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(color,1.25,Qt::SolidLine,Qt::RoundCap));
+    p.drawEllipse(QPointF(9,9),2.5,2.5);
+    p.drawEllipse(QPointF(9,9),5.8,5.8);
+    for (int i=0;i<8;++i) {
+        p.save(); p.translate(9,9); p.rotate(i*45);
+        p.drawLine(QPointF(0,5.8),QPointF(0,7.9)); p.restore();
+    }
+    return QIcon(pixmap);
+}
+inline QIcon pageIcon(int page, const QColor &color)
+{
+    QPixmap pixmap(36,36);
+    pixmap.setDevicePixelRatio(2);
+    pixmap.fill(Qt::transparent);
+    QPainter p(&pixmap);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(color,1.3,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+    switch(page) {
+        case 0:
+            p.drawRoundedRect(QRectF(2.5,3,13,10),1.5,1.5);
+            p.drawLine(9,13,9,15); p.drawLine(6,15,12,15); break;
+        case 1: case 2: {
+            const int tip=page==1 ? 12 : 3, sides=page==1 ? 8 : 7;
+            p.drawLine(9,3,9,12);p.drawLine(5,sides,9,tip);p.drawLine(9,tip,13,sides);p.drawLine(3,15,15,15);break;
+        }
+        case 3:
+            p.drawPolygon(QPolygonF({QPointF(9,2.5),QPointF(16,15),QPointF(2,15)}));
+            p.drawLine(9,7,9,10);p.drawPoint(9,12.5);break;
+        case 4:
+            p.drawPolygon(QPolygonF({QPointF(2.5,4),QPointF(7,4),QPointF(9,6),QPointF(15.5,6),QPointF(15.5,14),QPointF(2.5,14)}));break;
+        case 5:
+            p.drawRoundedRect(QRectF(3,4,12,9),1.5,1.5);
+            for(int x : {6,9,12}) p.drawLine(x,10,x,13);
+            break;
+        case 6:
+            p.drawEllipse(QRectF(2.5,2.5,13,13));
+            p.drawLine(9,6,9,9);p.drawLine(QPointF(9,9),QPointF(11.5,10.5));break;
+        case 7:
+            p.drawRoundedRect(QRectF(2.5,3,13,12),2,2);
+            p.drawPolyline(QPolygonF({QPointF(4.5,9),QPointF(7,9),QPointF(8,6.5),QPointF(10,11),QPointF(11,9),QPointF(13.5,9)}));break;
+        default: break;
+    }
+    return QIcon(pixmap);
+}
+class NavigationLabels final : public QStyledItemDelegate
+{
+public:
+    explicit NavigationLabels(QListWidget *list) : QStyledItemDelegate(list), m_list(list) {}
+    void initStyleOption(QStyleOptionViewItem *opt, const QModelIndex &index) const override
+    {
+        QStyledItemDelegate::initStyleOption(opt,index);
+        if (m_list->property("compact").toBool()) {
+            opt->text.clear();
+            opt->decorationPosition=QStyleOptionViewItem::Top;
+            opt->decorationAlignment=Qt::AlignCenter;
+        }
+    }
+private:
+    QListWidget *m_list;
+};
+class ResizeObserver final : public QObject
+{
+public:
+    ResizeObserver(QWidget *parent,std::function<void()> action) : QObject(parent),m_action(std::move(action))
+    { parent->installEventFilter(this); }
+    bool eventFilter(QObject *object,QEvent *event) override
+    {
+        if(event->type()==QEvent::Resize) m_action();
+        return QObject::eventFilter(object,event);
+    }
+private:
+    std::function<void()> m_action;
+};
+inline int choice()
+{
+    auto data=settings();
+    return data.contains(QStringLiteral("appearance/theme"))
+        ? qBound(0,data.value(QStringLiteral("appearance/theme"),2).toInt(),2)
+        : data.contains(QStringLiteral("appearance/dark"))
+          ? (data.value(QStringLiteral("appearance/dark")).toBool() ? 1 : 0) : 2;
+}
+inline bool useDark(int choice)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6,5,0)
+    if (choice==2) return QGuiApplication::styleHints()->colorScheme()==Qt::ColorScheme::Dark;
+#endif
+    return choice==1;
+}
+inline bool highContrast()
+{
+#ifdef Q_OS_WIN
+    HIGHCONTRASTW settings{};
+    settings.cbSize=sizeof(settings);
+    if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(settings), &settings, 0))
+        return (settings.dwFlags & HCF_HIGHCONTRASTON)!=0;
+#endif
+#if QT_VERSION >= QT_VERSION_CHECK(6,10,0)
+    return QGuiApplication::styleHints()->accessibility()->contrastPreference()==Qt::ContrastPreference::HighContrast;
+#else
+    return false;
+#endif
+}
+
+inline void applyTheme(bool dark)
+{
+    const bool contrast=highContrast();
+    QColor bg(dark ? "#202020" : "#f3f3f3");
+    QColor pane(dark ? "#282828" : "#ebedef");
+    QColor surface(dark ? "#2d2d2d" : "#fcfcfc");
+    QColor text(dark ? "#ffffff" : "#202020");
+    QColor muted(dark ? "#c6c6c6" : "#595959");
+    QColor border(dark ? "#666666" : "#c7c9ce");
+    // Input and command outlines are functional; keep card separators visually quieter.
+    QColor controlBorder(dark ? "#7c7c7c" : "#81858b");
+    QColor accent(dark ? "#60cdff" : "#005fb8");
+    QColor onAccent(dark ? "#141414" : "#ffffff");
+    QColor alert(dark ? "#ff99a4" : "#9a242e");
+    QColor success(dark ? "#6ccb5f" : "#126319");
+    QColor warning(dark ? "#fce100" : "#755500");
+    if (contrast) {
+#ifdef Q_OS_WIN
+        const auto systemColor=[](int index){
+            const auto rgb=GetSysColor(index);
+            return QColor(GetRValue(rgb),GetGValue(rgb),GetBValue(rgb));
+        };
+        bg=pane=surface=systemColor(COLOR_WINDOW);
+        text=muted=border=controlBorder=alert=success=warning=systemColor(COLOR_WINDOWTEXT);
+        accent=systemColor(COLOR_HIGHLIGHT);
+        onAccent=systemColor(COLOR_HIGHLIGHTTEXT);
+#else
+        bg=pane=surface=QColor(dark ? Qt::black : Qt::white);
+        text=muted=border=controlBorder=alert=success=warning=QColor(dark ? Qt::white : Qt::black);
+        accent=text;
+        onAccent=surface;
+#endif
+    }
+    QPalette palette;
+    palette.setColor(QPalette::Window,bg);
+    palette.setColor(QPalette::WindowText,text);
+    palette.setColor(QPalette::Base,surface);
+    palette.setColor(QPalette::AlternateBase,pane);
+    palette.setColor(QPalette::Text,text);
+    palette.setColor(QPalette::Button,surface);
+    palette.setColor(QPalette::ButtonText,text);
+    palette.setColor(QPalette::ToolTipBase,surface);
+    palette.setColor(QPalette::ToolTipText,text);
+    palette.setColor(QPalette::PlaceholderText,muted);
+    palette.setColor(QPalette::Highlight,accent);
+    palette.setColor(QPalette::HighlightedText,onAccent);
+    palette.setColor(QPalette::Mid,border);
+    palette.setColor(QPalette::Link,accent);
+    for(auto role : {QPalette::WindowText,QPalette::Text,QPalette::ButtonText})
+        palette.setColor(QPalette::Disabled,role,muted);
+    qApp->setPalette(palette);
+    auto css=QStringLiteral(R"(
+QMainWindow, QWidget#workbench { background:%1; }
+QFrame#rail { background:%2; border-right:1px solid %6; }
+QFrame[card="true"], QFrame[maintenanceCard="true"], QGroupBox { background:%3; border:1px solid %6; border-radius:8px; }
+QGroupBox { margin-top:12px; padding:12px 8px 8px; }
+QGroupBox::title { subcontrol-origin:margin; left:10px; padding:0 4px; font-weight:600; }
+QLabel[typeRole="bodyQuiet"], QLabel[tone="muted"] { color:%5; }
+QLabel[tone="danger"] { color:%9; font-weight:600; }
+QLabel[tone="ok"] { color:%10; font-weight:600; }
+QLabel[tone="warning"] { color:%11; font-weight:600; }
+QLabel[tone="accent"] { color:%7; font-weight:600; }
+QLabel[detectorHeading="true"] { background:%2; font-weight:600; padding:5px; }
+QLabel[detectorRow="true"] { border-bottom:1px solid %6; }
+QLabel#modbusUptimeState,QLabel#modbusDetectorState { background:%2; color:%5; border-radius:5px; padding:4px 8px; }
+QListWidget#primaryNav { background:transparent; border:0; outline:none; }
+QListWidget#primaryNav::item { padding:6px 9px; border:1px solid transparent; border-radius:5px; }
+QListWidget#primaryNav::item:hover { background:%3; }
+QListWidget#primaryNav::item:selected { background:%3; color:%4; border-left:3px solid %7; font-weight:600; }
+QListWidget#primaryNav::item:focus { border-bottom-color:%7; }
+QTabWidget#workbenchPages::pane { border:0; }
+QTabWidget::pane { background:%3; border:1px solid %6; border-radius:5px; }
+QTabBar::tab { padding:6px 12px; border:1px solid transparent; border-bottom:2px solid transparent; }
+QTabBar::tab:selected { border-bottom-color:%7; font-weight:600; }
+QTabBar::tab:focus { border-top-color:%7; }
+QPushButton,QToolButton { background:%3; border:1px solid %12; color:%4; border-radius:5px; min-height:24px; padding:3px 10px; }
+QPushButton:hover,QToolButton:hover { background:%2; }
+QPushButton:pressed { background:%1; }
+QPushButton[primary="true"]:enabled { background:%7; color:%8; border-color:%7; }
+QPushButton[primary="true"]:focus:enabled { border:2px solid %4; }
+QPushButton:disabled { background:%1; color:%5; }
+QPushButton#settingsNav { text-align:left; }
+QPushButton#settingsNav[compact="true"] { text-align:center; padding:3px; }
+QPushButton#settingsNav:checked { border:1px solid %7; background:%3; }
+QLineEdit,QSpinBox,QComboBox,QTextEdit,QPlainTextEdit,QDateTimeEdit { border:1px solid %12; border-radius:5px; padding:4px 6px; background:%3; }
+QPushButton:focus,QToolButton:focus,QLineEdit:focus,QSpinBox:focus,QComboBox:focus,QTextEdit:focus,QPlainTextEdit:focus,QDateTimeEdit:focus,QTableView:focus { border-color:%7; }
+QCheckBox:focus { border:1px solid %7; }
+QTableView { background:%3; alternate-background-color:%2; border:1px solid %12; }
+QHeaderView::section { background:%2; border:0; border-bottom:1px solid %6; padding:6px; }
+QScrollBar:vertical { width:10px; background:transparent; }
+QScrollBar:horizontal { height:10px; background:transparent; }
+QScrollBar::handle:vertical { min-height:28px; margin:2px; border-radius:3px; background:%5; }
+QScrollBar::handle:horizontal { min-width:28px; margin:2px; border-radius:3px; background:%5; }
+QScrollBar::handle:hover { background:%7; }
+QScrollBar::add-line,QScrollBar::sub-line { width:0; height:0; }
+QScrollBar::add-page,QScrollBar::sub-page { background:transparent; }
+)");
+    if (contrast) css+=QStringLiteral(R"(
+QListWidget#primaryNav::item:selected,QPushButton#settingsNav:checked { background:%7; color:%8; }
+QPushButton:focus:enabled,QToolButton:focus:enabled,QCheckBox:focus { border:2px solid %4; }
+QPushButton:disabled { border-style:dashed; }
+)");
+    for (const auto &c : {bg,pane,surface,text,muted,border,accent,onAccent,alert,success,warning,controlBorder})
+        css=css.arg(c.name());
+    qApp->setStyleSheet(css);
+}
+}

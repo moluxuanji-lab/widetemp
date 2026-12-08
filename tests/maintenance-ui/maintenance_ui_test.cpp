@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "modbusuptimewidget.h"
+#include "fluentui.h"
 
 #include <QApplication>
 #include <QDir>
@@ -43,25 +44,14 @@ private slots:
         QFETCH(bool, dark);
         QFETCH(int, width);
         QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
-        QPalette palette = QApplication::palette();
-        const QColor window(dark ? "#202020" : "#f3f3f3");
-        const QColor base(dark ? "#2b2b2b" : "#ffffff");
-        const QColor text(dark ? "#f1f1f1" : "#202020");
-        palette.setColor(QPalette::Window, window);
-        palette.setColor(QPalette::Base, base);
-        palette.setColor(QPalette::WindowText, text);
-        palette.setColor(QPalette::Text, text);
-        palette.setColor(QPalette::Mid, QColor(dark ? "#515151" : "#c8c8c8"));
-        palette.setColor(QPalette::Button, base);
-        palette.setColor(QPalette::ButtonText, text);
-        palette.setColor(QPalette::Disabled, QPalette::ButtonText, QColor(dark ? "#89909a" : "#6b7280"));
-        const QColor accent(dark ? "#76b9ed" : "#005fb8");
-        const QColor accentText(dark ? "#12202c" : "#ffffff");
-        const QColor badge(dark ? "#373737" : "#e9eef4");
-        palette.setColor(QPalette::Highlight, accent);
-        palette.setColor(QPalette::HighlightedText, accentText);
-        palette.setColor(QPalette::AlternateBase, badge);
-        QApplication::setPalette(palette);
+        FluentUI::applyTheme(dark);
+        const auto palette=QApplication::palette();
+        const auto window=palette.color(QPalette::Window);
+        const auto base=palette.color(QPalette::Base);
+        const auto text=palette.color(QPalette::Text);
+        const auto accent=palette.color(QPalette::Highlight);
+        const auto accentText=palette.color(QPalette::HighlightedText);
+        const auto badge=palette.color(QPalette::AlternateBase);
         ModbusUptimeWidget page;
 
         page.resize(width, 720);
@@ -78,6 +68,23 @@ private slots:
         auto *readButton = page.findChild<QPushButton *>("modbusDiagnosticsRefresh");
         QVERIFY(scroll && connection && versions && diagnostics && state && uptime);
         QVERIFY(connectButton && disconnectButton && readButton);
+        auto *restartButton = page.findChild<QPushButton *>(QStringLiteral("deviceRestartButton"));
+        auto *commands = page.findChild<QWidget *>(QStringLiteral("maintenanceCommands"));
+        QVERIFY(restartButton && commands);
+        QCOMPARE(connectButton->size(), disconnectButton->size());
+        QCOMPARE(connectButton->size(), restartButton->size());
+        QVERIFY(!restartButton->isEnabled());
+        const int top = connectButton->mapTo(commands, QPoint()).y();
+        QCOMPARE(disconnectButton->mapTo(commands, QPoint()).y(), top);
+        const int restartTop = restartButton->mapTo(commands, QPoint()).y();
+        if (width == 360)
+            QVERIFY(restartTop > top);
+        else
+            QCOMPARE(restartTop, top);
+        for (auto *button : {connectButton, disconnectButton, restartButton}) {
+            const auto right = button->mapTo(scroll->viewport(), button->rect().bottomRight()).x();
+            QVERIFY(right < scroll->viewport()->width());
+        }
         QVERIFY(scroll->horizontalScrollBar()->maximum() == 0);
         QCOMPARE(uptime->text(), QStringLiteral("—"));
         QCOMPARE(state->text(), QStringLiteral("未连接"));

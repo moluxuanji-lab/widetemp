@@ -26,58 +26,6 @@
    <layout class="QGridLayout" name="gridLayout_5">
     <item row="0" column="0">
      <widget class="QTabWidget" name="tabWidget">
-      <property name="styleSheet">
-       <string notr="true">/* --------------------------
-   整个 TabWidget 面板区域样式
-   -------------------------- */
-QTabWidget::pane {
-    border: 2px solid #34495e;   /* 外边框 */
-    border-radius: 6px;          /* 圆角 */
-    background: #2c3e50;         /* 面板背景 */
-    padding: 4px;
-}
-
-/* --------------------------
-   TabBar 未选中标签
-   -------------------------- */
-QTabBar::tab {
-    background: #34495e;         /* 背景色 */
-    color: #ecf0f1;              /* 字体颜色 */
-    padding: 8px 16px;           /* 内边距 */
-    border-top-left-radius: 4px;
-    border-top-right-radius: 4px;
-    width: 80px;                /* 固定宽度 */
-    height: 20px;                /* 固定高度 */
-    margin: 0 1px;               /* 标签间距 */
-    text-align: center;          /* 文字居中 */
-}
-
-/* 鼠标悬停未选中标签 */
-QTabBar::tab:hover {
-    background: #3d566e;
-}
-
-/* --------------------------
-   TabBar 已选中标签
-   -------------------------- */
-QTabBar::tab:selected {
-    background: #1abc9c;         /* 选中标签背景色 */
-    color: white;                /* 选中标签字体颜色 */
-    font-weight: bold;
-    width: 80px;                /* 固定宽度 */
-    height: 20px;                /* 固定高度 */
-    margin: 0 4px;               /* 标签间距 */
-}
-
-/* --------------------------
-   TabBar 被禁用标签
-   -------------------------- */
-QTabBar::tab:disabled {
-    background: #7f8c8d;
-    color: #bdc3c7;
-}
-</string>
-      </property>
       <property name="currentIndex">
        <number>0</number>
       </property>
@@ -93,23 +41,6 @@ QTabBar::tab:disabled {
             <horstretch>0</horstretch>
             <verstretch>0</verstretch>
            </sizepolicy>
-          </property>
-          <property name="styleSheet">
-           <string notr="true">background-color: #243447;
-/* 垂直滑动块 */
-QScrollBar::handle:vertical {
-    background-color: #3498db;   /* 合适的蓝色 */
-    min-height: 30px;
-    border-radius: 5px;
-}
-
-/* 水平滑动块 */
-QScrollBar::handle:horizontal {
-    background-color: #3498db;
-    min-width: 30px;
-    border-radius: 5px;
-}
-</string>
           </property>
           <property name="sizeAdjustPolicy">
            <enum>QAbstractScrollArea::SizeAdjustPolicy::AdjustToContents</enum>
@@ -141,9 +72,6 @@ QScrollBar::handle:horizontal {
               </property>
               <item row="1" column="8">
                <widget class="QLabel" name="label_BMStemp_9">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -151,9 +79,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="3" column="1">
                <widget class="QLabel" name="label_smoke_2">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -161,9 +86,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="1" column="9">
                <widget class="QLabel" name="label_BMStemp_10">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -171,9 +93,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="2" column="10">
                <widget class="QLabel" name="label_temp_11">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -181,9 +100,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="2" column="8">
                <widget class="QLabel" name="label_temp_9">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -191,9 +107,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="1" column="15">
                <widget class="QLabel" name="label_BMStemp_16">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -201,9 +114,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="2" column="3">
                <widget class="QLabel" name="label_temp_4">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -211,9 +121,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="3" column="7">
                <widget class="QLabel" name="label_smoke_8">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -221,9 +128,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="3" column="3">
                <widget class="QLabel" name="label_smoke_4">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -231,9 +135,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="2" column="13">
                <widget class="QLabel" name="label_temp_14">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -241,9 +142,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="1" column="10">
                <widget class="QLabel" name="label_BMStemp_11">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -251,9 +149,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="4" column="1">
                <widget class="QLabel" name="label_COlevel_2">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -261,9 +156,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="3" column="0">
                <widget class="QLabel" name="label_smoke_1">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -271,9 +163,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="3" column="14">
                <widget class="QLabel" name="label_smoke_15">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -281,9 +170,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="2" column="11">
                <widget class="QLabel" name="label_temp_12">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -291,9 +177,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="2" column="9">
                <widget class="QLabel" name="label_temp_10">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -301,9 +184,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="3" column="13">
                <widget class="QLabel" name="label_smoke_14">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -311,9 +191,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="3" column="9">
                <widget class="QLabel" name="label_smoke_10">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -321,9 +198,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="4" column="2">
                <widget class="QLabel" name="label_COlevel_3">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -331,9 +205,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="4" column="6">
                <widget class="QLabel" name="label_COlevel_7">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -341,9 +212,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="4" column="7">
                <widget class="QLabel" name="label_COlevel_8">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -351,9 +219,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="4" column="12">
                <widget class="QLabel" name="label_COlevel_13">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -361,9 +226,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="2" column="1">
                <widget class="QLabel" name="label_temp_2">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -371,9 +233,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="3" column="6">
                <widget class="QLabel" name="label_smoke_7">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -381,9 +240,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="3" column="11">
                <widget class="QLabel" name="label_smoke_12">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -391,9 +247,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="2" column="5">
                <widget class="QLabel" name="label_temp_6">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -401,9 +254,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="3" column="2">
                <widget class="QLabel" name="label_smoke_3">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -411,9 +261,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="4" column="5">
                <widget class="QLabel" name="label_COlevel_6">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -421,9 +268,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="1" column="0">
                <widget class="QLabel" name="label_BMStemp_1">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -431,9 +275,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="2" column="2">
                <widget class="QLabel" name="label_temp_3">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -441,9 +282,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="1" column="2">
                <widget class="QLabel" name="label_BMStemp_3">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -451,9 +289,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="2" column="14">
                <widget class="QLabel" name="label_temp_15">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -461,9 +296,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="3" column="12">
                <widget class="QLabel" name="label_smoke_13">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -471,9 +303,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="4" column="11">
                <widget class="QLabel" name="label_COlevel_12">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -481,9 +310,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="2" column="4">
                <widget class="QLabel" name="label_temp_5">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -491,9 +317,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="1" column="4">
                <widget class="QLabel" name="label_BMStemp_5">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -501,9 +324,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="4" column="10">
                <widget class="QLabel" name="label_COlevel_11">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -511,9 +331,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="4" column="14">
                <widget class="QLabel" name="label_COlevel_15">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -521,9 +338,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="2" column="12">
                <widget class="QLabel" name="label_temp_13">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -531,9 +345,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="4" column="15">
                <widget class="QLabel" name="label_COlevel_16">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -541,9 +352,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="4" column="8">
                <widget class="QLabel" name="label_COlevel_9">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -551,9 +359,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="2" column="6">
                <widget class="QLabel" name="label_temp_7">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -561,9 +366,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="3" column="4">
                <widget class="QLabel" name="label_smoke_5">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -571,9 +373,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="1" column="1">
                <widget class="QLabel" name="label_BMStemp_2">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -581,9 +380,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="1" column="13">
                <widget class="QLabel" name="label_BMStemp_14">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -591,9 +387,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="1" column="14">
                <widget class="QLabel" name="label_BMStemp_15">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -601,9 +394,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="2" column="7">
                <widget class="QLabel" name="label_temp_8">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -611,9 +401,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="1" column="7">
                <widget class="QLabel" name="label_BMStemp_8">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -621,9 +408,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="1" column="3">
                <widget class="QLabel" name="label_BMStemp_4">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -631,9 +415,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="4" column="4">
                <widget class="QLabel" name="label_COlevel_5">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -641,9 +422,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="4" column="9">
                <widget class="QLabel" name="label_COlevel_10">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -651,9 +429,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="1" column="6">
                <widget class="QLabel" name="label_BMStemp_7">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -661,9 +436,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="2" column="0">
                <widget class="QLabel" name="label_temp_1">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -671,9 +443,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="3" column="5">
                <widget class="QLabel" name="label_smoke_6">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -681,9 +450,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="1" column="11">
                <widget class="QLabel" name="label_BMStemp_12">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -691,9 +457,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="1" column="12">
                <widget class="QLabel" name="label_BMStemp_13">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -701,9 +464,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="4" column="0">
                <widget class="QLabel" name="label_COlevel_1">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -711,9 +471,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="2" column="15">
                <widget class="QLabel" name="label_temp_16">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -721,9 +478,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="1" column="5">
                <widget class="QLabel" name="label_BMStemp_6">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -731,9 +485,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="3" column="15">
                <widget class="QLabel" name="label_smoke_16">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -741,9 +492,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="4" column="3">
                <widget class="QLabel" name="label_COlevel_4">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -751,9 +499,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="4" column="13">
                <widget class="QLabel" name="label_COlevel_14">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -761,9 +506,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="3" column="8">
                <widget class="QLabel" name="label_smoke_9">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -771,9 +513,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="3" column="10">
                <widget class="QLabel" name="label_smoke_11">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -781,21 +520,6 @@ QScrollBar::handle:horizontal {
               </item>
               <item row="0" column="0">
                <widget class="QLabel" name="label_128">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>1号</string>
                 </property>
@@ -803,21 +527,6 @@ QLabel:hover {
               </item>
               <item row="0" column="1">
                <widget class="QLabel" name="label_129">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>2号</string>
                 </property>
@@ -825,21 +534,6 @@ QLabel:hover {
               </item>
               <item row="0" column="2">
                <widget class="QLabel" name="label_130">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>3号</string>
                 </property>
@@ -847,21 +541,6 @@ QLabel:hover {
               </item>
               <item row="0" column="4">
                <widget class="QLabel" name="label_132">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>5号</string>
                 </property>
@@ -869,21 +548,6 @@ QLabel:hover {
               </item>
               <item row="0" column="3">
                <widget class="QLabel" name="label_131">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>4号</string>
                 </property>
@@ -891,21 +555,6 @@ QLabel:hover {
               </item>
               <item row="0" column="5">
                <widget class="QLabel" name="label_133">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>6号</string>
                 </property>
@@ -913,21 +562,6 @@ QLabel:hover {
               </item>
               <item row="0" column="6">
                <widget class="QLabel" name="label_134">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>7号</string>
                 </property>
@@ -935,21 +569,6 @@ QLabel:hover {
               </item>
               <item row="0" column="7">
                <widget class="QLabel" name="label_135">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>8号</string>
                 </property>
@@ -957,21 +576,6 @@ QLabel:hover {
               </item>
               <item row="0" column="8">
                <widget class="QLabel" name="label_136">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>9号</string>
                 </property>
@@ -979,21 +583,6 @@ QLabel:hover {
               </item>
               <item row="0" column="9">
                <widget class="QLabel" name="label_137">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>10号</string>
                 </property>
@@ -1001,21 +590,6 @@ QLabel:hover {
               </item>
               <item row="0" column="10">
                <widget class="QLabel" name="label_138">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>11号</string>
                 </property>
@@ -1023,21 +597,6 @@ QLabel:hover {
               </item>
               <item row="0" column="11">
                <widget class="QLabel" name="label_139">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>12号</string>
                 </property>
@@ -1045,21 +604,6 @@ QLabel:hover {
               </item>
               <item row="0" column="12">
                <widget class="QLabel" name="label_140">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>13号</string>
                 </property>
@@ -1067,21 +611,6 @@ QLabel:hover {
               </item>
               <item row="0" column="13">
                <widget class="QLabel" name="label_141">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>14号</string>
                 </property>
@@ -1089,21 +618,6 @@ QLabel:hover {
               </item>
               <item row="0" column="14">
                <widget class="QLabel" name="label_142">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>15号</string>
                 </property>
@@ -1111,21 +625,6 @@ QLabel:hover {
               </item>
               <item row="0" column="15">
                <widget class="QLabel" name="label_143">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>16号</string>
                 </property>
@@ -1135,12 +634,6 @@ QLabel:hover {
             </item>
             <item row="6" column="0" colspan="4">
              <widget class="Line" name="line_2">
-              <property name="styleSheet">
-               <string notr="true">QFrame {
-    background-color: rgba(255, 255, 255, 160);
-}
-</string>
-              </property>
               <property name="orientation">
                <enum>Qt::Orientation::Horizontal</enum>
               </property>
@@ -1148,21 +641,6 @@ QLabel:hover {
             </item>
             <item row="10" column="0">
              <widget class="QLabel" name="label_127">
-              <property name="styleSheet">
-               <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-              </property>
               <property name="text">
                <string>CO浓度(ppm)</string>
               </property>
@@ -1170,21 +648,6 @@ QLabel:hover {
             </item>
             <item row="11" column="0">
              <widget class="QLabel" name="label_145">
-              <property name="styleSheet">
-               <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-              </property>
               <property name="text">
                <string>BMS温度(℃)</string>
               </property>
@@ -1198,32 +661,6 @@ QLabel:hover {
                 <height>16777215</height>
                </size>
               </property>
-              <property name="styleSheet">
-               <string notr="true">QPushButton {
-    background-color: #3498db;   /* 按钮背景颜色 */
-    color: white;                /* 字体颜色 */
-    border-radius: 8px;          /* 圆角 */
-    border: 2px solid #2980b9;   /* 边框 */
-    font-size: 16px;             /* 字体大小 */
-    padding: 6px 12px;           /* 内边距 */
-}
-
-QPushButton:hover {
-    background-color: #5dade2;   /* 鼠标悬停背景颜色 */
-    border: 2px solid #3498db;
-}
-
-QPushButton:pressed {
-    background-color: #2e86c1;   /* 按下时背景颜色 */
-    border: 2px solid #1f618d;
-}
-
-QPushButton:disabled {
-    background-color: #bdc3c7;   /* 禁用状态颜色 */
-    color: #7f8c8d;
-    border: 2px solid #95a5a6;
-}</string>
-              </property>
               <property name="text">
                <string>停止监控</string>
               </property>
@@ -1231,21 +668,6 @@ QPushButton:disabled {
             </item>
             <item row="12" column="0">
              <widget class="QLabel" name="label_146">
-              <property name="styleSheet">
-               <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-              </property>
               <property name="text">
                <string>温度值(℃)</string>
               </property>
@@ -1253,21 +675,6 @@ QLabel:hover {
             </item>
             <item row="7" column="0">
              <widget class="QLabel" name="label_124">
-              <property name="styleSheet">
-               <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-              </property>
               <property name="text">
                <string>BMS温度(℃)</string>
               </property>
@@ -1282,12 +689,6 @@ QLabel:hover {
             </item>
             <item row="4" column="0" colspan="4">
              <widget class="Line" name="line">
-              <property name="styleSheet">
-               <string notr="true">QFrame {
-    background-color: rgba(255, 255, 255, 160);
-}
-</string>
-              </property>
               <property name="orientation">
                <enum>Qt::Orientation::Horizontal</enum>
               </property>
@@ -1295,21 +696,6 @@ QLabel:hover {
             </item>
             <item row="9" column="0">
              <widget class="QLabel" name="label_126">
-              <property name="styleSheet">
-               <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-              </property>
               <property name="text">
                <string>烟雾值</string>
               </property>
@@ -1326,23 +712,6 @@ QLabel:hover {
               </item>
               <item row="0" column="7">
                <widget class="QLabel" name="label_92">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>7</string>
                 </property>
@@ -1420,23 +789,6 @@ QLabel:hover {
               </item>
               <item row="0" column="6">
                <widget class="QLabel" name="label_91">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>6</string>
                 </property>
@@ -1465,23 +817,6 @@ QLabel:hover {
               </item>
               <item row="6" column="1">
                <widget class="QLabel" name="label_104">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>17</string>
                 </property>
@@ -1489,23 +824,6 @@ QLabel:hover {
               </item>
               <item row="6" column="3">
                <widget class="QLabel" name="label_106">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>19</string>
                 </property>
@@ -1513,23 +831,6 @@ QLabel:hover {
               </item>
               <item row="0" column="8">
                <widget class="QLabel" name="label_93">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>8</string>
                 </property>
@@ -1537,23 +838,6 @@ QLabel:hover {
               </item>
               <item row="6" column="7">
                <widget class="QLabel" name="label_110">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>23</string>
                 </property>
@@ -1561,23 +845,6 @@ QLabel:hover {
               </item>
               <item row="3" column="5">
                <widget class="QLabel" name="label_100">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>13</string>
                 </property>
@@ -1585,21 +852,6 @@ QLabel:hover {
               </item>
               <item row="5" column="0">
                <widget class="QLabel" name="label_95">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>(9-16)#探头类型</string>
                 </property>
@@ -1656,23 +908,6 @@ QLabel:hover {
               </item>
               <item row="6" column="5">
                <widget class="QLabel" name="label_108">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>21</string>
                 </property>
@@ -1694,23 +929,6 @@ QLabel:hover {
               </item>
               <item row="6" column="8">
                <widget class="QLabel" name="label_111">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>24</string>
                 </property>
@@ -1732,23 +950,6 @@ QLabel:hover {
               </item>
               <item row="0" column="5">
                <widget class="QLabel" name="label_90">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>5</string>
                 </property>
@@ -1756,23 +957,6 @@ QLabel:hover {
               </item>
               <item row="6" column="2">
                <widget class="QLabel" name="label_105">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>18</string>
                 </property>
@@ -1780,23 +964,6 @@ QLabel:hover {
               </item>
               <item row="6" column="6">
                <widget class="QLabel" name="label_109">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>22</string>
                 </property>
@@ -1804,23 +971,6 @@ QLabel:hover {
               </item>
               <item row="3" column="2">
                <widget class="QLabel" name="label_97">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>10</string>
                 </property>
@@ -1828,23 +978,6 @@ QLabel:hover {
               </item>
               <item row="9" column="1">
                <widget class="QLabel" name="label_114">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>25</string>
                 </property>
@@ -1852,23 +985,6 @@ QLabel:hover {
               </item>
               <item row="0" column="4">
                <widget class="QLabel" name="label_89">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>4</string>
                 </property>
@@ -1883,21 +999,6 @@ QLabel:hover {
               </item>
               <item row="2" column="0">
                <widget class="QLabel" name="label_85">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>(1-8)#探头类型</string>
                 </property>
@@ -1919,23 +1020,6 @@ QLabel:hover {
               </item>
               <item row="3" column="4">
                <widget class="QLabel" name="label_99">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>12</string>
                 </property>
@@ -1978,23 +1062,6 @@ QLabel:hover {
               </item>
               <item row="3" column="6">
                <widget class="QLabel" name="label_101">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>14</string>
                 </property>
@@ -2002,21 +1069,6 @@ QLabel:hover {
               </item>
               <item row="7" column="0">
                <widget class="QLabel" name="label_113">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>(17-24)#探头状态</string>
                 </property>
@@ -2038,23 +1090,6 @@ QLabel:hover {
               </item>
               <item row="0" column="2">
                <widget class="QLabel" name="label_87">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>2</string>
                 </property>
@@ -2076,23 +1111,6 @@ QLabel:hover {
               </item>
               <item row="3" column="3">
                <widget class="QLabel" name="label_98">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>11</string>
                 </property>
@@ -2100,23 +1118,6 @@ QLabel:hover {
               </item>
               <item row="3" column="7">
                <widget class="QLabel" name="label_102">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>15</string>
                 </property>
@@ -2138,21 +1139,6 @@ QLabel:hover {
               </item>
               <item row="4" column="0">
                <widget class="QLabel" name="label_94">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>9-16)#探头状态</string>
                 </property>
@@ -2167,23 +1153,6 @@ QLabel:hover {
               </item>
               <item row="3" column="8">
                <widget class="QLabel" name="label_103">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>16</string>
                 </property>
@@ -2205,21 +1174,6 @@ QLabel:hover {
               </item>
               <item row="1" column="0">
                <widget class="QLabel" name="label_84">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>(1-8)#探头状态</string>
                 </property>
@@ -2234,21 +1188,6 @@ QLabel:hover {
               </item>
               <item row="8" column="0">
                <widget class="QLabel" name="label_112">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>17-24)#探头类型</string>
                 </property>
@@ -2256,23 +1195,6 @@ QLabel:hover {
               </item>
               <item row="0" column="3">
                <widget class="QLabel" name="label_88">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>3</string>
                 </property>
@@ -2287,21 +1209,6 @@ QLabel:hover {
               </item>
               <item row="10" column="0">
                <widget class="QLabel" name="label_116">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>(25-32)#探头状态</string>
                 </property>
@@ -2309,23 +1216,6 @@ QLabel:hover {
               </item>
               <item row="6" column="4">
                <widget class="QLabel" name="label_107">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>20</string>
                 </property>
@@ -2354,23 +1244,6 @@ QLabel:hover {
               </item>
               <item row="3" column="1">
                <widget class="QLabel" name="label_96">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>9</string>
                 </property>
@@ -2385,23 +1258,6 @@ QLabel:hover {
               </item>
               <item row="0" column="1">
                <widget class="QLabel" name="label_86">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>1</string>
                 </property>
@@ -2409,21 +1265,6 @@ QLabel:hover {
               </item>
               <item row="11" column="0">
                <widget class="QLabel" name="label_115">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>(25-32)#探头类型</string>
                 </property>
@@ -2431,23 +1272,6 @@ QLabel:hover {
               </item>
               <item row="9" column="2">
                <widget class="QLabel" name="label_117">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>26</string>
                 </property>
@@ -2455,23 +1279,6 @@ QLabel:hover {
               </item>
               <item row="9" column="3">
                <widget class="QLabel" name="label_118">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>27</string>
                 </property>
@@ -2479,23 +1286,6 @@ QLabel:hover {
               </item>
               <item row="9" column="4">
                <widget class="QLabel" name="label_119">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>28</string>
                 </property>
@@ -2503,23 +1293,6 @@ QLabel:hover {
               </item>
               <item row="9" column="5">
                <widget class="QLabel" name="label_120">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>29</string>
                 </property>
@@ -2527,23 +1300,6 @@ QLabel:hover {
               </item>
               <item row="9" column="6">
                <widget class="QLabel" name="label_121">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>30</string>
                 </property>
@@ -2551,23 +1307,6 @@ QLabel:hover {
               </item>
               <item row="9" column="7">
                <widget class="QLabel" name="label_122">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>31</string>
                 </property>
@@ -2575,23 +1314,6 @@ QLabel:hover {
               </item>
               <item row="9" column="8">
                <widget class="QLabel" name="label_123">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #f1f1f1;   /* 背景颜色 */
-    color: #333333;              /* 文字颜色 */
-    font-family: &quot;Arial&quot;;        /* 字体 */
-    font-size: 11px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    padding: 5px;                /* 内边距，增加一些留白 */
-    border: 1px solid #dcdcdc;   /* 边框，稍微浅一点的颜色 */
-}
-
-QLabel:hover {
-    background-color: #e0e0e0;   /* 鼠标悬停时背景颜色 */
-    color: #2c3e50;              /* 悬停时文字颜色 */
-}
-</string>
-                </property>
                 <property name="text">
                  <string>32</string>
                 </property>
@@ -2713,21 +1435,6 @@ QLabel:hover {
             </item>
             <item row="8" column="0">
              <widget class="QLabel" name="label_125">
-              <property name="styleSheet">
-               <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-              </property>
               <property name="text">
                <string>温度值(℃)</string>
               </property>
@@ -2737,9 +1444,6 @@ QLabel:hover {
              <layout class="QGridLayout" name="gridLayout_4">
               <item row="4" column="10">
                <widget class="QLabel" name="label_COlevel_27">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2747,9 +1451,6 @@ QLabel:hover {
               </item>
               <item row="3" column="4">
                <widget class="QLabel" name="label_smoke_21">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2757,9 +1458,6 @@ QLabel:hover {
               </item>
               <item row="2" column="13">
                <widget class="QLabel" name="label_temp_30">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2767,9 +1465,6 @@ QLabel:hover {
               </item>
               <item row="4" column="3">
                <widget class="QLabel" name="label_COlevel_20">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2777,9 +1472,6 @@ QLabel:hover {
               </item>
               <item row="4" column="13">
                <widget class="QLabel" name="label_COlevel_30">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2787,9 +1479,6 @@ QLabel:hover {
               </item>
               <item row="4" column="14">
                <widget class="QLabel" name="label_COlevel_31">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2797,9 +1486,6 @@ QLabel:hover {
               </item>
               <item row="2" column="1">
                <widget class="QLabel" name="label_temp_18">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2807,9 +1493,6 @@ QLabel:hover {
               </item>
               <item row="1" column="4">
                <widget class="QLabel" name="label_BMStemp_21">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2817,9 +1500,6 @@ QLabel:hover {
               </item>
               <item row="3" column="8">
                <widget class="QLabel" name="label_smoke_25">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2827,9 +1507,6 @@ QLabel:hover {
               </item>
               <item row="2" column="15">
                <widget class="QLabel" name="label_temp_32">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2837,9 +1514,6 @@ QLabel:hover {
               </item>
               <item row="4" column="2">
                <widget class="QLabel" name="label_COlevel_19">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2847,9 +1521,6 @@ QLabel:hover {
               </item>
               <item row="4" column="11">
                <widget class="QLabel" name="label_COlevel_28">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2857,9 +1528,6 @@ QLabel:hover {
               </item>
               <item row="2" column="5">
                <widget class="QLabel" name="label_temp_22">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2867,9 +1535,6 @@ QLabel:hover {
               </item>
               <item row="3" column="14">
                <widget class="QLabel" name="label_smoke_31">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2877,9 +1542,6 @@ QLabel:hover {
               </item>
               <item row="2" column="2">
                <widget class="QLabel" name="label_temp_19">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2887,9 +1549,6 @@ QLabel:hover {
               </item>
               <item row="2" column="3">
                <widget class="QLabel" name="label_temp_20">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2897,9 +1556,6 @@ QLabel:hover {
               </item>
               <item row="3" column="7">
                <widget class="QLabel" name="label_smoke_24">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2907,9 +1563,6 @@ QLabel:hover {
               </item>
               <item row="2" column="8">
                <widget class="QLabel" name="label_temp_25">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2917,9 +1570,6 @@ QLabel:hover {
               </item>
               <item row="3" column="6">
                <widget class="QLabel" name="label_smoke_23">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2927,9 +1577,6 @@ QLabel:hover {
               </item>
               <item row="2" column="12">
                <widget class="QLabel" name="label_temp_29">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2937,9 +1584,6 @@ QLabel:hover {
               </item>
               <item row="3" column="10">
                <widget class="QLabel" name="label_smoke_27">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2947,9 +1591,6 @@ QLabel:hover {
               </item>
               <item row="1" column="1">
                <widget class="QLabel" name="label_BMStemp_18">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2957,9 +1598,6 @@ QLabel:hover {
               </item>
               <item row="1" column="0">
                <widget class="QLabel" name="label_BMStemp_17">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2967,9 +1605,6 @@ QLabel:hover {
               </item>
               <item row="1" column="12">
                <widget class="QLabel" name="label_BMStemp_29">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2977,9 +1612,6 @@ QLabel:hover {
               </item>
               <item row="1" column="7">
                <widget class="QLabel" name="label_BMStemp_24">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2987,9 +1619,6 @@ QLabel:hover {
               </item>
               <item row="3" column="5">
                <widget class="QLabel" name="label_smoke_22">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -2997,9 +1626,6 @@ QLabel:hover {
               </item>
               <item row="2" column="9">
                <widget class="QLabel" name="label_temp_26">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3007,9 +1633,6 @@ QLabel:hover {
               </item>
               <item row="4" column="8">
                <widget class="QLabel" name="label_COlevel_25">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3017,9 +1640,6 @@ QLabel:hover {
               </item>
               <item row="4" column="12">
                <widget class="QLabel" name="label_COlevel_29">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3027,9 +1647,6 @@ QLabel:hover {
               </item>
               <item row="1" column="8">
                <widget class="QLabel" name="label_BMStemp_25">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3037,9 +1654,6 @@ QLabel:hover {
               </item>
               <item row="1" column="2">
                <widget class="QLabel" name="label_BMStemp_19">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3047,9 +1661,6 @@ QLabel:hover {
               </item>
               <item row="3" column="3">
                <widget class="QLabel" name="label_smoke_20">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3057,9 +1668,6 @@ QLabel:hover {
               </item>
               <item row="4" column="5">
                <widget class="QLabel" name="label_COlevel_22">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3067,9 +1675,6 @@ QLabel:hover {
               </item>
               <item row="2" column="10">
                <widget class="QLabel" name="label_temp_27">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3077,9 +1682,6 @@ QLabel:hover {
               </item>
               <item row="3" column="1">
                <widget class="QLabel" name="label_smoke_18">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3087,9 +1689,6 @@ QLabel:hover {
               </item>
               <item row="4" column="7">
                <widget class="QLabel" name="label_COlevel_24">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3097,9 +1696,6 @@ QLabel:hover {
               </item>
               <item row="4" column="6">
                <widget class="QLabel" name="label_COlevel_23">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3107,9 +1703,6 @@ QLabel:hover {
               </item>
               <item row="3" column="13">
                <widget class="QLabel" name="label_smoke_30">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3117,9 +1710,6 @@ QLabel:hover {
               </item>
               <item row="4" column="4">
                <widget class="QLabel" name="label_COlevel_21">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3127,9 +1717,6 @@ QLabel:hover {
               </item>
               <item row="2" column="7">
                <widget class="QLabel" name="label_temp_24">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3137,9 +1724,6 @@ QLabel:hover {
               </item>
               <item row="2" column="14">
                <widget class="QLabel" name="label_temp_31">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3147,9 +1731,6 @@ QLabel:hover {
               </item>
               <item row="4" column="0">
                <widget class="QLabel" name="label_COlevel_17">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3157,9 +1738,6 @@ QLabel:hover {
               </item>
               <item row="3" column="12">
                <widget class="QLabel" name="label_smoke_29">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3167,9 +1745,6 @@ QLabel:hover {
               </item>
               <item row="3" column="2">
                <widget class="QLabel" name="label_smoke_19">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3177,9 +1752,6 @@ QLabel:hover {
               </item>
               <item row="1" column="13">
                <widget class="QLabel" name="label_BMStemp_30">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3187,9 +1759,6 @@ QLabel:hover {
               </item>
               <item row="3" column="9">
                <widget class="QLabel" name="label_smoke_26">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3197,9 +1766,6 @@ QLabel:hover {
               </item>
               <item row="1" column="3">
                <widget class="QLabel" name="label_BMStemp_20">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3207,9 +1773,6 @@ QLabel:hover {
               </item>
               <item row="4" column="9">
                <widget class="QLabel" name="label_COlevel_26">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3217,9 +1780,6 @@ QLabel:hover {
               </item>
               <item row="1" column="11">
                <widget class="QLabel" name="label_BMStemp_28">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3227,9 +1787,6 @@ QLabel:hover {
               </item>
               <item row="1" column="14">
                <widget class="QLabel" name="label_BMStemp_31">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3237,9 +1794,6 @@ QLabel:hover {
               </item>
               <item row="4" column="15">
                <widget class="QLabel" name="label_COlevel_32">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3247,9 +1801,6 @@ QLabel:hover {
               </item>
               <item row="3" column="11">
                <widget class="QLabel" name="label_smoke_28">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3257,9 +1808,6 @@ QLabel:hover {
               </item>
               <item row="1" column="10">
                <widget class="QLabel" name="label_BMStemp_27">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3267,9 +1815,6 @@ QLabel:hover {
               </item>
               <item row="1" column="15">
                <widget class="QLabel" name="label_BMStemp_32">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3277,9 +1822,6 @@ QLabel:hover {
               </item>
               <item row="2" column="0">
                <widget class="QLabel" name="label_temp_17">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3287,9 +1829,6 @@ QLabel:hover {
               </item>
               <item row="2" column="4">
                <widget class="QLabel" name="label_temp_21">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3297,9 +1836,6 @@ QLabel:hover {
               </item>
               <item row="3" column="0">
                <widget class="QLabel" name="label_smoke_17">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3307,9 +1843,6 @@ QLabel:hover {
               </item>
               <item row="1" column="5">
                <widget class="QLabel" name="label_BMStemp_22">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3317,9 +1850,6 @@ QLabel:hover {
               </item>
               <item row="3" column="15">
                <widget class="QLabel" name="label_smoke_32">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3327,9 +1857,6 @@ QLabel:hover {
               </item>
               <item row="2" column="11">
                <widget class="QLabel" name="label_temp_28">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3337,9 +1864,6 @@ QLabel:hover {
               </item>
               <item row="4" column="1">
                <widget class="QLabel" name="label_COlevel_18">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3347,9 +1871,6 @@ QLabel:hover {
               </item>
               <item row="1" column="6">
                <widget class="QLabel" name="label_BMStemp_23">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3357,9 +1878,6 @@ QLabel:hover {
               </item>
               <item row="1" column="9">
                <widget class="QLabel" name="label_BMStemp_26">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3367,9 +1885,6 @@ QLabel:hover {
               </item>
               <item row="2" column="6">
                <widget class="QLabel" name="label_temp_23">
-                <property name="styleSheet">
-                 <string notr="true"/>
-                </property>
                 <property name="text">
                  <string>——</string>
                 </property>
@@ -3377,21 +1892,6 @@ QLabel:hover {
               </item>
               <item row="0" column="0">
                <widget class="QLabel" name="label_144">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>17号</string>
                 </property>
@@ -3399,21 +1899,6 @@ QLabel:hover {
               </item>
               <item row="0" column="1">
                <widget class="QLabel" name="label_149">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>18号</string>
                 </property>
@@ -3421,21 +1906,6 @@ QLabel:hover {
               </item>
               <item row="0" column="2">
                <widget class="QLabel" name="label_150">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>19号</string>
                 </property>
@@ -3443,21 +1913,6 @@ QLabel:hover {
               </item>
               <item row="0" column="3">
                <widget class="QLabel" name="label_151">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>20号</string>
                 </property>
@@ -3465,21 +1920,6 @@ QLabel:hover {
               </item>
               <item row="0" column="4">
                <widget class="QLabel" name="label_152">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>21号</string>
                 </property>
@@ -3487,21 +1927,6 @@ QLabel:hover {
               </item>
               <item row="0" column="5">
                <widget class="QLabel" name="label_153">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>22号</string>
                 </property>
@@ -3509,21 +1934,6 @@ QLabel:hover {
               </item>
               <item row="0" column="6">
                <widget class="QLabel" name="label_154">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>23号</string>
                 </property>
@@ -3531,21 +1941,6 @@ QLabel:hover {
               </item>
               <item row="0" column="7">
                <widget class="QLabel" name="label_155">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>24号</string>
                 </property>
@@ -3553,21 +1948,6 @@ QLabel:hover {
               </item>
               <item row="0" column="8">
                <widget class="QLabel" name="label_156">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>25号</string>
                 </property>
@@ -3575,21 +1955,6 @@ QLabel:hover {
               </item>
               <item row="0" column="9">
                <widget class="QLabel" name="label_157">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>26号</string>
                 </property>
@@ -3597,21 +1962,6 @@ QLabel:hover {
               </item>
               <item row="0" column="10">
                <widget class="QLabel" name="label_158">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>27号</string>
                 </property>
@@ -3619,21 +1969,6 @@ QLabel:hover {
               </item>
               <item row="0" column="11">
                <widget class="QLabel" name="label_159">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>28号</string>
                 </property>
@@ -3641,21 +1976,6 @@ QLabel:hover {
               </item>
               <item row="0" column="12">
                <widget class="QLabel" name="label_160">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>29号</string>
                 </property>
@@ -3663,21 +1983,6 @@ QLabel:hover {
               </item>
               <item row="0" column="13">
                <widget class="QLabel" name="label_161">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>30号</string>
                 </property>
@@ -3685,21 +1990,6 @@ QLabel:hover {
               </item>
               <item row="0" column="14">
                <widget class="QLabel" name="label_162">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>31号</string>
                 </property>
@@ -3707,21 +1997,6 @@ QLabel:hover {
               </item>
               <item row="0" column="15">
                <widget class="QLabel" name="label_163">
-                <property name="styleSheet">
-                 <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                </property>
                 <property name="text">
                  <string>32号</string>
                 </property>
@@ -3737,32 +2012,6 @@ QLabel:hover {
                 <height>16777215</height>
                </size>
               </property>
-              <property name="styleSheet">
-               <string notr="true">QPushButton {
-    background-color: #3498db;   /* 按钮背景颜色 */
-    color: white;                /* 字体颜色 */
-    border-radius: 8px;          /* 圆角 */
-    border: 2px solid #2980b9;   /* 边框 */
-    font-size: 16px;             /* 字体大小 */
-    padding: 6px 12px;           /* 内边距 */
-}
-
-QPushButton:hover {
-    background-color: #5dade2;   /* 鼠标悬停背景颜色 */
-    border: 2px solid #3498db;
-}
-
-QPushButton:pressed {
-    background-color: #2e86c1;   /* 按下时背景颜色 */
-    border: 2px solid #1f618d;
-}
-
-QPushButton:disabled {
-    background-color: #bdc3c7;   /* 禁用状态颜色 */
-    color: #7f8c8d;
-    border: 2px solid #95a5a6;
-}</string>
-              </property>
               <property name="text">
                <string>开始监控</string>
               </property>
@@ -3770,21 +2019,6 @@ QPushButton:disabled {
             </item>
             <item row="13" column="0">
              <widget class="QLabel" name="label_147">
-              <property name="styleSheet">
-               <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-              </property>
               <property name="text">
                <string>温度值(℃)</string>
               </property>
@@ -3792,17 +2026,11 @@ QLabel:hover {
             </item>
             <item row="3" column="0" colspan="4">
              <widget class="QWidget" name="widget" native="true">
-              <property name="styleSheet">
-               <string notr="true"/>
-              </property>
               <layout class="QGridLayout" name="gridLayout_8">
                <item row="0" column="0">
                 <layout class="QGridLayout" name="gridLayout_2">
                  <item row="3" column="9">
                   <widget class="QLabel" name="lblSprayStateFault">
-                   <property name="styleSheet">
-                    <string notr="true"/>
-                   </property>
                    <property name="text">
                     <string>——</string>
                    </property>
@@ -3810,9 +2038,6 @@ QLabel:hover {
                  </item>
                  <item row="3" column="7">
                   <widget class="QLabel" name="lblBusOpen">
-                   <property name="styleSheet">
-                    <string notr="true"/>
-                   </property>
                    <property name="text">
                     <string>——</string>
                    </property>
@@ -3827,23 +2052,6 @@ QLabel:hover {
                  </item>
                  <item row="0" column="10">
                   <widget class="QLabel" name="label_7">
-                   <property name="styleSheet">
-                    <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 18px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-    border-radius: 6px;          /* 圆角 */
-    padding: 4px;                /* 内边距 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                   </property>
                    <property name="text">
                     <string>超温1级报警:</string>
                    </property>
@@ -3851,9 +2059,6 @@ QLabel:hover {
                  </item>
                  <item row="0" column="7">
                   <widget class="QLabel" name="lblVersion">
-                   <property name="styleSheet">
-                    <string notr="true"/>
-                   </property>
                    <property name="text">
                     <string>——</string>
                    </property>
@@ -3861,9 +2066,6 @@ QLabel:hover {
                  </item>
                  <item row="0" column="9">
                   <widget class="QLabel" name="lblAlarmLevel2">
-                   <property name="styleSheet">
-                    <string notr="true"/>
-                   </property>
                    <property name="text">
                     <string>——</string>
                    </property>
@@ -3871,9 +2073,6 @@ QLabel:hover {
                  </item>
                  <item row="7" column="1">
                   <widget class="QLabel" name="lblAgentSprayed">
-                   <property name="styleSheet">
-                    <string notr="true"/>
-                   </property>
                    <property name="text">
                     <string>——</string>
                    </property>
@@ -3881,9 +2080,6 @@ QLabel:hover {
                  </item>
                  <item row="0" column="3">
                   <widget class="QLabel" name="lblBatteryNo">
-                   <property name="styleSheet">
-                    <string notr="true"/>
-                   </property>
                    <property name="text">
                     <string>——</string>
                    </property>
@@ -3891,9 +2087,6 @@ QLabel:hover {
                  </item>
                  <item row="3" column="3">
                   <widget class="QLabel" name="lblStorageFault">
-                   <property name="styleSheet">
-                    <string notr="true"/>
-                   </property>
                    <property name="text">
                     <string>——</string>
                    </property>
@@ -3901,23 +2094,6 @@ QLabel:hover {
                  </item>
                  <item row="3" column="8">
                   <widget class="QLabel" name="label_15">
-                   <property name="styleSheet">
-                    <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 18px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-    border-radius: 6px;          /* 圆角 */
-    padding: 4px;                /* 内边距 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                   </property>
                    <property name="text">
                     <string>喷放状态异常:</string>
                    </property>
@@ -3925,9 +2101,6 @@ QLabel:hover {
                  </item>
                  <item row="0" column="11">
                   <widget class="QLabel" name="lblAlarmLevel1">
-                   <property name="styleSheet">
-                    <string notr="true"/>
-                   </property>
                    <property name="text">
                     <string>——</string>
                    </property>
@@ -3935,24 +2108,6 @@ QLabel:hover {
                  </item>
                  <item row="3" column="6">
                   <widget class="QLabel" name="label_10">
-                   <property name="styleSheet">
-                    <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 18px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-    border-radius: 6px;          /* 圆角 */
-    padding: 4px;                /* 内边距 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}
-</string>
-                   </property>
                    <property name="text">
                     <string>总线开路:</string>
                    </property>
@@ -3960,23 +2115,6 @@ QLabel:hover {
                  </item>
                  <item row="3" column="2">
                   <widget class="QLabel" name="label_6">
-                   <property name="styleSheet">
-                    <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 18px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-    border-radius: 6px;          /* 圆角 */
-    padding: 4px;                /* 内边距 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                   </property>
                    <property name="text">
                     <string>存储故障:</string>
                    </property>
@@ -3984,23 +2122,6 @@ QLabel:hover {
                  </item>
                  <item row="0" column="0">
                   <widget class="QLabel" name="label_2">
-                   <property name="styleSheet">
-                    <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 18px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-    border-radius: 6px;          /* 圆角 */
-    padding: 4px;                /* 内边距 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                   </property>
                    <property name="text">
                     <string>心跳:</string>
                    </property>
@@ -4008,9 +2129,6 @@ QLabel:hover {
                  </item>
                  <item row="7" column="3">
                   <widget class="QLabel" name="lblValveStarted">
-                   <property name="styleSheet">
-                    <string notr="true"/>
-                   </property>
                    <property name="text">
                     <string>——</string>
                    </property>
@@ -4018,9 +2136,6 @@ QLabel:hover {
                  </item>
                  <item row="0" column="5">
                   <widget class="QLabel" name="lblDeviceIP">
-                   <property name="styleSheet">
-                    <string notr="true"/>
-                   </property>
                    <property name="text">
                     <string>——</string>
                    </property>
@@ -4028,9 +2143,6 @@ QLabel:hover {
                  </item>
                  <item row="3" column="1">
                   <widget class="QLabel" name="lblBmsTimeout">
-                   <property name="styleSheet">
-                    <string notr="true"/>
-                   </property>
                    <property name="text">
                     <string>——</string>
                    </property>
@@ -4038,23 +2150,6 @@ QLabel:hover {
                  </item>
                  <item row="7" column="2">
                   <widget class="QLabel" name="label_16">
-                   <property name="styleSheet">
-                    <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 18px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-    border-radius: 6px;          /* 圆角 */
-    padding: 4px;                /* 内边距 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                   </property>
                    <property name="text">
                     <string>电磁阀启动:</string>
                    </property>
@@ -4062,23 +2157,6 @@ QLabel:hover {
                  </item>
                  <item row="0" column="2">
                   <widget class="QLabel" name="label_4">
-                   <property name="styleSheet">
-                    <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 18px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-    border-radius: 6px;          /* 圆角 */
-    padding: 4px;                /* 内边距 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                   </property>
                    <property name="text">
                     <string>电池柜编号:</string>
                    </property>
@@ -4086,23 +2164,6 @@ QLabel:hover {
                  </item>
                  <item row="0" column="8">
                   <widget class="QLabel" name="label_5">
-                   <property name="styleSheet">
-                    <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 18px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-    border-radius: 6px;          /* 圆角 */
-    padding: 4px;                /* 内边距 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                   </property>
                    <property name="text">
                     <string>超温2级报警:</string>
                    </property>
@@ -4110,9 +2171,6 @@ QLabel:hover {
                  </item>
                  <item row="3" column="5">
                   <widget class="QLabel" name="lblBusShort">
-                   <property name="styleSheet">
-                    <string notr="true"/>
-                   </property>
                    <property name="text">
                     <string>——</string>
                    </property>
@@ -4120,23 +2178,6 @@ QLabel:hover {
                  </item>
                  <item row="0" column="4">
                   <widget class="QLabel" name="label_17">
-                   <property name="styleSheet">
-                    <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 18px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-    border-radius: 6px;          /* 圆角 */
-    padding: 4px;                /* 内边距 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                   </property>
                    <property name="text">
                     <string>源IP:</string>
                    </property>
@@ -4144,23 +2185,6 @@ QLabel:hover {
                  </item>
                  <item row="3" column="4">
                   <widget class="QLabel" name="label_8">
-                   <property name="styleSheet">
-                    <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 18px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-    border-radius: 6px;          /* 圆角 */
-    padding: 4px;                /* 内边距 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                   </property>
                    <property name="text">
                     <string>总线短路:</string>
                    </property>
@@ -4168,23 +2192,6 @@ QLabel:hover {
                  </item>
                  <item row="7" column="0">
                   <widget class="QLabel" name="label_13">
-                   <property name="styleSheet">
-                    <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 18px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-    border-radius: 6px;          /* 圆角 */
-    padding: 4px;                /* 内边距 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                   </property>
                    <property name="text">
                     <string>灭火剂已喷放:</string>
                    </property>
@@ -4192,23 +2199,6 @@ QLabel:hover {
                  </item>
                  <item row="3" column="0">
                   <widget class="QLabel" name="label_9">
-                   <property name="styleSheet">
-                    <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 18px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-    border-radius: 6px;          /* 圆角 */
-    padding: 4px;                /* 内边距 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                   </property>
                    <property name="text">
                     <string>BMS通信超时:</string>
                    </property>
@@ -4216,23 +2206,6 @@ QLabel:hover {
                  </item>
                  <item row="3" column="10">
                   <widget class="QLabel" name="label_18">
-                   <property name="styleSheet">
-                    <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 18px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-    border-radius: 6px;          /* 圆角 */
-    padding: 4px;                /* 内边距 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                   </property>
                    <property name="text">
                     <string>灭火罐压力异常:</string>
                    </property>
@@ -4240,9 +2213,6 @@ QLabel:hover {
                  </item>
                  <item row="3" column="11">
                   <widget class="QLabel" name="lblTankPressureAbnormal">
-                   <property name="styleSheet">
-                    <string notr="true"/>
-                   </property>
                    <property name="text">
                     <string>——</string>
                    </property>
@@ -4250,23 +2220,6 @@ QLabel:hover {
                  </item>
                  <item row="0" column="6">
                   <widget class="QLabel" name="label_11">
-                   <property name="styleSheet">
-                    <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 18px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-    border-radius: 6px;          /* 圆角 */
-    padding: 4px;                /* 内边距 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-                   </property>
                    <property name="text">
                     <string>软件版本:</string>
                    </property>
@@ -4279,21 +2232,6 @@ QLabel:hover {
             </item>
             <item row="14" column="0">
              <widget class="QLabel" name="label_148">
-              <property name="styleSheet">
-               <string notr="true">QLabel {
-    background-color: #2c3e50;   /* 背景颜色 */
-    color: #ecf0f1;              /* 文字颜色 */
-    font-family: &quot;Microsoft YaHei&quot;;  /* 字体（可换成你需要的） */
-    font-size: 12px;             /* 字号 */
-    font-weight: bold;           /* 粗体 */
-    border: 2px solid #34495e;   /* 边框 */
-}
-
-QLabel:hover {
-    background-color: #3d566e;   /* 鼠标悬停时背景颜色 */
-    color: #ffffff;
-}</string>
-              </property>
               <property name="text">
                <string>CO浓度(ppm)</string>
               </property>
