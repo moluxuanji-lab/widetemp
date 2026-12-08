@@ -10,6 +10,9 @@
 #include <functional>
 #include <QLabel>
 #include <QPainter>
+#include <QProxyStyle>
+#include <QPushButton>
+#include <QSpinBox>
 #include <QSettings>
 #include <QStyleHints>
 #include <QVBoxLayout>
@@ -20,6 +23,53 @@
 #include <qt_windows.h>
 #endif
 namespace FluentUI {
+class WidgetStyle final : public QProxyStyle
+{
+public:
+    WidgetStyle() : QProxyStyle(QStringLiteral("Fusion")) {}
+    int styleHint(StyleHint hint, const QStyleOption *option = nullptr,
+                  const QWidget *widget = nullptr, QStyleHintReturn *result = nullptr) const override
+    {
+        // Use an item-view popup rather than the menu delegate for combo boxes.
+        if (hint == SH_ComboBox_Popup)
+            return 0;
+        return QProxyStyle::styleHint(hint, option, widget, result);
+    }
+};
+inline QWidget *numberBox(QSpinBox *input, const QString &lessName, const QString &moreName,
+                          const QString &controlPrefix)
+{
+    auto *box = new QWidget(input->parentWidget());
+    auto *row = new QHBoxLayout(box);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(4);
+    input->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    input->setAlignment(Qt::AlignHCenter);
+    input->setMinimumWidth(54);
+    row->addWidget(input, 1);
+    const auto stepButton = [box, row, &controlPrefix](const QString &sign,
+                                                      const QString &name, const QString &suffix) {
+        auto *button = new QPushButton(sign, box);
+        button->setObjectName(controlPrefix + suffix);
+        button->setAccessibleName(name);
+        button->setToolTip(name);
+        button->setMinimumSize(32, 32);
+        button->setMaximumWidth(36);
+        row->addWidget(button);
+        return button;
+    };
+    auto *less = stepButton(QStringLiteral("−"), lessName, QStringLiteral("Decrease"));
+    auto *more = stepButton(QStringLiteral("+"), moreName, QStringLiteral("Increase"));
+    QObject::connect(less, &QPushButton::clicked, input, &QSpinBox::stepDown);
+    QObject::connect(more, &QPushButton::clicked, input, &QSpinBox::stepUp);
+    const auto sync = [input, less, more](int value) {
+        less->setEnabled(value > input->minimum());
+        more->setEnabled(value < input->maximum());
+    };
+    QObject::connect(input, QOverload<int>::of(&QSpinBox::valueChanged), box, sync);
+    sync(input->value());
+    return box;
+}
 inline QSettings settings()
 {
     return QSettings(QSettings::IniFormat, QSettings::UserScope,
@@ -264,6 +314,7 @@ QLabel[tone="warning"] { color:%11; font-weight:600; }
 QLabel[tone="accent"] { color:%7; font-weight:600; }
 QLabel[detectorHeading="true"] { background:%2; font-weight:600; padding:5px; }
 QLabel[detectorRow="true"] { border-bottom:1px solid %6; }
+QFrame[canStatusRow="true"] { border-bottom:1px solid %6; }
 QLabel#modbusUptimeState,QLabel#modbusDetectorState { background:%2; color:%5; border-radius:5px; padding:4px 8px; }
 QListWidget#primaryNav { background:transparent; border:0; outline:none; }
 QListWidget#primaryNav::item { padding:6px 9px; border:1px solid transparent; border-radius:5px; }
@@ -286,7 +337,10 @@ QPushButton#settingsNav:checked { border:1px solid %7; background:%3; }
 QLineEdit,QSpinBox,QComboBox,QTextEdit,QPlainTextEdit,QDateTimeEdit { border:1px solid %12; border-radius:5px; padding:4px 6px; background:%3; }
 QComboBox QAbstractItemView { background:%3; color:%4; border:1px solid %12; selection-background-color:%7; selection-color:%8; outline:none; }
 QComboBox QAbstractItemView::item { background:%3; color:%4; }
-QComboBox QAbstractItemView::item:selected, QComboBox QAbstractItemView::item:hover { background:%7; color:%8; }
+QComboBox { padding-right:28px; }
+QComboBox::drop-down { subcontrol-origin:padding; subcontrol-position:top right; width:26px; border:0; background:transparent; }
+QComboBox QAbstractItemView::item:hover { background:%2; color:%4; }
+QComboBox QAbstractItemView::item:selected { background:%7; color:%8; }
 QPushButton:focus,QToolButton:focus,QLineEdit:focus,QSpinBox:focus,QComboBox:focus,QTextEdit:focus,QPlainTextEdit:focus,QDateTimeEdit:focus,QTableView:focus { border-color:%7; }
 QCheckBox:focus { border:1px solid %7; }
 QTableView { background:%3; alternate-background-color:%2; border:1px solid %12; }

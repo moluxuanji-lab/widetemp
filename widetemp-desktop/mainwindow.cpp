@@ -275,33 +275,10 @@ MainWindow::MainWindow(QWidget *parent)
     countLabel->setBuddy(count);
     countRow->addWidget(countLabel);
     countRow->addStretch();
-    count->setButtonSymbols(QAbstractSpinBox::NoButtons);
-    count->setAlignment(Qt::AlignHCenter);
-    count->setMinimumWidth(54);
-    count->setMaximumWidth(76);
-    const auto makeStepButton=[settingsPage](const QString &sign, const QString &name){
-        auto *button=new QPushButton(sign,settingsPage);
-        button->setAccessibleName(name);
-        button->setToolTip(name);
-        button->setMinimumSize(32,32);
-        button->setMaximumWidth(36);
-        return button;
-    };
-    auto *less=makeStepButton(QStringLiteral("−"),tr("减少探测器显示数量"));
-    auto *more=makeStepButton(QStringLiteral("+"),tr("增加探测器显示数量"));
-    less->setObjectName(QStringLiteral("detectorDisplayDecrease"));
-    more->setObjectName(QStringLiteral("detectorDisplayIncrease"));
-    connect(less,&QPushButton::clicked,count,&QSpinBox::stepDown);
-    connect(more,&QPushButton::clicked,count,&QSpinBox::stepUp);
-    const auto updateStepButtons=[count,less,more](int value){
-        less->setEnabled(value>count->minimum());
-        more->setEnabled(value<count->maximum());
-    };
-    connect(count,QOverload<int>::of(&QSpinBox::valueChanged),settingsPage,updateStepButtons);
-    updateStepButtons(count->value());
-    countRow->addWidget(count);
-    countRow->addWidget(less);
-    countRow->addWidget(more);
+    auto *countBox=FluentUI::numberBox(count,tr("减少探测器显示数量"),tr("增加探测器显示数量"),
+                                        QStringLiteral("detectorDisplay"));
+    countBox->setMaximumWidth(160);
+    countRow->addWidget(countBox);
     display->addLayout(countRow);
     auto *countSummary=FluentUI::title(QString(),"bodyQuiet",settingsPage);
     countSummary->setObjectName(QStringLiteral("detectorDisplaySummary"));

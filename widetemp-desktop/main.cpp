@@ -3,7 +3,6 @@
 #include <QApplication>
 #include <QCursor>
 #include <QScreen>
-#include <QStyleFactory>
 #include "fluentui.h"
 
 int main(int argc, char *argv[])
@@ -14,7 +13,7 @@ int main(int argc, char *argv[])
     QApplication::setApplicationDisplayName(QStringLiteral("\u5bbd\u6e29\u706d\u706b\u4e0a\u4f4d\u673a"));
     QCoreApplication::setApplicationVersion(QStringLiteral(WIDETEMP_DESKTOP_VERSION));
     ConfigManager::instance()->loadConfig();  //初始化配置加载
-    a.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
+    a.setStyle(new FluentUI::WidgetStyle);
     // Use the desktop font, including its user-configured text size.
     FluentUI::applyTheme(FluentUI::useDark(FluentUI::choice()));
     MainWindow w;
