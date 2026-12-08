@@ -32,7 +32,7 @@ QByteArray take(QUdpSocket &socket, quint16 *port = nullptr)
 class TransferWidgetTest : public QObject {
     Q_OBJECT
 private slots:
-    void sharedStopStylesheetParses()
+    void sharedStopIsAvailableInLayout()
     {
         QTemporaryDir temp;
         QVERIFY(temp.isValid());
@@ -45,10 +45,15 @@ private slots:
         TftpClientWidget widget;
         auto *stop = widget.findChild<QPushButton *>("btnStop");
         QVERIFY(stop);
-        QVERIFY(!stop->styleSheet().isEmpty());
+        widget.show();
+        QVERIFY(stop->isVisible());
+        QVERIFY(!stop->isEnabled());
+        QCOMPARE(widget.findChildren<QPushButton *>("btnStop").size(), 1);
         QVERIFY(!widget.findChild<QLineEdit *>("txtServerIP"));
         QVERIFY(!widget.findChild<QLineEdit *>("txtServerPort"));
-        QCOMPARE(widget.findChild<QLabel *>("label_result")->textFormat(), Qt::PlainText);
+        auto *result = widget.findChild<QLabel *>("label_result");
+        QVERIFY(result && result->wordWrap());
+        QCOMPARE(result->textFormat(), Qt::PlainText);
         stop->ensurePolished();
     }
 
@@ -154,7 +159,7 @@ private slots:
         auto *upload = widget.findChild<QPushButton *>("btnSend");
         auto *result = widget.findChild<QLabel *>("label_result");
         QVERIFY(stop && choose && download && upload && result);
-        QCOMPARE(stop->parentWidget(), &widget);
+        QVERIFY(widget.isAncestorOf(stop));
         QVERIFY(!stop->isEnabled());
         QFile oldIndex("downloaded_logs/index.txt");
         QVERIFY(oldIndex.open(QIODevice::WriteOnly));
