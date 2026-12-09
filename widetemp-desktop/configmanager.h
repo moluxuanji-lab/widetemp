@@ -1,10 +1,8 @@
-// configmanager.h
 #ifndef CONFIGMANAGER_H
 #define CONFIGMANAGER_H
 
-#include <QObject>
+#include <QStringList>
 #include <QVector>
-#include <QString>
 
 struct DeviceConfig
 {
@@ -13,43 +11,55 @@ struct DeviceConfig
     quint16 port;
 };
 
-struct FireControlConfig {
+struct FireControlConfig
+{
     QString multicastAddr;
     quint16 port;
     bool littleEndian;
 };
 
-class ConfigManager : public QObject
+struct LocalNetworkSettings
 {
-    Q_OBJECT
+    int udpPort = 7000;
+    int canRxPort = 17224;
+    int canTxPort = 4001;
+    int timeoutSec = 12;
+    int canTimeoutSec = 3;
+    QString canRxAddress = QStringLiteral("192.168.60.100");
+    QString canTxAddress = QStringLiteral("192.168.60.100");
+    QStringList allowedIPs = {
+        QStringLiteral("192.168.62.16"), QStringLiteral("192.168.62.17"),
+        QStringLiteral("192.168.62.18"), QStringLiteral("192.168.62.66"),
+        QStringLiteral("192.168.62.67"), QStringLiteral("192.168.62.68")
+    };
+};
+
+class ConfigManager
+{
 public:
     static ConfigManager* instance();
 
-    bool loadConfig(const QString& path = ":/init/config.json");
+    static constexpr int maxTimeoutSec = 86400;
+    static LocalNetworkSettings savedNetworkSettings();
+    // Returns a message on failure. Does not alter active sockets or configuration.
+    static QString saveNetworkSettings(const LocalNetworkSettings &value);
+    void loadSettings();
 
-    const QVector<DeviceConfig>& devices() const { return m_devices; }
-    quint16 defaultPort() const { return m_defaultPort; }
-    bool isLittleEndian() const { return m_byteOrderLittle; }
-    int timeoutSec() const { return m_timeoutSec; }
-    int canTimeoutSec() const { return m_canTimeoutSec; }
-    const QStringList& allowedIPs() const { return m_allowedIPs; }
+    quint16 defaultPort() const { return quint16(m_network.udpPort); }
+    bool isLittleEndian() const { return true; }
+    int timeoutSec() const { return m_network.timeoutSec; }
+    int canTimeoutSec() const { return m_network.canTimeoutSec; }
+    const QStringList& allowedIPs() const { return m_network.allowedIPs; }
     const QVector<DeviceConfig>& mcuToBmsList() const { return m_mcuToBms; }
-    QVector<DeviceConfig> m_canSendTargets;
     const QVector<DeviceConfig>& canSendTargets() const { return m_canSendTargets; }
     const FireControlConfig& fireControl() const { return m_fireControl; }
 
 private:
-    explicit ConfigManager(QObject* parent = nullptr);
-    QStringList m_allowedIPs;
-    static ConfigManager* s_instance;
-
-    QVector<DeviceConfig> m_devices;
-    quint16 m_defaultPort = 0;
-    bool m_byteOrderLittle = true;
-    int m_timeoutSec = 12;
-    int m_canTimeoutSec = 3;
-    QVector<DeviceConfig> m_mcuToBms;//MCU→BMS地址列表
-    FireControlConfig m_fireControl;
+    ConfigManager() = default;
+    LocalNetworkSettings m_network;
+    QVector<DeviceConfig> m_mcuToBms;
+    QVector<DeviceConfig> m_canSendTargets;
+    const FireControlConfig m_fireControl{QStringLiteral("239.255.60.82"), 7300, true};
 };
 
-#endif // CONFIGMANAGER_H
+#endif

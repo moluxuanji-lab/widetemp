@@ -47,7 +47,6 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
         maincontroller.h maincontroller.cpp
         networkmanager.h networkmanager.cpp
         maincontroller.h maincontroller.cpp
-        resources.qrc
         configmanager.h configmanager.cpp
         devicemodel.h
         dataparser.h dataparser.cpp
@@ -56,11 +55,9 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
 
 
 
-        devicemanagerdialog.h devicemanagerdialog.cpp devicemanagerdialog.ui
 
 
         devicehealthmonitor.h devicehealthmonitor.cpp
-        resources.qrc
         stylehelper.h stylehelper.cpp
 
         canparser.h canparser.cpp
@@ -134,6 +131,11 @@ if(WIDETEMP_BUILD_MODBUS_TESTS)
     enable_language(C)
     enable_testing()
     find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Test)
+    add_executable(widetemp_network_settings_test
+        "../tests/network_settings/settings_test.cpp" configmanager.cpp)
+    target_link_libraries(widetemp_network_settings_test PRIVATE
+        Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Test)
+    add_test(NAME widetemp_network_settings COMMAND widetemp_network_settings_test)
     set(MODBUS_FW_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../lince_FireExitingGuisherController/applications")
     set(MODBUS_TEST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../tests/modbus")
     set(MODBUS_PROTOCOL_SOURCES

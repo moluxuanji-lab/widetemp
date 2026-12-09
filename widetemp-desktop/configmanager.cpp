@@ -1,131 +1,105 @@
-// configmanager.cpp
 #include "configmanager.h"
-#include <QFile>
-#include <QJsonDocument>
-#include <QJsonArray>
-#include <QJsonObject>
+
+#include <QCoreApplication>
 #include <QDebug>
+#include <QHostAddress>
+#include <QSettings>
+#include <QVariant>
 
-ConfigManager* ConfigManager::s_instance = nullptr;
+namespace {
+const auto networkKey = QStringLiteral("network/local");
 
-ConfigManager::ConfigManager(QObject* parent)
-    : QObject(parent)
+QSettings settings()
 {
+    return QSettings(QSettings::IniFormat, QSettings::UserScope,
+                     QStringLiteral("widetemp"), QStringLiteral("czxmhxt"));
+}
+
+QString validate(LocalNetworkSettings &value)
+{
+    const auto portValid = [](int port) { return port >= 1 && port <= 65535; };
+    if (!portValid(value.udpPort) || !portValid(value.canRxPort) || !portValid(value.canTxPort))
+        return QCoreApplication::translate("LocalNetworkSettings", "端口必须在 1 至 65535 之间。");
+    if (value.udpPort == value.canRxPort)
+        return QCoreApplication::translate("LocalNetworkSettings", "UDP 和 CAN 的监听端口不能相同。");
+    const auto timeoutValid = [](int seconds) { return seconds >= 1 && seconds <= ConfigManager::maxTimeoutSec; };
+    if (!timeoutValid(value.timeoutSec) || !timeoutValid(value.canTimeoutSec))
+        return QCoreApplication::translate("LocalNetworkSettings", "超时必须在 1 至 86400 秒之间。");
+
+    const auto normalizeIpv4 = [](QString &ip) {
+        const QHostAddress address(ip.trimmed());
+        if (address.protocol() != QAbstractSocket::IPv4Protocol)
+            return false;
+        ip = address.toString();
+        return true;
+    };
+    if (!normalizeIpv4(value.canRxAddress) || !normalizeIpv4(value.canTxAddress))
+        return QCoreApplication::translate("LocalNetworkSettings", "CAN 接收来源和发送目标必须填写有效的 IPv4 地址。");
+    if (value.allowedIPs.isEmpty())
+        return QCoreApplication::translate("LocalNetworkSettings", "请至少填写一个允许的来源 IPv4 地址。");
+    for (QString &ip : value.allowedIPs) {
+        if (!normalizeIpv4(ip))
+            return QCoreApplication::translate("LocalNetworkSettings", "来源 IP 列表包含无效的 IPv4 地址。");
+    }
+    value.allowedIPs.removeDuplicates();
+    return {};
+}
 }
 
 ConfigManager* ConfigManager::instance()
 {
-    if (!s_instance)
-        s_instance = new ConfigManager();
-    return s_instance;
+    static ConfigManager manager;
+    return &manager;
 }
 
-bool ConfigManager::loadConfig(const QString& path)
+LocalNetworkSettings ConfigManager::savedNetworkSettings()
 {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        qWarning() << "无法读取配置文件:" << path;
-        return false;
+    const QVariant stored = settings().value(networkKey);
+    if (!stored.isValid())
+        return {};
+    const QVariantMap values = stored.toMap();
+    LocalNetworkSettings value;
+    value.udpPort = values.value(QStringLiteral("udpPort")).toInt();
+    value.canRxPort = values.value(QStringLiteral("canRxPort")).toInt();
+    value.canTxPort = values.value(QStringLiteral("canTxPort")).toInt();
+    value.timeoutSec = values.value(QStringLiteral("timeoutSec")).toInt();
+    value.canTimeoutSec = values.value(QStringLiteral("canTimeoutSec")).toInt();
+    value.canRxAddress = values.value(QStringLiteral("canRxAddress")).toString();
+    value.canTxAddress = values.value(QStringLiteral("canTxAddress")).toString();
+    value.allowedIPs = values.value(QStringLiteral("allowedIPs")).toStringList();
+    if (const auto error = validate(value); !error.isEmpty()) {
+        qWarning() << "Invalid local network settings; using defaults:" << error;
+        return {};
     }
+    return value;
+}
 
-    QByteArray data = file.readAll();
-    QJsonParseError err;
-    QJsonDocument doc = QJsonDocument::fromJson(data, &err);
-    if (err.error != QJsonParseError::NoError) {
-        qWarning() << "JSON解析错误:" << err.errorString();
-        return false;
-    }
+QString ConfigManager::saveNetworkSettings(const LocalNetworkSettings &input)
+{
+    auto value = input;
+    if (const auto error = validate(value); !error.isEmpty())
+        return error;
 
-    if (!doc.isObject()) return false;
-    QJsonObject root = doc.object();
-    QJsonObject net = root.value("network").toObject();
-    QJsonArray arr = net.value("devices").toArray();
+    auto store = settings();
+    store.setValue(networkKey, QVariantMap{
+        {QStringLiteral("udpPort"), value.udpPort},
+        {QStringLiteral("canRxPort"), value.canRxPort},
+        {QStringLiteral("canTxPort"), value.canTxPort},
+        {QStringLiteral("timeoutSec"), value.timeoutSec},
+        {QStringLiteral("canTimeoutSec"), value.canTimeoutSec},
+        {QStringLiteral("canRxAddress"), value.canRxAddress},
+        {QStringLiteral("canTxAddress"), value.canTxAddress},
+        {QStringLiteral("allowedIPs"), value.allowedIPs}
+    });
+    store.sync();
+    if (store.status() != QSettings::NoError)
+        return QCoreApplication::translate("LocalNetworkSettings", "无法保存本机通信设置。");
+    return {};
+}
 
-    m_devices.clear();
-    for (const QJsonValue& v : arr) {
-        QJsonObject o = v.toObject();
-        DeviceConfig dev;
-        dev.name = o.value("name").toString();
-        dev.address = o.value("address").toString();
-        dev.port = static_cast<quint16>(o.value("port").toInt());
-        m_devices.append(dev);
-    }
-
-    m_defaultPort = static_cast<quint16>(net.value("defaultPort").toInt(7000));
-    QString bo = net.value("byteOrder").toString("little").toLower();
-    m_byteOrderLittle = (bo == "little");
-
-    if (net.contains("timeoutSec") && net.value("timeoutSec").isDouble()) {
-        m_timeoutSec = net.value("timeoutSec").toInt();
-    } else {
-        m_timeoutSec = 12;  // 本地默认值，仅当配置文件没字段时使用
-    }
-    if (net.contains("canTimeoutSec") && net.value("canTimeoutSec").isDouble()) {
-        m_canTimeoutSec = net.value("canTimeoutSec").toInt();
-    } else {
-        m_canTimeoutSec = 3; // 默认值
-    }
-    qDebug() << "[ConfigManager] canTimeoutSec:" << m_canTimeoutSec;
-
-    if (net.contains("allowedIPs")) {
-        QJsonArray ipArr = net.value("allowedIPs").toArray();
-        m_allowedIPs.clear();
-        for (const QJsonValue& v : ipArr) {
-            m_allowedIPs.append(v.toString());
-        }
-        //qDebug() << "[ConfigManager] allowedIPs:" << m_allowedIPs;
-    }
-    // qDebug() << "[ConfigManager] Loaded:"
-    //          << "devices:" << m_devices.size()
-    //          << "defaultPort:" << m_defaultPort
-    //          << "byteOrderLittle:" << m_byteOrderLittle;
-
-    if (net.contains("mcuToBms")) {
-        QJsonArray arr2 = net.value("mcuToBms").toArray();
-        m_mcuToBms.clear();
-        for (const QJsonValue& v : arr2) {
-            QJsonObject o = v.toObject();
-            DeviceConfig dev;
-            dev.name = o.value("name").toString();
-            dev.address = o.value("address").toString();
-            dev.port = static_cast<quint16>(o.value("port").toInt());
-            m_mcuToBms.append(dev);
-        }
-        //qDebug() << "[ConfigManager] mcuToBms list size:" << m_mcuToBms.size();
-    }
-
-    if (net.contains("canSendTargets")) {
-        QJsonArray arr3 = net.value("canSendTargets").toArray();
-        m_canSendTargets.clear();
-        for (const QJsonValue& v : arr3) {
-            QJsonObject o = v.toObject();
-            DeviceConfig dev;
-            dev.address = o.value("address").toString();
-            dev.port = static_cast<quint16>(o.value("port").toInt());
-            m_canSendTargets.append(dev);
-        }
-        //qDebug() << "[ConfigManager] canSendTargets size:" << m_canSendTargets.size();
-    }
-
-    if (net.contains("fireControl")) {
-        QJsonObject fc = net.value("fireControl").toObject();
-        m_fireControl.multicastAddr = fc.value("multicastAddr").toString("239.255.60.82");
-        m_fireControl.port = static_cast<quint16>(fc.value("port").toInt(7300));
-        QString bo2 = fc.value("byteOrder").toString("little").toLower();
-        m_fireControl.littleEndian = (bo2 == "little");
-
-        // qDebug() << "[ConfigManager] FireControl:"
-        //          << m_fireControl.multicastAddr << m_fireControl.port
-        //          << "littleEndian=" << m_fireControl.littleEndian;
-    } else {
-        m_fireControl.multicastAddr = "239.255.60.82";
-        m_fireControl.port = 7300;
-        m_fireControl.littleEndian = true;
-
-        // qWarning() << "[ConfigManager] FireControl 未配置，使用默认:"
-        //            << m_fireControl.multicastAddr << m_fireControl.port
-        //            << "littleEndian=" << m_fireControl.littleEndian;
-    }
-
-    return true;
+void ConfigManager::loadSettings()
+{
+    m_network = savedNetworkSettings();
+    m_mcuToBms = {{QStringLiteral("MCU_BMS_CAN"), m_network.canRxAddress, quint16(m_network.canRxPort)}};
+    m_canSendTargets = {{QString(), m_network.canTxAddress, quint16(m_network.canTxPort)}};
 }
