@@ -116,6 +116,7 @@ canreceiverwidget::~canreceiverwidget()
 
 void canreceiverwidget::initCanStatusUi()
 {
+    m_hasConfirmedValues = false;
     //公共字段
     StyleHelper::setLabelTextColor(ui->lblSwVersion, "——", QString("gray"));
     StyleHelper::setLabelTextColor(ui->label_lifesignal, "——", QString("gray"));
@@ -156,13 +157,15 @@ void canreceiverwidget::initCanStatusUi()
             StyleHelper::setLabelTextColor(lbl, "——", QString("gray"));
     }
 
-    //CAN 接收状态图标（断线/停止时也应回到等待）
-    StyleHelper::setLabelTextColor(ui->label_CANtoUDP, tr("等待CAN数据"), QStringLiteral("gray"));
+    StyleHelper::setLabelTextColor(ui->label_CANtoUDP,
+                                   m_monitoring ? tr("等待CAN数据") : tr("未监控"),
+                                   QStringLiteral("gray"));
 }
 
 void canreceiverwidget::updateUi(const CanProbePacket &pkt,
                                  const QString &senderIp)
 {
+    m_hasConfirmedValues = true;
     //固定为白色（用 QString 显式指定颜色版本）
     StyleHelper::setLabelTextColor(ui->lblSwVersion,
                                    QString::number(pkt.swVersion, 'f', 1),
@@ -267,7 +270,8 @@ void canreceiverwidget::showCommonPending()
 {
     if (m_monitoring)
         StyleHelper::setLabelTextColor(ui->label_CANtoUDP,
-                                       tr("探测器数据待一致，保留上次确认值"),
+                                       m_hasConfirmedValues ? tr("探测器数据待一致，保留上次确认值")
+                                                            : tr("探测器数据待一致，尚无确认值"),
                                        QStringLiteral("orange"));
 }
 
@@ -291,5 +295,6 @@ void canreceiverwidget::on_pushButton_stopMonitor_clicked()
     m_controller->stopCanMonitoring();
 
     m_monitoring = false;
+    initCanStatusUi();
     StyleHelper::setLabelTextColor(ui->label_status, tr("已停止监控"), QStringLiteral("red"));
 }

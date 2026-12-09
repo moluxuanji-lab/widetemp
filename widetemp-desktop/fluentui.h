@@ -17,6 +17,7 @@
 #include <QKeyEvent>
 #include <QIntValidator>
 #include <QOperatingSystemVersion>
+#include <QWindow>
 #include <QSettings>
 #include <QStyleHints>
 #include <QVBoxLayout>
@@ -355,6 +356,13 @@ inline void applyNativeTitleBar(QWidget &window, bool dark)
 {
 #ifdef Q_OS_WIN
     if (usesExtendedTitleBar()) {
+        if (auto *native = window.windowHandle()) {
+            constexpr auto captionHints = Qt::ExpandedClientAreaHint | Qt::NoTitleBarBackgroundHint;
+            const auto current = native->flags();
+            const auto next = highContrast() ? current & ~captionHints : current | captionHints;
+            if (current != next)
+                native->setFlags(next);
+        }
         window.update();
         return;
     }

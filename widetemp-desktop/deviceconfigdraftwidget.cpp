@@ -223,6 +223,8 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
     auto *localLayout = new QFormLayout(local);
     auto *load = new QPushButton(tr("载入"), local);
     auto *save = new QPushButton(tr("保存"), local);
+    load->setObjectName(QStringLiteral("configLoadDraft"));
+    save->setObjectName(QStringLiteral("configSaveDraft"));
     save->setEnabled(false);
     auto *fileActions = new QHBoxLayout;
     fileActions->setSpacing(8);
