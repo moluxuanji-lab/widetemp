@@ -40,7 +40,7 @@ MainController::MainController(QObject *parent)
 void MainController::startFireMonitoring()
 {
     auto cfg = ConfigManager::instance();
-    quint16 firePort = cfg->defaultPort(); // JSON defaultPort=7000
+    quint16 firePort = cfg->defaultPort();
     QHostAddress bindAddr = QHostAddress::Any;
     bool okFire = m_networkManager->startListeningFire(bindAddr, firePort);
     emit signalStatusChanged(okFire
@@ -59,7 +59,7 @@ void MainController::startCanMonitoring()
     auto cfg = ConfigManager::instance();
     quint16 canPort = 0;
     if (!cfg->mcuToBmsList().isEmpty())
-        canPort = cfg->mcuToBmsList().first().port; // JSON=17224
+        canPort = cfg->mcuToBmsList().first().port;
     QHostAddress bindAddr = QHostAddress::Any;
     bool okCan = m_networkManager->startListeningCan(bindAddr, canPort);
     emit signalStatusChanged(okCan

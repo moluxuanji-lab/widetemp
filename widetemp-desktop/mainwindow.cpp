@@ -2,6 +2,7 @@
 #include "devicemodel.h"
 #include "ui_mainwindow.h"
 #include "maincontroller.h"
+#include "configmanager.h"
 #include "stylehelper.h"
 #include "canreceiverwidget.h"
 #include "cansenderwidget.h"
@@ -18,6 +19,8 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QListWidget>
+#include <QLineEdit>
+#include <QRegularExpression>
 #include <QScrollArea>
 #include <QSpinBox>
 #include <QTabBar>
@@ -25,6 +28,7 @@
 #include <QToolButton>
 #include <QStyleHints>
 #include "fluentui.h"
+#include "localpreferences.h"
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -41,11 +45,6 @@ MainWindow::MainWindow(QWidget *parent)
 
 
 
-    // // 给 tab_5 页面加载设备管理界面
-    // auto deviceWidget = new DeviceManagerDialog(this);
-    // QVBoxLayout *deviceLayout = new QVBoxLayout(ui->widget_3);
-    // deviceLayout->setContentsMargins(0,0,0,0);
-    // deviceLayout->addWidget(deviceWidget);
     m_heartbeatTimer.setInterval(1000);
     connect(&m_heartbeatTimer, &QTimer::timeout, this, [this]{
         bool alive = (m_heartbeatCounter > 0);
@@ -66,10 +65,6 @@ MainWindow::MainWindow(QWidget *parent)
             this, &MainWindow::on_btnStop_clicked);
     connect(m_controller, &MainController::signalDeviceStatusUpdate,
             this, &MainWindow::updateDeviceStatus);
-
-    //
-    // deviceLayout->setContentsMargins(0,0,0,0);
-    // deviceLayout->addWidget(deviceWidget);
 
     connect(m_controller->healthMonitor(), &DeviceHealthMonitor::signalDeviceOffline,
             this, [this](const QString& name){
@@ -96,6 +91,8 @@ MainWindow::MainWindow(QWidget *parent)
             &CanReceiver::signalCanHeartbeat,
             canRxWidget,
             &canreceiverwidget::updateHeartbeat);
+    connect(m_controller->m_canReceiver, &CanReceiver::signalCanCommonPending,
+            canRxWidget, &canreceiverwidget::showCommonPending);
 
     connect(m_controller->m_canReceiver, &CanReceiver::signalCanOffline,
             canRxWidget, &canreceiverwidget::initCanStatusUi);
@@ -272,10 +269,14 @@ MainWindow::MainWindow(QWidget *parent)
     count->setValue(modbus->displayCount());
     auto *countRow=new QHBoxLayout;
     auto *countLabel=new QLabel(tr("本机显示数量"),settingsPage);
-    countLabel->setBuddy(count);
     countRow->addWidget(countLabel);
     countRow->addStretch();
-    countRow->addWidget(count);
+    auto *countBox=FluentUI::numberBox(count,tr("减少探测器显示数量"),tr("增加探测器显示数量"),
+                                        QStringLiteral("detectorDisplay"));
+    countLabel->setBuddy(countBox->focusProxy());
+    countBox->focusProxy()->setAccessibleName(countLabel->text());
+    countBox->setMaximumWidth(160);
+    countRow->addWidget(countBox);
     display->addLayout(countRow);
     auto *countSummary=FluentUI::title(QString(),"bodyQuiet",settingsPage);
     countSummary->setObjectName(QStringLiteral("detectorDisplaySummary"));
@@ -287,6 +288,62 @@ MainWindow::MainWindow(QWidget *parent)
     describeCount(count->value());
     display->addWidget(countSummary);
     settings->addWidget(display->parentWidget());
+    auto *network = FluentUI::card(tr("本机通信"), settingsPage);
+    auto *networkForm = new QFormLayout;
+    networkForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    const auto saved = ConfigManager::savedNetworkSettings();
+    const auto addNumber = [this, networkForm](const QString &label, int value, int maximum,
+                                                const QString &name) {
+        auto *input = new QSpinBox;
+        input->setRange(1, maximum);
+        input->setValue(value);
+        auto *box = FluentUI::numberBox(input, tr("减小%1").arg(label), tr("增大%1").arg(label), name);
+        auto *caption = new QLabel(label);
+        caption->setBuddy(box->focusProxy());
+        box->focusProxy()->setAccessibleName(label);
+        networkForm->addRow(caption, box);
+        return input;
+    };
+    const auto addText = [networkForm](const QString &label, const QString &value, const QString &name) {
+        auto *input = new QLineEdit(value);
+        input->setObjectName(name);
+        input->setAccessibleName(label);
+        networkForm->addRow(label, input);
+        return input;
+    };
+    auto *udpPort = addNumber(tr("UDP 监听端口"), saved.udpPort, 65535, QStringLiteral("localUdpPort"));
+    auto *allowed = addText(tr("允许的 UDP 来源 IP"), saved.allowedIPs.join(QStringLiteral(", ")),
+                            QStringLiteral("localUdpAllowedIps"));
+    allowed->setPlaceholderText(tr("多个 IPv4 地址用逗号分隔"));
+    auto *canRxIp = addText(tr("CAN 接收来源 IP"), saved.canRxAddress, QStringLiteral("localCanRxIp"));
+    auto *canRxPort = addNumber(tr("CAN 监听端口"), saved.canRxPort, 65535, QStringLiteral("localCanRxPort"));
+    auto *canTxIp = addText(tr("CAN 发送目标 IP"), saved.canTxAddress, QStringLiteral("localCanTxIp"));
+    auto *canTxPort = addNumber(tr("CAN 发送目标端口"), saved.canTxPort, 65535, QStringLiteral("localCanTxPort"));
+    auto *udpTimeout = addNumber(tr("UDP 离线超时（秒）"), saved.timeoutSec,
+                                  ConfigManager::maxTimeoutSec, QStringLiteral("localUdpTimeout"));
+    auto *canTimeout = addNumber(tr("CAN 离线超时（秒）"), saved.canTimeoutSec,
+                                  ConfigManager::maxTimeoutSec, QStringLiteral("localCanTimeout"));
+    network->addLayout(networkForm);
+    auto *networkMessage = FluentUI::title(tr("保存后重新打开上位机生效。"), "bodyQuiet", settingsPage);
+    networkMessage->setWordWrap(true);
+    network->addWidget(networkMessage);
+    auto *saveNetwork = new QPushButton(tr("保存本机通信设置"));
+    saveNetwork->setObjectName(QStringLiteral("saveLocalNetworkSettings"));
+    network->addWidget(saveNetwork, 0, Qt::AlignLeft);
+    connect(saveNetwork, &QPushButton::clicked, this, [=] {
+        LocalNetworkSettings input;
+        input.udpPort = udpPort->value();
+        input.allowedIPs = allowed->text().split(QRegularExpression(QStringLiteral("[,，\\s]+")), Qt::SkipEmptyParts);
+        input.canRxAddress = canRxIp->text();
+        input.canRxPort = canRxPort->value();
+        input.canTxAddress = canTxIp->text();
+        input.canTxPort = canTxPort->value();
+        input.timeoutSec = udpTimeout->value();
+        input.canTimeoutSec = canTimeout->value();
+        const auto error = ConfigManager::saveNetworkSettings(input);
+        networkMessage->setText(error.isEmpty() ? tr("已保存。重新打开上位机后生效，控制器不受影响。") : error);
+    });
+    settings->addWidget(network->parentWidget());
     auto *about=FluentUI::card(tr("关于"),settingsPage);
     about->addWidget(new QLabel(tr("宽温灭火上位机 · 版本 %1").arg(QCoreApplication::applicationVersion()),settingsPage));
     settings->addWidget(about->parentWidget());
@@ -390,27 +447,59 @@ MainWindow::MainWindow(QWidget *parent)
         applyRail(compact);
     });
     applyRail(initiallyCompact);
-    const auto updateTheme=[gear,nav](int index){
-        FluentUI::applyTheme(FluentUI::useDark(index));
+    const auto updateTheme=[this,gear,nav](int index){
+        FluentUI::requestNativeScheme(index);
+        const bool dark=FluentUI::useDark(index);
+        FluentUI::applyTheme(dark);
+        FluentUI::applyNativeTitleBar(*this,dark);
         const auto color=qApp->palette().windowText().color();
         gear->setIcon(FluentUI::gear(color));
         for(int i=0;i<nav->count();++i) nav->item(i)->setIcon(FluentUI::pageIcon(i,color));
     };
     connect(theme,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[updateTheme](int index){
-        FluentUI::settings().setValue(QStringLiteral("appearance/theme"),index);
+        LocalPreferences::saveThemeChoice(index);
         updateTheme(index);
     });
 #if QT_VERSION >= QT_VERSION_CHECK(6,5,0)
     connect(QGuiApplication::styleHints(),&QStyleHints::colorSchemeChanged,this,[theme,updateTheme]{
         if(theme->currentIndex()==2 || FluentUI::highContrast()) updateTheme(theme->currentIndex());
-    });
+    },Qt::QueuedConnection);
 #endif
 #if QT_VERSION >= QT_VERSION_CHECK(6,10,0)
     connect(QGuiApplication::styleHints()->accessibility(), &QAccessibilityHints::contrastPreferenceChanged,
-            this,[theme,updateTheme]{ updateTheme(theme->currentIndex()); });
+            this,[theme,updateTheme]{ updateTheme(theme->currentIndex()); },Qt::QueuedConnection);
+#endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6,0,0)
+    m_lastSystemContrast=FluentUI::highContrast();
+    connect(this,&MainWindow::systemContrastChanged,this,[theme,updateTheme]{
+        updateTheme(theme->currentIndex());
+    });
 #endif
     nav->setCurrentRow(0);
 }
+
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6,0,0)
+bool MainWindow::nativeEvent(const QByteArray &type, void *message, qintptr *result)
+{
+    auto *msg=static_cast<MSG *>(message);
+    if (msg->message==WM_SETTINGCHANGE || msg->message==WM_THEMECHANGED ||
+        msg->message==WM_SYSCOLORCHANGE || msg->message==WM_ACTIVATE) {
+        // Both notifications may arrive for the same change, before the new palette is final.
+        if (!m_contrastCheckQueued) {
+            m_contrastCheckQueued=true;
+            QTimer::singleShot(0,this,[this]{
+                m_contrastCheckQueued=false;
+                const bool active=FluentUI::highContrast();
+                if (m_lastSystemContrast!=active) {
+                    m_lastSystemContrast=active;
+                    emit systemContrastChanged();
+                }
+            });
+        }
+    }
+    return QMainWindow::nativeEvent(type,message,result);
+}
+#endif
 
 MainWindow::~MainWindow()
 {

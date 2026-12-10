@@ -6,9 +6,10 @@ set(CMAKE_AUTOMOC ON)
 find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Widgets Network Test)
 find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets Network Test)
 enable_testing()
-set(APP "${CMAKE_CURRENT_SOURCE_DIR}/../../20260201_czxmhxt")
+set(APP "${CMAKE_CURRENT_SOURCE_DIR}/../../widetemp-desktop")
 add_executable(maintenance_ui_test maintenance_ui_test.cpp
     "${APP}/modbusuptimewidget.cpp" "${APP}/modbusuptimewidget.h"
+    "${APP}/devicerestartbutton.cpp" "${APP}/devicerestartbutton.h"
     "${APP}/detectorpanel.cpp" "${APP}/detectorpanel.h"
     "${APP}/detectortelemetry.cpp" "${APP}/detectortelemetry.h")
 target_include_directories(maintenance_ui_test PRIVATE "${APP}")

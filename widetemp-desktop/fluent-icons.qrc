@@ -1,0 +1,8 @@
+<RCC>
+    <qresource prefix="/fluent">
+        <file>fluent-icons/arrow-ink.xpm</file>
+        <file>fluent-icons/arrow-paper.xpm</file>
+        <file>fluent-icons/check-ink.xpm</file>
+        <file>fluent-icons/check-paper.xpm</file>
+    </qresource>
+</RCC>

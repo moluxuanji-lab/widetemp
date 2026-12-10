@@ -88,7 +88,7 @@ jobs:
           $curlDir = & .github/scripts/build-windows-tftp-curl.ps1 -WorkDirectory $curlWork -CCompiler $cCompiler
           "WIDETEMP_CURL_DIR=$curlDir" >> $env:GITHUB_ENV
           $flags = @('-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', "-DCMAKE_CXX_COMPILER=$compiler", "-DCURL_DIR=$curlDir")
-          cmake -S 20260201_czxmhxt -B build/desktop @flags
+          cmake -S widetemp-desktop -B build/desktop @flags
           cmake --build build/desktop --parallel
           cmake -S tests/tftp-download -B build/tftp-smoke @flags
           cmake --build build/tftp-smoke --parallel
@@ -103,10 +103,10 @@ jobs:
           if (@($curlNotice).Count -ne 1) { throw 'Missing libcurl license notice' }
 
           $package = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/widetemp-windows-x64"
-          Copy-Item build/desktop/20260201_czxmhxt.exe, 20260201_czxmhxt/config.json -Destination $package.FullName
+          Copy-Item build/desktop/Widetemp.exe -Destination $package.FullName
           Copy-Item README.md, LICENSE -Destination $package.FullName
           Copy-Item $curlNotice.FullName -Destination (Join-Path $package.FullName 'LICENSE-libcurl.txt')
-          windeployqt --release --compiler-runtime --no-translations "$($package.FullName)/20260201_czxmhxt.exe"
+          windeployqt --release --compiler-runtime --no-translations "$($package.FullName)/Widetemp.exe"
           foreach ($file in 'Qt6Widgets.dll', 'platforms/qwindows.dll', 'libstdc++-6.dll', 'Qt6Sql.dll', 'sqldrivers/qsqlite.dll') {
             if (-not (Test-Path (Join-Path $package.FullName $file))) {
               throw "Missing runtime file $file"
@@ -131,13 +131,13 @@ jobs:
           if (-not $env:WIDETEMP_CURL_DIR -or -not (Test-Path -LiteralPath $env:WIDETEMP_CURL_DIR -PathType Container)) {
             throw 'Missing pinned libcurl CMake package from desktop build'
           }
-          cmake -S 20260201_czxmhxt -B build/modbus-ci -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_COMPILER=$cCompiler" "-DCMAKE_CXX_COMPILER=$cxxCompiler" "-DCURL_DIR=$env:WIDETEMP_CURL_DIR" -DWIDETEMP_BUILD_MODBUS_TESTS=ON
+          cmake -S widetemp-desktop -B build/modbus-ci -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_COMPILER=$cCompiler" "-DCMAKE_CXX_COMPILER=$cxxCompiler" "-DCURL_DIR=$env:WIDETEMP_CURL_DIR" -DWIDETEMP_BUILD_MODBUS_TESTS=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          cmake --build build/modbus-ci --parallel --target modbus_uptime_protocol_test modbus_uptime_widget_test modbus_config_widget_test
+          cmake --build build/modbus-ci --parallel --target modbus_uptime_protocol_test modbus_uptime_widget_test modbus_config_widget_test widetemp_network_settings_test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          foreach ($testName in 'modbus_uptime_protocol', 'modbus_uptime_widget', 'modbus_config_widget') {
+          foreach ($testName in 'modbus_uptime_protocol', 'modbus_uptime_widget', 'modbus_config_widget', 'widetemp_network_settings') {
             ctest --test-dir build/modbus-ci --output-on-failure --no-tests=error -R ('^' + $testName + '$')
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }

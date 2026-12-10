@@ -114,5 +114,7 @@ void CanReceiver::updateFromPacket(const CanProbePacket& pkt,
             m_lastCommon.probeSmokeFault[i] = m_probePackets[i].probeSmokeFault[i];
         }
         emit signalUpdateCanUi(m_lastCommon, senderIp);
+    } else {
+        emit signalCanCommonPending();
     }
 }

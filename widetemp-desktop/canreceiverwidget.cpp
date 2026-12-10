@@ -1,5 +1,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <initializer_list>
+#include <utility>
 #include "fluentui.h"
 #include "canreceiverwidget.h"
 #include "ui_canreceiverwidget.h"
@@ -25,26 +27,45 @@ canreceiverwidget::canreceiverwidget(QWidget *parent) :
     }
     actions->addStretch();
     controls->addLayout(actions);
-    auto *status=new QGridLayout;
-    const auto add=[status](int i,const QString &caption,QLabel *value){
-        status->addWidget(new QLabel(caption),i/3,(i%3)*2);
-        status->addWidget(value,i/3,(i%3)*2+1);
-        value->setMinimumSize(0,0);
-        value->show();
-        status->setColumnStretch((i%3)*2+1,1);
+    const auto addGroup=[this,controls](const QString &heading,
+                                     std::initializer_list<std::pair<QString,QLabel *>> fields){
+        controls->addWidget(FluentUI::title(heading,"section",this));
+        for (const auto &entry : fields) {
+            auto *row = new QFrame;
+            row->setProperty("canStatusRow",true);
+            auto *line = new QHBoxLayout(row);
+            line->setContentsMargins(0,4,6,4);
+            line->setSpacing(12);
+            auto *caption = new QLabel(entry.first,row);
+            caption->setMinimumWidth(118);
+            caption->setWordWrap(true);
+            line->addWidget(caption);
+            auto *value=entry.second;
+            value->setMinimumSize(0,0);
+            value->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+            value->setWordWrap(true);
+            line->addWidget(value,1);
+            value->show();
+            controls->addWidget(row);
+        }
     };
-    add(0,tr("来源 IP"),ui->lblSourceIP);
-    add(1,tr("生命信号"),ui->label_lifesignal);
-    add(2,tr("软件版本"),ui->lblSwVersion);
-    add(3,tr("系统报警 1"),ui->lblSysAlarmState1);
-    add(4,tr("系统报警 2"),ui->lblSysAlarmState2);
-    add(5,tr("电磁阀"),ui->lblValveStartedCommon);
-    add(6,tr("探测器离线"),ui->lblProbeOfflineCommon);
-    add(7,tr("灭火剂泄漏"),ui->lblAgentLeak);
-    add(8,tr("温度传感器"),ui->lblTempSensorFaultCommon);
-    add(9,tr("CO 传感器"),ui->lblCoSensorFaultCommon);
-    add(10,tr("烟雾传感器"),ui->lblSmokeSensorFaultCommon);
-    controls->addLayout(status);
+    addGroup(tr("通信信息"),{
+        {tr("来源 IP"),ui->lblSourceIP},
+        {tr("生命信号"),ui->label_lifesignal},
+        {tr("软件版本"),ui->lblSwVersion},
+    });
+    addGroup(tr("报警与设备"),{
+        {tr("系统报警 1"),ui->lblSysAlarmState1},
+        {tr("系统报警 2"),ui->lblSysAlarmState2},
+        {tr("电磁阀"),ui->lblValveStartedCommon},
+        {tr("探测器离线"),ui->lblProbeOfflineCommon},
+        {tr("灭火剂泄漏"),ui->lblAgentLeak},
+    });
+    addGroup(tr("传感器故障"),{
+        {tr("温度传感器"),ui->lblTempSensorFaultCommon},
+        {tr("CO 传感器"),ui->lblCoSensorFaultCommon},
+        {tr("烟雾传感器"),ui->lblSmokeSensorFaultCommon},
+    });
     outer->addWidget(controls->parentWidget());
 
     auto *detectors=FluentUI::card(tr("探测器数据"),this);
@@ -95,6 +116,7 @@ canreceiverwidget::~canreceiverwidget()
 
 void canreceiverwidget::initCanStatusUi()
 {
+    m_hasConfirmedValues = false;
     //公共字段
     StyleHelper::setLabelTextColor(ui->lblSwVersion, "——", QString("gray"));
     StyleHelper::setLabelTextColor(ui->label_lifesignal, "——", QString("gray"));
@@ -135,13 +157,15 @@ void canreceiverwidget::initCanStatusUi()
             StyleHelper::setLabelTextColor(lbl, "——", QString("gray"));
     }
 
-    //CAN 接收状态图标（断线/停止时也应回到等待）
-    StyleHelper::setLabelTextColor(ui->label_CANtoUDP, tr("等待CAN数据"), QStringLiteral("gray"));
+    StyleHelper::setLabelTextColor(ui->label_CANtoUDP,
+                                   m_monitoring ? tr("等待CAN数据") : tr("未监控"),
+                                   QStringLiteral("gray"));
 }
 
 void canreceiverwidget::updateUi(const CanProbePacket &pkt,
                                  const QString &senderIp)
 {
+    m_hasConfirmedValues = true;
     //固定为白色（用 QString 显式指定颜色版本）
     StyleHelper::setLabelTextColor(ui->lblSwVersion,
                                    QString::number(pkt.swVersion, 'f', 1),
@@ -240,9 +264,15 @@ void canreceiverwidget::updateHeartbeat(quint8 hb, const QString& senderIp)
                                    QString("white"));
     StyleHelper::setLabelTextColor(ui->lblSourceIP, senderIp, QString("white"));
 
-    if (m_monitoring) {
-        StyleHelper::setLabelTextColor(ui->label_CANtoUDP, tr("已接收CAN数据"), QStringLiteral("green"));
-    }
+}
+
+void canreceiverwidget::showCommonPending()
+{
+    if (m_monitoring)
+        StyleHelper::setLabelTextColor(ui->label_CANtoUDP,
+                                       m_hasConfirmedValues ? tr("探测器数据待一致，保留上次确认值")
+                                                            : tr("探测器数据待一致，尚无确认值"),
+                                       QStringLiteral("orange"));
 }
 
 void canreceiverwidget::on_pushButton_startMonitor_clicked()
@@ -265,5 +295,6 @@ void canreceiverwidget::on_pushButton_stopMonitor_clicked()
     m_controller->stopCanMonitoring();
 
     m_monitoring = false;
+    initCanStatusUi();
     StyleHelper::setLabelTextColor(ui->label_status, tr("已停止监控"), QStringLiteral("red"));
 }

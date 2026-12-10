@@ -21,6 +21,7 @@ signals:
     void signalCanHeartbeat(quint8 heartbeat,
                             const QString& senderIp);
     //CAN链路在线/离线
+    void signalCanCommonPending();
     void signalCanOnline();
     void signalCanOffline();
 

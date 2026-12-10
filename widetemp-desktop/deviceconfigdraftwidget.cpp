@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "deviceconfigdraftwidget.h"
 #include "deviceconfigdraft.h"
+#include "fluentui.h"
 
 #include <QByteArray>
 #include <QComboBox>
@@ -54,6 +55,9 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
     : QWidget(parent)
 {
     auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(24,20,24,24);
+    layout->setSpacing(12);
+    layout->addWidget(FluentUI::title(tr("设备配置"),"page",this));
     auto *device = new QGroupBox(tr("设备"), this);
     auto *deviceLayout = new QVBoxLayout(device);
     auto *notice = new QLabel(
@@ -241,8 +245,18 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
     auto *localLayout = new QFormLayout(local);
     auto *load = new QPushButton(tr("载入"), local);
     auto *save = new QPushButton(tr("保存"), local);
+    load->setObjectName(QStringLiteral("configLoadDraft"));
+    save->setObjectName(QStringLiteral("configSaveDraft"));
     save->setEnabled(false);
-    localLayout->addRow(load, save);
+    auto *fileActions = new QHBoxLayout;
+    fileActions->setSpacing(8);
+    for (auto *button : {load, save}) {
+        button->setMinimumSize(104, 32);
+        button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        fileActions->addWidget(button);
+    }
+    fileActions->addStretch();
+    localLayout->addRow(fileActions);
     auto *status = new QLabel(tr("载入文件不会写入设备。"), local);
     status->setWordWrap(true);
     localLayout->addRow(status);

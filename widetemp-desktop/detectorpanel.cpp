@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "detectorpanel.h"
+#include "localpreferences.h"
 
 #include <QComboBox>
 #include <QDialog>
@@ -12,7 +13,6 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
-#include <QSettings>
 #include <QSpinBox>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -25,14 +25,7 @@ using DetectorTelemetry::Reading;
 using DetectorTelemetry::Snapshot;
 using DetectorTelemetry::TrendSample;
 
-const auto SettingsKey = QStringLiteral("modbus/detectorDisplayCount");
 const auto Unavailable = QStringLiteral("—");
-
-QSettings detectorSettings()
-{
-    return QSettings(QSettings::IniFormat, QSettings::UserScope,
-                     QStringLiteral("widetemp"), QStringLiteral("czxmhxt"));
-}
 
 QString timeLabel(qint64 ms)
 {
@@ -152,9 +145,7 @@ DetectorPanel::DetectorPanel(QWidget *parent)
     summary->addStretch();
     summary->addWidget(m_state);
     layout->addLayout(summary);
-    bool ok=false;
-    const int count=detectorSettings().value(SettingsKey, 32).toInt(&ok);
-    m_displayCount=qBound(1,ok ? count : 32,32);
+    m_displayCount = LocalPreferences::detectorDisplayCount();
 
     auto *cards = new QWidget(this);
     auto *grid = new QGridLayout(cards);
@@ -217,10 +208,9 @@ DetectorPanel::DetectorPanel(QWidget *parent)
 
 void DetectorPanel::setDisplayCount(int count)
 {
-    m_displayCount=qBound(1,count,32);
+    m_displayCount = LocalPreferences::saveDetectorDisplayCount(count);
     for(int i=0;i<DetectorTelemetry::MaxDetectors;++i)
         m_cards[static_cast<size_t>(i)].box->setVisible(i<m_displayCount);
-    detectorSettings().setValue(SettingsKey,m_displayCount);
 }
 void DetectorPanel::updateCards(const Snapshot *snapshot)
 {
