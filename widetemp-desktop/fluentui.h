@@ -17,7 +17,6 @@
 #include <QKeyEvent>
 #include <QIntValidator>
 #include <QOperatingSystemVersion>
-#include <QWindow>
 #include <QSettings>
 #include <QStyleHints>
 #include <QVBoxLayout>
@@ -311,61 +310,28 @@ inline bool highContrast()
 #endif
 }
 
-inline bool usesExtendedTitleBar()
+// Qt's Windows platform also updates the native frame when the system palette changes.
+// Keep that request in step with the app choice, without ever replacing window flags.
+inline void requestNativeScheme(int choice)
 {
-#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6,9,0)
-    const auto os=QOperatingSystemVersion::current();
-    return os>=QOperatingSystemVersion::Windows10 && os<QOperatingSystemVersion::Windows11;
-#else
-    return false;
-#endif
-}
-
-inline void configureNativeTitleBar(QWidget &window)
-{
-#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6,9,0)
-    if (usesExtendedTitleBar() && !highContrast())
-        window.setWindowFlags(window.windowFlags() | Qt::ExpandedClientAreaHint |
-                              Qt::NoTitleBarBackgroundHint);
-#else
-    Q_UNUSED(window);
-#endif
-}
-
-inline void setTitleBarColorScheme(int choice)
-{
-#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6,9,0)
-    if (!usesExtendedTitleBar())
-        return;
-    const auto scheme=choice==2 || highContrast() ? Qt::ColorScheme::Unknown :
-                       choice==1 ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light;
-    // Changes can themselves emit colorSchemeChanged. Do not set the same request twice.
-    const auto previous=qApp->property("titleBarColorScheme");
-    if (previous.isValid() && previous.toInt()==static_cast<int>(scheme))
-        return;
-    qApp->setProperty("titleBarColorScheme",static_cast<int>(scheme));
-    QGuiApplication::styleHints()->setColorScheme(scheme);
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6,8,0)
+    const auto scheme = choice == 2 || highContrast() ? Qt::ColorScheme::Unknown
+        : choice == 1 ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light;
+    const auto previous = qApp->property("widetempNativeScheme");
+    if (!previous.isValid() || previous.toInt() != static_cast<int>(scheme)) {
+        qApp->setProperty("widetempNativeScheme", static_cast<int>(scheme));
+        QGuiApplication::styleHints()->setColorScheme(scheme);
+    }
 #else
     Q_UNUSED(choice);
 #endif
 }
 
-// Retain the platform's caption controls. Windows 10 uses Qt's extended client area;
-// newer Windows can color the native caption directly.
+// Always keep the real Windows caption. Toggling Qt's extended-client hints on a
+// visible Windows 10 window can remove its title and buttons on a contrast change.
 inline void applyNativeTitleBar(QWidget &window, bool dark)
 {
 #ifdef Q_OS_WIN
-    if (usesExtendedTitleBar()) {
-        if (auto *native = window.windowHandle()) {
-            constexpr auto captionHints = Qt::ExpandedClientAreaHint | Qt::NoTitleBarBackgroundHint;
-            const auto current = native->flags();
-            const auto next = highContrast() ? current & ~captionHints : current | captionHints;
-            if (current != next)
-                native->setFlags(next);
-        }
-        window.update();
-        return;
-    }
     const auto handle = reinterpret_cast<HWND>(window.winId());
     const bool contrast = highContrast();
     // Public DWM attributes, expressed numerically for older Windows SDKs.
@@ -375,7 +341,6 @@ inline void applyNativeTitleBar(QWidget &window, bool dark)
     constexpr DWORD textColor = 36;
     constexpr COLORREF systemDefault = 0xffffffffUL;
     const BOOL useDark = dark && !contrast;
-    DwmSetWindowAttribute(handle, immersiveDark, &useDark, sizeof(useDark));
 
     const auto rgb = [](const QColor &color) {
         return RGB(color.red(), color.green(), color.blue());
@@ -388,6 +353,20 @@ inline void applyNativeTitleBar(QWidget &window, bool dark)
     DwmSetWindowAttribute(handle, borderColor, &border, sizeof(border));
     DwmSetWindowAttribute(handle, captionColor, &caption, sizeof(caption));
     DwmSetWindowAttribute(handle, textColor, &text, sizeof(text));
+    DwmSetWindowAttribute(handle, immersiveDark, &useDark, sizeof(useDark));
+    const auto previous = window.property("widetempFrameDark");
+    window.setProperty("widetempFrameDark", bool(useDark));
+    // On Windows 10 DWM caches the active caption even after accepting the new
+    // attribute. Redraw both non-client states; do not activate/hide the window
+    // or modify its flags, normal placement, active page or keyboard focus.
+    if (previous.isValid() && previous.toBool() != bool(useDark) && !contrast &&
+        IsWindowVisible(handle) && !IsIconic(handle) &&
+        QOperatingSystemVersion::current() < QOperatingSystemVersion::Windows11) {
+        const BOOL active = GetActiveWindow() == handle;
+        SendMessageW(handle, WM_NCACTIVATE, !active, 0);
+        SendMessageW(handle, WM_NCACTIVATE, active, 0);
+    }
+    RedrawWindow(handle, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME);
 #else
     Q_UNUSED(window);
     Q_UNUSED(dark);

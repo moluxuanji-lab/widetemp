@@ -447,7 +447,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
     applyRail(initiallyCompact);
     const auto updateTheme=[this,gear,nav](int index){
-        FluentUI::setTitleBarColorScheme(index);
+        FluentUI::requestNativeScheme(index);
         const bool dark=FluentUI::useDark(index);
         FluentUI::applyTheme(dark);
         FluentUI::applyNativeTitleBar(*this,dark);
@@ -462,14 +462,43 @@ MainWindow::MainWindow(QWidget *parent)
 #if QT_VERSION >= QT_VERSION_CHECK(6,5,0)
     connect(QGuiApplication::styleHints(),&QStyleHints::colorSchemeChanged,this,[theme,updateTheme]{
         if(theme->currentIndex()==2 || FluentUI::highContrast()) updateTheme(theme->currentIndex());
-    });
+    },Qt::QueuedConnection);
 #endif
 #if QT_VERSION >= QT_VERSION_CHECK(6,10,0)
     connect(QGuiApplication::styleHints()->accessibility(), &QAccessibilityHints::contrastPreferenceChanged,
-            this,[theme,updateTheme]{ updateTheme(theme->currentIndex()); });
+            this,[theme,updateTheme]{ updateTheme(theme->currentIndex()); },Qt::QueuedConnection);
+#endif
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6,0,0)
+    m_lastSystemContrast=FluentUI::highContrast();
+    connect(this,&MainWindow::systemContrastChanged,this,[theme,updateTheme]{
+        updateTheme(theme->currentIndex());
+    });
 #endif
     nav->setCurrentRow(0);
 }
+
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6,0,0)
+bool MainWindow::nativeEvent(const QByteArray &type, void *message, qintptr *result)
+{
+    auto *msg=static_cast<MSG *>(message);
+    if (msg->message==WM_SETTINGCHANGE || msg->message==WM_THEMECHANGED ||
+        msg->message==WM_SYSCOLORCHANGE || msg->message==WM_ACTIVATE) {
+        // Both notifications may arrive for the same change, before the new palette is final.
+        if (!m_contrastCheckQueued) {
+            m_contrastCheckQueued=true;
+            QTimer::singleShot(0,this,[this]{
+                m_contrastCheckQueued=false;
+                const bool active=FluentUI::highContrast();
+                if (m_lastSystemContrast!=active) {
+                    m_lastSystemContrast=active;
+                    emit systemContrastChanged();
+                }
+            });
+        }
+    }
+    return QMainWindow::nativeEvent(type,message,result);
+}
+#endif
 
 MainWindow::~MainWindow()
 {
