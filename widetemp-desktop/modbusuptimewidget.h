@@ -4,6 +4,7 @@
 
 #include "maintenanceendpoint.h"
 #include "detectortelemetry.h"
+#include "detectorreadoutstyle.h"
 #include "modbusreadtags.h"
 
 class DetectorPanel;
@@ -29,6 +30,7 @@ public:
     ~ModbusUptimeWidget() override;
     int displayCount() const;
     void setDisplayCount(int count);
+    void setReadoutUnits(const DetectorReadoutStyle::Units &units);
     void refreshMaintenanceTarget();
 
 signals:

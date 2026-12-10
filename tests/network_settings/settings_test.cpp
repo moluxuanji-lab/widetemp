@@ -1,6 +1,7 @@
 #include "configmanager.h"
 #include "localpreferences.h"
 #include "maintenanceendpoint.h"
+#include "detectorreadoutstyle.h"
 #include "readonly_ini_fixture.h"
 
 #include <QDirIterator>
@@ -141,6 +142,25 @@ void NetworkSettingsTest::oneLocalFileSurvivesRestart()
     QVERIFY(LocalPreferences::saveThemeChoice(1));
     QCOMPARE(LocalPreferences::saveDetectorDisplayCount(6), 6);
     {
+        namespace Style=DetectorReadoutStyle;
+        Style::Units units{};
+        units[Style::Temperature]={1,QString{}};
+        units[Style::Smoke]={3,QString{}};
+        units[Style::Co]={3,QStringLiteral("本地标记")};
+        QVERIFY(Style::save(units).isEmpty());
+        for (const auto &bad : {QStringLiteral("ppb"),QStringLiteral("<b>"),
+                                QStringLiteral("a\nb"),QString(17,QLatin1Char('x'))}) {
+            units[Style::Co].custom=bad;
+            QVERIFY(!Style::save(units).isEmpty());
+            QCOMPARE(Style::label(Style::Co,Style::saved()[Style::Co]),QStringLiteral("本地标记"));
+        }
+        QVERIFY(!Style::validateCustom(Style::Temperature,QStringLiteral("℉")).isEmpty());
+        QVERIFY(!Style::validateCustom(Style::Smoke,QStringLiteral("µg/m³")).isEmpty());
+        QCOMPARE(Style::formatNumber(36.8),QStringLiteral("36.8"));
+        QCOMPARE(Style::formatNumber(12),QStringLiteral("12.0"));
+        QCOMPARE(Style::formatNumber(8),QStringLiteral("8.0"));
+    }
+    {
         auto store = LocalPreferences::open();
         store.sync();
         QCOMPARE(store.status(), QSettings::NoError);
@@ -224,9 +244,14 @@ int main(int argc, char **argv)
     if (arguments.size() == 3 && arguments.at(1) == QStringLiteral("--read-local-preferences")) {
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, arguments.at(2));
         const auto network = ConfigManager::savedNetworkSettings();
+        namespace Style=DetectorReadoutStyle;
+        const auto units=Style::saved();
         return network.udpPort == 19700 && network.canRxPort == 19701 && network.timeoutSec == 23
                && LocalPreferences::themeChoice() == 1 && LocalPreferences::detectorDisplayCount() == 6
                && WidetempMaintenance::savedAddress().toString()==QStringLiteral("127.0.0.2")
+               && Style::label(Style::Temperature,units[Style::Temperature])==QStringLiteral("°C")
+               && Style::label(Style::Smoke,units[Style::Smoke])==QStringLiteral("%")
+               && Style::label(Style::Co,units[Style::Co])==QStringLiteral("本地标记")
             ? 0 : 1;
     }
     NetworkSettingsTest test;

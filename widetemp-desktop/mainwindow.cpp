@@ -30,6 +30,7 @@
 #include "fluentui.h"
 #include "localpreferences.h"
 #include "maintenanceendpoint.h"
+#include "detectorreadoutstyle.h"
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QStatusBar>
@@ -261,14 +262,30 @@ MainWindow::MainWindow(QWidget *parent)
     auto *table = new QGridLayout;
     table->setHorizontalSpacing(10);
     table->setVerticalSpacing(3);
-    const QStringList headers={tr("编号"),tr("状态"),tr("类型"),tr("探测器 °C"),tr("BMS °C"),tr("烟雾"),tr("CO ppm")};
+    const QStringList headers={tr("编号"),tr("状态"),tr("类型"),tr("探测器"),tr("BMS °C"),tr("烟雾"),tr("CO")};
+    const std::array<int,DetectorReadoutStyle::Count> fieldColumns{3,5,6};
+    std::array<QLabel *,DetectorReadoutStyle::Count> detectorHeadings{};
     for(int i=0;i<headers.size();++i) {
         auto *label = new QLabel(headers.at(i));
+        label->setTextFormat(Qt::PlainText);
+        for (int metric=0;metric<DetectorReadoutStyle::Count;++metric)
+            if (i==fieldColumns[metric])
+                detectorHeadings[metric]=label;
         label->setProperty("detectorHeading",true);
         label->setWordWrap(true);
         table->addWidget(label,0,i);
         table->setColumnStretch(i,i==0 ? 0 : 1);
     }
+    const auto applyUnits=[=](const DetectorReadoutStyle::Units &units) {
+        namespace Style=DetectorReadoutStyle;
+        for (int i=0;i<Style::Count;++i) {
+            const auto metric=static_cast<Style::Metric>(i);
+            detectorHeadings[i]->setText(tr("%1（%2）").arg(headers[fieldColumns[i]],Style::label(metric,units[i])));
+            detectorHeadings[i]->setToolTip(tr("仅改显示标签；原始单位 %1").arg(Style::native(metric)));
+        }
+        modbus->setReadoutUnits(units);
+    };
+    applyUnits(DetectorReadoutStyle::saved());
     const QStringList prefixes={QStringLiteral("lblProbeStatus_"),QStringLiteral("lblProbeType_"),
         QStringLiteral("label_temp_"),QStringLiteral("label_BMStemp_"),
         QStringLiteral("label_smoke_"),QStringLiteral("label_COlevel_")};
@@ -361,6 +378,75 @@ MainWindow::MainWindow(QWidget *parent)
     describeCount(count->value());
     display->addWidget(countSummary);
     settings->addWidget(display->parentWidget());
+    namespace Readout=DetectorReadoutStyle;
+    auto *unitCard=FluentUI::card(tr("探测器读数单位"),settingsPage);
+    auto *hintUnit=FluentUI::title(
+        tr("仅改显示标签，不换算数值。原生单位为 ℃、mg/m³、ppm；烟雾或 CO 选 % 不会计算百分比，仅在数值本身已表示百分比时使用。"),
+        "bodyQuiet",settingsPage);
+    hintUnit->setWordWrap(true);
+    unitCard->addWidget(hintUnit);
+    auto *unitForm=new QFormLayout;
+    unitForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    const auto preferences=Readout::saved();
+    const std::array<QString,Readout::Count> names{tr("温度"),tr("烟雾"),tr("CO")};
+    const std::array<QString,Readout::Count> ids{QStringLiteral("Temperature"),QStringLiteral("Smoke"),QStringLiteral("Co")};
+    std::array<QComboBox *,Readout::Count> choices{};
+    std::array<QLineEdit *,Readout::Count> custom{};
+    for (int i=0;i<Readout::Count;++i) {
+        auto *controls=new QWidget;
+        auto *stack=new QVBoxLayout(controls);
+        stack->setContentsMargins(0,0,0,0);
+        stack->setSpacing(4);
+        auto *combo=new QComboBox(controls);
+        choices[i]=combo;
+        const auto presets=Readout::presets(static_cast<Readout::Metric>(i));
+        combo->addItems(presets);
+        combo->addItem(tr("自定义标签"));
+        combo->setCurrentIndex(preferences[i].selection);
+        combo->setObjectName(QStringLiteral("detectorUnitChoice")+ids[i]);
+        combo->setAccessibleName(tr("%1单位标签").arg(names[i]));
+        auto *input=new QLineEdit(preferences[i].custom,controls);
+        custom[i]=input;
+        input->setObjectName(QStringLiteral("detectorUnitCustom")+ids[i]);
+        input->setAccessibleName(tr("%1自定义标签").arg(names[i]));
+        input->setPlaceholderText(tr("不超过 16 个字符"));
+        input->setVisible(combo->currentIndex()==presets.size());
+        connect(combo,QOverload<int>::of(&QComboBox::currentIndexChanged),input,
+                [input,count=int(presets.size())](int index){input->setVisible(index==count);});
+        stack->addWidget(combo);
+        stack->addWidget(input);
+        auto *caption=new QLabel(names[i]);
+        caption->setBuddy(combo);
+        unitForm->addRow(caption,controls);
+    }
+    unitCard->addLayout(unitForm);
+    auto *unitResult=FluentUI::title(QString(),"bodyQuiet",settingsPage);
+    unitResult->setObjectName(QStringLiteral("detectorUnitResult"));
+    unitResult->setWordWrap(true);
+    unitCard->addWidget(unitResult);
+    auto *saveUnits=new QPushButton(tr("保存读数单位标签"));
+    saveUnits->setObjectName(QStringLiteral("saveDetectorUnits"));
+    unitCard->addWidget(saveUnits,0,Qt::AlignLeft);
+    connect(saveUnits,&QPushButton::clicked,this,[=]{
+        Readout::Units units{};
+        for (int i=0;i<Readout::Count;++i) {
+            units[i]={choices[i]->currentIndex(),custom[i]->text()};
+            const auto metric=static_cast<Readout::Metric>(i);
+            if (units[i].selection==int(Readout::presets(metric).size())) {
+                const auto error=Readout::validateCustom(metric,units[i].custom);
+                if (!error.isEmpty()) {
+                    unitResult->setText(tr("%1：%2").arg(names[i],error));
+                    custom[i]->setFocus();
+                    return;
+                }
+            }
+        }
+        const auto error=Readout::save(units);
+        if (error.isEmpty())
+            applyUnits(units);
+        unitResult->setText(error.isEmpty() ? tr("已保存。读数标签已更新，数值不变。") : error);
+    });
+    settings->addWidget(unitCard->parentWidget());
     auto *network = FluentUI::card(tr("本机通信"), settingsPage);
     auto *networkForm = new QFormLayout;
     networkForm->setRowWrapPolicy(QFormLayout::WrapLongRows);

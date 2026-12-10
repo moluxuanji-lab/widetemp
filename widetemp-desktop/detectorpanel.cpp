@@ -169,6 +169,11 @@ DetectorPanel::DetectorPanel(QWidget *parent)
         card.temperature = add(tr("温度（℃）"), QStringLiteral("Temperature"));
         card.smoke = add(tr("烟雾（mg/m³）"), QStringLiteral("Smoke"));
         card.co = add(tr("CO（ppm）"), QStringLiteral("Co"));
+        card.unitCaptions={qobject_cast<QLabel *>(form->labelForField(card.temperature)),
+                           qobject_cast<QLabel *>(form->labelForField(card.smoke)),
+                           qobject_cast<QLabel *>(form->labelForField(card.co))};
+        for (auto *label:card.unitCaptions)
+            label->setTextFormat(Qt::PlainText);
         card.fault = add(tr("自报故障码"), QStringLiteral("Fault"));
         grid->addWidget(group, i / 2, i % 2);
         group->setVisible(i < m_displayCount);
@@ -202,8 +207,25 @@ DetectorPanel::DetectorPanel(QWidget *parent)
             this, [this] { updateTrendSelection(); });
     connect(m_field, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, [this] { updateTrendSelection(); });
-    updateTrendSelection();
+    setReadoutUnits(DetectorReadoutStyle::saved());
     updateCards(nullptr);
+}
+
+void DetectorPanel::setReadoutUnits(const DetectorReadoutStyle::Units &units)
+{
+    namespace Style=DetectorReadoutStyle;
+    const std::array<QString,Style::Count> names{tr("温度"),tr("烟雾"),tr("CO")};
+    const std::array<Field,Style::Count> fields{Field::Temperature,Field::Smoke,Field::Co};
+    for (int i=0;i<Style::Count;++i) {
+        const auto metric=static_cast<Style::Metric>(i);
+        const auto title=tr("%1（%2）").arg(names[i],Style::label(metric,units[i]));
+        for (const auto &card:m_cards) {
+            card.unitCaptions[i]->setText(title);
+            card.unitCaptions[i]->setToolTip(tr("仅改显示标签；原始单位 %1").arg(Style::native(metric)));
+        }
+        m_field->setItemText(m_field->findData(int(fields[i])),title);
+    }
+    updateTrendSelection();
 }
 
 void DetectorPanel::setDisplayCount(int count)
@@ -236,7 +258,7 @@ void DetectorPanel::updateCards(const Snapshot *snapshot)
 
         const auto measurement = [&](Field field) {
             if (const auto value = reading.value(field))
-                return QString::number(*value);
+                return DetectorReadoutStyle::formatNumber(*value);
             return reading.hasSample ? tr("—（对应传感器自报故障）") : Unavailable;
         };
         card.temperature->setText(measurement(Field::Temperature));
