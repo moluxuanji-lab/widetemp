@@ -18,6 +18,7 @@
 #include <QIntValidator>
 #include <QOperatingSystemVersion>
 #include "localpreferences.h"
+#include "fluentcombobox.h"
 #include <QStyleHints>
 #include <QVBoxLayout>
 #if QT_VERSION >= QT_VERSION_CHECK(6,10,0)
@@ -32,6 +33,12 @@ class WidgetStyle final : public QProxyStyle
 {
 public:
     WidgetStyle() : QProxyStyle(QStringLiteral("Fusion")) {}
+    void polish(QWidget *widget) override
+    {
+        QProxyStyle::polish(widget);
+        if (auto *combo = qobject_cast<QComboBox *>(widget))
+            installComboPopup(*combo);
+    }
     int styleHint(StyleHint hint, const QStyleOption *option = nullptr,
                   const QWidget *widget = nullptr, QStyleHintReturn *result = nullptr) const override
     {
@@ -414,6 +421,7 @@ inline void applyTheme(bool dark)
     palette.setColor(QPalette::Link,accent);
     for(auto role : {QPalette::WindowText,QPalette::Text,QPalette::ButtonText})
         palette.setColor(QPalette::Disabled,role,muted);
+    setComboColors(palette, controlBorder, contrast);
     qApp->setPalette(palette);
     auto css=QStringLiteral(R"(
 QMainWindow, QWidget#workbench { background:%1; }
@@ -449,23 +457,16 @@ QPushButton[maintenanceEntry="true"] { min-height:40px; border-radius:8px; borde
 QPushButton#settingsNav { text-align:left; }
 QPushButton#settingsNav[compact="true"] { text-align:center; padding:3px; }
 QPushButton#settingsNav:checked { border:1px solid %7; background:%3; }
-QLineEdit,QSpinBox,QComboBox,QTextEdit,QPlainTextEdit,QDateTimeEdit { border:1px solid %12; border-radius:5px; padding:4px 6px; background:%3; }
+QLineEdit,QSpinBox,QTextEdit,QPlainTextEdit,QDateTimeEdit { border:1px solid %12; border-radius:5px; padding:4px 6px; background:%3; }
 QAbstractSpinBox { min-height:20px; color:%4; selection-background-color:%7; selection-color:%8; }
 QAbstractSpinBox QLineEdit { margin:0; border:0; padding:0; background:transparent; color:%4; selection-background-color:%7; selection-color:%8; }
 QAbstractSpinBox QLineEdit:disabled { color:%5; }
-QComboBox QAbstractItemView { background:%3; color:%4; border:1px solid %12; selection-background-color:%7; selection-color:%8; outline:none; }
-QComboBox QAbstractItemView::item { background:%3; color:%4; }
-QComboBox { padding-right:28px; }
-QComboBox::drop-down { subcontrol-origin:padding; subcontrol-position:top right; width:26px; border:0; background:transparent; }
-QComboBox::down-arrow { image:url(:/fluent/fluent-icons/arrow-%13.xpm); width:12px; height:8px; }
-QComboBox QAbstractItemView::item:hover { background:%2; color:%4; }
-QComboBox QAbstractItemView::item:selected { background:%7; color:%8; }
-QPushButton:focus,QToolButton:focus,QLineEdit:focus,QSpinBox:focus,QComboBox:focus,QTextEdit:focus,QPlainTextEdit:focus,QDateTimeEdit:focus,QTableView:focus { border-color:%7; }
+QPushButton:focus,QToolButton:focus,QLineEdit:focus,QSpinBox:focus,QTextEdit:focus,QPlainTextEdit:focus,QDateTimeEdit:focus,QTableView:focus { border-color:%7; }
 QCheckBox { spacing:8px; border:1px solid transparent; border-radius:4px; padding:2px; }
 QCheckBox:focus { border-color:%7; }
 QCheckBox::indicator { width:15px; height:15px; border-radius:3px; border:1px solid %12; background:%3; }
 QCheckBox::indicator:enabled:hover { border-color:%4; }
-QCheckBox::indicator:checked { border-color:%7; background:%7; image:url(:/fluent/fluent-icons/check-%14.xpm); }
+QCheckBox::indicator:checked { border-color:%7; background:%7; image:url(:/fluent/fluent-icons/check-%13.xpm); }
 QCheckBox::indicator:disabled { border-color:%6; }
 QCheckBox::indicator:disabled:checked { background:%5; }
 QTableView { background:%3; alternate-background-color:%2; border:1px solid %12; }
@@ -489,7 +490,7 @@ QPushButton:disabled { border-style:dashed; }
     const auto glyphTone = [](const QColor &background) {
         return qGray(background.rgb()) > 130 ? QStringLiteral("ink") : QStringLiteral("paper");
     };
-    css=css.arg(glyphTone(surface),glyphTone(accent));
-    qApp->setStyleSheet(css);
+    css=css.arg(glyphTone(accent));
+    qApp->setStyleSheet(css + comboStyleSheet());
 }
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "detectorpanel.h"
+#include "detectorcardview.h"
 #include "localpreferences.h"
 
 #include <QComboBox>
@@ -25,7 +26,7 @@ using DetectorTelemetry::Reading;
 using DetectorTelemetry::Snapshot;
 using DetectorTelemetry::TrendSample;
 
-const auto Unavailable = QStringLiteral("—");
+constexpr std::array<Field,3> Metrics{Field::Temperature,Field::Smoke,Field::Co};
 
 QString timeLabel(qint64 ms)
 {
@@ -131,6 +132,7 @@ private:
 
 DetectorPanel::DetectorPanel(QWidget *parent)
     : QWidget(parent)
+    , m_grid(new DetectorCards::Grid(this))
     , m_state(new QLabel(tr("未连接"), this))
     , m_detector(new QComboBox(this))
     , m_field(new QComboBox(this))
@@ -147,39 +149,14 @@ DetectorPanel::DetectorPanel(QWidget *parent)
     layout->addLayout(summary);
     m_displayCount = LocalPreferences::detectorDisplayCount();
 
-    auto *cards = new QWidget(this);
-    auto *grid = new QGridLayout(cards);
-    grid->setContentsMargins(0,0,0,0);
-    for (int i = 0; i < DetectorTelemetry::MaxDetectors; ++i) {
-        const int number = i + 1;
-        auto *group = new QGroupBox(tr("探测器 %1").arg(number), cards);
-        group->setObjectName(QStringLiteral("detectorCard%1").arg(number));
-        auto *form = new QFormLayout(group);
-        form->setRowWrapPolicy(QFormLayout::WrapLongRows);
-        auto add = [&](const QString &label, const QString &name) {
-            auto *value = new QLabel(Unavailable, group);
-            value->setObjectName(QStringLiteral("detector%1%2").arg(number).arg(name));
-            value->setWordWrap(true);
-            form->addRow(label, value);
-            return value;
-        };
-        auto &card = m_cards[static_cast<size_t>(i)];
-        card.box = group;
-        card.link = add(tr("探测器链路"), QStringLiteral("Link"));
-        card.temperature = add(tr("温度（℃）"), QStringLiteral("Temperature"));
-        card.smoke = add(tr("烟雾（mg/m³）"), QStringLiteral("Smoke"));
-        card.co = add(tr("CO（ppm）"), QStringLiteral("Co"));
-        card.unitCaptions={qobject_cast<QLabel *>(form->labelForField(card.temperature)),
-                           qobject_cast<QLabel *>(form->labelForField(card.smoke)),
-                           qobject_cast<QLabel *>(form->labelForField(card.co))};
-        for (auto *label:card.unitCaptions)
-            label->setTextFormat(Qt::PlainText);
-        card.fault = add(tr("自报故障码"), QStringLiteral("Fault"));
-        grid->addWidget(group, i / 2, i % 2);
-        group->setVisible(i < m_displayCount);
-        m_detector->addItem(tr("探测器 %1").arg(number), i);
+    for (int i=0; i<DetectorTelemetry::MaxDetectors; ++i) {
+        const int number=i+1;
+        m_cards[i]=new DetectorCards::Card(number,m_grid);
+        m_grid->addCard(m_cards[i]);
+        m_detector->addItem(tr("探测器 %1").arg(number),i);
     }
-    layout->addWidget(cards);
+    m_grid->setCount(m_displayCount);
+    layout->addWidget(m_grid);
 
     auto *select = new QGridLayout;
     auto *detectorLabel=new QLabel(tr("曲线探测器"),this);
@@ -215,15 +192,12 @@ void DetectorPanel::setReadoutUnits(const DetectorReadoutStyle::Units &units)
 {
     namespace Style=DetectorReadoutStyle;
     const std::array<QString,Style::Count> names{tr("温度"),tr("烟雾"),tr("CO")};
-    const std::array<Field,Style::Count> fields{Field::Temperature,Field::Smoke,Field::Co};
+    for (auto *card:m_cards)
+        card->showUnits(units);
     for (int i=0;i<Style::Count;++i) {
         const auto metric=static_cast<Style::Metric>(i);
         const auto title=tr("%1（%2）").arg(names[i],Style::label(metric,units[i]));
-        for (const auto &card:m_cards) {
-            card.unitCaptions[i]->setText(title);
-            card.unitCaptions[i]->setToolTip(tr("仅改显示标签；原始单位 %1").arg(Style::native(metric)));
-        }
-        m_field->setItemText(m_field->findData(int(fields[i])),title);
+        m_field->setItemText(m_field->findData(int(Metrics[i])),title);
     }
     updateTrendSelection();
 }
@@ -231,46 +205,56 @@ void DetectorPanel::setReadoutUnits(const DetectorReadoutStyle::Units &units)
 void DetectorPanel::setDisplayCount(int count)
 {
     m_displayCount = LocalPreferences::saveDetectorDisplayCount(count);
-    for(int i=0;i<DetectorTelemetry::MaxDetectors;++i)
-        m_cards[static_cast<size_t>(i)].box->setVisible(i<m_displayCount);
+    m_grid->setCount(m_displayCount);
 }
-void DetectorPanel::updateCards(const Snapshot *snapshot)
-{
-    for (int i = 0; i < DetectorTelemetry::MaxDetectors; ++i) {
-        auto &card = m_cards[static_cast<size_t>(i)];
-        const Reading empty;
-        const auto &reading = snapshot && i < snapshot->detectorCount
-            ? snapshot->detectors[static_cast<size_t>(i)] : empty;
-        switch (reading.link) {
-        case LinkState::Unknown:
-            card.link->setText(snapshot ? tr("固件未提供此槽") : tr("未知"));
-            break;
-        case LinkState::Online:
-            card.link->setText(reading.hasSample ? tr("在线") : tr("在线，暂无有效帧"));
-            break;
-        case LinkState::Offline:
-            card.link->setText(tr("离线／未响应"));
-            break;
-        case LinkState::Masked:
-            card.link->setText(tr("板端已屏蔽"));
-            break;
-        }
 
-        const auto measurement = [&](Field field) {
-            if (const auto value = reading.value(field))
-                return DetectorReadoutStyle::formatNumber(*value);
-            return reading.hasSample ? tr("—（对应传感器自报故障）") : Unavailable;
-        };
-        card.temperature->setText(measurement(Field::Temperature));
-        card.smoke->setText(measurement(Field::Smoke));
-        card.co->setText(measurement(Field::Co));
-        const auto faultBits = reading.value(Field::Fault);
-        if (!faultBits)
-            card.fault->setText(Unavailable);
-        else if (*faultBits == 0)
-            card.fault->setText(tr("0x00（无自报故障）"));
-        else
-            card.fault->setText(QStringLiteral("0x%1").arg(*faultBits, 2, 16, QLatin1Char('0')));
+void DetectorPanel::resetReadoutCache()
+{
+    m_lastKnown={};
+    m_state->setText(tr("等待读取探测器"));
+    updateCards(nullptr);
+}
+
+void DetectorPanel::updateCards(const Snapshot *snapshot, bool disconnected)
+{
+    using namespace DetectorCards;
+    for (int i=0; i<DetectorTelemetry::MaxDetectors; ++i) {
+        State state;
+        auto &known=m_lastKnown[i];
+        if (snapshot && i>=snapshot->detectorCount) {
+            known={};
+            state.link=Link::Missing;
+        } else if (snapshot) {
+            const auto &reading=snapshot->detectors[i];
+            if (reading.link==LinkState::Masked) {
+                known={};
+                state.link=Link::Masked;
+            } else if (reading.link==LinkState::Offline) {
+                state.link=Link::Offline;
+            } else if (reading.link==LinkState::Online) {
+                state.link=Link::Online;
+                state.current=reading.hasSample;
+                // An offline/unknown slot can return with a different probe,
+                // even while the controller's connection remained open.
+                if (!known.continuouslyOnline) known={};
+                for (int field=0;field<3;++field) {
+                    state.values[field]=reading.value(Metrics[field]);
+                    state.faults[field]=reading.metricFault(Metrics[field]);
+                    if (state.values[field]) known.values[field]=state.values[field];
+                    if (state.faults[field]) known.faults[field]=state.faults[field];
+                }
+            }
+        } else if (disconnected) {
+            state.link=Link::Offline;
+        }
+        known.continuouslyOnline=state.link==Link::Online;
+        if (state.link==Link::Offline) {
+            state.values=known.values;
+            state.faults=known.faults;
+        }
+        // v1 has no detector alarm data. Never substitute CCU aggregate alarm
+        // bits or estimate a level from the three detector readouts.
+        m_cards[i]->showState(state);
     }
 }
 
@@ -281,10 +265,10 @@ void DetectorPanel::present(const Snapshot &snapshot)
     m_trend->add({snapshot.receivedUtc, snapshot});
 }
 
-void DetectorPanel::setUnavailable(const QString &reason, const QDateTime &gapAtUtc)
+void DetectorPanel::setUnavailable(const QString &reason, const QDateTime &gapAtUtc, bool disconnected)
 {
     m_state->setText(reason);
-    updateCards(nullptr);
+    updateCards(nullptr,disconnected);
     if (gapAtUtc.isValid())
         m_trend->add({gapAtUtc, std::nullopt});
 }

@@ -21,7 +21,7 @@ set(RESTART_UI_SOURCES devicerestartbutton.h devicerestartbutton.cpp)
 set(MODBUS_QT_SOURCES
         modbusuptimewidget.h modbusuptimewidget.cpp
         detectortelemetry.h detectortelemetry.cpp
-        detectorpanel.h detectorpanel.cpp
+        detectorpanel.h detectorpanel.cpp detectorcardview.h
 )
 
 set(PROJECT_SOURCES

@@ -52,7 +52,7 @@ private:
     void stopConnection(const QString &status);
     void clearBoardStatus();
 
-    void invalidateDetectors(const QString &reason);
+    void invalidateDetectors(const QString &reason, bool disconnected = false);
 
     QTcpSocket m_socket;
     QTimer m_pollTimer;

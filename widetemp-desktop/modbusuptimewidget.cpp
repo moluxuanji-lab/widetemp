@@ -267,6 +267,9 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
         if (m_connectionState != ConnectionState::Connecting)
             return;
         m_connectionState = ConnectionState::Connected;
+        // A new TCP socket may point at a replacement behind the same IP.
+        // No detector identity is exposed by the v1 payload.
+        m_detectorPanel->resetReadoutCache();
         m_hadConnection = true;
         m_uptimeOnly = false;
         m_telemetryUnsupported = m_detectorNext = false;
@@ -321,6 +324,7 @@ void ModbusUptimeWidget::startConnection()
     if (m_connectionState != ConnectionState::Idle)
         return;
     // Reconnects keep their original target until the user disconnects.
+    m_detectorPanel->resetReadoutCache();
     m_sessionAddress=requestedAddress();
     m_restartButton->setTargetAddress(m_sessionAddress.toString());
     m_hadConnection = false;
@@ -549,7 +553,7 @@ void ModbusUptimeWidget::resetSocket()
     m_versionRead = false;
     m_appVersion->setText(tr("未读取"));
     m_bootVersion->setText(tr("未读取"));
-    invalidateDetectors(tr("连接已断开"));
+    invalidateDetectors(tr("连接已断开"),true);
     m_socket.abort();
 }
 
@@ -579,6 +583,10 @@ void ModbusUptimeWidget::refreshMaintenanceTarget()
 {
     const auto target=requestedAddress();
     const bool active=m_connectionState!=ConnectionState::Idle;
+    if (!active && !m_sessionAddress.isNull() && m_sessionAddress!=target) {
+        m_detectorPanel->resetReadoutCache();
+        m_sessionAddress.clear();
+    }
     const bool matches=active && m_sessionAddress==target;
     if (active && !matches) {
         m_targetState->setText(tr("%1（当前会话）。请断开后连接 %2，才能重启。")
@@ -663,12 +671,12 @@ void ModbusUptimeWidget::finishRestart()
     m_restartRequestId = 0;
 }
 
-void ModbusUptimeWidget::invalidateDetectors(const QString &reason)
+void ModbusUptimeWidget::invalidateDetectors(const QString &reason, bool disconnected)
 {
     const bool hadStream = m_detectorStreamActive;
     m_detectorStreamActive = false;
     const QDateTime atUtc = hadStream ? QDateTime::currentDateTimeUtc() : QDateTime{};
-    m_detectorPanel->setUnavailable(reason, atUtc);
+    m_detectorPanel->setUnavailable(reason, atUtc, disconnected);
     if (hadStream)
         emit detectorStreamInterrupted(atUtc);
 }

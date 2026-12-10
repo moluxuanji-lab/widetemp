@@ -2,6 +2,12 @@
     <qresource prefix="/fluent">
         <file>fluent-icons/arrow-ink.xpm</file>
         <file>fluent-icons/arrow-paper.xpm</file>
+        <file>fluent-icons/arrow-up-ink.xpm</file>
+        <file>fluent-icons/arrow-up-paper.xpm</file>
+        <file>fluent-icons/arrow-accent-light.xpm</file>
+        <file>fluent-icons/arrow-up-accent-light.xpm</file>
+        <file>fluent-icons/arrow-accent-dark.xpm</file>
+        <file>fluent-icons/arrow-up-accent-dark.xpm</file>
         <file>fluent-icons/check-ink.xpm</file>
         <file>fluent-icons/check-paper.xpm</file>
     </qresource>

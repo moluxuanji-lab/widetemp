@@ -175,15 +175,18 @@ private slots:
         QCOMPARE(response,detectorReply(request,fixture));
         QVERIFY(snapshot.detectors[0].value(Field::Temperature)==-15);
         QVERIFY(snapshot.detectors[0].value(Field::Co)==200);
-        QCOMPARE(text("detector1Fault"), QStringLiteral("0x00（无自报故障）"));
-        QCOMPARE(text("detector2Link"), QStringLiteral("在线，暂无有效帧"));
-        QCOMPARE(text("detector2Fault"), Unavailable);
-        QCOMPARE(text("detector3Link"), QStringLiteral("板端已屏蔽"));
+        QCOMPARE(text("detector1TemperatureFault"), QString{});
+        QCOMPARE(text("detector1Alarm"), QStringLiteral("火警未知"));
+        QVERIFY(!widget.findChild<QLabel *>("detector1Fault"));
+        QCOMPARE(text("detector2Link"), QStringLiteral("在线"));
+        QCOMPARE(widget.findChild<QLabel *>("detector2Link")->toolTip(), QStringLiteral("在线，暂无有效帧"));
+        QCOMPARE(text("detector2TemperatureFault"), QStringLiteral("故障未知"));
+        QCOMPARE(text("detector3Link"), QStringLiteral("已屏蔽"));
         QCOMPARE(text("detector4Temperature"), QStringLiteral("-40.0"));
         QCOMPARE(text("detector4Smoke"), QStringLiteral("516.0"));
-        QVERIFY(text("detector4Co").contains(QStringLiteral("自报故障")));
-        QCOMPARE(text("detector4Fault"), QStringLiteral("0x05"));
-        QCOMPARE(text("detector5Link"), QStringLiteral("离线／未响应"));
+        QCOMPARE(text("detector4Co"), Unavailable);
+        QCOMPARE(text("detector4CoFault"), QStringLiteral("一氧化碳故障"));
+        QCOMPARE(text("detector5Link"), QStringLiteral("离线"));
         QVERIFY(snapshot.detectors[0].value(Field::Smoke) == 0);
         QVERIFY(snapshot.detectors[1].link == LinkState::Online);
         QVERIFY(!snapshot.detectors[1].value(Field::Temperature));
@@ -216,17 +219,28 @@ private slots:
         fixture.detectors[0] = {};
         peer->write(detectorReply(nextTelemetry, fixture));
         QTRY_COMPARE(snapshots.size(), qsizetype(2));
-        QCOMPARE(text("detector1Link"), QStringLiteral("离线／未响应"));
-        QCOMPARE(text("detector1Temperature"), Unavailable);
+        QCOMPARE(text("detector1Link"), QStringLiteral("离线"));
+        QCOMPARE(text("detector1Temperature"), QStringLiteral("-15.0"));
+        QCOMPARE(text("detector1Smoke"), QStringLiteral("0.0"));
+        QCOMPARE(text("detector1Alarm"), QStringLiteral("火警未知"));
         const auto next = snapshots.at(1).at(0).value<DetectorTelemetry::Snapshot>();
         QVERIFY(next.detectors[3].value(Field::Smoke) == 516);
         QCOMPARE(interruptions.size(), qsizetype(0));
         peer->disconnectFromHost();
         QTRY_COMPARE(interruptions.size(), qsizetype(1));
         QVERIFY(interruptions.at(0).at(0).toDateTime() >= next.receivedUtc);
+        QCOMPARE(text("detector4Link"), QStringLiteral("离线"));
+        QCOMPARE(text("detector4Temperature"), QStringLiteral("-40.0"));
+        QCOMPARE(text("detector4Co"), Unavailable);
+        QCOMPARE(text("detector4CoFault"), QStringLiteral("一氧化碳故障"));
+        // Same IP may now lead to a replacement. Until its own sample,
+        // do not combine replies with any memory belonging to the old socket.
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *replacement=server.nextPendingConnection();
+        QTRY_COMPARE(replacement->bytesAvailable(),qint64(12));
         QCOMPARE(text("detector4Link"), QStringLiteral("未知"));
-        QCOMPARE(text("detector4Fault"), Unavailable);
-        // Recovery stays armed until the operator disconnects.
+        QCOMPARE(text("detector4Temperature"), Unavailable);
+        QCOMPARE(text("detector4CoFault"), QStringLiteral("故障未知"));
         QVERIFY(!start->isEnabled());
     }
 
