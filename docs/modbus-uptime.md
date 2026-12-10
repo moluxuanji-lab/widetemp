@@ -90,7 +90,7 @@ Qt 遇到旧版固件返回非法地址时，本次连接改为只读运行时�
 2. 正常构建 Qt 上位机。需要回环测试时用已安装 Qt Test 的环境配置：
 
    ```sh
-   cmake -S 20260201_czxmhxt -B build/modbus -DWIDETEMP_BUILD_MODBUS_TESTS=ON
+   cmake -S widetemp-desktop -B build/modbus -DWIDETEMP_BUILD_MODBUS_TESTS=ON
    cmake --build build/modbus
    ctest --test-dir build/modbus --output-on-failure -C Debug
    ```

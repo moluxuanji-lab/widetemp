@@ -8,7 +8,7 @@ enable_testing()
 
 find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Core Network Test)
 find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Core Network Test)
-set(WORKER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../20260201_czxmhxt")
+set(WORKER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../widetemp-desktop")
 add_executable(tftp_download_test download_test.cpp
     "${WORKER_DIR}/tftpclientworker.cpp" "${WORKER_DIR}/tftpclientworker.h")
 target_include_directories(tftp_download_test PRIVATE "${WORKER_DIR}")

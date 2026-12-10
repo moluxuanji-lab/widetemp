@@ -127,6 +127,15 @@ int main(int argc, char **argv)
     });
 
     DeviceConfigDraftWidget view(nullptr, QHostAddress::LocalHost, server.serverPort());
+    view.resize(640, 480);
+    view.show();
+    QCoreApplication::processEvents();
+    auto *loadDraft = view.findChild<QPushButton *>("configLoadDraft");
+    auto *saveDraft = view.findChild<QPushButton *>("configSaveDraft");
+    assert(loadDraft && saveDraft && loadDraft->isEnabled() && !saveDraft->isEnabled());
+    assert(loadDraft->size() == saveDraft->size());
+    assert(loadDraft->geometry().top() == saveDraft->geometry().top());
+    assert(requests == 0);
     auto *read = view.findChild<QPushButton *>("configReadDevice");
     auto *write = view.findChild<QPushButton *>("configWriteDevice");
     auto *restore = view.findChild<QPushButton *>("configRestoreDevice");

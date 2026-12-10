@@ -22,6 +22,7 @@ public slots:
     void updateUi(const CanProbePacket& pkt,
                   const QString& senderIp);
     void initCanStatusUi();
+    void showCommonPending();
     void updateHeartbeat(quint8 hb, const QString& senderIp);
 
 
@@ -34,6 +35,7 @@ private:
     Ui::canreceiverwidget *ui;
     MainController* m_controller = nullptr;
     bool m_monitoring = false;//标志是否正在监控
+    bool m_hasConfirmedValues = false;
 
 };
 

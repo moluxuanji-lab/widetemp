@@ -1,5 +1,6 @@
 #include <QHBoxLayout>
 #include <QFormLayout>
+#include <QLabel>
 #include "fluentui.h"
 #include "stylehelper.h"
 #include "cansenderwidget.h"
@@ -19,11 +20,17 @@ cansenderwidget::cansenderwidget(QWidget *parent) :
     outer->addWidget(FluentUI::title(tr("CAN 发送"),"page",this));
     auto *config=FluentUI::card(tr("发送参数"),this);
     auto *form=new QFormLayout;
-    form->addRow(tr("温度值"),ui->spinTemp);
+    auto *temperatureBox=FluentUI::numberBox(ui->spinTemp,tr("降低温度值"),tr("提高温度值"),
+                                              QStringLiteral("canTemperature"));
+    const auto temperatureName=tr("温度值（℃）");
+    auto *temperatureLabel=new QLabel(temperatureName);
+    temperatureLabel->setBuddy(temperatureBox->focusProxy());
+    temperatureBox->focusProxy()->setAccessibleName(temperatureName);
+    form->addRow(temperatureLabel,temperatureBox);
     form->addRow(tr("电磁柜编号"),ui->comboCabinet);
     form->addRow(tr("本机时间"),ui->lblTimePreview);
-    ui->spinTemp->setMaximumWidth(180);
-    ui->comboCabinet->setMaximumWidth(180);
+    temperatureBox->setMaximumWidth(240);
+    ui->comboCabinet->setMaximumWidth(240);
     config->addLayout(form);
     auto *buttons=new QHBoxLayout;
     buttons->setSpacing(8);
@@ -50,6 +57,8 @@ cansenderwidget::cansenderwidget(QWidget *parent) :
         ui->comboCabinet->addItem(QString("%1号电磁柜").arg(i), i);
     }
     ui->comboCabinet->setCurrentIndex(0);
+    ui->btnStartSend->setMinimumSize(92,32);
+    ui->btnstopsend->setMinimumSize(92,32);
 
     //定时刷新预览时间标签
     QTimer* timerPreview = new QTimer(this);
