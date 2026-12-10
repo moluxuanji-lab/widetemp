@@ -420,6 +420,16 @@
               <FilePath>applications\paras.c</FilePath>
             </File>
             <File>
+              <FileName>config_store.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>applications\config_store.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_store_flashdb.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>applications\config_store_flashdb.c</FilePath>
+            </File>
+            <File>
               <FileName>led.c</FileName>
               <FileType>1</FileType>
               <FilePath>applications\led.c</FilePath>
@@ -438,6 +448,21 @@
               <FileName>detector.c</FileName>
               <FileType>1</FileType>
               <FilePath>applications\detector.c</FilePath>
+            </File>
+            <File>
+              <FileName>modbus_detector_telemetry.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>applications\modbus_detector_telemetry.c</FilePath>
+            </File>
+            <File>
+              <FileName>modbus_uptime_protocol.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>applications\modbus_uptime_protocol.c</FilePath>
+            </File>
+            <File>
+              <FileName>modbus_uptime_server.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>applications\modbus_uptime_server.c</FilePath>
             </File>
             <File>
               <FileName>status.c</FileName>
