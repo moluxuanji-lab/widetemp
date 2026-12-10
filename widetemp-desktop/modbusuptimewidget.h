@@ -24,11 +24,12 @@ class ModbusUptimeWidget : public QWidget
 
 public:
     explicit ModbusUptimeWidget(QWidget *parent = nullptr,
-                                QHostAddress address = QHostAddress(QString::fromLatin1(WidetempMaintenance::Address)),
+                                QHostAddress address = {},
                                 quint16 port = 502);
     ~ModbusUptimeWidget() override;
     int displayCount() const;
     void setDisplayCount(int count);
+    void refreshMaintenanceTarget();
 
 signals:
     void detectorSnapshotReceived(const DetectorTelemetry::Snapshot &snapshot);
@@ -55,10 +56,12 @@ private:
     QTimer m_pollTimer;
     QTimer m_deadline;
     QTimer m_retryTimer;
-    const QHostAddress m_address;
+    const QHostAddress m_fixedAddress;
+    QHostAddress m_sessionAddress;
     const quint16 m_port;
     QLabel *m_value;
     QLabel *m_state;
+    QLabel *m_targetState;
     QLabel *m_appVersion;
     QLabel *m_bootVersion;
     QLabel *m_boardStatus;
@@ -79,6 +82,8 @@ private:
     Read m_pending = Read::None;
     void receiveRestartOperation();
     void finishRestart();
+    QHostAddress requestedAddress() const;
+    bool restartTargetMatches() const;
     DeviceRestartButton *m_restartButton = nullptr;
     bool m_probeSupported = true;
     bool m_capable = false;

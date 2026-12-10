@@ -445,6 +445,7 @@ QPushButton:pressed { background:%1; }
 QPushButton[primary="true"]:enabled { background:%7; color:%8; border-color:%7; }
 QPushButton[primary="true"]:focus:enabled { border:2px solid %4; }
 QPushButton:disabled { background:%1; color:%5; }
+QPushButton[maintenanceEntry="true"] { min-height:40px; border-radius:8px; border-color:%6; }
 QPushButton#settingsNav { text-align:left; }
 QPushButton#settingsNav[compact="true"] { text-align:center; padding:3px; }
 QPushButton#settingsNav:checked { border:1px solid %7; background:%3; }

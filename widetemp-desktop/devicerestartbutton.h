@@ -16,6 +16,7 @@ public:
 
     // Availability comes from the board's reported restart capability, never from TCP connection alone.
     void setRestartAvailable(bool available);
+    void setTargetAddress(const QString &address);
     void finishRestartRequest(quint64 requestId);
 
 signals:
@@ -30,6 +31,7 @@ private:
     void updateAvailability();
 
     QPointer<QMessageBox> m_confirmation;
+    QString m_targetAddress;
     bool m_available = false;
     quint64 m_lastRequestId = 0;
     quint64 m_pendingRequestId = 0;

@@ -155,10 +155,11 @@ QString summary(quint16 flags, std::initializer_list<QString> labels, const QStr
 
 ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, quint16 port)
     : QWidget(parent)
-    , m_address(address)
+    , m_fixedAddress(address)
     , m_port(port)
     , m_value(new QLabel(this))
     , m_state(new QLabel(tr("未连接"), this))
+    , m_targetState(new QLabel(this))
     , m_appVersion(new QLabel(tr("未读取"), this))
     , m_bootVersion(new QLabel(tr("未读取"), this))
     , m_boardStatus(new QLabel(this))
@@ -199,8 +200,10 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     }
     m_restartButton = restartButton;
     connect(m_restartButton, &DeviceRestartButton::restartRequested, this, [this](quint64 id) {
-        if (m_connectionState != ConnectionState::Connected || !m_capable || m_socket.state() != QAbstractSocket::ConnectedState) {
+        if (m_connectionState != ConnectionState::Connected || !m_capable ||
+            m_socket.state() != QAbstractSocket::ConnectedState || !restartTargetMatches()) {
             m_restartButton->finishRestartRequest(id);
+            refreshMaintenanceTarget();
             return;
         }
         m_restartRequestId = id;
@@ -227,6 +230,11 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     status->addWidget(m_state);
     status->addStretch();
     connection->addRow(tr("通信状态"), status);
+    m_targetState->setObjectName(QStringLiteral("modbusMaintenanceTarget"));
+    m_targetState->setTextFormat(Qt::PlainText);
+    m_targetState->setWordWrap(true);
+    connection->addRow(tr("连接目标"),m_targetState);
+    refreshMaintenanceTarget();
     connection->addRow(tr("运行时间（秒）"), m_value);
     connection->addRow(tr("板卡状态（CCU 快照）"), m_boardStatus);
     connection->addRow(tr("板卡故障（CCU 快照）"), m_boardFaults);
@@ -308,6 +316,9 @@ void ModbusUptimeWidget::startConnection()
 {
     if (m_connectionState != ConnectionState::Idle)
         return;
+    // Reconnects keep their original target until the user disconnects.
+    m_sessionAddress=requestedAddress();
+    m_restartButton->setTargetAddress(m_sessionAddress.toString());
     m_hadConnection = false;
     m_probeSupported = true;
     m_retryIndex = 0;
@@ -319,10 +330,11 @@ void ModbusUptimeWidget::startConnection()
 void ModbusUptimeWidget::connectSocket()
 {
     m_connectionState = ConnectionState::Connecting;
+    refreshMaintenanceTarget();
     m_state->setText(m_hadConnection ? tr("正在重连，数据失效") : tr("连接中"));
     m_value->setText(QStringLiteral("—"));
     m_deadline.start(ConnectTimeoutMs);
-    m_socket.connectToHost(m_address, m_port);
+    m_socket.connectToHost(m_sessionAddress, m_port);
 }
 
 void ModbusUptimeWidget::handleConnectionLoss(const QString &reason)
@@ -369,6 +381,10 @@ void ModbusUptimeWidget::sendRead(Read read)
     if (read == Read::Capability)
         request = QByteArray::fromHex("000000000006010303100001");
     else if (read == Read::Restart) {
+        if (!restartTargetMatches()) {
+            refreshMaintenanceTarget();
+            return;
+        }
         if (!m_capable || !m_restartRequestId)
             return;
         request = QByteArray::fromHex("000000000006010603100001");
@@ -542,6 +558,38 @@ void ModbusUptimeWidget::stopConnection(const QString &status)
     m_state->setText(status);
     m_connectButton->setEnabled(true);
     m_disconnectButton->setEnabled(false);
+    refreshMaintenanceTarget();
+}
+
+QHostAddress ModbusUptimeWidget::requestedAddress() const
+{
+    return m_fixedAddress.isNull() ? WidetempMaintenance::savedAddress() : m_fixedAddress;
+}
+
+bool ModbusUptimeWidget::restartTargetMatches() const
+{
+    return !m_sessionAddress.isNull() && m_sessionAddress==requestedAddress();
+}
+
+void ModbusUptimeWidget::refreshMaintenanceTarget()
+{
+    const auto target=requestedAddress();
+    const bool active=m_connectionState!=ConnectionState::Idle;
+    const bool matches=active && m_sessionAddress==target;
+    if (active && !matches) {
+        m_targetState->setText(tr("%1（当前会话）。请断开后连接 %2，才能重启。")
+                                   .arg(m_sessionAddress.toString(),target.toString()));
+        m_restartButton->setRestartAvailable(false);
+        if (m_restartRequestId && m_pending!=Read::Restart) {
+            const auto queued=m_restartRequestId;
+            m_restartRequestId=0;
+            m_restartButton->finishRestartRequest(queued);
+        }
+    } else {
+        m_targetState->setText(active ? target.toString() : QStringLiteral("—"));
+        m_restartButton->setRestartAvailable(matches && m_capable &&
+                                             m_connectionState==ConnectionState::Connected);
+    }
 }
 
 void ModbusUptimeWidget::clearBoardStatus()
@@ -593,7 +641,7 @@ void ModbusUptimeWidget::receiveRestartOperation()
         if (!m_capable)
             finishRestart();
         else {
-            m_restartButton->setRestartAvailable(true);
+            refreshMaintenanceTarget();
             if (m_restartRequestId)
                 sendRead(Read::Restart);
         }

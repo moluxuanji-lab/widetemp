@@ -16,6 +16,7 @@ extern "C" {
 #include <QTcpSocket>
 #include <QTest>
 #include <QSpinBox>
+#include <QSettings>
 #include <QTimer>
 
 #undef NDEBUG
@@ -202,4 +203,30 @@ int main(int argc, char **argv)
     write->click();
     assert(done() && fullWrites == 5 && !write->isEnabled());
     assert(status->text().contains(QStringLiteral("未能确认持久化")));
+
+    QTemporaryDir settings;
+    assert(settings.isValid());
+    QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,settings.path());
+    assert(WidetempMaintenance::saveAddress(QStringLiteral("127.0.0.1")).isEmpty());
+    fullWriteResult=CONFIG_STORE_OK;
+    DeviceConfigDraftWidget configured(nullptr,QHostAddress{},server.serverPort());
+    auto *cfgRead=configured.findChild<QPushButton *>("configReadDevice");
+    auto *cfgWrite=configured.findChild<QPushButton *>("configWriteDevice");
+    auto *cfgStatus=configured.findChild<QLabel *>("configDeviceSnapshot");
+    assert(cfgRead&&cfgWrite&&cfgStatus);
+    cfgRead->click();
+    assert(QTest::qWaitFor([&]{return cfgWrite->isEnabled();},2500));
+    QTcpServer other;
+    assert(other.listen(QHostAddress(QStringLiteral("127.0.0.2")),server.serverPort()));
+    assert(WidetempMaintenance::saveAddress(QStringLiteral("127.0.0.2")).isEmpty());
+    cfgWrite->click();
+    assert(fullWrites==5&&!other.hasPendingConnections()&&!cfgWrite->isEnabled());
+    assert(cfgStatus->text().contains(QStringLiteral("请先读取新设备")));
+    cfgRead->click();
+    assert(QTest::qWaitFor([&]{return other.hasPendingConnections();},2500));
+    auto *peer=other.nextPendingConnection();
+    assert(QTest::qWaitFor([&]{return peer->bytesAvailable()==12;},2500));
+    assert(peer->readAll().mid(7).toHex()==QByteArray("0301100009"));
+    peer->abort();
+    assert(fullWrites==5);
 }
