@@ -1,0 +1,90 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 21,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "mingw-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "cacheVariables": {
+        "CURL_DIR": "${sourceDir}/../build/curl/install/lib/cmake/CURL",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": true,
+        "CMAKE_MAKE_PROGRAM": "${sourceDir}/../.widetemp-tools/ninja/ninja.exe",
+        "CMAKE_PREFIX_PATH": "${sourceDir}/../.widetemp-tools/qt"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "environment": {
+        "PATH": "${sourceDir}/../.widetemp-tools/qt/bin;${sourceDir}/../.widetemp-tools/mingw;${sourceDir}/../.widetemp-tools/ninja;${sourceDir}/../.widetemp-tools/cmake;$penv{PATH}",
+        "QT_QPA_PLATFORM_PLUGIN_PATH": "${sourceDir}/../.widetemp-tools/qt/plugins/platforms",
+        "CC": "${sourceDir}/../.widetemp-tools/mingw/gcc.exe",
+        "CXX": "${sourceDir}/../.widetemp-tools/mingw/g++.exe"
+      }
+    },
+    {
+      "name": "mingw-debug",
+      "displayName": "MinGW Debug",
+      "inherits": "mingw-base",
+      "binaryDir": "${sourceDir}/../build/vscode-desktop",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "mingw-release",
+      "displayName": "MinGW Release",
+      "inherits": "mingw-base",
+      "binaryDir": "${sourceDir}/../build/desktop-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "mingw-relwithdebinfo",
+      "displayName": "MinGW RelWithDebInfo",
+      "inherits": "mingw-base",
+      "binaryDir": "${sourceDir}/../build/desktop-relwithdebinfo",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+      }
+    },
+    {
+      "name": "mingw-minsizerel",
+      "displayName": "MinGW MinSizeRel",
+      "inherits": "mingw-base",
+      "binaryDir": "${sourceDir}/../build/desktop-minsizerel",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "MinSizeRel"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "mingw-debug",
+      "displayName": "MinGW Debug",
+      "configurePreset": "mingw-debug"
+    },
+    {
+      "name": "mingw-release",
+      "displayName": "MinGW Release",
+      "configurePreset": "mingw-release"
+    },
+    {
+      "name": "mingw-relwithdebinfo",
+      "displayName": "MinGW RelWithDebInfo",
+      "configurePreset": "mingw-relwithdebinfo"
+    },
+    {
+      "name": "mingw-minsizerel",
+      "displayName": "MinGW MinSizeRel",
+      "configurePreset": "mingw-minsizerel"
+    }
+  ]
+}

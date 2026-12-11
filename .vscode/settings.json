@@ -1,0 +1,24 @@
+{
+    "terminal.integrated.stickyScroll.enabled": false,
+    "cmake.sourceDirectory": "${workspaceFolder}/widetemp-desktop",
+    "cmake.useCMakePresets": "always",
+    "cmake.configureOnEdit": false,
+    "cmake.configureOnOpen": false,
+    "files.associations": {
+        "*.uvprojx": "xml",
+        "*.uvoptx": "xml"
+    },
+    "search.exclude": {
+        "**/build": true,
+        "**/rt-thread": true,
+        "**/libraries": true,
+        "**/packages": true
+    },
+    "cmake.cmakePath": "${workspaceFolder}/.widetemp-tools/cmake/cmake.exe",
+    "cmake.buildBeforeRun": true,
+    "cmake.debugConfig": {
+        "type": "cppdbg",
+        "MIMode": "gdb",
+        "miDebuggerPath": "${workspaceFolder}/.widetemp-tools/mingwHome/bin/gdb.exe"
+    }
+}
