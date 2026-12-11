@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; img-src 'self' file: data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>宽温灭火上位机</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="work"><aside>
+<div class="brand"><button type="button" id="fold" title="折叠或展开导航" aria-label="折叠或展开导航">☰</button><b>宽温灭火上位机</b></div>
+<nav id="nav" aria-label="主导航"></nav><nav id="foot"></nav>
+</aside><main id="content"></main></div>
+<footer id="prototype-environment" aria-label="网页运行环境，非 Qt 控件" title="离线模拟，不连接真实设备。">离线原型</footer>
+<dialog id="dlg" aria-labelledby="dlgtitle"><h2 id="dlgtitle"></h2><div id="dlgbody"></div><div id="dlgactions"></div></dialog>
+<div id="io" hidden></div>
+<script src="model.js"></script>
+<script src="views.js"></script>
+<script src="telemetry-fixture.js"></script>
+<script src="trends.js"></script>
+<script src="maintenance.js"></script>
+<script src="preferences.js"></script>
+<script src="readout-layout.js"></script>
+<script src="live-update.js"></script>
+<script src="app.js"></script>
+</body></html>
