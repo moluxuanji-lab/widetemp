@@ -36,7 +36,7 @@ static ConfigStoreCache production_config_cache = { .result = CONFIG_STORE_IO_ER
 
 /* ========================= flash worker cfg ========================= */
 #define PARAS_FLASH_TH_NAME             "pflash"
-#define PARAS_FLASH_TH_STACK            2048
+#define PARAS_FLASH_TH_STACK            2560
 #define PARAS_FLASH_TH_PRIO             25
 #define PARAS_FLASH_TH_TICK             10
 
@@ -60,6 +60,7 @@ typedef struct {
    struct running running;
    struct setting setting;
    uint8_t fault;
+   bool running_ready; /* false: running contains only this boot's deltas */
 } Paras;
 
 static Paras paras_inst;
@@ -84,13 +85,51 @@ static rt_err_t fdb_write_kv_blob(Paras *me, const char *key, const void *buf, s
    return RT_EOK;
 }
 
-static size_t fdb_read_kv_blob(Paras *me, const char *key, void *buf, size_t len) {
-   struct fdb_blob blob;
-   size_t rlen = fdb_kv_get_blob(&me->db, key, fdb_blob_make(&blob, buf, len));
-   if (rlen != len) {
-       LOG_W("rd %s exp=%u got=%u", key, (unsigned)len, (unsigned)rlen);
-   }
-   return rlen;
+static rt_err_t fdb_read_kv_blob(Paras *me, const char *key, void *buf, size_t len)
+{
+    struct fdb_kv kv = {0};
+    struct fdb_blob blob;
+    union { struct record record; struct running running; struct setting setting; } check;
+
+    if (!fdb_kv_get_obj(&me->db, key, &kv))
+        return -RT_EEMPTY;
+    /* A cache hit may precede the final KV commit. Never accept PRE_WRITE. */
+    if (kv.status != FDB_KV_WRITE || !kv.crc_is_ok)
+        return -RT_EIO;
+    if (kv.value_len != len || len > sizeof(check))
+        return -RT_EINVAL; /* Existing but wrong size, not a missing key. */
+
+    /* The SFUD port can report the requested length without filling buf.
+     * Two independent fills disagree on untouched bytes. Never turn them
+     * into a running baseline or authorize a default replacement. */
+    rt_memset(buf, 0xA5, len);
+    rt_memset(&check, 0x5A, len);
+    fdb_blob_make(&blob, buf, len);
+    fdb_kv_to_blob(&kv, &blob);
+    if (fdb_blob_read((fdb_db_t)&me->db, &blob) != len)
+        return -RT_EIO;
+    fdb_blob_make(&blob, &check, len);
+    fdb_kv_to_blob(&kv, &blob);
+    if (fdb_blob_read((fdb_db_t)&me->db, &blob) != len || rt_memcmp(buf, &check, len) != 0)
+        return -RT_EIO;
+    /* A failed SPI transfer may also have pre-filled BOTH copies with FF. */
+    for (size_t i = 0; i < len; ++i) {
+        if (((const unsigned char *)buf)[i] != 0xFFu)
+            return RT_EOK;
+    }
+    return -RT_EIO;
+}
+
+static rt_err_t fdb_write_verified(Paras *me, const char *key, const void *buf,
+                                   void *readback, size_t len)
+{
+    if (fdb_write_kv_blob(me, key, buf, len) != RT_EOK)
+        return -RT_ERROR;
+    if (fdb_read_kv_blob(me, key, readback, len) != RT_EOK || rt_memcmp(buf, readback, len) != 0) {
+        LOG_E("verify %s failed", key);
+        return -RT_ERROR;
+    }
+    return RT_EOK;
 }
 
 
@@ -120,14 +159,6 @@ ConfigStoreResult paras_production_config_write(const ConfigStore *next)
     return result;
 }
 
-static rt_err_t write_legacy_setting(Paras *me, const struct setting *setting)
-{
-    /* An isolated read candidate must not persist its overlay to fallback keys. */
-    if (production_config_loaded)
-        return RT_EOK;
-    return fdb_write_kv_blob(me, KV_SETTING_BLOB_NAME, setting, sizeof(*setting));
-}
-
 /* ========================= flash worker (merge/overwrite) ========================= */
 #define PFLAG_RECORD        (1u<<0)
 #define PFLAG_RUNNING       (1u<<1)
@@ -141,7 +172,85 @@ static rt_mutex_t paras_wlock = RT_NULL;
 /* 缓存区：保存"最新要写入flash的数据" */
 static struct record  wr_record;
 static struct running wr_running;
+static bool wr_running_ready;
+static bool wr_running_dirty;
+static struct running recovered_running; /* published once, under paras_wlock */
 static struct setting wr_setting;
+/* Set at boot, then published by pflash under paras_wlock. This flag is
+ * independent of record/running readiness and the production overlay. */
+static bool legacy_setting_ready;
+
+static bool setting_baseline_ready(void)
+{
+    if (production_config_loaded)
+        return true;
+    rt_mutex_take(paras_wlock, RT_WAITING_FOREVER);
+    const bool ready = legacy_setting_ready;
+    rt_mutex_release(paras_wlock);
+    return ready;
+}
+
+static void write_legacy_setting(Paras *me, const struct setting *setting)
+{
+    /* An isolated read candidate must not persist its overlay to fallback keys. */
+    if (production_config_loaded)
+        return;
+    if (fdb_write_kv_blob(me, KV_SETTING_BLOB_NAME, setting, sizeof(*setting)) != RT_EOK ||
+        setting_baseline_ready())
+        return;
+
+    /* Only an explicit replacement can reach here without a trusted base.
+     * Do not enable partial writes until pflash confirms that snapshot. */
+    struct setting check;
+    if (rt_mutex_take(&production_db_lock, 0) != RT_EOK) {
+        LOG_W("setting readback busy; partial updates still blocked");
+        return;
+    }
+    const rt_err_t status = fdb_read_kv_blob(me, KV_SETTING_BLOB_NAME, &check, sizeof(check));
+    rt_mutex_release(&production_db_lock);
+    if (status != RT_EOK || rt_memcmp(&check, setting, sizeof(check)) != 0) {
+        LOG_W("setting not confirmed; partial updates still blocked");
+        return;
+    }
+    rt_mutex_take(paras_wlock, RT_WAITING_FOREVER);
+    if (rt_memcmp(&wr_setting, setting, sizeof(*setting)) == 0)
+        legacy_setting_ready = true;
+    rt_mutex_release(paras_wlock);
+}
+
+static void add_running(struct running *total, const struct running *prior)
+{
+    total->run_time += prior->run_time;
+    total->fault_time += prior->fault_time;
+    total->reboot_times += prior->reboot_times;
+}
+
+/* This read is pflash-only. Never do FlashDB I/O on the 1 KiB Paras AO
+ * stack or hold the short snapshot lock across storage access. */
+static void recover_running(Paras *me)
+{
+    rt_mutex_take(paras_wlock, RT_WAITING_FOREVER);
+    const bool needed = wr_running_dirty && !wr_running_ready;
+    rt_mutex_release(paras_wlock);
+    if (!needed || !me->db.parent.init_ok || rt_mutex_take(&production_db_lock, 0) != RT_EOK)
+        return;
+
+    struct running prior;
+    const rt_err_t status = fdb_read_kv_blob(me, KV_RUNNING_BLOB_NAME, &prior, sizeof(prior));
+    rt_mutex_release(&production_db_lock);
+    if (status != RT_EOK)
+        return; /* Wait for the next ordinary post; no busy retry. */
+
+    rt_mutex_take(paras_wlock, RT_WAITING_FOREVER);
+    if (wr_running_dirty && !wr_running_ready) {
+        /* Include any newer snapshot posted while the read was in flight.
+         * Do not mutate AO-owned state from this thread. */
+        recovered_running = prior;
+        add_running(&wr_running, &prior);
+        wr_running_ready = true;
+    }
+    rt_mutex_release(paras_wlock);
+}
 
 static void paras_flash_thread_entry(void *parameter) {
    Paras *me = (Paras *)parameter;
@@ -156,15 +265,23 @@ static void paras_flash_thread_entry(void *parameter) {
            continue;
        }
 
+       if (recved & PFLAG_RUNNING)
+           recover_running(me);
+
        rt_mutex_take(paras_wlock, RT_WAITING_FOREVER);
        struct record  l_record = wr_record;
        struct running l_running = wr_running;
+       const bool write_running = (recved & (PFLAG_RUNNING | PFLAG_RESET_ALL))
+                                  && wr_running_ready && wr_running_dirty;
+       if (write_running)
+           wr_running_dirty = false; /* A coalesced second wake need not write twice. */
        struct setting l_setting = wr_setting;
        rt_mutex_release(paras_wlock);
 
         if (recved & PFLAG_RESET_ALL) {
             fdb_write_kv_blob(me, KV_RECORD_BLOB_NAME,  &l_record,  sizeof(l_record));
-            fdb_write_kv_blob(me, KV_RUNNING_BLOB_NAME, &l_running, sizeof(l_running));
+            if (write_running)
+                fdb_write_kv_blob(me, KV_RUNNING_BLOB_NAME, &l_running, sizeof(l_running));
             write_legacy_setting(me, &l_setting);
            continue;
        }
@@ -175,7 +292,7 @@ static void paras_flash_thread_entry(void *parameter) {
        if (recved & PFLAG_SETTING) {
             write_legacy_setting(me, &l_setting);
        }
-       if (recved & PFLAG_RUNNING) {
+       if (write_running) {
             fdb_write_kv_blob(me, KV_RUNNING_BLOB_NAME, &l_running, sizeof(l_running));
        }
    }
@@ -210,7 +327,14 @@ static void paras_flash_post_record(Paras *me) {
 
 static void paras_flash_post_running(Paras *me) {
    rt_mutex_take(paras_wlock, RT_WAITING_FOREVER);
+   if (!me->running_ready && wr_running_ready) {
+       /* Adopt once. Until then the AO only accumulates this boot's deltas. */
+       add_running(&me->running, &recovered_running);
+       me->running_ready = true;
+   }
    wr_running = me->running;
+   wr_running_ready = me->running_ready;
+   wr_running_dirty = true;
    rt_mutex_release(paras_wlock);
 
    rt_event_send(paras_evt, PFLAG_RUNNING);
@@ -227,7 +351,11 @@ static void paras_flash_post_setting(Paras *me) {
 static void paras_flash_post_reset_all(Paras *me) {
    rt_mutex_take(paras_wlock, RT_WAITING_FOREVER);
    wr_record = me->record;
+   /* A reset supersedes a recovered baseline the AO has not adopted yet.
+    * While the original is unreadable, never replace it with defaults. */
+   me->running_ready = wr_running_ready;
    wr_running = me->running;
+   wr_running_dirty = wr_running_ready;
    wr_setting = me->setting;
    rt_mutex_release(paras_wlock);
 
@@ -251,12 +379,12 @@ static uint16_t setting_diff(const struct setting *old_cfg, const struct setting
     return flags;
 }
 
-static uint16_t paras_apply_setting(Paras *me, const struct setting *new_cfg, uint16_t flags) {
+static uint16_t paras_apply_setting(struct setting *target, const struct setting *new_cfg, uint16_t flags) {
     uint16_t applied = CFG_CHG_NONE;
     
     if (flags & CFG_CHG_SMOKE_PRE) {
         if (new_cfg->smokepre >= 1 && new_cfg->smokepre <= 520) {
-            me->setting.smokepre = new_cfg->smokepre;
+            target->smokepre = new_cfg->smokepre;
             applied |= CFG_CHG_SMOKE_PRE;
             LOG_I("smokepre->%u", new_cfg->smokepre);
         } else {
@@ -266,7 +394,7 @@ static uint16_t paras_apply_setting(Paras *me, const struct setting *new_cfg, ui
     
     if (flags & CFG_CHG_TEMP_WARN) {
         if (new_cfg->tempWarn >= 1 && new_cfg->tempWarn <= 200) {
-            me->setting.tempWarn = new_cfg->tempWarn;
+            target->tempWarn = new_cfg->tempWarn;
             applied |= CFG_CHG_TEMP_WARN;
             LOG_I("tempWarn->%u", new_cfg->tempWarn);
         } else {
@@ -276,8 +404,8 @@ static uint16_t paras_apply_setting(Paras *me, const struct setting *new_cfg, ui
     
     if (flags & CFG_CHG_TEMP_ALARM) {
         if (new_cfg->tempAlarm >= 1 && new_cfg->tempAlarm <= 200) {
-            if (new_cfg->tempAlarm > me->setting.tempWarn) {
-                me->setting.tempAlarm = new_cfg->tempAlarm;
+            if (new_cfg->tempAlarm > target->tempWarn) {
+                target->tempAlarm = new_cfg->tempAlarm;
                 applied |= CFG_CHG_TEMP_ALARM;
                 LOG_I("tempAlarm->%u", new_cfg->tempAlarm);
             } else {
@@ -289,20 +417,20 @@ static uint16_t paras_apply_setting(Paras *me, const struct setting *new_cfg, ui
     }
     
     if (flags & CFG_CHG_DET_MASK) {
-        me->setting.detector_mask = new_cfg->detector_mask;
+        target->detector_mask = new_cfg->detector_mask;
         applied |= CFG_CHG_DET_MASK;
         LOG_I("detector_mask->0x%08X", (unsigned)new_cfg->detector_mask);
     }
     
     if (flags & CFG_CHG_BMS_MASK) {
-        me->setting.bms_mask = new_cfg->bms_mask;
+        target->bms_mask = new_cfg->bms_mask;
         applied |= CFG_CHG_BMS_MASK;
         LOG_I("bms_mask->0x%08X", (unsigned)new_cfg->bms_mask);
     }
     
     if (flags & CFG_CHG_CAB_NO) {
         if (new_cfg->cabinet_id >= 1 && new_cfg->cabinet_id <= 3) {
-            me->setting.cabinet_id = new_cfg->cabinet_id;
+            target->cabinet_id = new_cfg->cabinet_id;
             applied |= CFG_CHG_CAB_NO;
             LOG_I("cabinet_id->%u", new_cfg->cabinet_id);
         } else {
@@ -313,7 +441,7 @@ static uint16_t paras_apply_setting(Paras *me, const struct setting *new_cfg, ui
     if (flags & CFG_CHG_BRIGHT) {
         uint8_t br = new_cfg->bright;
         if(br > 100U) br = 100U;
-        me->setting.bright = br;
+        target->bright = br;
         applied |= CFG_CHG_BRIGHT;
         LOG_I("bright->%u%%", br);
     }
@@ -321,7 +449,7 @@ static uint16_t paras_apply_setting(Paras *me, const struct setting *new_cfg, ui
     if (flags & CFG_CHG_NODE) {
         uint8_t n = new_cfg->node;
         if (n == 'A' || n == 'B') {
-            me->setting.node = n;
+            target->node = n;
             applied |= CFG_CHG_NODE;
             LOG_I("node->%c", n);
         } else {
@@ -407,16 +535,30 @@ static QState paras_active(Paras *me, QEvt const * const e) {
         case PARAS_SET_REQ_SIG: {
             ParasSetEvt const *evt = Q_EVT_CAST(ParasSetEvt);
             uint16_t request_flags = evt->change_flags;
-            if (request_flags == 0) {
-                request_flags = setting_diff(&me->setting, &evt->setting);
+            uint16_t applied = CFG_CHG_NONE;
+            if (!setting_baseline_ready()) {
+                /* Inferred changes depend on an unreadable baseline. Even an
+                 * explicit full update must pass every existing field check. */
+                const uint16_t fields = CFG_CHG_SMOKE_PRE | CFG_CHG_TEMP_WARN | CFG_CHG_TEMP_ALARM |
+                    CFG_CHG_DET_MASK | CFG_CHG_BMS_MASK | CFG_CHG_CAB_NO | CFG_CHG_BRIGHT | CFG_CHG_NODE;
+                if ((request_flags & fields) == fields) {
+                    struct setting replacement = {0};
+                    if (paras_apply_setting(&replacement, &evt->setting, fields) == fields) {
+                        me->setting = replacement;
+                        applied = fields;
+                    }
+                }
+                if (applied == CFG_CHG_NONE)
+                    LOG_W("setting update rejected: no trusted base or valid full replacement");
+            } else {
+                if (request_flags == 0)
+                    request_flags = setting_diff(&me->setting, &evt->setting);
+                if (request_flags == CFG_CHG_NONE) {
+                    LOG_D("no change");
+                    return Q_HANDLED();
+                }
+                applied = paras_apply_setting(&me->setting, &evt->setting, request_flags);
             }
-            
-            if (request_flags == CFG_CHG_NONE) {
-                LOG_D("no change");
-                return Q_HANDLED();
-            }
-            
-            uint16_t applied = paras_apply_setting(me, &evt->setting, request_flags);
             
             if (applied != CFG_CHG_NONE) {
                 paras_flash_post_setting(me);
@@ -478,9 +620,82 @@ void Paras_start(QPrioSpec const prioSpec,
     }
 }
 
+/* Startup only. A failed lookup alone is not proof of absence. */
+static rt_err_t read_legacy_at_boot(Paras *me, const char *key, void *value, size_t size)
+{
+    const rt_err_t status = fdb_read_kv_blob(me, key, value, size);
+    if (status != -RT_EEMPTY)
+        return status;
+    if (fdb_kvdb_check(&me->db) != FDB_NO_ERR)
+        return -RT_EIO;
+    const size_t key_len = rt_strlen(key);
+    struct fdb_kv_iterator it;
+    fdb_kv_iterator_init(&me->db, &it);
+    while (fdb_kv_iterate(&me->db, &it)) {
+        if (it.curr_kv.name_len == key_len && rt_memcmp(it.curr_kv.name, key, key_len) == 0)
+            return -RT_EIO;
+    }
+    return -RT_EEMPTY;
+}
+
+static rt_err_t paras_load_legacy(Paras *me)
+{
+    struct record record;
+    struct running running;
+    struct setting setting;
+    char marker;
+    const rt_err_t marker_status = read_legacy_at_boot(me, KV_FIRST_NAME, &marker, sizeof(marker));
+    const rt_err_t record_status = read_legacy_at_boot(me, KV_RECORD_BLOB_NAME, &record, sizeof(record));
+    const rt_err_t running_status = read_legacy_at_boot(me, KV_RUNNING_BLOB_NAME, &running, sizeof(running));
+    const rt_err_t setting_status = read_legacy_at_boot(me, KV_SETTING_BLOB_NAME, &setting, sizeof(setting));
+    const bool complete = marker_status == RT_EOK && marker == '1';
+    const bool record_ok = record_status == RT_EOK;
+    const bool running_ok = running_status == RT_EOK;
+    const bool setting_ok = setting_status == RT_EOK;
+    legacy_setting_ready = setting_ok;
+
+    if (!record_ok || !running_ok || !setting_ok)
+        paras_reset_default(me);
+    if (record_ok)
+        rt_memcpy(&me->record, &record, sizeof(record));
+    me->running_ready = running_ok;
+    if (running_ok)
+        rt_memcpy(&me->running, &running, sizeof(running));
+    if (setting_ok)
+        rt_memcpy(&me->setting, &setting, sizeof(setting));
+
+    if (record_ok && running_ok && setting_ok && complete)
+        return RT_EOK;
+
+    /* Reconstruct only confirmed missing entries, never uncertain data. */
+    if ((marker_status != RT_EOK && marker_status != -RT_EEMPTY) ||
+        (!record_ok && record_status != -RT_EEMPTY) ||
+        (!running_ok && running_status != -RT_EEMPTY) ||
+        (!setting_ok && setting_status != -RT_EEMPTY))
+        return -RT_EIO;
+
+    /* Recover interrupted initialization, including an old marker written too early. */
+    if (complete && fdb_write_verified(me, KV_FIRST_NAME, "0", &marker, sizeof(marker)) != RT_EOK)
+        return -RT_ERROR;
+    if ((!record_ok && fdb_write_verified(me, KV_RECORD_BLOB_NAME, &me->record,
+                                         &record, sizeof(record)) != RT_EOK) ||
+        (!running_ok && fdb_write_verified(me, KV_RUNNING_BLOB_NAME, &me->running,
+                                          &running, sizeof(running)) != RT_EOK) ||
+        (!setting_ok && fdb_write_verified(me, KV_SETTING_BLOB_NAME, &me->setting,
+                                          &setting, sizeof(setting)) != RT_EOK))
+        return -RT_ERROR;
+
+    legacy_setting_ready = true; /* Existing or written and verified above. */
+    me->running_ready = true; /* Existing record or verified first initialization. */
+    return fdb_write_verified(me, KV_FIRST_NAME, "1", &marker, sizeof(marker));
+}
+
 int db_paras_init(void) {
     Paras *me = &paras_inst;
     
+    me->running_ready = false;
+    wr_running_ready = false;
+    wr_running_dirty = false;
     if (rt_mutex_init(&production_db_lock, "pcfg", RT_IPC_FLAG_PRIO) != RT_EOK)
         return -RT_ERROR;
     struct fdb_default_kv defkv;
@@ -488,31 +703,19 @@ int db_paras_init(void) {
     defkv.num = sizeof(default_kv_set)/sizeof(default_kv_set[0]);
     RT_ASSERT(fdb_kvdb_init(&me->db, "db_paras", PARAS_PART_NAME, &defkv, RT_NULL) == FDB_NO_ERR);
     
-    const char *first = fdb_kv_get(&me->db, KV_FIRST_NAME);
-    if (first == RT_NULL||atoi(first) == 0) {
-        fdb_kv_set(&me->db, KV_FIRST_NAME, "1");
-        paras_reset_default(me);
-        fdb_write_kv_blob(me, KV_RECORD_BLOB_NAME,  &me->record,  sizeof(me->record));
-        fdb_write_kv_blob(me, KV_RUNNING_BLOB_NAME, &me->running, sizeof(me->running));
-        fdb_write_kv_blob(me, KV_SETTING_BLOB_NAME, &me->setting, sizeof(me->setting));
-    } else {
-        fdb_read_kv_blob(me, KV_RECORD_BLOB_NAME, &me->record, sizeof(me->record));
-        fdb_read_kv_blob(me, KV_RUNNING_BLOB_NAME, &me->running, sizeof(me->running));
-        fdb_read_kv_blob(me, KV_SETTING_BLOB_NAME, &me->setting, sizeof(me->setting));
+    const rt_err_t legacy_status = paras_load_legacy(me);
+    if (legacy_status != RT_EOK)
+        LOG_E("parameter initialization incomplete, using recovered values");
 
-        LOG_I("name=%s local=%s",
-            me->record.name, me->record.local);
-
-        LOG_I("reboot=%u rt=%lu ft=%lu",
-            (unsigned)me->running.reboot_times,
-            (unsigned long)me->running.run_time,
-            (unsigned long)me->running.fault_time);
-
-        LOG_I("sp=%u tw=%u ta=%u dmsk=%u bmsk=%u",
-            (unsigned)me->setting.smokepre,
-            (unsigned)me->setting.tempWarn,(unsigned)me->setting.tempAlarm,
-            (unsigned)me->setting.detector_mask,(unsigned)me->setting.bms_mask);
-    }
+    LOG_I("name=%s local=%s", me->record.name, me->record.local);
+    LOG_I("reboot=%u rt=%lu ft=%lu",
+          (unsigned)me->running.reboot_times,
+          (unsigned long)me->running.run_time,
+          (unsigned long)me->running.fault_time);
+    LOG_I("sp=%u tw=%u ta=%u dmsk=%u bmsk=%u",
+          (unsigned)me->setting.smokepre,
+          (unsigned)me->setting.tempWarn, (unsigned)me->setting.tempAlarm,
+          (unsigned)me->setting.detector_mask, (unsigned)me->setting.bms_mask);
     
     ConfigStore stored;
     bool present = false;
@@ -537,13 +740,16 @@ int db_paras_init(void) {
         (uint16_t)(me->setting.detector_mask >> 16), (uint16_t)me->setting.detector_mask,
         me->setting.bms_mask, me->setting.cabinet_id, me->setting.bright
     };
-    config_store_cache_seed(&production_config_cache, status, present, &stored, &active);
+    const ConfigStoreResult cache_status = status == CONFIG_STORE_OK && !present && legacy_status != RT_EOK
+        ? CONFIG_STORE_IO_ERROR : status;
+    config_store_cache_seed(&production_config_cache, cache_status, present, &stored, &active);
     production_config_ready = true;
     wr_record   = me->record;
     wr_running  = me->running;
+    wr_running_ready = me->running_ready;
     wr_setting  = me->setting;
     
-    return RT_EOK;
+    return legacy_status;
 }
 INIT_ENV_EXPORT(db_paras_init);
 
@@ -563,17 +769,26 @@ static void fmt_time(rt_uint64_t mins, char *buf, size_t len) {
 
 static void paras_cmd_status(Paras *me) {
    char run_str[16], flt_str[16];
-   fmt_time(me->running.run_time, run_str, sizeof(run_str));
-   fmt_time(me->running.fault_time, flt_str, sizeof(flt_str));
+   if (paras_wlock == RT_NULL || rt_mutex_take(paras_wlock, 0) != RT_EOK) {
+       rt_kprintf("Paras snapshot unavailable\n");
+       return;
+   }
+   const struct running snapshot = wr_running;
+   const bool ready = wr_running_ready;
+   rt_mutex_release(paras_wlock);
+   if (!ready)
+       rt_kprintf("Running history unavailable; counters are this boot only.\n");
+   fmt_time(snapshot.run_time, run_str, sizeof(run_str));
+   fmt_time(snapshot.fault_time, flt_str, sizeof(flt_str));
    
-   rt_uint32_t rate = (me->running.run_time > 0) ? 
-       (rt_uint32_t)((me->running.fault_time * 10000ULL) / me->running.run_time) : 0;
+   rt_uint32_t rate = (snapshot.run_time > 0) ?
+       (rt_uint32_t)((snapshot.fault_time * 10000ULL) / snapshot.run_time) : 0;
    
    rt_kprintf("\n[Paras] %s @ %s\n", me->record.name, me->record.local);
    rt_kprintf("Node:%c Cab:%u Reboot:%u Bright:%u%%\n",
               me->setting.node ? (char)me->setting.node : '?',
               (unsigned)me->setting.cabinet_id,
-              (unsigned)me->running.reboot_times,
+              (unsigned)snapshot.reboot_times,
               (unsigned)me->setting.bright);
    rt_kprintf("Run:%-10s Flt:%-10s Rate:%u.%02u%%\n",
               run_str, flt_str,
@@ -634,8 +849,8 @@ static void paras_cmd_set(Paras *me, int argc, char **argv) {
         return;
     }
     
-    rt_kprintf("%s -> %s\n", key, argv[3]);
     QACTIVE_POST(AO_Paras, &evt->super, RT_NULL);
+    rt_kprintf("Request posted: %s=%s (apply/save not confirmed)\n", key, argv[3]);
 }
 
 static void paras(int argc, char **argv) {

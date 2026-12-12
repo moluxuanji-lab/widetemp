@@ -592,8 +592,13 @@ static void BMS_processRx(BMS * const me, CanRxEvt const * const e) {
         return;
     }
 
+    if (e->msg.ide != RT_CAN_EXTID || e->msg.rtr != RT_CAN_DTR || e->msg.len != 8U) {
+        LOG_D("rx invalid frame type or length");
+        return;
+    }
+
     const uint8_t * const data = e->msg.data;
-    
+
     /* 校验和 */
     const uint8_t calcSum = BMS_calcChecksum(data, 7U);
     if (data[7] != calcSum) {

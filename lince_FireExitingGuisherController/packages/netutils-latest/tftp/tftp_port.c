@@ -46,7 +46,6 @@
 typedef struct {
     char *buf;              /* 内容缓冲区 */
     rt_size_t size;         /* 内容大小 */
-    rt_size_t pos;          /* 读取位置 */
 } vfile_handle_t;
 
 static vfile_handle_t *g_vfile = RT_NULL;
@@ -127,7 +126,6 @@ static rt_err_t log_index_generate(void) {
     
     g_vfile->buf = buf;
     g_vfile->size = offset;
-    g_vfile->pos = 0;
     
     LOG_I("Log index generated: %d bytes", (int)offset);
     
@@ -479,19 +477,25 @@ RT_WEAK int tftp_file_read(void *handle, int pos, void *buff, int len)
 {
     int fd = (int)handle;
 
-    /* 虚拟文件读取 */
-    if (fd == -2 && g_vfile != RT_NULL) {
-        rt_size_t remain = g_vfile->size - g_vfile->pos;
-        rt_size_t copy_len = (len > remain) ? remain : len;
-        
-        if (copy_len > 0) {
-            rt_memcpy(buff, g_vfile->buf + g_vfile->pos, copy_len);
-            g_vfile->pos += copy_len;
-        }
-        
+    if (pos < 0 || len < 0)
+        return -1;
+
+    /* 重传会传入同一块的偏移量。 */
+    if (fd == -2) {
+        if (g_vfile == RT_NULL)
+            return -1;
+        if ((rt_size_t)pos >= g_vfile->size)
+            return 0;
+
+        rt_size_t remain = g_vfile->size - (rt_size_t)pos;
+        rt_size_t copy_len = (rt_size_t)len < remain ? (rt_size_t)len : remain;
+        if (copy_len > 0)
+            rt_memcpy(buff, g_vfile->buf + pos, copy_len);
         return (int)copy_len;
     }
 
+    if (lseek(fd, (off_t)pos, SEEK_SET) != (off_t)pos)
+        return -1;
     return read(fd, buff, len);
 }
 

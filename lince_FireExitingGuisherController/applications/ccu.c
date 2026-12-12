@@ -666,8 +666,9 @@ static void process_tx(CCU *me) {
 #endif
 
     if (me->eth && mid_eth_get_state(me->eth) == MID_ETH_STATE_READY) {
-        if (mid_eth_write(me->eth, &data, sizeof(data)) != RT_EOK) {
-            publish_err(me);
+        rt_ssize_t queued = mid_eth_write(me->eth, &data, sizeof(data));
+        if (queued != (rt_ssize_t)sizeof(data)) {
+            LOG_W("CCU TX enqueue failed: %d", (int)queued);
         }
     }
 
