@@ -36,7 +36,7 @@ static ConfigStoreCache production_config_cache = { .result = CONFIG_STORE_IO_ER
 
 /* ========================= flash worker cfg ========================= */
 #define PARAS_FLASH_TH_NAME             "pflash"
-#define PARAS_FLASH_TH_STACK            2048
+#define PARAS_FLASH_TH_STACK            2560
 #define PARAS_FLASH_TH_PRIO             25
 #define PARAS_FLASH_TH_TICK             10
 
