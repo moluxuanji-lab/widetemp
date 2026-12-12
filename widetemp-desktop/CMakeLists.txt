@@ -147,6 +147,7 @@ if(WIDETEMP_BUILD_MODBUS_TESTS)
     add_test(NAME modbus_uptime_protocol COMMAND modbus_uptime_protocol_test)
     add_executable(modbus_uptime_widget_test
         "${MODBUS_TEST_DIR}/widget_test.cpp" ${MODBUS_PROTOCOL_SOURCES}
+        "${MODBUS_FW_DIR}/config_store.c" deviceconfigdraftwidget.cpp deviceconfigdraft.cpp
         ${MODBUS_QT_SOURCES} ${RESTART_UI_SOURCES})
     target_include_directories(modbus_uptime_widget_test PRIVATE "${MODBUS_FW_DIR}")
     target_link_libraries(modbus_uptime_widget_test PRIVATE
