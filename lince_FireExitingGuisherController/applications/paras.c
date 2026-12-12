@@ -84,13 +84,29 @@ static rt_err_t fdb_write_kv_blob(Paras *me, const char *key, const void *buf, s
    return RT_EOK;
 }
 
-static size_t fdb_read_kv_blob(Paras *me, const char *key, void *buf, size_t len) {
-   struct fdb_blob blob;
-   size_t rlen = fdb_kv_get_blob(&me->db, key, fdb_blob_make(&blob, buf, len));
-   if (rlen != len) {
-       LOG_W("rd %s exp=%u got=%u", key, (unsigned)len, (unsigned)rlen);
-   }
-   return rlen;
+static rt_err_t fdb_read_kv_blob(Paras *me, const char *key, void *buf, size_t len)
+{
+    struct fdb_kv kv;
+    struct fdb_blob blob;
+
+    if (!fdb_kv_get_obj(&me->db, key, &kv) || kv.value_len != len)
+        return -RT_EEMPTY;
+
+    fdb_blob_make(&blob, buf, len);
+    fdb_kv_to_blob(&kv, &blob);
+    return fdb_blob_read((fdb_db_t)&me->db, &blob) == len ? RT_EOK : -RT_EIO;
+}
+
+static rt_err_t fdb_write_verified(Paras *me, const char *key, const void *buf,
+                                   void *readback, size_t len)
+{
+    if (fdb_write_kv_blob(me, key, buf, len) != RT_EOK)
+        return -RT_ERROR;
+    if (fdb_read_kv_blob(me, key, readback, len) != RT_EOK || rt_memcmp(buf, readback, len) != 0) {
+        LOG_E("verify %s failed", key);
+        return -RT_ERROR;
+    }
+    return RT_EOK;
 }
 
 
@@ -478,6 +494,51 @@ void Paras_start(QPrioSpec const prioSpec,
     }
 }
 
+static rt_err_t paras_load_legacy(Paras *me)
+{
+    struct record record;
+    struct running running;
+    struct setting setting;
+    char marker;
+    const rt_err_t marker_status = fdb_read_kv_blob(me, KV_FIRST_NAME, &marker, sizeof(marker));
+    const rt_err_t record_status = fdb_read_kv_blob(me, KV_RECORD_BLOB_NAME, &record, sizeof(record));
+    const rt_err_t running_status = fdb_read_kv_blob(me, KV_RUNNING_BLOB_NAME, &running, sizeof(running));
+    const rt_err_t setting_status = fdb_read_kv_blob(me, KV_SETTING_BLOB_NAME, &setting, sizeof(setting));
+    const bool complete = marker_status == RT_EOK && marker == '1';
+    const bool record_ok = record_status == RT_EOK;
+    const bool running_ok = running_status == RT_EOK;
+    const bool setting_ok = setting_status == RT_EOK;
+
+    if (!record_ok || !running_ok || !setting_ok)
+        paras_reset_default(me);
+    if (record_ok)
+        rt_memcpy(&me->record, &record, sizeof(record));
+    if (running_ok)
+        rt_memcpy(&me->running, &running, sizeof(running));
+    if (setting_ok)
+        rt_memcpy(&me->setting, &setting, sizeof(setting));
+
+    if (record_ok && running_ok && setting_ok && complete)
+        return RT_EOK;
+
+    if (marker_status == -RT_EIO || record_status == -RT_EIO ||
+        running_status == -RT_EIO || setting_status == -RT_EIO)
+        return -RT_EIO;
+
+    /* Recover interrupted initialization, including an old marker written too early. */
+    if (complete && fdb_write_verified(me, KV_FIRST_NAME, "0", &marker, sizeof(marker)) != RT_EOK)
+        return -RT_ERROR;
+    if ((!record_ok && fdb_write_verified(me, KV_RECORD_BLOB_NAME, &me->record,
+                                         &record, sizeof(record)) != RT_EOK) ||
+        (!running_ok && fdb_write_verified(me, KV_RUNNING_BLOB_NAME, &me->running,
+                                          &running, sizeof(running)) != RT_EOK) ||
+        (!setting_ok && fdb_write_verified(me, KV_SETTING_BLOB_NAME, &me->setting,
+                                          &setting, sizeof(setting)) != RT_EOK))
+        return -RT_ERROR;
+
+    return fdb_write_verified(me, KV_FIRST_NAME, "1", &marker, sizeof(marker));
+}
+
 int db_paras_init(void) {
     Paras *me = &paras_inst;
     
@@ -488,31 +549,19 @@ int db_paras_init(void) {
     defkv.num = sizeof(default_kv_set)/sizeof(default_kv_set[0]);
     RT_ASSERT(fdb_kvdb_init(&me->db, "db_paras", PARAS_PART_NAME, &defkv, RT_NULL) == FDB_NO_ERR);
     
-    const char *first = fdb_kv_get(&me->db, KV_FIRST_NAME);
-    if (first == RT_NULL||atoi(first) == 0) {
-        fdb_kv_set(&me->db, KV_FIRST_NAME, "1");
-        paras_reset_default(me);
-        fdb_write_kv_blob(me, KV_RECORD_BLOB_NAME,  &me->record,  sizeof(me->record));
-        fdb_write_kv_blob(me, KV_RUNNING_BLOB_NAME, &me->running, sizeof(me->running));
-        fdb_write_kv_blob(me, KV_SETTING_BLOB_NAME, &me->setting, sizeof(me->setting));
-    } else {
-        fdb_read_kv_blob(me, KV_RECORD_BLOB_NAME, &me->record, sizeof(me->record));
-        fdb_read_kv_blob(me, KV_RUNNING_BLOB_NAME, &me->running, sizeof(me->running));
-        fdb_read_kv_blob(me, KV_SETTING_BLOB_NAME, &me->setting, sizeof(me->setting));
+    const rt_err_t legacy_status = paras_load_legacy(me);
+    if (legacy_status != RT_EOK)
+        LOG_E("parameter initialization incomplete, using recovered values");
 
-        LOG_I("name=%s local=%s",
-            me->record.name, me->record.local);
-
-        LOG_I("reboot=%u rt=%lu ft=%lu",
-            (unsigned)me->running.reboot_times,
-            (unsigned long)me->running.run_time,
-            (unsigned long)me->running.fault_time);
-
-        LOG_I("sp=%u tw=%u ta=%u dmsk=%u bmsk=%u",
-            (unsigned)me->setting.smokepre,
-            (unsigned)me->setting.tempWarn,(unsigned)me->setting.tempAlarm,
-            (unsigned)me->setting.detector_mask,(unsigned)me->setting.bms_mask);
-    }
+    LOG_I("name=%s local=%s", me->record.name, me->record.local);
+    LOG_I("reboot=%u rt=%lu ft=%lu",
+          (unsigned)me->running.reboot_times,
+          (unsigned long)me->running.run_time,
+          (unsigned long)me->running.fault_time);
+    LOG_I("sp=%u tw=%u ta=%u dmsk=%u bmsk=%u",
+          (unsigned)me->setting.smokepre,
+          (unsigned)me->setting.tempWarn, (unsigned)me->setting.tempAlarm,
+          (unsigned)me->setting.detector_mask, (unsigned)me->setting.bms_mask);
     
     ConfigStore stored;
     bool present = false;
@@ -537,13 +586,15 @@ int db_paras_init(void) {
         (uint16_t)(me->setting.detector_mask >> 16), (uint16_t)me->setting.detector_mask,
         me->setting.bms_mask, me->setting.cabinet_id, me->setting.bright
     };
-    config_store_cache_seed(&production_config_cache, status, present, &stored, &active);
+    const ConfigStoreResult cache_status = status == CONFIG_STORE_OK && !present && legacy_status != RT_EOK
+        ? CONFIG_STORE_IO_ERROR : status;
+    config_store_cache_seed(&production_config_cache, cache_status, present, &stored, &active);
     production_config_ready = true;
     wr_record   = me->record;
     wr_running  = me->running;
     wr_setting  = me->setting;
     
-    return RT_EOK;
+    return legacy_status;
 }
 INIT_ENV_EXPORT(db_paras_init);
 
