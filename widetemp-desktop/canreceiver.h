@@ -2,45 +2,50 @@
 #define CANRECEIVER_H
 
 #include <QObject>
-#include "canparser.h"
+#include <QElapsedTimer>
 #include <QTimer>
+#include "canparser.h"
 
 class CanReceiver : public QObject {
     Q_OBJECT
 public:
-    explicit CanReceiver(QObject* parent = nullptr);
-    void handleCanUdp(const QByteArray& data,const QString& senderIp);
-    void handleUdp(const QByteArray& payload)
+    explicit CanReceiver(QObject *parent = nullptr);
+    void handleCanUdp(const QByteArray &data, const QString &senderIp);
+    void handleUdp(const QByteArray &payload)
     { handleCanUdp(payload, QString()); }
 
-    void updateFromPacket(const CanProbePacket& pkt,
-                          const QString& senderIp);
+    void updateFromPacket(const CanProbePacket &pkt, const QString &senderIp);
+    void resetSession();
+
 signals:
-    void signalUpdateCanUi(const CanProbePacket& pkt,
-                           const QString& senderIp);
-    void signalCanHeartbeat(quint8 heartbeat,
-                            const QString& senderIp);
-    //CAN链路在线/离线
-    void signalCanCommonPending();
+    void signalUpdateCanUi(const CanProbePacket &pkt, const QString &senderIp,
+                           quint8 received, quint8 expired, bool commonConfirmed);
+    void signalCanHeartbeat(quint8 heartbeat, const QString &senderIp);
     void signalCanOnline();
     void signalCanOffline();
 
+protected:
+    virtual qint64 elapsedMs() const { return m_clock.elapsed(); }
+
 private slots:
-    void onPacketParsed(const CanProbePacket& pkt);
     void checkCanLink();
 
 private:
+    void expireProbes(qint64 now);
+    void scheduleExpiry(qint64 now);
+    qint64 probeLifetimeMs() const;
+    void publishSnapshot();
+
     CanParser m_parser;
-    CanProbePacket m_lastCommon;
-    int m_probeCount[8];
-    bool m_probeCommonReady = false;
-    CanProbePacket m_probePackets[8];
-
+    CanProbePacket m_probePackets[8]{};
+    QElapsedTimer m_clock;
+    qint64 m_lastSeen[8]{};
+    quint8 m_received = 0;
+    quint8 m_expired = 0;
+    QString m_sourceIp;
+    int m_latest = 0;
     QTimer m_canTimer;
-    QDateTime m_lastCanRecv;
-    bool m_canOnline = false;
     int m_canTimeoutSec = 3;
-
 };
 
 #endif

@@ -1,120 +1,160 @@
 #include "canreceiver.h"
-#include <cstring>
-#include <QDebug>
-#include <QDateTime>
 #include "configmanager.h"
 
-CanReceiver::CanReceiver(QObject* parent)
-    : QObject(parent)
+namespace {
+bool sameCommon(const CanProbePacket &a, const CanProbePacket &b)
 {
-    memset(&m_lastCommon, 0, sizeof(m_lastCommon));
-    memset(m_probePackets, 0, sizeof(m_probePackets));
-    memset(m_probeCount, 0, sizeof(m_probeCount));
-    connect(&m_parser, &CanParser::signalCanProbePacket,
-            this, &CanReceiver::onPacketParsed);
+    return a.sysAlarmState1 == b.sysAlarmState1 && a.sysAlarmState2 == b.sysAlarmState2 &&
+           a.agentLeak == b.agentLeak && a.diverterValve == b.diverterValve &&
+           a.tempSensorFaultCommon == b.tempSensorFaultCommon &&
+           a.coSensorFaultCommon == b.coSensorFaultCommon &&
+           a.smokeSensorFaultCommon == b.smokeSensorFaultCommon &&
+           a.probeOfflineCommon == b.probeOfflineCommon &&
+           a.valveStartedCommon == b.valveStartedCommon && a.bmsOffline == b.bmsOffline;
+}
+}
+
+CanReceiver::CanReceiver(QObject *parent) : QObject(parent)
+{
+    m_clock.start();
     m_canTimeoutSec = ConfigManager::instance()->canTimeoutSec();
     connect(&m_canTimer, &QTimer::timeout, this, &CanReceiver::checkCanLink);
-    m_canTimer.start(1000);
+    m_canTimer.setSingleShot(true);
+    m_canTimer.setTimerType(Qt::PreciseTimer);
 }
 
-void CanReceiver::onPacketParsed(const CanProbePacket& pkt)
+void CanReceiver::handleCanUdp(const QByteArray &data, const QString &senderIp)
 {
-    Q_UNUSED(pkt)
-}
-
-void CanReceiver::handleCanUdp(const QByteArray& data,
-                               const QString& senderIp)
-{
-    CanProbePacket pkt;
-    if (m_parser.parse18FF301D(data, pkt)) {
-        m_lastCanRecv = QDateTime::currentDateTime();
-        if (!m_canOnline) {
-            m_canOnline = true;
-            emit signalCanOnline();
-        }
+    CanProbePacket pkt{};
+    if (m_parser.parse18FF301D(data, pkt))
         updateFromPacket(pkt, senderIp);
+}
+
+void CanReceiver::resetSession()
+{
+    m_canTimer.stop();
+    m_received = m_expired = 0;
+    m_sourceIp.clear();
+    m_latest = 0;
+    for (int i = 0; i < 8; ++i) {
+        m_lastSeen[i] = 0;
+        m_probePackets[i] = {};
+    }
+}
+
+qint64 CanReceiver::probeLifetimeMs() const
+{
+    // BMS sends one of eight probes every 200 ms. Allow one rotation and
+    // two frame intervals of jitter. This does NOT extend the link timeout.
+    constexpr qint64 rotationWithSlack = (8 + 2) * 200;
+    return qMax(qint64(m_canTimeoutSec) * 1000, rotationWithSlack);
+}
+
+void CanReceiver::scheduleExpiry(qint64 now)
+{
+    if (!m_received)
+        return;
+    qint64 deadline = m_lastSeen[m_latest] + qint64(m_canTimeoutSec) * 1000;
+    for (int i = 0; i < 8; ++i) {
+        if (m_received & (1u << i))
+            deadline = qMin(deadline, m_lastSeen[i] + probeLifetimeMs());
+    }
+    m_canTimer.start(int(qMax(qint64(1), deadline - now)));
+}
+
+void CanReceiver::expireProbes(qint64 now)
+{
+    if (m_received && now - m_lastSeen[m_latest] >= qint64(m_canTimeoutSec) * 1000) {
+        resetSession();
+        emit signalCanOffline();
+        return;
+    }
+    for (int i = 0; i < 8; ++i) {
+        const quint8 bit = quint8(1u << i);
+        if ((m_received & bit) && now - m_lastSeen[i] >= probeLifetimeMs()) {
+            m_received &= ~bit;
+            m_expired |= bit;
+            m_probePackets[i] = {};
+        }
     }
 }
 
 void CanReceiver::checkCanLink()
 {
-    if (!m_canOnline) return;
-    QDateTime now = QDateTime::currentDateTime();
-    int elapsed = m_lastCanRecv.isValid()
-                      ? m_lastCanRecv.secsTo(now)
-                      : (m_canTimeoutSec + 1);
-    if (elapsed > m_canTimeoutSec) {
-        m_canOnline = false;
-        emit signalCanOffline();
-    }
+    const quint8 before = m_received;
+    const qint64 now = elapsedMs();
+    expireProbes(now);
+    scheduleExpiry(now);
+    if (m_received && before != m_received)
+        publishSnapshot();
 }
 
-void CanReceiver::updateFromPacket(const CanProbePacket& pkt,
-                                   const QString& senderIp)
+void CanReceiver::updateFromPacket(const CanProbePacket &pkt, const QString &senderIp)
 {
-    m_lastCommon.heartbeat = pkt.heartbeat;
-    m_lastCommon.swVersion = pkt.swVersion;
+    const int i = int(pkt.probeIndex) - 1;
+    if (i < 0 || i >= 8)
+        return;
+    if (senderIp != m_sourceIp)
+        resetSession();
+    const qint64 now = elapsedMs();
+    expireProbes(now); // Data may arrive before a delayed timer callback.
+    const bool wasOffline = !m_received;
+    if (wasOffline)
+        m_expired = 0;
+    m_sourceIp = senderIp;
+    m_latest = i;
+    m_probePackets[i] = pkt;
+    m_lastSeen[i] = now;
+    const quint8 bit = quint8(1u << i);
+    m_received |= bit;
+    m_expired &= ~bit;
+    scheduleExpiry(now);
+    if (wasOffline)
+        emit signalCanOnline();
     emit signalCanHeartbeat(pkt.heartbeat, senderIp);
+    publishSnapshot();
+}
 
-    int idx = pkt.probeIndex - 1;
-    if (idx < 0 || idx >= 8) return;
-    //保存该探头最新帧
-    m_probePackets[idx] = pkt;
-    //保存8探头各自温度/CO
-    m_lastCommon.tempRawByProbe[idx] = pkt.tempRaw;
-    m_lastCommon.coRawByProbe[idx]   = pkt.coRaw;
-    //公共故障位汇总
-    m_lastCommon.tempSensorFaultCommon = false;
-    m_lastCommon.coSensorFaultCommon   = false;
-    m_lastCommon.smokeSensorFaultCommon = false;
-    m_lastCommon.bmsOffline = false;
-
+void CanReceiver::publishSnapshot()
+{
+    // Only combine fresh frames from this source. A raw zero is a real value,
+    // not a marker for a missing frame.
+    CanProbePacket view{};
+    const auto &latest = m_probePackets[m_latest];
+    view.heartbeat = latest.heartbeat;
+    view.swVersion = latest.swVersion;
+    bool confirmed = m_received == 0xff;
     for (int i = 0; i < 8; ++i) {
-        if (m_probePackets[i].tempSensorFaultCommon)
-            m_lastCommon.tempSensorFaultCommon = true;
-        if (m_probePackets[i].coSensorFaultCommon)
-            m_lastCommon.coSensorFaultCommon = true;
-        if (m_probePackets[i].smokeSensorFaultCommon)
-            m_lastCommon.smokeSensorFaultCommon = true;
-        if (m_probePackets[i].bmsOffline)
-            m_lastCommon.bmsOffline = true;
+        if (!(m_received & (1u << i)))
+            continue;
+        const auto &p = m_probePackets[i];
+        confirmed = confirmed && sameCommon(latest, p);
+        view.tempRawByProbe[i] = p.tempRaw;
+        view.coRawByProbe[i] = p.coRaw;
+        view.probeFire[i] = p.probeFire[i];
+        view.probeOffline[i] = p.probeOffline[i];
+        view.probeTempFault[i] = p.probeTempFault[i];
+        view.probeCoFault[i] = p.probeCoFault[i];
+        view.probeSmokeFault[i] = p.probeSmokeFault[i];
+
+        // Keep expressly reported warnings visible as unconfirmed while the
+        // common fields are incomplete or disagree. Never infer a normal state.
+        if (p.sysAlarmState1 == 1)
+            view.sysAlarmState1 = 1;
+        if (p.sysAlarmState2 == 2 || (p.sysAlarmState2 == 1 && view.sysAlarmState2 == 0))
+            view.sysAlarmState2 = p.sysAlarmState2;
+        view.agentLeak |= p.agentLeak;
+        view.diverterValve |= p.diverterValve;
+        view.tempSensorFaultCommon |= p.tempSensorFaultCommon;
+        view.coSensorFaultCommon |= p.coSensorFaultCommon;
+        view.smokeSensorFaultCommon |= p.smokeSensorFaultCommon;
+        view.probeOfflineCommon |= p.probeOfflineCommon;
+        view.valveStartedCommon |= p.valveStartedCommon;
+        view.bmsOffline |= p.bmsOffline;
     }
-
-    //公共字段一致性判断
-    bool allMatch = true;
-    for (int i = 1; i < 8; ++i) {
-        const CanProbePacket& a = m_probePackets[0];
-        const CanProbePacket& b = m_probePackets[i];
-        if (a.sysAlarmState1         != b.sysAlarmState1)         { allMatch = false; break; }
-        if (a.agentLeak              != b.agentLeak)              { allMatch = false; break; }
-        if (a.diverterValve          != b.diverterValve)          { allMatch = false; break; }
-        if (a.tempSensorFaultCommon  != b.tempSensorFaultCommon)  { allMatch = false; break; }
-        if (a.coSensorFaultCommon    != b.coSensorFaultCommon)    { allMatch = false; break; }
-        if (a.smokeSensorFaultCommon != b.smokeSensorFaultCommon) { allMatch = false; break; }
-
-        if (a.sysAlarmState2         != b.sysAlarmState2)         { allMatch = false; break; }
-        if (a.probeOfflineCommon     != b.probeOfflineCommon)     { allMatch = false; break; }
-        if (a.valveStartedCommon     != b.valveStartedCommon)     { allMatch = false; break; }
-        if (a.bmsOffline             != b.bmsOffline)             { allMatch = false; break; }
+    if (confirmed) {
+        view.sysAlarmState1 = latest.sysAlarmState1;
+        view.sysAlarmState2 = latest.sysAlarmState2;
     }
-
-    if (allMatch) {
-        m_lastCommon.sysAlarmState1     = m_probePackets[0].sysAlarmState1;
-        m_lastCommon.agentLeak          = m_probePackets[0].agentLeak;
-        m_lastCommon.diverterValve      = m_probePackets[0].diverterValve;
-
-        m_lastCommon.sysAlarmState2     = m_probePackets[0].sysAlarmState2;
-        m_lastCommon.probeOfflineCommon = m_probePackets[0].probeOfflineCommon;
-        m_lastCommon.valveStartedCommon = m_probePackets[0].valveStartedCommon;
-        for (int i = 0; i < 8; ++i) {
-            m_lastCommon.probeFire[i]       = m_probePackets[i].probeFire[i];
-            m_lastCommon.probeOffline[i]    = m_probePackets[i].probeOffline[i];
-            m_lastCommon.probeTempFault[i]  = m_probePackets[i].probeTempFault[i];
-            m_lastCommon.probeCoFault[i]    = m_probePackets[i].probeCoFault[i];
-            m_lastCommon.probeSmokeFault[i] = m_probePackets[i].probeSmokeFault[i];
-        }
-        emit signalUpdateCanUi(m_lastCommon, senderIp);
-    } else {
-        emit signalCanCommonPending();
-    }
+    emit signalUpdateCanUi(view, m_sourceIp, m_received, m_expired, confirmed);
 }

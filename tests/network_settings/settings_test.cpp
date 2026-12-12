@@ -2,6 +2,7 @@
 
 #include <QSettings>
 #include <QTemporaryDir>
+#include "canreceiver.h"
 #include <QtTest>
 
 class NetworkSettingsTest : public QObject
@@ -10,6 +11,7 @@ class NetworkSettingsTest : public QObject
 
 private slots:
     void defaults();
+    void canRotationAtMinimumTimeout();
     void persistenceAndInvalidInput();
     void badStoredData();
 };
@@ -37,6 +39,70 @@ void NetworkSettingsTest::defaults()
     QCOMPARE(cfg->fireControl().multicastAddr, QStringLiteral("239.255.60.82"));
     QCOMPARE(cfg->fireControl().port, quint16(7300));
     QVERIFY(cfg->fireControl().littleEndian);
+}
+
+void NetworkSettingsTest::canRotationAtMinimumTimeout()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
+    LocalNetworkSettings settings;
+    settings.canTimeoutSec = 1;
+    QVERIFY(ConfigManager::saveNetworkSettings(settings).isEmpty());
+    ConfigManager::instance()->loadSettings();
+
+    // Drive the actual production clock boundary without wall-clock sleeps.
+    struct Receiver : CanReceiver {
+        qint64 now = 0;
+        qint64 elapsedMs() const override { return now; }
+    } rx;
+    quint8 received = 0, expired = 0;
+    bool confirmed = false;
+    int offline = 0;
+    connect(&rx, &CanReceiver::signalCanOffline, this, [&]{ ++offline; });
+    connect(&rx, &CanReceiver::signalUpdateCanUi, this,
+            [&](const CanProbePacket &, const QString &, quint8 mask, quint8 stale, bool common) {
+        received = mask;
+        expired = stale;
+        confirmed = common;
+    });
+    auto send = [&](int step) {
+        rx.now = step * 200;
+        CanProbePacket pkt{};
+        pkt.probeIndex = quint8(1 + step % 8);
+        rx.updateFromPacket(pkt, QStringLiteral("192.0.2.1"));
+    };
+    for (int i = 0; i < 24; ++i) {
+        send(i);
+        QCOMPARE(received, quint8(i < 7 ? (1u << (i+1)) - 1 : 0xff));
+        QCOMPARE(expired, quint8(0));
+        QCOMPARE(confirmed, i >= 7);
+    }
+    // Keep the link alive, but omit probe 2 for a full rotation + slack.
+    for (int i = 24; i <= 32; ++i) {
+        if (i != 25)
+            send(i);
+    }
+    QCOMPARE(received, quint8(0xfd));
+    QCOMPARE(expired, quint8(2));
+    QVERIFY(!confirmed);
+    QCOMPARE(offline, 0);
+    send(33);
+    QVERIFY(confirmed);
+    rx.now += 999;
+    QVERIFY(QMetaObject::invokeMethod(&rx, "checkCanLink", Qt::DirectConnection));
+    QCOMPARE(offline, 0);
+    rx.now += 1;
+    QVERIFY(QMetaObject::invokeMethod(&rx, "checkCanLink", Qt::DirectConnection));
+    QCOMPARE(offline, 1);
+    send(39);
+    QCOMPARE(received, quint8(0x80));
+    QCOMPARE(expired, quint8(0));
+    QVERIFY(!confirmed);
+    // A new frame can beat the timer after the event loop was busy.
+    send(44);
+    QCOMPARE(offline, 2);
+    QCOMPARE(received, quint8(0x10));
 }
 
 void NetworkSettingsTest::persistenceAndInvalidInput()

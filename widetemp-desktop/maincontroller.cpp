@@ -45,32 +45,37 @@ void MainController::startFireMonitoring()
     bool okFire = m_networkManager->startListeningFire(bindAddr, firePort);
     emit signalStatusChanged(okFire
                                  ? QString("🔥灭火监听已启动 port=%1").arg(firePort)
-                                 : "🔥灭火监听启动失败");
+                                 : "🔥灭火监听启动失败", okFire);
 }
 
 void MainController::stopFireMonitoring()
 {
     m_networkManager->stopListeningFire(); // 只关 Fire socket
-    emit signalStatusChanged("🔥灭火监听已停止");
+    emit signalStatusChanged("🔥灭火监听已停止", false);
 }
 
-void MainController::startCanMonitoring()
+bool MainController::startCanMonitoring()
 {
     auto cfg = ConfigManager::instance();
     quint16 canPort = 0;
     if (!cfg->mcuToBmsList().isEmpty())
         canPort = cfg->mcuToBmsList().first().port;
     QHostAddress bindAddr = QHostAddress::Any;
-    bool okCan = m_networkManager->startListeningCan(bindAddr, canPort);
+    const bool wasListening = m_networkManager->isListeningCan();
+    const bool okCan = m_networkManager->startListeningCan(bindAddr, canPort);
+    if (!wasListening || !okCan)
+        m_canReceiver->resetSession();
     emit signalStatusChanged(okCan
                                  ? QString("🚚CAN监听已启动 port=%1").arg(canPort)
-                                 : "🚚CAN监听启动失败");
+                                 : "🚚CAN监听启动失败", okCan);
+    return okCan;
 }
 
 void MainController::stopCanMonitoring()
 {
     m_networkManager->stopListeningCan(); // 只关 CAN socket
-    emit signalStatusChanged("🚚CAN监听已停止");
+    m_canReceiver->resetSession();
+    emit signalStatusChanged("🚚CAN监听已停止", false);
 }
 
 void MainController::onRawDataReceived(const QByteArray &data, const QHostAddress &sender)
@@ -92,8 +97,8 @@ void MainController::onRawDataReceived(const QByteArray &data, const QHostAddres
     }
 
     DeviceStatus status;
-    status.ipAddress = sender.toString();
-    status.deviceName = sender.toString();
+    status.ipAddress = senderIp;
+    status.deviceName = senderIp;
 
     if (m_dataParser->parsePacket(data, status)) {
         emit signalDeviceStatusUpdate(status);

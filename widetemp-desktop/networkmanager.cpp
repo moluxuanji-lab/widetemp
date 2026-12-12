@@ -46,6 +46,7 @@ bool NetworkManager::startListeningFire(const QHostAddress& bindAddr, quint16 po
         qDebug() << "[NetworkManager] 灭火控制器监听启动:" << bindAddr.toString() << port;
     } else {
         qWarning() << "[NetworkManager] 灭火控制器监听启动失败:" << m_udpSocketFire->errorString();
+        stopListeningFire();
     }
     return ok;
 }
@@ -63,6 +64,7 @@ bool NetworkManager::startListeningCan(const QHostAddress& bindAddr, quint16 por
         qDebug() << "[NetworkManager] MCU→BMS监听启动:" << bindAddr.toString() << port;
     } else {
         qWarning() << "[NetworkManager] MCU→BMS监听启动失败:" << m_udpSocketCan->errorString();
+        stopListeningCan();
     }
     return ok;
 }
