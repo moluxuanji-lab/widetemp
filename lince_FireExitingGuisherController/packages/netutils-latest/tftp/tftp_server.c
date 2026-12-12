@@ -162,7 +162,10 @@ static void tftp_server_send_file(struct tftp_server *server, struct tftp_client
     r_size = tftp_file_read(client->fd, client->pos, &packet->data, client->xfer->blksize);
     if (r_size < 0)
     {
-        r_size = 0;
+        /* An empty DATA packet means EOF, not a failed file read. */
+        tftp_transfer_err(client->xfer, 0, "file read error");
+        tftp_client_xfer_destroy(server, client);
+        return;
     }
     while (1)
     {
@@ -246,8 +249,8 @@ static void tftp_server_transf_handle(struct tftp_server *server, struct tftp_cl
                     break;
                 }
                 /* Receive ACK success. Continue sending data */
-                tftp_server_send_file(server, client, packet, false);
                 client->retry = TFTP_MAX_RETRY;
+                tftp_server_send_file(server, client, packet, false);
             }
             else
             {
@@ -299,8 +302,8 @@ static void tftp_server_transf_handle(struct tftp_server *server, struct tftp_cl
             /* resend file */
             if (client->retry > 0)
             {
-                tftp_server_send_file(server, client, packet, true);
                 client->retry--;
+                tftp_server_send_file(server, client, packet, true);
             }
             else
             {
