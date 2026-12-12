@@ -20,7 +20,7 @@
 #include <QPushButton>
 #include <QPainter>
 #include <QPainterPath>
-#include <QStandardPaths>
+#include <QCoreApplication>
 #include <QTabWidget>
 #include <QTableView>
 #include <QTimer>
@@ -247,7 +247,10 @@ HistoryWidget::HistoryWidget(QWidget *parent, const QString &databasePath)
       m_mcuTable(new HistoryMcuTable(this)),
       m_localHint(new QLabel(this)),
       m_mcuHint(new QLabel(this)),
-      m_refreshTimer(new QTimer(this))
+      m_refreshTimer(new QTimer(this)),
+      m_cleanupTimer(new QTimer(this)),
+      m_clearButton(new QPushButton(tr("清空本机历史"), this)),
+      m_cleanupHint(new QLabel(this))
 {
     auto tabs = new QTabWidget(this);
     auto outer = new QVBoxLayout(this);
@@ -263,8 +266,20 @@ HistoryWidget::HistoryWidget(QWidget *parent, const QString &databasePath)
     localActions->addWidget(refreshButton);
     localActions->addWidget(exportLocalButton);
     localActions->addStretch();
+    m_clearButton->setObjectName(QStringLiteral("clearLocalHistory"));
+    m_clearButton->setAutoDefault(false);
+    localActions->addWidget(m_clearButton);
+    auto policy = new QLabel(tr("本机历史保留最近 %1 天，超期记录自动分批清理。需要长期保存请提前导出 CSV。")
+                             .arg(History::RetentionDays), local);
+    policy->setWordWrap(true);
+    localLayout->addWidget(policy);
     localLayout->addWidget(m_localHint);
     localLayout->addLayout(localActions);
+    m_cleanupHint->setObjectName(QStringLiteral("localCleanupStatus"));
+    m_cleanupHint->setWordWrap(true);
+    m_cleanupHint->setTextFormat(Qt::PlainText);
+    m_cleanupHint->hide();
+    localLayout->addWidget(m_cleanupHint);
     addPlot(local, localLayout, m_localTable, nullptr);
     m_localView = tableFor(local, m_localTable);
     localLayout->addWidget(m_localView);
@@ -291,15 +306,19 @@ HistoryWidget::HistoryWidget(QWidget *parent, const QString &databasePath)
     }
     m_mcuHint->setText(tr("先用文件传输功能按需下载 data.log 或 data_0.log–data_94.log，再选择本地文件。"
                           "这里只读取原值，不主动访问设备；MCU 日志未记录 CO 或状态。"));
-    QString path = databasePath;
-    if (path.isEmpty()) {
-        const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
-        if (!dir.isEmpty())
-            path = QDir(dir).filePath(QStringLiteral("history-v1.sqlite"));
-    }
+    const auto path = databasePath.isEmpty()
+        ? History::localHistoryPath(QCoreApplication::applicationDirPath()) : databasePath;
+    m_localHint->setToolTip(QDir::toNativeSeparators(path));
     if (!path.isEmpty())
         m_localStore = std::make_unique<History::LocalStore>(path);
     exportLocalButton->setEnabled(m_localStore && m_localStore->isOpen());
+    m_clearButton->setEnabled(exportLocalButton->isEnabled());
+    m_cleanupTimer->setObjectName(QStringLiteral("localCleanupTimer"));
+    m_cleanupTimer->setSingleShot(true);
+    connect(m_clearButton, &QPushButton::clicked, this, &HistoryWidget::confirmClear);
+    connect(m_cleanupTimer, &QTimer::timeout, this, &HistoryWidget::cleanupStep);
+    if (m_clearButton->isEnabled())
+        m_cleanupTimer->start(1000);
     refreshLocal();
 
     connect(refreshButton, &QPushButton::clicked, this, &HistoryWidget::refreshLocal);
@@ -318,12 +337,13 @@ HistoryWidget::~HistoryWidget() = default;
 
 bool HistoryWidget::appendLocalSample(const History::LocalSample &sample)
 {
-    if (!m_localStore)
+    if (!m_localStore || !m_localStore->isOpen())
         return false;
     QString error;
     if (!m_localStore->append(sample, error)) {
         m_appendError = true;
-        m_localHint->setText(tr("本机记录未保存：%1").arg(error));
+        m_localHint->setText(tr("本机记录未保存：%1。请检查写入权限和剩余空间。%2")
+                             .arg(QDir::toNativeSeparators(m_localStore->filePath()), error));
         return false;
     }
     m_appendError = false;
@@ -377,17 +397,24 @@ void HistoryWidget::recordDetectorGap(const QDateTime &atUtc)
 }
 #endif
 
-void HistoryWidget::refreshLocal()
+bool HistoryWidget::refreshLocal()
 {
     if (!m_localStore) {
         m_localHint->setText(tr("无法确定本机历史的数据目录。"));
-        return;
+        return false;
+    }
+    if (!m_localStore->isOpen()) {
+        m_localHint->setText(tr("本机历史不可用：%1。请检查目录和文件的写入权限。"
+                                "设备监测仍可使用。%2")
+                             .arg(QDir::toNativeSeparators(m_localStore->filePath()),
+                                  m_localStore->openError()));
+        return false;
     }
     QString error;
     auto data = m_localStore->recent(error);
     if (!error.isEmpty()) {
         m_localHint->setText(tr("无法读取本机历史：%1").arg(error));
-        return;
+        return false;
     }
     // New samples prepend rows. Keep the records, not the old row numbers,
     // selected after replacement; the bounded list can evict old records.
@@ -431,6 +458,115 @@ void HistoryWidget::refreshLocal()
             tr(" 显示最近 %1 行（共显示 %2 行），CSV 导出包含全部已保存记录。")
                 .arg(History::LatestLocalRows).arg(m_localTable->rows.size()));
     }
+    return true;
+}
+
+void HistoryWidget::confirmClear()
+{
+    if (m_clear || !m_localStore || !m_localStore->isOpen())
+        return;
+    // Stop automatic work while the modal confirmation runs a nested event loop.
+    const int remaining = m_cleanupTimer->remainingTime();
+    m_cleanupTimer->stop();
+    QMessageBox box(QMessageBox::Warning, tr("清空本机历史？"),
+                    tr("将分批删除确认时保存的全部本机记录，不仅是表格中的最近记录。"
+                       "删除后无法恢复。新采集的记录、MCU 日志和已导出的 CSV 不受影响。"),
+                    QMessageBox::Cancel, this);
+    box.setTextFormat(Qt::PlainText);
+    box.setInformativeText(tr("数据库：%1\n共用这份数据库的其他用户也会受影响。"
+                              "请等待清理完成，中途退出只会删除已完成的批次。")
+                           .arg(QDir::toNativeSeparators(m_localStore->filePath())));
+    auto confirm = box.addButton(tr("清空本机历史"), QMessageBox::DestructiveRole);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.setEscapeButton(QMessageBox::Cancel);
+    box.exec();
+    if (box.clickedButton() != confirm) {
+        m_cleanupTimer->start(qMax(0, remaining));
+        return;
+    }
+    m_clearButton->setEnabled(false);
+    m_cleanupTimer->setTimerType(Qt::PreciseTimer);
+    m_clear.emplace();
+    m_reclaiming = false;
+    m_sweepTime = {};
+    m_removedOldRows = false;
+    cleanupStep(); // Snapshot before yielding to new samples.
+}
+
+void HistoryWidget::cleanupStep()
+{
+    constexpr int hourly = 60 * 60 * 1000;
+    constexpr int nextBatch = 100;
+    QString error;
+    const auto status = [this](const QString &text, bool maintenanceWarning = false) {
+        m_maintenanceWarning = maintenanceWarning;
+        m_cleanupHint->setText(text);
+        m_cleanupHint->show();
+    };
+    if (m_reclaiming) {
+        bool more = false;
+        if (!m_localStore->releasePages(more, error))
+            status(tr("记录清理已结束，磁盘空间暂未整理：%1").arg(error), true);
+        m_reclaiming = more;
+        m_cleanupTimer->start(more ? nextBatch : hourly);
+        return;
+    }
+    if (m_clear) {
+        const bool ok = m_localStore->clearBatch(*m_clear, error);
+        const auto count = m_clear->removed;
+        if (ok && m_clear->more) {
+            // Manual clears can span millions of rows. Yield between
+            // bounded commits, without applying the slower automatic cadence.
+            if (count == History::ManualCleanupRows || count % (16 * History::ManualCleanupRows) == 0)
+                status(tr("正在清空本机历史，已删除 %1 行。").arg(count));
+            m_cleanupTimer->start(1);
+            return;
+        }
+        m_clear.reset();
+        m_cleanupTimer->setTimerType(Qt::CoarseTimer);
+        m_clearButton->setEnabled(true);
+        if (ok || count > 0) {
+            // On partial completion do not leave deleted rows painted.
+            m_localTable->replace({});
+            if (!refreshLocal()) {
+                status(ok ? tr("已删除 %1 行，列表暂未刷新。").arg(count)
+                          : tr("本机历史未清空，已删除 %1 行，列表暂未刷新：%2").arg(count).arg(error));
+                m_cleanupTimer->start(hourly);
+                return;
+            }
+            if (ok && m_localTable->rows.isEmpty())
+                m_detectorStreamRecorded = false;
+        }
+        status(ok ? tr("已清空确认时的本机历史，共删除 %1 行。").arg(count)
+                  : tr("本机历史未清空，已删除 %1 行：%2").arg(count).arg(error));
+        m_reclaiming = ok;
+    } else {
+        if (!m_sweepTime.isValid())
+            m_sweepTime = QDateTime::currentDateTimeUtc();
+        int removed = 0;
+        const bool ok = m_localStore->pruneBatch(m_sweepTime, removed, error);
+        m_removedOldRows |= removed > 0;
+        if (ok && removed == History::CleanupRows) {
+            m_cleanupTimer->start(nextBatch);
+            return;
+        }
+        const bool refreshed = !m_removedOldRows || refreshLocal();
+        if (!refreshed)
+            m_localTable->replace({});
+        if (!ok)
+            status(tr("本机历史自动清理未完成：%1").arg(error), true);
+        else if (!refreshed)
+            status(tr("超期记录已删除，列表暂未刷新。"), true);
+        else if (m_maintenanceWarning) {
+            m_cleanupHint->hide();
+            m_cleanupHint->clear();
+            m_maintenanceWarning = false;
+        }
+        m_sweepTime = {};
+        m_removedOldRows = false;
+        m_reclaiming = ok;
+    }
+    m_cleanupTimer->start(m_reclaiming ? nextBatch : hourly);
 }
 
 void HistoryWidget::importMcuFiles()
