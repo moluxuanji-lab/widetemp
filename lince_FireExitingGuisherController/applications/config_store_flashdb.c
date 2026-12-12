@@ -7,7 +7,13 @@ static const char *const production_keys[2] = { "cfg_v1_0", "cfg_v1_1" };
 typedef struct {
     fdb_kvdb_t db;
     const char *const *keys;
+    uint8_t verify_mask;
 } FlashdbSlots;
+
+typedef struct {
+    FlashdbSlots slots;
+    const ConfigStoreCache *cache;
+} PendingRead;
 
 static const char *const *keys_for_domain(ConfigStoreFlashdbDomain domain)
 {
@@ -23,10 +29,16 @@ static const char *const *keys_for_domain(ConfigStoreFlashdbDomain domain)
 static int read_slot(void *context, unsigned slot, uint8_t out[CONFIG_STORE_RECORD_SIZE])
 {
     const FlashdbSlots *slots = context;
-    struct fdb_kv kv;
+    struct fdb_kv kv = {0};
     struct fdb_blob blob;
 
-    if (!fdb_kv_get_obj(slots->db, slots->keys[slot], &kv) || kv.value_len != CONFIG_STORE_RECORD_SIZE)
+    if (!fdb_kv_get_obj(slots->db, slots->keys[slot], &kv))
+        return 0;
+    /* The FlashDB cache may point to a complete payload before the final
+     * commit marker. A cache hit alone does not certify status or CRC. */
+    if (kv.status != FDB_KV_WRITE || !kv.crc_is_ok)
+        return -1;
+    if (kv.value_len != CONFIG_STORE_RECORD_SIZE)
         return 0;
     /* fdb_kv_get_blob ignores read errors in this vendored release. Using
      * fdb_blob_read guarantees that a failed read cannot authorize success. */
@@ -37,10 +49,15 @@ static int read_slot(void *context, unsigned slot, uint8_t out[CONFIG_STORE_RECO
 
 static bool write_slot(void *context, unsigned slot, const uint8_t data[CONFIG_STORE_RECORD_SIZE])
 {
-    const FlashdbSlots *slots = context;
+    FlashdbSlots *slots = context;
     struct fdb_blob blob;
-    return fdb_kv_set_blob(slots->db, slots->keys[slot],
-                          fdb_blob_make(&blob, data, CONFIG_STORE_RECORD_SIZE)) == FDB_NO_ERR;
+    const fdb_err_t result = fdb_kv_set_blob(slots->db, slots->keys[slot],
+                                            fdb_blob_make(&blob, data, CONFIG_STORE_RECORD_SIZE));
+    /* A late error can follow creation of the new key. On the other hand,
+     * FDB_SAVED_FULL and FDB_INIT_FAILED reject the operation before it starts. */
+    if (result != FDB_SAVED_FULL && result != FDB_INIT_FAILED)
+        slots->verify_mask = (uint8_t)(1u << slot);
+    return result == FDB_NO_ERR;
 }
 
 ConfigStoreResult config_store_flashdb_load_domain(fdb_kvdb_t db, ConfigStoreFlashdbDomain domain,
@@ -51,7 +68,7 @@ ConfigStoreResult config_store_flashdb_load_domain(fdb_kvdb_t db, ConfigStoreFla
         return CONFIG_STORE_INVALID;
     if (!db || !db->parent.init_ok)
         return CONFIG_STORE_IO_ERROR;
-    FlashdbSlots context = { db, keys };
+    FlashdbSlots context = { db, keys, 0 };
     const ConfigStoreSlots slots = { &context, read_slot, write_slot };
     return config_store_load_present(&slots, out, present);
 }
@@ -64,9 +81,78 @@ ConfigStoreResult config_store_flashdb_save_domain(fdb_kvdb_t db, ConfigStoreFla
         return CONFIG_STORE_INVALID;
     if (!db || !db->parent.init_ok)
         return CONFIG_STORE_IO_ERROR;
-    FlashdbSlots context = { db, keys };
+    FlashdbSlots context = { db, keys, 0 };
     const ConfigStoreSlots slots = { &context, read_slot, write_slot };
     return config_store_save(&slots, next);
+}
+
+static int read_pending_slot(void *context, unsigned slot, uint8_t out[CONFIG_STORE_RECORD_SIZE])
+{
+    PendingRead *pending = context;
+    const ConfigStoreCache *cache = pending->cache;
+    const int result = read_slot(&pending->slots, slot, out);
+    const bool target = (cache->verify_mask & (1u << slot)) != 0;
+    /* Require both the attempted target and any previously confirmed slot.
+     * A visible target may still contain its OLD, CRC-valid generation if
+     * the write failed before commit. It must not displace the newer slot. */
+    if (cache->verify_mask && (target || cache->persisted)) {
+        if (result == 0)
+            return -1;
+        const uint32_t expected = target ? cache->next_generation : cache->next_generation - 1u;
+        if (result == 1) {
+            uint32_t generation;
+            /* Do not let a failed record checksum turn a pending write into
+             * a confirmed fallback. Normal boot selection remains separate. */
+            if (!config_store_record_generation(out, &generation))
+                return -1;
+            if (generation != expected)
+                return target ? 0 : -1;
+        }
+    }
+    return result;
+}
+
+ConfigStoreResult config_store_flashdb_read_production(fdb_kvdb_t db, ConfigStoreCache *cache,
+                                                       ConfigStore *out)
+{
+    if (!cache || !out)
+        return CONFIG_STORE_INVALID;
+    if (cache->verify_pending) {
+        if (!db || !db->parent.init_ok)
+            return CONFIG_STORE_IO_ERROR;
+        PendingRead context = { { db, production_keys, 0 }, cache };
+        const ConfigStoreSlots slots = { &context, read_pending_slot, NULL };
+        ConfigStore stored;
+        bool present = false;
+        const ConfigStoreResult result = config_store_load_present(&slots, &stored, &present);
+        if (result != CONFIG_STORE_OK)
+            return result;
+        /* Boot defaults are not evidence that a pending write was persisted. */
+        if (!present)
+            return CONFIG_STORE_INVALID;
+        config_store_cache_commit(cache, CONFIG_STORE_OK, &stored);
+    }
+    return config_store_cache_read(cache, out);
+}
+
+ConfigStoreResult config_store_flashdb_write_production(fdb_kvdb_t db, ConfigStoreCache *cache,
+                                                        const ConfigStore *next)
+{
+    if (!cache)
+        return CONFIG_STORE_INVALID;
+    if (cache->result != CONFIG_STORE_OK)
+        return cache->result;
+    if (!db || !db->parent.init_ok)
+        return CONFIG_STORE_IO_ERROR;
+    FlashdbSlots context = { db, production_keys, 0 };
+    const ConfigStoreSlots slots = { &context, read_slot, write_slot };
+    const ConfigStoreResult result = config_store_save_guarded(&slots, next, cache);
+    if (result == CONFIG_STORE_OK || context.verify_mask) {
+        config_store_cache_commit(cache, result, next);
+        if (cache->verify_pending)
+            cache->verify_mask = context.verify_mask;
+    }
+    return result;
 }
 
 ConfigStoreResult config_store_flashdb_load_present(fdb_kvdb_t db, ConfigStore *out, bool *present)

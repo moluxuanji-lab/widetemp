@@ -100,7 +100,8 @@ ConfigStoreResult paras_production_config_read(ConfigStore *out)
         return CONFIG_STORE_IO_ERROR;
     if (rt_mutex_take(&production_db_lock, 0) != RT_EOK)
         return CONFIG_STORE_BUSY;
-    const ConfigStoreResult result = config_store_cache_read(&production_config_cache, out);
+    const ConfigStoreResult result = config_store_flashdb_read_production(
+        &paras_inst.db, &production_config_cache, out);
     rt_mutex_release(&production_db_lock);
     return result;
 }
@@ -111,11 +112,8 @@ ConfigStoreResult paras_production_config_write(const ConfigStore *next)
         return CONFIG_STORE_IO_ERROR;
     if (rt_mutex_take(&production_db_lock, 0) != RT_EOK)
         return CONFIG_STORE_BUSY;
-    ConfigStoreResult result = production_config_cache.result;
-    if (result == CONFIG_STORE_OK) {
-        result = config_store_flashdb_save_domain(&paras_inst.db, CONFIG_STORE_FLASHDB_PRODUCTION, next);
-        config_store_cache_commit(&production_config_cache, result, next);
-    }
+    const ConfigStoreResult result = config_store_flashdb_write_production(
+        &paras_inst.db, &production_config_cache, next);
     rt_mutex_release(&production_db_lock);
     return result;
 }
