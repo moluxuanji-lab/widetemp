@@ -29,8 +29,253 @@ static ConfigStoreResult write_production(const ConfigStore *next)
     return config_store_flashdb_save_domain(protocol_db, CONFIG_STORE_FLASHDB_PRODUCTION, next);
 }
 
-int main(void)
+static void remove_db(const char *dir)
 {
+    for (unsigned i = 0; i < 4; ++i) {
+        char path[128];
+        snprintf(path, sizeof(path), "%s/params.fdb.%u", dir, i);
+        (void)unlink(path);
+    }
+    assert(rmdir(dir) == 0);
+}
+
+static void test_production_cache_recheck(void)
+{
+    char dir[] = "/tmp/widetemp-cache-XXXXXX";
+    assert(mkdtemp(dir));
+    struct fdb_kvdb db;
+    open_db(&db, dir);
+    ConfigStore a = config_store_default, b = a, out;
+    b.brightness = 15;
+    ConfigStoreCache cache;
+    config_store_cache_seed(&cache, CONFIG_STORE_OK, false, NULL, &a);
+    config_store_cache_commit(&cache, CONFIG_STORE_IO_ERROR, &b);
+    out = b;
+    assert(config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_INVALID);
+    assert(cache.verify_pending && out.brightness == 15); /* Missing: no boot fallback. */
+
+    /* A write reached the inactive slot, then its verification read failed. */
+    assert(config_store_flashdb_save_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &a) == CONFIG_STORE_OK);
+    config_store_cache_seed(&cache, CONFIG_STORE_OK, true, &a, NULL);
+    config_store_cache_commit(&cache, CONFIG_STORE_IO_ERROR, &b);
+    cache.verify_mask = 2;
+    assert(config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_IO_ERROR);
+    assert(config_store_flashdb_write_production(&db, &cache, &b) == CONFIG_STORE_IO_ERROR);
+    assert(cache.verify_pending); /* Only old A visible: never confirm it as the new result. */
+    assert(config_store_flashdb_save_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &b) == CONFIG_STORE_OK);
+    config_store_cache_commit(&cache, CONFIG_STORE_IO_ERROR, &b);
+    out = a;
+    assert(config_store_flashdb_read_production(NULL, &cache, &out) == CONFIG_STORE_IO_ERROR);
+    assert(cache.verify_pending && out.brightness == a.brightness);
+    assert(config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_OK);
+    assert(!cache.verify_pending && out.brightness == 15);
+    assert(config_store_flashdb_read_production(NULL, &cache, &out) == CONFIG_STORE_OK);
+    assert(out.brightness == 15); /* Confirmed reads do not need storage. */
+
+    struct fdb_blob blob;
+    uint8_t corrupt[CONFIG_STORE_RECORD_SIZE] = {0};
+    assert(fdb_kv_set_blob(&db, "cfg_v1_1", fdb_blob_make(&blob, corrupt, sizeof(corrupt))) == FDB_NO_ERR);
+    config_store_cache_commit(&cache, CONFIG_STORE_IO_ERROR, &b);
+    assert(config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_OK);
+    assert(!cache.verify_pending && out.brightness == a.brightness);
+    assert(fdb_kv_set_blob(&db, "cfg_v1_0", fdb_blob_make(&blob, corrupt, sizeof(corrupt))) == FDB_NO_ERR);
+    config_store_cache_commit(&cache, CONFIG_STORE_IO_ERROR, &b);
+    out = b;
+    assert(config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_INVALID);
+    assert(cache.verify_pending && out.brightness == 15); /* Neither slot is valid. */
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+    remove_db(dir);
+}
+
+#ifdef WIDETEMP_FLASHDB_FAULT_TEST
+/* Linker wrappers only in the Linux file-mode test, never in firmware. */
+static int hide_b, fail_write, fail_read, set_calls;
+enum CommitFault { BEFORE_MARKER, AFTER_MARKER, BAD_KV_CRC, BAD_RECORD_CRC };
+static int fail_marker, fired_marker;
+static const char *bad_kv_crc;
+static uint32_t bad_record_addr;
+
+fdb_err_t __real__fdb_write_status(fdb_db_t, uint32_t, uint8_t *, size_t, size_t, bool);
+fdb_err_t __wrap__fdb_write_status(fdb_db_t db, uint32_t addr, uint8_t *table,
+                                   size_t count, size_t index, bool sync)
+{
+    if (fail_marker && count == FDB_KV_STATUS_NUM && index == FDB_KV_WRITE) {
+        fired_marker = fail_marker;
+        fail_marker = 0;
+        if (fired_marker == 2)
+            assert(__real__fdb_write_status(db, addr, table, count, index, sync) == FDB_NO_ERR);
+        return FDB_WRITE_ERR;
+    }
+    return __real__fdb_write_status(db, addr, table, count, index, sync);
+}
+
+fdb_kv_t __real_fdb_kv_get_obj(fdb_kvdb_t, const char *, fdb_kv_t);
+fdb_err_t __real_fdb_kv_set_blob(fdb_kvdb_t, const char *, fdb_blob_t);
+size_t __real_fdb_blob_read(fdb_db_t, fdb_blob_t);
+
+fdb_kv_t __wrap_fdb_kv_get_obj(fdb_kvdb_t db, const char *key, fdb_kv_t obj)
+{
+    if (hide_b && strcmp(key, "cfg_v1_1") == 0)
+        return NULL;
+    fdb_kv_t found = __real_fdb_kv_get_obj(db, key, obj);
+    if (found && bad_kv_crc && strcmp(key, bad_kv_crc) == 0)
+        found->crc_is_ok = false;
+    return found;
+}
+
+fdb_err_t __wrap_fdb_kv_set_blob(fdb_kvdb_t db, const char *key, fdb_blob_t blob)
+{
+    ++set_calls;
+    if (fail_write)
+        return FDB_WRITE_ERR;
+    const fdb_err_t status = __real_fdb_kv_set_blob(db, key, blob);
+    if (fail_read == 1 && status == FDB_NO_ERR)
+        fail_read = 2;
+    return status;
+}
+
+size_t __wrap_fdb_blob_read(fdb_db_t db, fdb_blob_t blob)
+{
+    if (fail_read == 2) {
+        fail_read = 0;
+        return 0;
+    }
+    const size_t n = __real_fdb_blob_read(db, blob);
+    if (bad_record_addr && blob->saved.addr == bad_record_addr && n == CONFIG_STORE_RECORD_SIZE)
+        ((uint8_t *)blob->buf)[n - 1] ^= 1;
+    return n;
+}
+
+/* Both slots, both sides of the real final state transition. Payload and
+ * FlashDB CRC can already be complete before a value is durable. */
+static int test_commit_boundary(int slot, enum CommitFault fault)
+{
+    char dir[] = "/tmp/widetemp-marker-XXXXXX";
+    assert(mkdtemp(dir));
+    struct fdb_kvdb db;
+    open_db(&db, dir);
+    ConfigStoreCache cache;
+    ConfigStore prior = config_store_default, next = prior, out = prior;
+    next.brightness = 15;
+    config_store_cache_seed(&cache, CONFIG_STORE_OK, false, NULL, &prior);
+    assert(config_store_flashdb_write_production(&db, &cache, &prior) == CONFIG_STORE_OK);
+    if (slot == 0) {
+        prior.brightness = 9;
+        assert(config_store_flashdb_write_production(&db, &cache, &prior) == CONFIG_STORE_OK);
+    }
+    set_calls = fired_marker = 0;
+    fail_marker = fault == BEFORE_MARKER ? 1 : 2;
+    assert(config_store_flashdb_write_production(&db, &cache, &next) == CONFIG_STORE_IO_ERROR);
+    assert(fired_marker == (fault == BEFORE_MARKER ? 1 : 2));
+    assert(set_calls == 1 && cache.verify_pending);
+
+    struct fdb_kv kv = {0};
+    const char *key = slot == 0 ? "cfg_v1_0" : "cfg_v1_1";
+    assert(__real_fdb_kv_get_obj(&db, key, &kv));
+    assert(kv.status == (fault == BEFORE_MARKER ? FDB_KV_PRE_WRITE : FDB_KV_WRITE));
+    assert(kv.value_len == CONFIG_STORE_RECORD_SIZE && kv.crc_is_ok);
+    bad_kv_crc = fault == BAD_KV_CRC ? key : NULL;
+    bad_record_addr = fault == BAD_RECORD_CRC ? kv.addr.value : 0;
+    out.brightness = 42;
+    const ConfigStoreResult first = config_store_flashdb_read_production(&db, &cache, &out);
+    const int observed = first == CONFIG_STORE_OK ? out.brightness : -1;
+    bool ok = fault == AFTER_MARKER ? first == CONFIG_STORE_OK && observed == 15 && !cache.verify_pending
+                                    : first == CONFIG_STORE_IO_ERROR && out.brightness == 42 && cache.verify_pending;
+    if (cache.verify_pending) {
+        ok &= config_store_flashdb_write_production(&db, &cache, &prior) == CONFIG_STORE_IO_ERROR;
+        ok &= config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_IO_ERROR;
+    }
+    bad_kv_crc = NULL;
+    bad_record_addr = 0;
+    const ConfigStoreResult again = config_store_flashdb_read_production(&db, &cache, &out);
+    if (fault == BEFORE_MARKER)
+        ok &= again == CONFIG_STORE_IO_ERROR && cache.verify_pending;
+    else
+        ok &= again == CONFIG_STORE_OK && out.brightness == 15 && !cache.verify_pending;
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+    open_db(&db, dir);
+    assert(config_store_flashdb_load_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out, NULL)
+           == CONFIG_STORE_OK);
+    ok &= out.brightness == (fault == BEFORE_MARKER ? prior.brightness : 15) && set_calls == 1;
+    printf("%s slot=%c fault=%d status=%s crc=%d first=%d reopened=%d set_calls=%d\n",
+           ok ? "PASS" : "FAIL", 'A' + slot, fault, kv.status == FDB_KV_WRITE ? "WRITE" : "PRE_WRITE",
+           kv.crc_is_ok, observed, (int)out.brightness, set_calls);
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+    remove_db(dir);
+    return !ok;
+}
+
+static void test_production_io_faults(void)
+{
+    char dir[] = "/tmp/widetemp-pending-XXXXXX";
+    assert(mkdtemp(dir));
+    struct fdb_kvdb db;
+    open_db(&db, dir);
+    ConfigStore a = config_store_default, b = a, next = a, out;
+    b.brightness = 9;
+    next.brightness = 15;
+    ConfigStoreCache cache;
+    config_store_cache_seed(&cache, CONFIG_STORE_OK, false, NULL, &a);
+    assert(config_store_flashdb_write_production(&db, &cache, &a) == CONFIG_STORE_OK);
+    assert(config_store_flashdb_write_production(&db, &cache, &b) == CONFIG_STORE_OK);
+    set_calls = 0;
+
+    /* A=7 is stale. Missing B=9 must not allow a false successful no-op. */
+    hide_b = 1;
+    assert(config_store_flashdb_write_production(&db, &cache, &a) == CONFIG_STORE_IO_ERROR);
+    assert(config_store_flashdb_write_production(&db, &cache, &next) == CONFIG_STORE_IO_ERROR);
+    assert(!set_calls && !cache.verify_pending);
+    hide_b = 0;
+    assert(config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_OK);
+    assert(out.brightness == 9);
+
+    /* Failed before commit: even a valid A is older than the confirmed B. */
+    fail_write = 1;
+    assert(config_store_flashdb_write_production(&db, &cache, &next) == CONFIG_STORE_IO_ERROR);
+    fail_write = 0;
+    hide_b = 1;
+    assert(config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_IO_ERROR);
+    assert(config_store_flashdb_write_production(&db, &cache, &a) == CONFIG_STORE_IO_ERROR);
+    assert(cache.verify_pending && set_calls == 1);
+    hide_b = 0;
+    assert(config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_OK);
+    assert(out.brightness == 9 && set_calls == 1);
+
+    /* Failed AFTER commit: verify the new generation once, never rewrite it. */
+    fail_read = 1;
+    assert(config_store_flashdb_write_production(&db, &cache, &next) == CONFIG_STORE_IO_ERROR);
+    assert(cache.verify_pending && !fail_read && set_calls == 2);
+    assert(config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_OK);
+    assert(out.brightness == 15 && !cache.verify_pending && set_calls == 2);
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+    open_db(&db, dir);
+    assert(config_store_flashdb_load_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out, NULL)
+           == CONFIG_STORE_OK);
+    assert(out.brightness == 15 && set_calls == 2);
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+    remove_db(dir);
+}
+#endif
+
+int main(int argc, char **argv)
+{
+#ifdef WIDETEMP_FLASHDB_FAULT_TEST
+    if (argc == 2 && strcmp(argv[1], "--commit") == 0) {
+        int failures = 0;
+        for (int slot = 0; slot < 2; ++slot)
+            for (int fault = BEFORE_MARKER; fault <= BAD_RECORD_CRC; ++fault)
+                failures += test_commit_boundary(slot, (enum CommitFault)fault);
+        return failures != 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "--faults") == 0) {
+        test_production_io_faults();
+        return 0;
+    }
+#else
+    (void)argc;
+    (void)argv;
+#endif
+    test_production_cache_recheck();
     char dir[] = "/tmp/widetemp-fdb-XXXXXX";
     assert(mkdtemp(dir));
     struct fdb_kvdb db = {0};
@@ -86,11 +331,6 @@ int main(void)
     assert(config_store_flashdb_load_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out, &present) == CONFIG_STORE_OK);
     assert(present && out.node == 'A' && out.smoke == 300); /* Last valid slot survives. */
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
-    for (unsigned i = 0; i < 4; ++i) {
-        char path[128];
-        snprintf(path, sizeof(path), "%s/params.fdb.%u", dir, i);
-        (void)unlink(path);
-    }
-    assert(rmdir(dir) == 0);
+    remove_db(dir);
     puts("whole configuration persisted through vendored FlashDB and reopened");
 }

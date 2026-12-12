@@ -171,9 +171,14 @@ static void test_cached_config_reads(void)
         assert(READ_CACHED() == 27 && out[26] == active.brightness);
     ConfigStore pending = active;
     pending.brightness = 8;
-    config_store_cache_commit(&snapshot, CONFIG_STORE_IO_ERROR, &pending);
+    config_store_cache_commit(&snapshot, CONFIG_STORE_INVALID, &pending);
+    config_store_cache_commit(&snapshot, CONFIG_STORE_BUSY, &pending);
     assert(READ_CACHED() == 27 && out[26] == active.brightness);
+    config_store_cache_commit(&snapshot, CONFIG_STORE_IO_ERROR, &pending);
+    assert(READ_CACHED() == 9 && out[7] == 0x83 && out[8] == 4);
+    assert(snapshot.verify_pending);
     config_store_cache_commit(&snapshot, CONFIG_STORE_OK, &pending);
+    assert(!snapshot.verify_pending);
     assert(READ_CACHED() == 27 && out[26] == pending.brightness && active.brightness == 7);
     config_store_cache_seed(&snapshot, CONFIG_STORE_OK, true, &pending, &active);
     assert(READ_CACHED() == 27 && out[26] == pending.brightness);

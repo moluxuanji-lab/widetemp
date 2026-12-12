@@ -204,7 +204,9 @@ static int modbus_uptime_start(void)
     rt_timer_init(&uptime_timer, "mbtime", uptime_sample, RT_NULL, RT_TICK_PER_SECOND,
                   RT_TIMER_FLAG_PERIODIC | RT_TIMER_FLAG_SOFT_TIMER);
     rt_timer_start(&uptime_timer);
-    worker = rt_thread_create("mbuptime", modbus_run, RT_NULL, 2048,
+    /* A configuration save can nest FlashDB garbage collection and SPI
+     * error logging on this worker. Keep stack headroom for that path. */
+    worker = rt_thread_create("mbuptime", modbus_run, RT_NULL, 3072,
                               RT_THREAD_PRIORITY_MAX - 4, 10);
     if (worker == RT_NULL) {
         rt_timer_detach(&uptime_timer);

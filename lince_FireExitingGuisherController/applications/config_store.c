@@ -135,6 +135,20 @@ ConfigStoreResult config_store_load_present(const ConfigStoreSlots *slots, Confi
 
 ConfigStoreResult config_store_save(const ConfigStoreSlots *slots, const ConfigStore *next)
 {
+    return config_store_save_guarded(slots, next, NULL);
+}
+
+bool config_store_record_generation(const uint8_t record[CONFIG_STORE_RECORD_SIZE], uint32_t *generation)
+{
+    if (!record || !generation || !valid_record(record))
+        return false;
+    *generation = get32(record + 2);
+    return true;
+}
+
+ConfigStoreResult config_store_save_guarded(const ConfigStoreSlots *slots, const ConfigStore *next,
+                                            ConfigStoreCache *cache)
+{
     if (!config_store_valid(next))
         return CONFIG_STORE_INVALID;
     uint8_t records[2][CONFIG_STORE_RECORD_SIZE];
@@ -143,12 +157,26 @@ ConfigStoreResult config_store_save(const ConfigStoreSlots *slots, const ConfigS
         return CONFIG_STORE_IO_ERROR;
 
     uint8_t encoded[CONFIG_STORE_RECORD_SIZE];
+    if (cache) {
+        /* Check the SAME snapshot used to select a target and take the no-op
+         * fast path. A temporarily missing active key must not make an older
+         * slot look current or allow the active key to be overwritten. */
+        if (cache->result != CONFIG_STORE_OK || cache->persisted != (active != 2))
+            return CONFIG_STORE_IO_ERROR;
+        if (cache->persisted) {
+            encode_words(encoded + 6, &cache->value);
+            if (memcmp(encoded + 6, records[active] + 6, 18) != 0)
+                return CONFIG_STORE_IO_ERROR;
+        }
+    }
     encode_words(encoded + 6, next);
     if (active != 2 && memcmp(encoded + 6, records[active] + 6, 18) == 0)
         return CONFIG_STORE_OK;
     put16(encoded, SCHEMA);
     put32(encoded + 2, active == 2 ? 0 : get32(records[active] + 2) + 1);
     put32(encoded + PAYLOAD_END, checksum(encoded, PAYLOAD_END));
+    if (cache)
+        cache->next_generation = get32(encoded + 2);
     const unsigned target = active == 2 ? 0 : 1 - (unsigned)active;
     if (!slots->write(slots->context, target, encoded) ||
         slots->read(slots->context, target, records[target]) != 1 ||
@@ -200,6 +228,10 @@ void config_store_cache_seed(ConfigStoreCache *cache, ConfigStoreResult result, 
                              const ConfigStore *stored, const ConfigStore *fallback)
 {
     const ConfigStore *candidate = present ? stored : fallback;
+    cache->verify_pending = false;
+    cache->verify_mask = 0;
+    cache->persisted = present;
+    cache->next_generation = 0;
     cache->result = result;
     if (result == CONFIG_STORE_OK && config_store_valid(candidate))
         cache->value = *candidate;
@@ -216,8 +248,16 @@ ConfigStoreResult config_store_cache_read(const ConfigStoreCache *cache, ConfigS
 
 void config_store_cache_commit(ConfigStoreCache *cache, ConfigStoreResult result, const ConfigStore *value)
 {
-    if (result == CONFIG_STORE_OK && config_store_valid(value)) {
+    if (result == CONFIG_STORE_IO_ERROR) {
+        /* The write may already be durable even if its verification read failed. */
+        cache->result = CONFIG_STORE_IO_ERROR;
+        cache->verify_pending = true;
+        cache->verify_mask = 0;
+    } else if (result == CONFIG_STORE_OK && config_store_valid(value)) {
         cache->value = *value;
+        cache->persisted = true;
         cache->result = CONFIG_STORE_OK;
+        cache->verify_pending = false;
+        cache->verify_mask = 0;
     }
 }

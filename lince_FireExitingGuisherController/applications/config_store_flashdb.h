@@ -16,6 +16,13 @@ ConfigStoreResult config_store_flashdb_load_domain(fdb_kvdb_t db, ConfigStoreFla
 ConfigStoreResult config_store_flashdb_save_domain(fdb_kvdb_t db, ConfigStoreFlashdbDomain domain,
                                                     const ConfigStore *next);
 
+/* Caller holds the production DB lock across a possible two-slot recheck. */
+ConfigStoreResult config_store_flashdb_read_production(fdb_kvdb_t db, ConfigStoreCache *cache,
+                                                       ConfigStore *out);
+
+ConfigStoreResult config_store_flashdb_write_production(fdb_kvdb_t db, ConfigStoreCache *cache,
+                                                        const ConfigStore *next);
+
 /* Caller serializes this transaction with all other mutations in the same DB. */
 ConfigStoreResult config_store_flashdb_load_present(fdb_kvdb_t db, ConfigStore *out, bool *present);
 ConfigStoreResult config_store_flashdb_load(fdb_kvdb_t db, ConfigStore *out);
