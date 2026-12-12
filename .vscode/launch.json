@@ -110,7 +110,7 @@
       "type": "cortex-debug",
       "request": "attach",
       "cwd": "${workspaceFolder}",
-      "executable": "${workspaceFolder}/lince_FireExitingGuisherController/rt-thread.elf",
+      "executable": "${workspaceFolder}/.widetemp-tools/attach/application.elf",
       "device": "STM32F407ZE",
       "interface": "swd",
       "servertype": "jlink",
@@ -119,12 +119,13 @@
       "armToolchainPath": "${workspaceFolder}/.widetemp-tools/armBin",
       "svdFile": "${workspaceFolder}/.widetemp-tools/svd/STM32F407.svd",
       "overrideRestartCommands": [],
-      "preLaunchTask": "Firmware (GCC): Build",
+      "preLaunchTask": "Firmware (J-Link): Verify Attach",
       "serverArgs": [
         "-noreset",
         "-noir",
         "-nohalt"
-      ]
+      ],
+      "overrideAttachCommands": []
     },
     {
       "name": "Firmware (J-Link): Download and Debug",
@@ -147,7 +148,7 @@
       "type": "cortex-debug",
       "request": "attach",
       "cwd": "${workspaceFolder}",
-      "executable": "${workspaceFolder}/lince_FireExitingGuisherController-bootloader/rt-thread.elf",
+      "executable": "${workspaceFolder}/.widetemp-tools/attach/bootloader.elf",
       "device": "STM32F407ZE",
       "interface": "swd",
       "servertype": "jlink",
@@ -156,12 +157,13 @@
       "armToolchainPath": "${workspaceFolder}/.widetemp-tools/armBin",
       "svdFile": "${workspaceFolder}/.widetemp-tools/svd/STM32F407.svd",
       "overrideRestartCommands": [],
-      "preLaunchTask": "Bootloader (GCC): Build",
+      "preLaunchTask": "Bootloader (J-Link): Verify Attach",
       "serverArgs": [
         "-noreset",
         "-noir",
         "-nohalt"
-      ]
+      ],
+      "overrideAttachCommands": []
     },
     {
       "name": "Bootloader (J-Link): Download and Debug",

@@ -1,5 +1,6 @@
 {
     "terminal.integrated.stickyScroll.enabled": false,
+    "debug.onTaskErrors": "abort",
     "cmake.sourceDirectory": "${workspaceFolder}/widetemp-desktop",
     "cmake.useCMakePresets": "always",
     "cmake.configureOnEdit": false,

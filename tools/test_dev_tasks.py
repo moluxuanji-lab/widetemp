@@ -1,10 +1,19 @@
 """Check the versioned IDE contract without a compiler or hardware."""
+import hashlib
 import json
-import runpy
-from tempfile import TemporaryDirectory
 from pathlib import Path
+import runpy
+import struct
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
+
+if __package__:
+    from . import attach
+else:
+    import attach
+
 ROOT = Path(__file__).resolve().parents[1]
 def config(name):
     return json.loads((ROOT / ".vscode" / name).read_text(encoding="utf-8"))
@@ -23,7 +32,8 @@ class Contract(unittest.TestCase):
         self.assertEqual(len(visible), 15)
         self.assertEqual({t["label"] for t in visible}, {f"{g}: {a}" for g in groups for a in ("Build", "Rebuild", "Clean")})
         self.assertEqual(len({t["args"][-1] for t in visible}), 15)
-        self.assertEqual(len(tasks) - len(visible), 3)
+        self.assertEqual(len(tasks) - len(visible), 5)
+        self.assertEqual(len({t["label"] for t in tasks}), len(tasks))
 
     def test_f5_dispatch(self):
         tasks = {t["label"]: t for t in config("tasks.json")["tasks"]}
@@ -42,10 +52,51 @@ class Contract(unittest.TestCase):
             else:
                 self.assertEqual(task["label"], "Desktop (Qt): Build")
                 self.assertEqual(task["args"][-1], "desktop")
-        for c in (c for c in all_launch if c["type"] == "cortex-debug"):
-            g = "Bootloader (GCC)" if "bootloader" in c["executable"] else "Firmware (GCC)"
-            self.assertEqual(c["preLaunchTask"], g + ": Build")
-            self.assertIn(c["preLaunchTask"], tasks)
+        launches = {c["name"]: c for c in all_launch if c["type"] == "cortex-debug"}
+        self.assertEqual(config("settings.json")["debug.onTaskErrors"], "abort")
+        for title, target, suffix in (("Firmware", "application", ""),
+                                      ("Bootloader", "bootloader", "-bootloader")):
+            prefix = title + " (J-Link): "
+            program = launches[prefix + "Download and Debug"]
+            self.assertEqual(program["request"], "launch")
+            self.assertEqual(program["preLaunchTask"], title + " (GCC): Build")
+            self.assertIn(program["preLaunchTask"], tasks)
+            self.assertEqual(program["executable"],
+                             "${workspaceFolder}/lince_FireExitingGuisherController" + suffix + "/rt-thread.elf")
+            self.assertEqual(program["runToEntryPoint"], "main")
+
+            c = launches[prefix + "Attach"]
+            self.assertEqual(c["request"], "attach")
+            self.assertEqual(c["executable"], "${workspaceFolder}/.widetemp-tools/attach/" + target + ".elf")
+            self.assertEqual(c["overrideAttachCommands"], [])
+            self.assertEqual(c["overrideRestartCommands"], [])
+            self.assertEqual(c["serverArgs"], ["-noreset", "-noir", "-nohalt"])
+            for name in ("preAttachCommands", "postAttachCommands", "loadFiles", "runToEntryPoint",
+                         "postStartSessionCommands", "symbolFiles"):
+                self.assertNotIn(name, c)
+            verify = tasks[c["preLaunchTask"]]
+            self.assertEqual(verify["label"], prefix + "Verify Attach")
+            self.assertTrue(verify["hide"])
+            self.assertNotIn("dependsOn", verify)
+            self.assertEqual((verify["type"], verify["command"]), ("process", "py"))
+            self.assertEqual(verify["args"], ["-3", "${workspaceFolder}/tools/attach.py", "check", target])
+
+    def test_keil_ac6_intellisense_uses_project_c_settings(self):
+        app = "lince_FireExitingGuisherController"
+        xml = ET.parse(ROOT / app / "project.uvprojx")
+        cc = xml.find("./Targets/Target/TargetOption/TargetArmAds/Cads/VariousControls")
+        configs = {c["name"]: c for c in config("c_cpp_properties.json")["configurations"]}
+        ac6 = configs["Firmware application (Keil AC6)"]
+        self.assertTrue(ac6["compilerPath"].endswith("/armclang/armclang.exe"))
+        self.assertEqual(ac6["defines"], [d.strip() for d in cc.findtext("Define").split(",")])
+        prefix = "${workspaceFolder}/" + app
+        includes = [prefix if p == "." else prefix + "/" + p.replace(chr(92), "/")
+                    for p in cc.findtext("IncludePath").split(";")]
+        self.assertEqual(ac6["includePath"], list(dict.fromkeys(includes)))
+        for target in ("application", "bootloader"):
+            gcc = configs["Firmware " + target + " (gcc)"]
+            self.assertIn("RT_USING_NEWLIBC", gcc["defines"])
+            self.assertNotIn("RT_USING_ARMLIBC", gcc["defines"])
 
     def test_cmake_uses_same_four_profiles_and_active_target(self):
         obj = json.loads((ROOT / "widetemp-desktop/CMakePresets.json").read_text(encoding="utf-8"))
@@ -115,5 +166,89 @@ class Contract(unittest.TestCase):
         self.assertEqual(len(attach), 2)
         for c in attach:
             self.assertTrue({"-noreset", "-nohalt", "-noir"} <= set(c.get("serverArgs", [])))
+
+
+class AttachBinding(unittest.TestCase):
+    """Tiny ELF fixtures exercise load addresses, not probe or Cortex-Debug behavior."""
+
+    @staticmethod
+    def fixture(target):
+        start = 0x08020000 if target == "application" else 0x08000000
+        entry = start + 9
+        ident = bytes.fromhex("7f454c46010101")
+        header = struct.pack("<16sHHIIIIIHHHHHH", ident, 2, 40, 1, entry, 52, 116, 0,
+                             52, 32, 2, 40, 2, 0)
+        text = struct.pack("<III", 0x20001000, entry, 0x12345678)
+        data = b"DATA"
+        # Initialized RAM lives at VMA 0x20000000, but its LMA belongs in flash.
+        ph = struct.pack("<8I", 1, 196, start, start, len(text), len(text), 5, 4)
+        ph += struct.pack("<8I", 1, 208, 0x20000000, start + 16, len(data), 64, 6, 4)
+        sh = bytes(40) + struct.pack("<10I", 0, 2, 0, 0, 212, 32, 0, 0, 4, 16)
+        raw = header + ph + sh + text + data + bytes(32)
+        return raw, hashlib.sha256(text + bytes(4) + data).hexdigest()
+
+    def test_bind_preserves_the_original_and_separates_targets(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source = root / "reused elf.elf"
+            for target in ("application", "bootloader"):
+                raw, expected = self.fixture(target)
+                source.write_bytes(raw)
+                attach.bind(root, target, source, expected.upper())
+            source.write_bytes(b"fresh local build")
+            for target in ("application", "bootloader"):
+                raw, expected = self.fixture(target)
+                pin = attach.check(root, target)
+                self.assertEqual(pin["elf_sha256"], hashlib.sha256(raw).hexdigest())
+                self.assertEqual(pin["bin_sha256"], expected)
+
+    def test_rebind_failure_does_not_fall_back_to_old_symbols(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source = root / "original.elf"
+            raw, expected = self.fixture("application")
+            source.write_bytes(raw)
+            attach.bind(root, "application", source, expected)
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                attach.bind(root, "application", source, "0" * 64)
+            with self.assertRaises(ValueError):
+                attach.check(root, "application")
+
+    def test_tampered_symbols_even_with_unchanged_flash_bytes(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source = root / "original.elf"
+            raw, expected = self.fixture("bootloader")
+            source.write_bytes(raw)
+            attach.bind(root, "bootloader", source, expected)
+            elf, _ = attach.locations(root, "bootloader")
+            elf.write_bytes(raw[:-1] + b"X")
+            self.assertEqual(attach.image_digest(elf.read_bytes(), "bootloader"), expected)
+            with self.assertRaises(ValueError):
+                attach.check(root, "bootloader")
+
+    def test_wrong_slot_ranges_truncation_reset_vector_and_missing_symbols(self):
+        raw, _ = self.fixture("application")
+        with self.assertRaises(ValueError):
+            attach.image_digest(raw, "bootloader")
+        for pos, value in ((64, 0x08020004), (96, 0x08020004), (96, 0x08080000),
+                           (100, 200), (160, 0), (200, 0x0802000A)):
+            bad = bytearray(raw)
+            struct.pack_into("<I", bad, pos, value)
+            with self.subTest(pos=pos, value=value), self.assertRaises(ValueError):
+                attach.image_digest(bad, "application")
+        with self.assertRaises(ValueError):
+            attach.image_digest(raw[:-4], "application")
+
+    def test_refuse_redirected_or_missing_binding(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            with self.assertRaises(FileNotFoundError):
+                attach.check(root, "application")
+            with patch.object(Path, "is_symlink", return_value=True):
+                with self.assertRaisesRegex(ValueError, "redirected"):
+                    attach.locations(root, "application")
+
+
 if __name__ == "__main__":
     unittest.main()

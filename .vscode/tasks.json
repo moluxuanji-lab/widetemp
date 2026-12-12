@@ -300,6 +300,38 @@
           "$gcc"
         ],
         "hide": true
-      }
+      },
+    {
+      "label": "Firmware (J-Link): Verify Attach",
+      "type": "process",
+      "command": "py",
+      "args": [
+        "-3",
+        "${workspaceFolder}/tools/attach.py",
+        "check",
+        "application"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "hide": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "Bootloader (J-Link): Verify Attach",
+      "type": "process",
+      "command": "py",
+      "args": [
+        "-3",
+        "${workspaceFolder}/tools/attach.py",
+        "check",
+        "bootloader"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "hide": true,
+      "problemMatcher": []
+    }
   ]
 }
