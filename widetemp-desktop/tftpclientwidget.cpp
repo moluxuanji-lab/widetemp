@@ -24,10 +24,11 @@
 static constexpr qint64 MAX_UPLOAD_BYTES   = 1 * 1024 * 1024; // 2MB
 static constexpr qint64 MAX_DOWNLOAD_BYTES = 1 * 1024 * 1024 * 1024; // 1GB
 
-TftpClientWidget::TftpClientWidget(QWidget *parent)
+TftpClientWidget::TftpClientWidget(QWidget *parent,quint16 serverPort)
     : QWidget(parent)
     , ui(new Ui::TftpClientWidget)
     , m_worker(new TftpClientWorker(this))
+    , m_serverPort(serverPort)
 {
     ui->setupUi(this);
     auto *outer=new QVBoxLayout(this);
@@ -90,7 +91,6 @@ TftpClientWidget::TftpClientWidget(QWidget *parent)
     QFont f = ui->logText->font();
     f.setBold(true);
     ui->logText->setFont(f);
-    m_worker->setServer(QHostAddress(QString::fromLatin1(WidetempMaintenance::Address)), 69);
 
     //连接 worker 信号
     connect(m_worker, &TftpClientWorker::logMessage, this, &TftpClientWidget::onLogMessage);
@@ -100,8 +100,8 @@ TftpClientWidget::TftpClientWidget(QWidget *parent)
     ui->cmbProgramType->clear();
     ui->cmbProgramType->addItem("出厂程序", "factory");
     ui->cmbProgramType->addItem("应用程序", "download");
-    //确保下载目录存在
     QDir().mkpath(downloadDir());
+    ui->label_5->setText(tr("0 个文件，保存到目录：%1").arg(downloadDir()));
 
 
 }
@@ -180,7 +180,10 @@ TftpClientWidget::~TftpClientWidget()
 
 QString TftpClientWidget::downloadDir() const
 {
-    return QDir(QDir::currentPath()).filePath("downloaded_logs");
+    const auto root=QDir(QDir::currentPath()).filePath(QStringLiteral("downloaded_logs"));
+    const auto target=m_logSelectionTarget.isNull() ? WidetempMaintenance::savedAddress() : m_logSelectionTarget;
+    const QHostAddress legacy(QString::fromLatin1(WidetempMaintenance::Address));
+    return target==legacy ? root : QDir(root).filePath(target.toString());
 }
 
 void TftpClientWidget::on_btnSelectFile_clicked()
@@ -213,6 +216,7 @@ void TftpClientWidget::on_btnSend_clicked()
     m_lastUploadTypeText = type == "factory" ? "出厂程序" : "应用程序";
     const QString remotePath = type + "/" + QFileInfo(localFile).fileName();
 
+    m_worker->setServer(WidetempMaintenance::savedAddress(),m_serverPort);
     m_worker->setMaxUploadBytes(MAX_UPLOAD_BYTES);
     setTransferActive(true);
     m_worker->startUpload(localFile, remotePath);
@@ -240,6 +244,7 @@ void TftpClientWidget::on_btnStop_clicked()
     m_worker->stop();
     m_downloadingIndex = false;
     m_selectedLogFileNames.clear();
+    m_logSelectionTarget=QHostAddress{};
     m_downloadIndex = 0;
     m_lastKind = UiTransferKind::None;
     m_lastUploadTypeText.clear();
@@ -257,9 +262,18 @@ void TftpClientWidget::on_btnDownloadSelectedLog_clicked()
         onLogMessage("请先点击“选择日志文件”(btnSelectFile_2) 获取索引并选择文件");
         return;
     }
+    const auto target=WidetempMaintenance::savedAddress();
+    if (target!=m_logSelectionTarget) {
+        m_selectedLogFileNames.clear();
+        m_logSelectionTarget=QHostAddress{};
+        m_downloadIndex=0;
+        ui->label_5->setText(tr("0 个文件，保存到目录：%1").arg(downloadDir()));
+        showResultTip(tr("维护目标 IP 已更改，请重新选择新设备的日志文件。"),false);
+        return;
+    }
     if (m_downloadIndex < 0 || m_downloadIndex >= m_selectedLogFileNames.size())
         m_downloadIndex = 0;
-
+    m_worker->setServer(target,m_serverPort);
     m_worker->setMaxDownloadBytes(MAX_DOWNLOAD_BYTES);
     QString fileName = m_selectedLogFileNames[m_downloadIndex];
     QString remote = "log/" + fileName;
@@ -384,7 +398,13 @@ void TftpClientWidget::on_btnSelectFile_2_clicked()
 {
     if (m_transferActive) return;
 
-    QDir().mkpath(downloadDir());
+    m_logSelectionTarget=WidetempMaintenance::savedAddress();
+    if (!QDir().mkpath(downloadDir())) {
+        m_selectedLogFileNames.clear();
+        showResultTip(tr("无法创建日志目录：%1").arg(downloadDir()),false);
+        return;
+    }
+    m_worker->setServer(m_logSelectionTarget,m_serverPort);
     m_worker->setMaxDownloadBytes(MAX_DOWNLOAD_BYTES);
     //先下载 index.txt
     m_downloadingIndex = true;

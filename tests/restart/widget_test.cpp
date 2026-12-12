@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "devicerestartbutton.h"
 #include "modbusuptimewidget.h"
+#include "../network_settings/readonly_ini_fixture.h"
+#include <QTemporaryDir>
+#include <memory>
 
 #include <QLabel>
 #include <QList>
@@ -215,6 +218,120 @@ private slots:
         QTRY_VERIFY(state->text().contains(QStringLiteral("已接受")));
         QCOMPARE(writes, 1);
         QVERIFY(!button->isEnabled());
+    }
+
+    void restartUsesOnlySuccessfullySavedAndExplicitlyConnectedTarget()
+    {
+        QTemporaryDir settings;
+        QVERIFY(settings.isValid());
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,settings.path());
+        QTcpServer a,b;
+        QVERIFY(a.listen(QHostAddress::LocalHost));
+        QVERIFY2(b.listen(QHostAddress(QStringLiteral("127.0.0.2")),a.serverPort()),qPrintable(b.errorString()));
+        int connA=0,connB=0,writeA=0,writeB=0;
+        bool holdStatus=false;
+        QPointer<QTcpSocket> held;
+        QByteArray heldReply;
+        const auto serve=[&](QTcpServer &server,int &connections,int &writes,bool canHold) {
+            QObject::connect(&server,&QTcpServer::newConnection,&server,[&,canHold]{
+                auto *socket=server.nextPendingConnection();
+                ++connections;
+                auto pending=std::make_shared<QByteArray>();
+                QObject::connect(socket,&QTcpSocket::readyRead,socket,[&,socket,pending,canHold]{
+                    pending->append(socket->readAll());
+                    while (pending->size()>=12) {
+                        const auto request=pending->left(12);
+                        pending->remove(0,12);
+                        const auto operation=request.mid(7,5).toHex();
+                        if (operation=="0603100001") {
+                            ++writes;
+                            socket->write(request);
+                        } else if (operation=="0300400004") {
+                            const auto reply=request.left(2)+QByteArray::fromHex("0000000b010308800080000000002a");
+                            if (canHold&&holdStatus) {
+                                held=socket;
+                                heldReply=reply;
+                                holdStatus=false;
+                            } else socket->write(reply);
+                        } else if (operation=="0300040006") {
+                            socket->write(request.left(2)+QByteArray::fromHex("00000003018302"));
+                        } else if (operation=="030080002a") {
+                            QByteArray data(DetectorTelemetry::PayloadBytes,char());
+                            data[1]=1;
+                            data[3]=8;
+                            socket->write(request.left(2)+QByteArray::fromHex("00000057010354")+data);
+                        } else if (operation=="0303100001") {
+                            socket->write(request.left(2)+QByteArray::fromHex("000000050103020001"));
+                        }
+                    }
+                });
+            });
+        };
+        serve(a,connA,writeA,true);
+        serve(b,connB,writeB,false);
+        using WidetempMaintenance::saveAddress;
+        QVERIFY(saveAddress(QStringLiteral("127.0.0.1")).isEmpty());
+#ifdef Q_OS_UNIX
+        const auto ini=LocalPreferences::open().fileName();
+        ReadOnlyIni ro(ini);
+        QVERIFY(ro.lock());
+        if (!ro.effective())
+            QSKIP("Effective privileges bypass the isolated read-only fixture");
+        QVERIFY(!saveAddress(QStringLiteral("127.0.0.2")).isEmpty());
+#endif
+        ModbusUptimeWidget page(nullptr,QHostAddress{},a.serverPort());
+        page.show();
+        auto *restart=page.findChild<DeviceRestartButton *>();
+        auto *connectButton=page.findChild<QPushButton *>("modbusUptimeConnect");
+        auto *disconnectButton=page.findChild<QPushButton *>("modbusUptimeDisconnect");
+        auto *target=page.findChild<QLabel *>("modbusMaintenanceTarget");
+        QVERIFY(restart&&connectButton&&disconnectButton&&target);
+        connectButton->click();
+        QTRY_VERIFY(restart->isEnabled());
+        QCOMPARE(connA,1);
+        QCOMPARE(connB,0);
+#ifdef Q_OS_UNIX
+        ro.restore();
+#endif
+        restart->click();
+        QPointer<QMessageBox> dialog=confirmation(*restart);
+        QVERIFY(dialog&&dialog->text().contains(QStringLiteral("127.0.0.1")));
+        QVERIFY(saveAddress(QStringLiteral("127.0.0.2")).isEmpty());
+        page.refreshMaintenanceTarget();
+        QTRY_VERIFY(!dialog);
+        QVERIFY(!restart->isEnabled());
+        QCOMPARE(connB,0);
+        QCOMPARE(writeA,0);
+        QCOMPARE(writeB,0);
+
+        // Queued restart must recheck even without the UI's refresh signal.
+        QVERIFY(saveAddress(QStringLiteral("127.0.0.1")).isEmpty());
+        page.refreshMaintenanceTarget();
+        QTRY_VERIFY(restart->isEnabled());
+        holdStatus=true;
+        QTRY_VERIFY_WITH_TIMEOUT(held,4000);
+        restart->click();
+        dialog=confirmation(*restart);
+        QVERIFY(dialog&&dialog->text().contains(QStringLiteral("127.0.0.1")));
+        dialog->button(QMessageBox::Ok)->click();
+        QCOMPARE(writeA,0);
+        QVERIFY(saveAddress(QStringLiteral("127.0.0.2")).isEmpty());
+        held->write(heldReply);
+        QTRY_VERIFY(target->text().contains(QStringLiteral("127.0.0.2")));
+        QCOMPARE(writeA,0);
+        QCOMPARE(writeB,0);
+        disconnectButton->click();
+        connectButton->click();
+        QTRY_VERIFY(restart->isEnabled());
+        QCOMPARE(connB,1);
+        QCOMPARE(target->text(),QStringLiteral("127.0.0.2"));
+        restart->click();
+        dialog=confirmation(*restart);
+        QVERIFY(dialog&&dialog->text().contains(QStringLiteral("127.0.0.2")));
+        QCOMPARE(writeB,0);
+        dialog->button(QMessageBox::Ok)->click();
+        QTRY_COMPARE(writeB,1);
+        QCOMPARE(writeA,0);
     }
 
     void capabilityLossClosesUnconfirmedDialog()

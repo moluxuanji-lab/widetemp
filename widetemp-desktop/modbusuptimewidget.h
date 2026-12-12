@@ -4,6 +4,7 @@
 
 #include "maintenanceendpoint.h"
 #include "detectortelemetry.h"
+#include "detectorreadoutstyle.h"
 #include "modbusreadtags.h"
 
 class DetectorPanel;
@@ -24,11 +25,13 @@ class ModbusUptimeWidget : public QWidget
 
 public:
     explicit ModbusUptimeWidget(QWidget *parent = nullptr,
-                                QHostAddress address = QHostAddress(QString::fromLatin1(WidetempMaintenance::Address)),
+                                QHostAddress address = {},
                                 quint16 port = 502);
     ~ModbusUptimeWidget() override;
     int displayCount() const;
     void setDisplayCount(int count);
+    void setReadoutUnits(const DetectorReadoutStyle::Units &units);
+    void refreshMaintenanceTarget();
 
 signals:
     void detectorSnapshotReceived(const DetectorTelemetry::Snapshot &snapshot);
@@ -37,7 +40,7 @@ signals:
 private:
     enum class ConnectionState { Idle, Connecting, Connected, RetryWait };
 
-    enum class Read { None, Uptime, Diagnostics, Detectors, Versions, Capability, Restart };
+    enum class Read { None, Uptime, Detectors, Versions, Capability, Restart };
 
     void startConnection();
     void connectSocket();
@@ -48,28 +51,25 @@ private:
     void receiveRead();
     void stopConnection(const QString &status);
     void clearBoardStatus();
-    void resetDiagnostics(const QString &status);
 
-    void invalidateDetectors(const QString &reason);
+    void invalidateDetectors(const QString &reason, bool disconnected = false);
 
     QTcpSocket m_socket;
     QTimer m_pollTimer;
     QTimer m_deadline;
     QTimer m_retryTimer;
-    const QHostAddress m_address;
+    const QHostAddress m_fixedAddress;
+    QHostAddress m_sessionAddress;
     const quint16 m_port;
     QLabel *m_value;
     QLabel *m_state;
+    QLabel *m_targetState;
     QLabel *m_appVersion;
     QLabel *m_bootVersion;
     QLabel *m_boardStatus;
     QLabel *m_boardFaults;
     QPushButton *m_connectButton;
     QPushButton *m_disconnectButton;
-    QLabel *m_requests;
-    QLabel *m_exceptions;
-    QLabel *m_diagnosticsState;
-    QPushButton *m_refreshDiagnosticsButton;
     DetectorPanel *m_detectorPanel;
     bool m_detectorStreamActive = false;
     bool m_telemetryUnsupported = false;
@@ -84,6 +84,8 @@ private:
     Read m_pending = Read::None;
     void receiveRestartOperation();
     void finishRestart();
+    QHostAddress requestedAddress() const;
+    bool restartTargetMatches() const;
     DeviceRestartButton *m_restartButton = nullptr;
     bool m_probeSupported = true;
     bool m_capable = false;

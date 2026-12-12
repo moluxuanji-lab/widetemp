@@ -45,6 +45,15 @@ void DeviceRestartButton::setRestartAvailable(bool available)
     updateAvailability();
 }
 
+void DeviceRestartButton::setTargetAddress(const QString &address)
+{
+    if (m_targetAddress==address)
+        return;
+    if (m_confirmation)
+        m_confirmation->reject();
+    m_targetAddress=address;
+}
+
 void DeviceRestartButton::finishRestartRequest(quint64 requestId)
 {
     if (m_pendingRequestId == 0 || requestId != m_pendingRequestId)
@@ -65,9 +74,12 @@ void DeviceRestartButton::confirmRestart()
     if (!m_available || !isEnabled() || m_pendingRequestId != 0 || m_confirmation)
         return;
 
-    auto *dialog = new QMessageBox(QMessageBox::Warning, tr("确认重启"),
-                                   tr("重启会暂时中断设备通信。确认重启当前设备？"),
+    const auto message=m_targetAddress.isEmpty()
+        ? tr("重启会暂时中断设备通信。确认重启当前设备？")
+        : tr("重启会暂时中断设备通信。确认重启 %1？").arg(m_targetAddress);
+    auto *dialog = new QMessageBox(QMessageBox::Warning, tr("确认重启"),message,
                                    QMessageBox::Ok | QMessageBox::Cancel, this);
+    dialog->setTextFormat(Qt::PlainText);
     m_confirmation = dialog;
     dialog->setObjectName(QStringLiteral("deviceRestartConfirmation"));
     dialog->setWindowModality(Qt::WindowModal);

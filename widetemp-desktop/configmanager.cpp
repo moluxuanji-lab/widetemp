@@ -1,4 +1,5 @@
 #include "configmanager.h"
+#include "localpreferences.h"
 
 #include <QCoreApplication>
 #include <QDebug>
@@ -8,12 +9,6 @@
 
 namespace {
 const auto networkKey = QStringLiteral("network/local");
-
-QSettings settings()
-{
-    return QSettings(QSettings::IniFormat, QSettings::UserScope,
-                     QStringLiteral("widetemp"), QStringLiteral("czxmhxt"));
-}
 
 QString validate(LocalNetworkSettings &value)
 {
@@ -54,7 +49,7 @@ ConfigManager* ConfigManager::instance()
 
 LocalNetworkSettings ConfigManager::savedNetworkSettings()
 {
-    const QVariant stored = settings().value(networkKey);
+    const QVariant stored = LocalPreferences::readValue(networkKey);
     if (!stored.isValid())
         return {};
     const QVariantMap values = stored.toMap();
@@ -80,8 +75,7 @@ QString ConfigManager::saveNetworkSettings(const LocalNetworkSettings &input)
     if (const auto error = validate(value); !error.isEmpty())
         return error;
 
-    auto store = settings();
-    store.setValue(networkKey, QVariantMap{
+    const QVariantMap payload{
         {QStringLiteral("udpPort"), value.udpPort},
         {QStringLiteral("canRxPort"), value.canRxPort},
         {QStringLiteral("canTxPort"), value.canTxPort},
@@ -90,9 +84,8 @@ QString ConfigManager::saveNetworkSettings(const LocalNetworkSettings &input)
         {QStringLiteral("canRxAddress"), value.canRxAddress},
         {QStringLiteral("canTxAddress"), value.canTxAddress},
         {QStringLiteral("allowedIPs"), value.allowedIPs}
-    });
-    store.sync();
-    if (store.status() != QSettings::NoError)
+    };
+    if (!LocalPreferences::saveValues({{networkKey,payload}}))
         return QCoreApplication::translate("LocalNetworkSettings", "无法保存本机通信设置。");
     return {};
 }

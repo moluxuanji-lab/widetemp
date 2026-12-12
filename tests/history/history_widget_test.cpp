@@ -3,6 +3,10 @@
 #include "detectortelemetry.h"
 #endif
 #include <QComboBox>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSqlQuery>
+#include <QTimer>
 #include <QLabel>
 #include <QTabWidget>
 #include <QTableView>
@@ -11,7 +15,192 @@
 
 class HistoryWidgetTest : public QObject {
     Q_OBJECT
+private:
+    static bool chooseClear(QPushButton *button, bool confirm)
+    {
+        bool checked = false;
+        QTimer::singleShot(0, button, [&checked, confirm] {
+            auto box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            if (!box)
+                return;
+            auto cancel = box->button(QMessageBox::Cancel);
+            checked = cancel && box->defaultButton() == cancel && box->escapeButton() == cancel
+                    && box->informativeText().contains(QStringLiteral("local.sqlite"))
+                    && box->informativeText().contains(QStringLiteral("共用"));
+            if (confirm) {
+                for (auto item : box->buttons()) {
+                    if (box->buttonRole(item) == QMessageBox::DestructiveRole) {
+                        item->click();
+                        return;
+                    }
+                }
+                checked = false;
+            }
+            box->reject();
+        });
+        button->click();
+        return checked;
+    }
 private slots:
+    void unavailableDirectoryDoesNotBlockOtherPage()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile occupied(dir.filePath("data"));
+        QVERIFY(occupied.open(QIODevice::WriteOnly));
+        occupied.close();
+        const auto path = History::localHistoryPath(dir.path());
+        HistoryWidget widget(nullptr, path);
+        auto clear = widget.findChild<QPushButton *>("clearLocalHistory");
+        QVERIFY(clear && !clear->isEnabled());
+        auto tabs = widget.findChild<QTabWidget *>();
+        QVERIFY(tabs && tabs->widget(1)->isEnabled());
+        bool message = false;
+        for (auto label : widget.findChildren<QLabel *>())
+            message |= label->text().contains(QDir::toNativeSeparators(path))
+                    && label->text().contains(QStringLiteral("权限"));
+        QVERIFY(message);
+        QVERIFY(!widget.appendLocalSample({}));
+        QVERIFY(!QFileInfo::exists(path));
+    }
+
+    void manualClearRequiresConfirmationAndRefreshesPlot()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("local.sqlite");
+        const auto csv = dir.filePath("saved.csv");
+        const auto log = dir.filePath("data.log");
+        QFile mcuLog(log);
+        QVERIFY(mcuLog.open(QIODevice::WriteOnly));
+        const QByteArray mcuBytes = "2026-02-04 13:01:02,-4,0,12,2,13,3,14,4,15,5,16,6,17,7,-32768,65535,-50\r\n";
+        QCOMPARE(mcuLog.write(mcuBytes), qint64(mcuBytes.size()));
+        mcuLog.close();
+        HistoryWidget widget(nullptr, path);
+        widget.resize(820, 610);
+        widget.show();
+        auto local = widget.findChild<QTabWidget *>()->widget(0);
+        auto table = local->findChild<QTableView *>();
+        auto plot = local->findChild<QWidget *>("historyLocalPlot");
+        auto clear = local->findChild<QPushButton *>("clearLocalHistory");
+        auto status = local->findChild<QLabel *>("localCleanupStatus");
+        QVERIFY(table && plot && clear && status);
+        QCoreApplication::processEvents();
+        const auto empty = plot->grab().toImage();
+        History::LocalSample sample;
+        sample.detector = 1;
+        sample.observedAt = QDateTime::currentDateTimeUtc();
+        sample.temperature = 25;
+        QVERIFY(widget.appendLocalSample(sample));
+        QTRY_COMPARE(table->model()->rowCount(), 1);
+        QVERIFY(plot->grab().toImage() != empty);
+        QString error;
+        History::LocalStore reader(path);
+        QVERIFY(reader.exportCsv(csv, error));
+        QFile exported(csv);
+        QVERIFY(exported.open(QIODevice::ReadOnly));
+        const auto saved = exported.readAll();
+        exported.close();
+        QVERIFY(!saved.isEmpty());
+        QVERIFY(chooseClear(clear, false));
+        QCOMPARE(table->model()->rowCount(), 1);
+        QCOMPARE(reader.recent(error).size(), 1);
+
+        const auto connection = QStringLiteral("history-busy");
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", connection);
+            db.setDatabaseName(path);
+            QVERIFY(db.open());
+            QSqlQuery writer(db);
+            for (const auto &lock : {QStringLiteral("BEGIN IMMEDIATE"), QStringLiteral("BEGIN EXCLUSIVE")}) {
+                QVERIFY(writer.exec(lock));
+                QElapsedTimer timer;
+                timer.start();
+                QVERIFY(chooseClear(clear, true));
+                QVERIFY(status->text().contains(QStringLiteral("未清空")));
+                QCOMPARE(table->model()->rowCount(), 1);
+                const auto rows = reader.recent(error);
+                if (lock.endsWith(QStringLiteral("EXCLUSIVE"))) {
+                    QVERIFY(!error.isEmpty());
+                    QVERIFY(rows.isEmpty());
+                } else {
+                    QCOMPARE(rows.size(), 1);
+                }
+                QVERIFY(timer.elapsed() < 2000);
+                QVERIFY(writer.exec("ROLLBACK"));
+            }
+        }
+        QSqlDatabase::removeDatabase(connection);
+
+        QVERIFY(chooseClear(clear, true));
+        QCOMPARE(table->model()->rowCount(), 0);
+        QVERIFY(status->text().contains(QStringLiteral("已清空")));
+        QVERIFY(reader.recent(error).isEmpty());
+        QVERIFY(error.isEmpty());
+        // Compare the empty plot independently of size changes caused by the status label.
+        plot->setFixedSize(empty.size() / empty.devicePixelRatio());
+        QCOMPARE(plot->grab().toImage(), empty);
+        QVERIFY(mcuLog.open(QIODevice::ReadOnly));
+        QCOMPARE(mcuLog.readAll(), mcuBytes);
+        mcuLog.close();
+        QCOMPARE(History::importMcuLogs({log}).records.size(), 1);
+        QVERIFY(exported.open(QIODevice::ReadOnly));
+        QCOMPARE(exported.readAll(), saved);
+        QVERIFY(widget.appendLocalSample(sample));
+        QTRY_COMPARE(table->model()->rowCount(), 1);
+    }
+
+    void automaticBusyRetryRemovesOldWarning()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("busy.sqlite");
+        HistoryWidget widget(nullptr, path);
+        auto timer = widget.findChild<QTimer *>("localCleanupTimer");
+        auto status = widget.findChild<QLabel *>("localCleanupStatus");
+        QVERIFY(timer && status);
+        const auto connection = QStringLiteral("history-auto-busy");
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", connection);
+            db.setDatabaseName(path);
+            QVERIFY(db.open());
+            QSqlQuery lock(db);
+            QVERIFY(lock.exec("BEGIN EXCLUSIVE"));
+            timer->start(0);
+            QTRY_VERIFY_WITH_TIMEOUT(status->text().contains(QStringLiteral("未完成")), 1000);
+            QVERIFY(lock.exec("ROLLBACK"));
+            timer->start(0);
+            QTRY_VERIFY_WITH_TIMEOUT(status->text().isEmpty() && status->isHidden(), 1000);
+        }
+        QSqlDatabase::removeDatabase(connection);
+    }
+
+    void automaticallyPrunesWithoutNewSamples()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("local.sqlite");
+        {
+            History::LocalStore store(path);
+            History::LocalSample sample;
+            sample.detector = 1;
+            sample.observedAt = QDateTime::currentDateTimeUtc().addDays(-31);
+            sample.temperature = 9;
+            QString error;
+            QVERIFY(store.append(sample, error));
+            sample.observedAt = QDateTime::currentDateTimeUtc();
+            sample.temperature = 22;
+            QVERIFY(store.append(sample, error));
+        }
+        HistoryWidget widget(nullptr, path);
+        auto view = widget.findChild<QTabWidget *>()->widget(0)->findChild<QTableView *>();
+        QCOMPARE(view->model()->rowCount(), 2);
+        QTRY_COMPARE(view->model()->rowCount(), 1);
+        QCOMPARE(view->model()->index(0, 2).data().toString(), QStringLiteral("22"));
+        HistoryWidget reopened(nullptr, path);
+        QCOMPARE(reopened.findChild<QTabWidget *>()->widget(0)->findChild<QTableView *>()->model()->rowCount(), 1);
+    }
+
     void sourcesAreSeparate()
     {
         QTemporaryDir dir;

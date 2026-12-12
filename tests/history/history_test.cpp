@@ -1,5 +1,6 @@
 #include "historydata.h"
 #include <QFile>
+#include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QtTest>
 #include <limits>
@@ -24,6 +25,200 @@ private:
         return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
     }
 private slots:
+    void historyPathIsRootedAndIndependent()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(History::localHistoryPath({}).isEmpty());
+        QVERIFY(History::localHistoryPath(QStringLiteral("relative")).isEmpty());
+        const QString app = dir.filePath(QStringLiteral("program"));
+        const QString path = History::localHistoryPath(app);
+        QCOMPARE(path, dir.filePath(QStringLiteral("program/data/history/history-v1.sqlite")));
+        const QString old = dir.filePath(QStringLiteral("AppData/history-v1.sqlite"));
+        QString error;
+        History::LocalSample sample;
+        sample.observedAt = QDateTime::currentDateTimeUtc();
+        sample.detector = 1;
+        sample.temperature = 25.5;
+        {
+            History::LocalStore prior(old);
+            QVERIFY(prior.append(sample, error));
+        }
+        const auto original = read(old);
+        QVERIFY(!original.isEmpty());
+        {
+            History::LocalStore store(path);
+            QVERIFY2(store.isOpen(), qPrintable(store.openError()));
+            QVERIFY(QFileInfo::exists(path));
+            QVERIFY(store.recent(error).isEmpty());
+            QVERIFY(store.append(sample, error));
+            History::ClearProgress operation;
+            QVERIFY(store.clearBatch(operation, error));
+            QCOMPARE(operation.removed, qint64(1));
+        }
+        QCOMPARE(read(old), original);
+        History::LocalStore reopened(path);
+        QVERIFY(reopened.isOpen());
+        QVERIFY(reopened.recent(error).isEmpty());
+        QVERIFY(error.isEmpty());
+    }
+
+    void automaticBoundaryAndExport()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("local.sqlite");
+        const auto csv = dir.filePath("local.csv");
+        const auto now = QDateTime::fromString("2026-12-01T08:00:00.000+08:00", Qt::ISODateWithMs);
+        const auto cutoff = now.toUTC().addDays(-30);
+        QCOMPARE(History::RetentionDays, 30);
+        QString error;
+        {
+            History::LocalStore store(path);
+            QVERIFY(store.isOpen());
+            History::LocalSample sample;
+            sample.detector = 2;
+            sample.temperature = 0;
+            sample.observedAt = cutoff;
+            QVERIFY(store.append(sample, error));
+            sample.observedAt = cutoff.addMSecs(1);
+            QVERIFY(store.append(sample, error));
+            // Older records may arrive later; id order is not time order.
+            sample.observedAt = cutoff.addMSecs(-1);
+            for (int i = 0; i < History::CleanupRows; ++i)
+                QVERIFY(store.append(sample, error));
+            History::LocalSample gap;
+            gap.streamGap = true;
+            gap.statusText = "expired-gap";
+            gap.observedAt = cutoff.addMSecs(-10);
+            QVERIFY(store.append(gap, error));
+            gap.statusText = "kept-gap";
+            gap.observedAt = cutoff;
+            QVERIFY(store.append(gap, error));
+
+            int deleted = -1;
+            QVERIFY(!store.pruneBatch({}, deleted, error));
+            QCOMPARE(deleted, 0);
+            QVERIFY(!error.isEmpty());
+            QVERIFY2(store.pruneBatch(now, deleted, error), qPrintable(error));
+            QCOMPARE(deleted, History::CleanupRows);
+            QCOMPARE(store.recent(error).size(), 4);
+            QVERIFY(store.pruneBatch(now, deleted, error));
+            QCOMPARE(deleted, 1);
+            QVERIFY(store.pruneBatch(now, deleted, error));
+            QCOMPARE(deleted, 0);
+            QVERIFY(store.exportCsv(csv, error));
+            const auto bytes = read(csv);
+            QVERIFY(bytes.contains("kept-gap"));
+            QVERIFY(!bytes.contains("expired-gap"));
+            QVERIFY(bytes.contains(cutoff.toString(Qt::ISODateWithMs).toUtf8()));
+            QVERIFY(!bytes.contains(cutoff.addMSecs(-1).toString(Qt::ISODateWithMs).toUtf8()));
+        }
+        History::LocalStore next(path);
+        const auto rows = next.recent(error);
+        QVERIFY(error.isEmpty());
+        QCOMPARE(rows.size(), 3);
+        QCOMPARE(rows.last().observedAt, cutoff);
+    }
+
+    void manualBatchesKeepNewSamplesAndReuseEmptyStore()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QString error;
+        const QString path = dir.filePath("snapshot.sqlite");
+        History::LocalStore store(path);
+        QVERIFY(store.isOpen());
+        History::ClearProgress empty;
+        QVERIFY(store.clearBatch(empty, error));
+        QCOMPARE(empty.removed, qint64(0));
+        QVERIFY(!empty.more);
+
+        History::LocalSample sample;
+        sample.observedAt = QDateTime::currentDateTimeUtc();
+        sample.detector = 1;
+        sample.temperature = 15;
+        for (int i = 0; i < 2 * History::ManualCleanupRows; ++i)
+            QVERIFY(store.append(sample, error));
+        History::ClearProgress progress;
+        QVERIFY2(store.clearBatch(progress, error), qPrintable(error));
+        QVERIFY(progress.more);
+        QCOMPARE(progress.removed, qint64(History::ManualCleanupRows));
+        sample.temperature = 27;
+        QVERIFY(store.append(sample, error));
+        QVERIFY(store.clearBatch(progress, error));
+        QVERIFY(!progress.more);
+        QCOMPARE(progress.removed, qint64(2 * History::ManualCleanupRows));
+        const auto remaining = store.recent(error);
+        QCOMPARE(remaining.size(), 1);
+        QCOMPARE(remaining.front().temperature.value_or(-1), 27.0);
+
+        History::ClearProgress last;
+        QVERIFY(store.clearBatch(last, error));
+        QCOMPARE(last.removed, qint64(1));
+        QVERIFY(store.append(sample, error)); // id 1 may be reused.
+        QVERIFY(store.clearBatch(last, error));
+        QCOMPARE(store.recent(error).size(), 1);
+    }
+
+    void sqliteReleasesFreePages()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QString error;
+        for (const bool legacy : {false, true}) {
+            const auto path = dir.filePath(legacy ? "old.sqlite" : "new.sqlite");
+            if (legacy) {
+                const QString connection = "history-legacy-fixture";
+                {
+                    auto db = QSqlDatabase::addDatabase("QSQLITE", connection);
+                    db.setDatabaseName(path);
+                    QVERIFY(db.open());
+                    QSqlQuery q(db);
+                    QVERIFY(q.exec("PRAGMA auto_vacuum=NONE"));
+                    QVERIFY(q.exec("CREATE TABLE sample_v1 (id INTEGER PRIMARY KEY, observed_utc TEXT NOT NULL,"
+                                   " detector INTEGER NOT NULL, temperature REAL, smoke REAL, co REAL,"
+                                   " status_code INTEGER, status_text TEXT NOT NULL)"));
+                }
+                QSqlDatabase::removeDatabase(connection);
+            }
+            History::LocalStore store(path);
+            QVERIFY(store.isOpen());
+            const QString connection = "history-bulk-fixture";
+            {
+                auto db = QSqlDatabase::addDatabase("QSQLITE", connection);
+                db.setDatabaseName(path);
+                QVERIFY(db.open());
+                QSqlQuery q(db);
+                QVERIFY(q.exec("SELECT count(*) FROM sqlite_master WHERE type='index' AND name='sample_v1_utc'"));
+                QVERIFY(q.next());
+                QCOMPARE(q.value(0).toInt(), 1);
+                QVERIFY(q.exec("WITH RECURSIVE seq(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM seq WHERE x<4096)"
+                               " INSERT INTO sample_v1(observed_utc,detector,temperature,status_text)"
+                               " SELECT '2025-01-01T00:00:00.000Z',1,x,hex(zeroblob(90)) FROM seq"));
+            }
+            QSqlDatabase::removeDatabase(connection);
+            const qint64 before = QFileInfo(path).size();
+            History::ClearProgress operation;
+            do {
+                QVERIFY2(store.clearBatch(operation, error), qPrintable(error));
+            } while (operation.more);
+            QCOMPARE(operation.removed, qint64(4096));
+            bool more;
+            int steps = 0;
+            do {
+                QVERIFY2(store.releasePages(more, error), qPrintable(error));
+                QVERIFY(++steps < 128);
+            } while (more);
+            const auto after = QFileInfo(path).size();
+            qInfo() << "legacy=" << legacy << "sqliteBytes=" << before << "->" << after
+                    << "reclaimSteps=" << steps;
+            QVERIFY(after < before);
+            QVERIFY(store.recent(error).isEmpty());
+            QVERIFY(error.isEmpty());
+        }
+    }
+
     void mcuActualFields()
     {
         QTemporaryDir dir;

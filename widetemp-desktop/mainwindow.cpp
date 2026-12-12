@@ -28,6 +28,12 @@
 #include <QToolButton>
 #include <QStyleHints>
 #include "fluentui.h"
+#include "localpreferences.h"
+#include "maintenanceendpoint.h"
+#include "detectorreadoutstyle.h"
+#include <QSignalBlocker>
+#include <QStackedWidget>
+#include <QStatusBar>
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -109,8 +115,10 @@ MainWindow::MainWindow(QWidget *parent)
     fireWidget->setSender(fireSender);
     ui->tabWidget->insertTab(3,fireWidget, "灭火控制/复位");
 
-    auto tftpPage = new TftpClientWidget(this);
-    ui->tabWidget->insertTab(4,tftpPage, "文件传输");
+    auto *maintenance=new QStackedWidget(this);
+    maintenance->setObjectName(QStringLiteral("maintenanceStack"));
+    maintenance->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
+    ui->tabWidget->insertTab(4,maintenance,tr("维护"));
 
     auto etherPage = new etherconfigwidget(this);
     ui->tabWidget->insertTab(5, etherPage, tr("控制器配置"));
@@ -123,7 +131,74 @@ MainWindow::MainWindow(QWidget *parent)
             history, &HistoryWidget::recordDetectorSnapshot);
     connect(modbus, &ModbusUptimeWidget::detectorStreamInterrupted,
             history, &HistoryWidget::recordDetectorGap);
-    ui->tabWidget->addTab(modbus, tr("Modbus 维护"));
+    auto *menu=new QWidget(maintenance);
+    menu->setObjectName(QStringLiteral("maintenanceMenu"));
+    auto *menuLayout=new QVBoxLayout(menu);
+    menuLayout->setContentsMargins(24,20,24,24);
+    menuLayout->setSpacing(8);
+    menuLayout->addWidget(FluentUI::title(tr("维护"),"page",menu));
+    auto *list=new QWidget(menu);
+    list->setMaximumWidth(680);
+    auto *rows=new QVBoxLayout(list);
+    rows->setContentsMargins(0,0,0,0);
+    rows->setSpacing(8);
+    auto *rowLine=new QHBoxLayout;
+    rowLine->setContentsMargins(0,0,0,0);
+    rowLine->addWidget(list,1);
+    rowLine->addStretch(0);
+    menuLayout->addLayout(rowLine);
+    menuLayout->addStretch();
+    maintenance->addWidget(menu);
+    const auto addTool=[=](const QString &label,const QString &hint,const QString &id,int iconId,QWidget *tool) {
+        auto *panel=new QWidget(maintenance);
+        panel->setObjectName(id+QStringLiteral("Page"));
+        auto *layout=new QVBoxLayout(panel);
+        layout->setContentsMargins(0,0,0,0);
+        layout->setSpacing(0);
+        auto *bar=new QWidget(panel);
+        auto *barLayout=new QHBoxLayout(bar);
+        barLayout->setContentsMargins(24,12,24,0);
+        auto *back=new QPushButton(tr("‹ 返回维护"),bar);
+        back->setObjectName(id+QStringLiteral("Back"));
+        back->setAccessibleName(tr("返回维护菜单"));
+        barLayout->addWidget(back);
+        barLayout->addStretch();
+        layout->addWidget(bar);
+        layout->addWidget(tool,1);
+        maintenance->addWidget(panel);
+        auto *button=new QPushButton(list);
+        button->setObjectName(id+QStringLiteral("Entry"));
+        button->setAccessibleName(label);
+        button->setAccessibleDescription(hint);
+        button->setToolTip(hint);
+        button->setProperty("maintenanceEntry",true);
+        auto *row=new QHBoxLayout(button);
+        row->setContentsMargins(12,4,12,4);
+        row->setSpacing(12);
+        auto *icon=new QLabel(button);
+        icon->setObjectName(id+QStringLiteral("Icon"));
+        icon->setProperty("maintenanceIcon",iconId);
+        icon->setAttribute(Qt::WA_TransparentForMouseEvents);
+        icon->setPixmap(FluentUI::pageIcon(iconId,qApp->palette().color(QPalette::Highlight)).pixmap(18,18));
+        row->addWidget(icon);
+        auto *name=new QLabel(label,button);
+        name->setAttribute(Qt::WA_TransparentForMouseEvents);
+        name->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+        row->addWidget(name,1);
+        auto *arrow=new QLabel(QStringLiteral("›"),button);
+        arrow->setAttribute(Qt::WA_TransparentForMouseEvents);
+        arrow->setProperty("tone","muted");
+        row->addWidget(arrow);
+        rows->addWidget(button);
+        connect(button,&QPushButton::clicked,panel,[=]{ maintenance->setCurrentWidget(panel); back->setFocus(); });
+        connect(back,&QPushButton::clicked,menu,[=]{ maintenance->setCurrentWidget(menu); button->setFocus(); });
+    };
+    addTool(tr("Modbus"),tr("查看运行状态、版本及探测器"),QStringLiteral("maintenanceModbus"),7,modbus);
+    auto *files=new QScrollArea;
+    files->setFrameShape(QFrame::NoFrame);
+    files->setWidgetResizable(true);
+    files->setWidget(new TftpClientWidget);
+    addTool(tr("文件传输"),tr("程序上传、日志下载"),QStringLiteral("maintenanceFiles"),4,files);
     ui->tabWidget->addTab(new DeviceConfigDraftWidget(this), tr("设备配置"));
 
     setWindowTitle(tr("宽温灭火上位机"));
@@ -187,14 +262,30 @@ MainWindow::MainWindow(QWidget *parent)
     auto *table = new QGridLayout;
     table->setHorizontalSpacing(10);
     table->setVerticalSpacing(3);
-    const QStringList headers={tr("编号"),tr("状态"),tr("类型"),tr("探测器 °C"),tr("BMS °C"),tr("烟雾"),tr("CO ppm")};
+    const QStringList headers={tr("编号"),tr("状态"),tr("类型"),tr("探测器"),tr("BMS °C"),tr("烟雾"),tr("CO")};
+    const std::array<int,DetectorReadoutStyle::Count> fieldColumns{3,5,6};
+    std::array<QLabel *,DetectorReadoutStyle::Count> detectorHeadings{};
     for(int i=0;i<headers.size();++i) {
         auto *label = new QLabel(headers.at(i));
+        label->setTextFormat(Qt::PlainText);
+        for (int metric=0;metric<DetectorReadoutStyle::Count;++metric)
+            if (i==fieldColumns[metric])
+                detectorHeadings[metric]=label;
         label->setProperty("detectorHeading",true);
         label->setWordWrap(true);
         table->addWidget(label,0,i);
         table->setColumnStretch(i,i==0 ? 0 : 1);
     }
+    const auto applyUnits=[=](const DetectorReadoutStyle::Units &units) {
+        namespace Style=DetectorReadoutStyle;
+        for (int i=0;i<Style::Count;++i) {
+            const auto metric=static_cast<Style::Metric>(i);
+            detectorHeadings[i]->setText(tr("%1（%2）").arg(headers[fieldColumns[i]],Style::label(metric,units[i])));
+            detectorHeadings[i]->setToolTip(tr("仅改显示标签；原始单位 %1").arg(Style::native(metric)));
+        }
+        modbus->setReadoutUnits(units);
+    };
+    applyUnits(DetectorReadoutStyle::saved());
     const QStringList prefixes={QStringLiteral("lblProbeStatus_"),QStringLiteral("lblProbeType_"),
         QStringLiteral("label_temp_"),QStringLiteral("label_BMStemp_"),
         QStringLiteral("label_smoke_"),QStringLiteral("label_COlevel_")};
@@ -287,6 +378,75 @@ MainWindow::MainWindow(QWidget *parent)
     describeCount(count->value());
     display->addWidget(countSummary);
     settings->addWidget(display->parentWidget());
+    namespace Readout=DetectorReadoutStyle;
+    auto *unitCard=FluentUI::card(tr("探测器读数单位"),settingsPage);
+    auto *hintUnit=FluentUI::title(
+        tr("仅改显示标签，不换算数值。原生单位为 ℃、mg/m³、ppm；烟雾或 CO 选 % 不会计算百分比，仅在数值本身已表示百分比时使用。"),
+        "bodyQuiet",settingsPage);
+    hintUnit->setWordWrap(true);
+    unitCard->addWidget(hintUnit);
+    auto *unitForm=new QFormLayout;
+    unitForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    const auto preferences=Readout::saved();
+    const std::array<QString,Readout::Count> names{tr("温度"),tr("烟雾"),tr("CO")};
+    const std::array<QString,Readout::Count> ids{QStringLiteral("Temperature"),QStringLiteral("Smoke"),QStringLiteral("Co")};
+    std::array<QComboBox *,Readout::Count> choices{};
+    std::array<QLineEdit *,Readout::Count> custom{};
+    for (int i=0;i<Readout::Count;++i) {
+        auto *controls=new QWidget;
+        auto *stack=new QVBoxLayout(controls);
+        stack->setContentsMargins(0,0,0,0);
+        stack->setSpacing(4);
+        auto *combo=new QComboBox(controls);
+        choices[i]=combo;
+        const auto presets=Readout::presets(static_cast<Readout::Metric>(i));
+        combo->addItems(presets);
+        combo->addItem(tr("自定义标签"));
+        combo->setCurrentIndex(preferences[i].selection);
+        combo->setObjectName(QStringLiteral("detectorUnitChoice")+ids[i]);
+        combo->setAccessibleName(tr("%1单位标签").arg(names[i]));
+        auto *input=new QLineEdit(preferences[i].custom,controls);
+        custom[i]=input;
+        input->setObjectName(QStringLiteral("detectorUnitCustom")+ids[i]);
+        input->setAccessibleName(tr("%1自定义标签").arg(names[i]));
+        input->setPlaceholderText(tr("不超过 16 个字符"));
+        input->setVisible(combo->currentIndex()==presets.size());
+        connect(combo,QOverload<int>::of(&QComboBox::currentIndexChanged),input,
+                [input,count=int(presets.size())](int index){input->setVisible(index==count);});
+        stack->addWidget(combo);
+        stack->addWidget(input);
+        auto *caption=new QLabel(names[i]);
+        caption->setBuddy(combo);
+        unitForm->addRow(caption,controls);
+    }
+    unitCard->addLayout(unitForm);
+    auto *unitResult=FluentUI::title(QString(),"bodyQuiet",settingsPage);
+    unitResult->setObjectName(QStringLiteral("detectorUnitResult"));
+    unitResult->setWordWrap(true);
+    unitCard->addWidget(unitResult);
+    auto *saveUnits=new QPushButton(tr("保存读数单位标签"));
+    saveUnits->setObjectName(QStringLiteral("saveDetectorUnits"));
+    unitCard->addWidget(saveUnits,0,Qt::AlignLeft);
+    connect(saveUnits,&QPushButton::clicked,this,[=]{
+        Readout::Units units{};
+        for (int i=0;i<Readout::Count;++i) {
+            units[i]={choices[i]->currentIndex(),custom[i]->text()};
+            const auto metric=static_cast<Readout::Metric>(i);
+            if (units[i].selection==int(Readout::presets(metric).size())) {
+                const auto error=Readout::validateCustom(metric,units[i].custom);
+                if (!error.isEmpty()) {
+                    unitResult->setText(tr("%1：%2").arg(names[i],error));
+                    custom[i]->setFocus();
+                    return;
+                }
+            }
+        }
+        const auto error=Readout::save(units);
+        if (error.isEmpty())
+            applyUnits(units);
+        unitResult->setText(error.isEmpty() ? tr("已保存。读数标签已更新，数值不变。") : error);
+    });
+    settings->addWidget(unitCard->parentWidget());
     auto *network = FluentUI::card(tr("本机通信"), settingsPage);
     auto *networkForm = new QFormLayout;
     networkForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
@@ -343,6 +503,36 @@ MainWindow::MainWindow(QWidget *parent)
         networkMessage->setText(error.isEmpty() ? tr("已保存。重新打开上位机后生效，控制器不受影响。") : error);
     });
     settings->addWidget(network->parentWidget());
+    auto *endpoint=FluentUI::card(tr("维护连接"),settingsPage);
+    auto *endpointForm=new QFormLayout;
+    endpointForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    auto *targetIp=new QLineEdit(WidetempMaintenance::savedAddress().toString());
+    targetIp->setObjectName(QStringLiteral("maintenanceTargetIp"));
+    auto *targetLabel=new QLabel(tr("控制器维护口 IP"));
+    targetLabel->setBuddy(targetIp);
+    targetIp->setAccessibleName(targetLabel->text());
+    endpointForm->addRow(targetLabel,targetIp);
+    endpoint->addLayout(endpointForm);
+    auto *targetResult=FluentUI::title(
+        tr("Modbus、设备配置和文件传输共用。仅设置上位机连接目标，不改控制器或本机网卡。"),
+        "bodyQuiet",settingsPage);
+    targetResult->setObjectName(QStringLiteral("maintenanceTargetMessage"));
+    targetResult->setWordWrap(true);
+    endpoint->addWidget(targetResult);
+    auto *saveTarget=new QPushButton(tr("保存维护目标 IP"));
+    saveTarget->setObjectName(QStringLiteral("saveMaintenanceTargetIp"));
+    endpoint->addWidget(saveTarget,0,Qt::AlignLeft);
+    connect(saveTarget,&QPushButton::clicked,this,[=]{
+        const auto error=WidetempMaintenance::saveAddress(targetIp->text());
+        if (error.isEmpty()) {
+            targetIp->setText(WidetempMaintenance::savedAddress().toString());
+            modbus->refreshMaintenanceTarget();
+        }
+        targetResult->setText(error.isEmpty()
+            ? tr("已保存。Modbus 请断开并重新连接；设备配置需先读取新设备。进行中的操作不切换。")
+            : error);
+    });
+    settings->insertWidget(1,endpoint->parentWidget());
     auto *about=FluentUI::card(tr("关于"),settingsPage);
     about->addWidget(new QLabel(tr("宽温灭火上位机 · 版本 %1").arg(QCoreApplication::applicationVersion()),settingsPage));
     settings->addWidget(about->parentWidget());
@@ -352,7 +542,7 @@ MainWindow::MainWindow(QWidget *parent)
     // inherits the minimum width of a large Designer form.
     for(int i=0;i<ui->tabWidget->count();++i) {
         auto *page=ui->tabWidget->widget(i);
-        if (page==ui->tab || page==modbus) continue; // Both already own a scroll viewport.
+        if (page==ui->tab || page==maintenance) continue;
         auto *view=new QScrollArea;
         view->setFrameShape(QFrame::NoFrame);
         view->setWidgetResizable(true);
@@ -390,11 +580,13 @@ MainWindow::MainWindow(QWidget *parent)
     nav->setAccessibleName(tr("主导航"));
     nav->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     for(int i=0;i<settingsIndex;++i) {
-        auto *item=new QListWidgetItem(FluentUI::pageIcon(i,qApp->palette().windowText().color()),
+        const int icon=i==4 ? 7 : i>=7 ? i+1 : i;
+        auto *item=new QListWidgetItem(FluentUI::pageIcon(icon,qApp->palette().windowText().color()),
                                       ui->tabWidget->tabText(i),nav);
         item->setSizeHint(QSize(0,36));
         item->setToolTip(item->text());
         item->setData(Qt::AccessibleTextRole,item->text());
+        item->setData(Qt::UserRole,icon);
     }
     nav->setItemDelegate(new FluentUI::NavigationLabels(nav));
     railLayout->addWidget(nav,1);
@@ -419,10 +611,16 @@ MainWindow::MainWindow(QWidget *parent)
         ui->tabWidget->setCurrentIndex(settingsIndex);
         gear->setChecked(true);
     });
-    connect(count,QOverload<int>::of(&QSpinBox::valueChanged),this,[modbus,applyCount,describeCount](int value){
+    connect(count,QOverload<int>::of(&QSpinBox::valueChanged),this,[this,count,modbus,applyCount,describeCount](int value){
         modbus->setDisplayCount(value);
-        applyCount(value);
-        describeCount(value);
+        const int persisted=modbus->displayCount();
+        if (persisted!=value) {
+            const QSignalBlocker restore(count);
+            count->setValue(persisted);
+            statusBar()->showMessage(tr("无法保存探测器数量，仍使用原设置。"),5000);
+        }
+        applyCount(persisted);
+        describeCount(persisted);
     });
     const auto applyRail=[rail,nav,gear,railTitle,toggle](bool compact){
         toggle->setChecked(compact);
@@ -446,17 +644,31 @@ MainWindow::MainWindow(QWidget *parent)
         applyRail(compact);
     });
     applyRail(initiallyCompact);
-    const auto updateTheme=[this,gear,nav](int index){
+    const auto updateTheme=[this,gear,nav,list](int index){
         FluentUI::requestNativeScheme(index);
         const bool dark=FluentUI::useDark(index);
         FluentUI::applyTheme(dark);
         FluentUI::applyNativeTitleBar(*this,dark);
         const auto color=qApp->palette().windowText().color();
         gear->setIcon(FluentUI::gear(color));
-        for(int i=0;i<nav->count();++i) nav->item(i)->setIcon(FluentUI::pageIcon(i,color));
+        for (int i=0;i<nav->count();++i) {
+            auto *item=nav->item(i);
+            item->setIcon(FluentUI::pageIcon(item->data(Qt::UserRole).toInt(),color));
+        }
+        const auto accent=qApp->palette().color(QPalette::Highlight);
+        for (auto *label : list->findChildren<QLabel *>()) {
+            const auto icon=label->property("maintenanceIcon");
+            if (icon.isValid())
+                label->setPixmap(FluentUI::pageIcon(icon.toInt(),accent).pixmap(18,18));
+        }
     };
-    connect(theme,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[updateTheme](int index){
-        FluentUI::settings().setValue(QStringLiteral("appearance/theme"),index);
+    connect(theme,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[this,theme,updateTheme](int index){
+        if (!LocalPreferences::saveThemeChoice(index)) {
+            const QSignalBlocker restore(theme);
+            theme->setCurrentIndex(LocalPreferences::themeChoice());
+            statusBar()->showMessage(tr("无法保存主题，仍使用原设置。"),5000);
+            return;
+        }
         updateTheme(index);
     });
 #if QT_VERSION >= QT_VERSION_CHECK(6,5,0)

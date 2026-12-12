@@ -31,6 +31,7 @@ struct Reading
     quint16 faultBits = 0;
 
     std::optional<int> value(Field field) const;
+    std::optional<bool> metricFault(Field field) const;
 };
 
 struct Snapshot

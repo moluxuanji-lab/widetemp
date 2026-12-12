@@ -9,6 +9,7 @@
 #include <QSqlQuery>
 #include <QVariant>
 #include <QTimeZone>
+#include <QTemporaryFile>
 #include <QUuid>
 #include <cmath>
 #include <limits>
@@ -130,8 +131,15 @@ QStringList mcuFields(const McuRecord &record)
     return fields << QString::number(record.bmsTemperature);
 }
 
+QString localHistoryPath(const QString &applicationDirectory)
+{
+    if (applicationDirectory.isEmpty() || !QDir::isAbsolutePath(applicationDirectory))
+        return {}; // No accidental fallback to the process working directory.
+    return QDir(applicationDirectory).absoluteFilePath(QStringLiteral("data/history/history-v1.sqlite"));
+}
+
 LocalStore::LocalStore(const QString &path)
-    : m_connection(QUuid::createUuid().toString())
+    : m_connection(QUuid::createUuid().toString()), m_path(path)
 {
     if (!QSqlDatabase::isDriverAvailable(QStringLiteral("QSQLITE"))) {
         m_openError = QStringLiteral("Qt SQLite driver (QSQLITE) is unavailable.");
@@ -141,6 +149,15 @@ LocalStore::LocalStore(const QString &path)
         m_openError = QStringLiteral("Cannot create the local history directory.");
         return;
     }
+    // Even an existing, readable SQLite database needs a writable directory
+    // for the rollback journal. Never redirect this data to a different path.
+    const QFileInfo file(path);
+    QTemporaryFile probe(file.absoluteDir().filePath(QStringLiteral(".history-write-XXXXXX")));
+    if ((file.exists() && !file.isWritable()) || !probe.open()) {
+        m_openError = QStringLiteral("Write access to the local history file or directory is required.");
+        return;
+    }
+    const bool fresh = file.size() == 0;
     m_db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_connection);
     m_db.setDatabaseName(path);
     if (!m_db.open()) {
@@ -148,13 +165,21 @@ LocalStore::LocalStore(const QString &path)
         return;
     }
     QSqlQuery q(m_db);
+    // Incremental mode has to be selected before creating the first table.
+    if (fresh && !q.exec(QStringLiteral("PRAGMA auto_vacuum=INCREMENTAL")))
+        m_maintenanceError = q.lastError().text();
     if (!q.exec(QStringLiteral(
             "CREATE TABLE IF NOT EXISTS sample_v1 (id INTEGER PRIMARY KEY, observed_utc TEXT NOT NULL,"
             " detector INTEGER NOT NULL, temperature REAL, smoke REAL, co REAL, status_code INTEGER,"
             " status_text TEXT NOT NULL)"))) {
         m_openError = q.lastError().text();
         m_db.close();
+        return;
     }
+    // This is a one-time migration on old files, before acquisition starts.
+    // An index failure must not turn off collection or permit a full scan per timer tick.
+    if (!q.exec(QStringLiteral("CREATE INDEX IF NOT EXISTS sample_v1_utc ON sample_v1(observed_utc)")))
+        m_maintenanceError = q.lastError().text();
 }
 
 LocalStore::~LocalStore()
@@ -168,7 +193,7 @@ LocalStore::~LocalStore()
 
 bool LocalStore::isOpen() const { return m_db.isOpen(); }
 QString LocalStore::openError() const { return m_openError; }
-QString LocalStore::filePath() const { return m_db.databaseName(); }
+QString LocalStore::filePath() const { return m_path; }
 
 bool LocalStore::append(const LocalSample &s, QString &error)
 {
@@ -210,6 +235,223 @@ bool LocalStore::append(const LocalSample &s, QString &error)
     return true;
 }
 
+namespace {
+// All maintenance runs on the owning Qt thread in short, non-reentrant steps.
+// Do not let another writer stall the UI for SQLite's usual busy timeout, or
+// change the busy policy of ordinary appends or exports.
+class MaintenanceWindow {
+public:
+    explicit MaintenanceWindow(const QSqlDatabase &db) : query(db) {}
+    bool enter(QString &error) {
+        if (!query.exec(QStringLiteral("PRAGMA busy_timeout")) || !query.next()) {
+            error = query.lastError().text();
+            return false;
+        }
+        previous = query.value(0).toInt();
+        query.finish();
+        if (!query.exec(QStringLiteral("PRAGMA busy_timeout=0"))) {
+            error = query.lastError().text();
+            return false;
+        }
+        query.finish();
+        return true;
+    }
+    ~MaintenanceWindow() {
+        if (previous >= 0)
+            query.exec(QStringLiteral("PRAGMA busy_timeout=%1").arg(previous));
+    }
+private:
+    QSqlQuery query;
+    int previous = -1;
+};
+}
+
+bool LocalStore::pruneBatch(const QDateTime &now, int &removed, QString &error)
+{
+    removed = 0;
+    error.clear();
+    if (!isOpen() || !m_maintenanceError.isEmpty() || !now.isValid()) {
+        error = !isOpen() ? m_openError : !m_maintenanceError.isEmpty()
+            ? m_maintenanceError : QStringLiteral("Invalid cleanup time.");
+        return false;
+    }
+    MaintenanceWindow window(m_db);
+    if (!window.enter(error))
+        return false;
+    QSqlQuery q(m_db);
+    // append() always writes ISODateWithMs in UTC. Keep the exact boundary,
+    // and use sample time (not row order) for both readings and gap markers.
+    if (!q.prepare(QStringLiteral(
+          "DELETE FROM sample_v1 WHERE id IN (SELECT id FROM sample_v1 INDEXED BY sample_v1_utc"
+          " WHERE observed_utc < ? ORDER BY observed_utc,id LIMIT ?)"))) {
+        error = q.lastError().text();
+        return false;
+    }
+    q.addBindValue(now.toUTC().addDays(-RetentionDays).toString(Qt::ISODateWithMs));
+    q.addBindValue(CleanupRows);
+    if (!q.exec()) {
+        error = q.lastError().text();
+        return false;
+    }
+    removed = q.numRowsAffected();
+    return true;
+}
+
+bool LocalStore::clearBatch(ClearProgress &progress, QString &error)
+{
+    error.clear();
+    if (!isOpen()) {
+        error = m_openError;
+        return false;
+    }
+    if (progress.through && !progress.more)
+        return true;
+    MaintenanceWindow window(m_db);
+    if (!window.enter(error))
+        return false;
+    QSqlQuery q(m_db);
+    if (!q.exec(QStringLiteral("BEGIN IMMEDIATE"))) {
+        error = q.lastError().text();
+        return false;
+    }
+    const auto fail = [&] {
+        error = q.lastError().text();
+        q.finish();
+        m_db.rollback();
+        return false;
+    };
+    if (!progress.through) {
+        if (!q.exec(QStringLiteral("SELECT id,observed_utc FROM sample_v1 ORDER BY id DESC LIMIT 1")))
+            return fail();
+        if (q.next()) {
+            progress.through = q.value(0).toLongLong();
+            progress.lastTimestamp = q.value(1).toString();
+        } else if (q.lastError().isValid()) {
+            return fail();
+        } else {
+            progress.through = 0;
+        }
+        q.finish();
+    } else {
+        if (!q.prepare(QStringLiteral("SELECT observed_utc FROM sample_v1 WHERE id=?")))
+            return fail();
+        q.addBindValue(*progress.through);
+        if (!q.exec())
+            return fail();
+        if (!q.next() || q.value(0).toString() != progress.lastTimestamp) {
+            fail();
+            error = QStringLiteral("History changed in another session. Please confirm again.");
+            return false;
+        }
+        q.finish();
+    }
+    // Retain the largest existing id until the last batch. A new sample
+    // cannot reuse an id in the cleared range while we yield to the UI.
+    if (!q.prepare(QStringLiteral(
+            "DELETE FROM sample_v1 WHERE id IN (SELECT id FROM sample_v1"
+            " WHERE id <= ? ORDER BY id LIMIT ?)")))
+        return fail();
+    q.addBindValue(*progress.through);
+    q.addBindValue(ManualCleanupRows);
+    if (!q.exec())
+        return fail();
+    const int removed = q.numRowsAffected();
+    // Check within the same transaction: even with an exact multiple of
+    // ManualCleanupRows, a new id=1 after the final DELETE must not be deleted.
+    if (!q.prepare(QStringLiteral("SELECT EXISTS(SELECT 1 FROM sample_v1 WHERE id <= ?)")))
+        return fail();
+    q.addBindValue(*progress.through);
+    if (!q.exec() || !q.next())
+        return fail();
+    const bool more = q.value(0).toBool();
+    q.finish();
+    if (!q.exec(QStringLiteral("COMMIT")))
+        return fail();
+    progress.removed += removed;
+    progress.more = more;
+    return true;
+}
+
+bool LocalStore::releasePages(bool &more, QString &error)
+{
+    more = false;
+    error.clear();
+    if (!isOpen()) {
+        error = m_openError;
+        return false;
+    }
+    MaintenanceWindow window(m_db);
+    if (!window.enter(error))
+        return false;
+    QSqlQuery q(m_db);
+    if (!q.exec(QStringLiteral("PRAGMA auto_vacuum")) || !q.next()) {
+        error = q.lastError().text();
+        return false;
+    }
+    const int mode = q.value(0).toInt();
+    q.finish();
+    if (mode == 1)
+        return true; // FULL already reclaims at commit.
+    if (mode == 0) {
+        // Existing databases reuse freed pages. Convert only when empty:
+        // never copy a populated history file during collection.
+        if (!q.exec(QStringLiteral("SELECT EXISTS(SELECT 1 FROM sample_v1)")) || !q.next()) {
+            error = q.lastError().text();
+            return false;
+        }
+        const bool populated = q.value(0).toBool();
+        q.finish();
+        if (populated)
+            return true;
+        if (!q.exec(QStringLiteral("PRAGMA auto_vacuum=INCREMENTAL")) ||
+            !q.exec(QStringLiteral("VACUUM"))) {
+            error = q.lastError().text();
+            return false;
+        }
+        return true;
+    }
+    if (!q.exec(QStringLiteral("PRAGMA freelist_count")) || !q.next()) {
+        error = q.lastError().text();
+        return false;
+    }
+    const int pages = q.value(0).toInt();
+    q.finish();
+    if (!pages)
+        return true;
+    // Qt's SQLite plugin may step a zero-column PRAGMA only once, even
+    // with incremental_vacuum(N). Move one page per call and share a bounded
+    // transaction. Check real progress before scheduling another pass.
+    constexpr int pageBatch = 32;
+    if (!m_db.transaction()) {
+        error = m_db.lastError().text();
+        return false;
+    }
+    for (int i = 0; i < qMin(pageBatch, pages); ++i) {
+        if (!q.exec(QStringLiteral("PRAGMA incremental_vacuum(1)"))) {
+            error = q.lastError().text();
+            m_db.rollback();
+            return false;
+        }
+        q.finish();
+    }
+    if (!m_db.commit()) {
+        error = m_db.lastError().text();
+        m_db.rollback();
+        return false;
+    }
+    if (!q.exec(QStringLiteral("PRAGMA freelist_count")) || !q.next()) {
+        error = q.lastError().text();
+        return false;
+    }
+    const int remaining = q.value(0).toInt();
+    if (remaining >= pages) {
+        error = QStringLiteral("SQLite did not release pages.");
+        return false;
+    }
+    more = remaining > 0;
+    return true;
+}
+
 static LocalSample readLocalRow(const QSqlQuery &q)
 {
     LocalSample s;
@@ -242,6 +484,11 @@ QVector<LocalSample> LocalStore::recent(QString &error) const
         error = m_openError;
         return {};
     }
+    // Refresh may follow a failed cleanup, or race a new exclusive writer.
+    // A busy read must not restore a multi-second GUI wait.
+    MaintenanceWindow window(m_db);
+    if (!window.enter(error))
+        return {};
     QSqlQuery q(m_db);
     q.setForwardOnly(true);
     if (!q.exec(selectLocalRows() + QStringLiteral(" ORDER BY id DESC LIMIT %1").arg(LatestLocalRows))) {

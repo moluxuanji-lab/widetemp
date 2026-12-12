@@ -8,6 +8,7 @@ namespace DetectorTelemetry { struct Snapshot; }
 class QLabel;
 class QTableView;
 class QTimer;
+class QPushButton;
 class HistoryLocalTable;
 class HistoryMcuTable;
 
@@ -24,7 +25,9 @@ public:
     void recordDetectorGap(const QDateTime &atUtc);
 
 private:
-    void refreshLocal();
+    bool refreshLocal();
+    void confirmClear();
+    void cleanupStep();
     void importMcuFiles();
     void exportLocal();
     void exportMcu();
@@ -35,6 +38,14 @@ private:
     QLabel *m_localHint;
     QLabel *m_mcuHint;
     QTimer *m_refreshTimer;
+    QTimer *m_cleanupTimer;
+    QPushButton *m_clearButton;
+    QLabel *m_cleanupHint;
+    std::optional<History::ClearProgress> m_clear;
+    QDateTime m_sweepTime;
+    bool m_reclaiming = false;
+    bool m_removedOldRows = false;
+    bool m_maintenanceWarning = false;
     std::unique_ptr<History::LocalStore> m_localStore;
     bool m_gotLocalSample = false;
     bool m_detectorStreamRecorded = false;
