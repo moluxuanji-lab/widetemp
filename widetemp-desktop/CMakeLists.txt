@@ -132,7 +132,8 @@ if(WIDETEMP_BUILD_MODBUS_TESTS)
     enable_testing()
     find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Test)
     add_executable(widetemp_network_settings_test
-        "../tests/network_settings/settings_test.cpp" configmanager.cpp)
+        "../tests/network_settings/settings_test.cpp" configmanager.cpp
+        canreceiver.cpp canreceiver.h canparser.cpp canparser.h)
     target_link_libraries(widetemp_network_settings_test PRIVATE
         Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Test)
     add_test(NAME widetemp_network_settings COMMAND widetemp_network_settings_test)

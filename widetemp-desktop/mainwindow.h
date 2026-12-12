@@ -32,11 +32,12 @@ private:
 private slots:
     void on_btnStart_clicked();
     void on_btnStop_clicked();
-    void updateStatus(const QString &msg);
+    void updateStatus(const QString &msg, bool started);
 
 private:
     Ui::MainWindow *ui;
     MainController *m_controller;
+    QString m_displayedDevice;
     void updateDeviceStatus(const DeviceStatus &st);
     void initStatusLabels();
     int m_heartbeatCounter = 0;

@@ -66,16 +66,12 @@ MainWindow::MainWindow(QWidget *parent)
             this, &MainWindow::updateDeviceStatus);
 
     connect(m_controller->healthMonitor(), &DeviceHealthMonitor::signalDeviceOffline,
-            this, [this](const QString& name){
-                Q_UNUSED(name)
+            this, [this](const QString &name) {
+                if (name != m_displayedDevice)
+                    return;
+                m_displayedDevice.clear();
                 StyleHelper::setLabelTextColor(ui->lblStatus_2, tr("离线"), QStringLiteral("red"));
-                    resetDeviceStatusUi();
-            });
-
-    connect(m_controller->healthMonitor(), &DeviceHealthMonitor::signalDeviceOnline,
-            this, [this](const QString& name){
-                Q_UNUSED(name)
-                StyleHelper::setLabelTextColor(ui->lblStatus_2, tr("在线"), QStringLiteral("green"));
+                resetDeviceStatusUi();
             });
     initStatusLabels();
 
@@ -90,8 +86,6 @@ MainWindow::MainWindow(QWidget *parent)
             &CanReceiver::signalCanHeartbeat,
             canRxWidget,
             &canreceiverwidget::updateHeartbeat);
-    connect(m_controller->m_canReceiver, &CanReceiver::signalCanCommonPending,
-            canRxWidget, &canreceiverwidget::showCommonPending);
 
     connect(m_controller->m_canReceiver, &CanReceiver::signalCanOffline,
             canRxWidget, &canreceiverwidget::initCanStatusUi);
@@ -521,17 +515,10 @@ void MainWindow::on_btnStop_clicked()
     m_controller->stopFireMonitoring();
 }
 
-void MainWindow::updateStatus(const QString &msg)
+void MainWindow::updateStatus(const QString &msg, bool started)
 {
-    if (msg.contains("启动")) {
-        // 显示 start 图标 + 文本，并且进行等比例压缩
-        StyleHelper::setLabelTextColor(ui->lblStatus, msg, QStringLiteral("green"));
-    } else if (msg.contains("停止")) {
-        // 显示 stop 图标 + 文本，并且进行等比例压缩
-        StyleHelper::setLabelTextColor(ui->lblStatus, msg, QStringLiteral("red"));
-    } else {
-        ui->lblStatus->setText(msg);
-    }
+    StyleHelper::setLabelTextColor(ui->lblStatus, msg,
+                                   started ? QStringLiteral("green") : QStringLiteral("red"));
 }
 
 void MainWindow::initStatusLabels()
@@ -583,6 +570,8 @@ void MainWindow::initStatusLabels()
 
 void MainWindow::updateDeviceStatus(const DeviceStatus &st)
 {
+    m_displayedDevice = st.deviceName;
+    StyleHelper::setLabelTextColor(ui->lblStatus_2, tr("在线"), QStringLiteral("green"));
     // ------------ 心跳及基础校验 ------------
     m_totalHeartbeat++;
     m_heartbeatCounter++;

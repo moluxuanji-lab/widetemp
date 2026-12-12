@@ -26,7 +26,7 @@ public slots:
     void startFireMonitoring(); //灭火控制器
     void stopFireMonitoring();
 
-    void startCanMonitoring();  //CAN MCU→BMS
+    bool startCanMonitoring();  //CAN MCU→BMS
     void stopCanMonitoring();
 
 private slots:
@@ -34,7 +34,7 @@ private slots:
     void onCanUdpReceived(const QByteArray &data, const QHostAddress &sender);
 
 signals:
-    void signalStatusChanged(const QString &msg);
+    void signalStatusChanged(const QString &msg, bool started);
     void signalDeviceStatusUpdate(const DeviceStatus &status);
 
 private:
