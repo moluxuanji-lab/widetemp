@@ -3,16 +3,20 @@
 #include "udp_test_helpers.h"
 
 #include <QDataStream>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QNetworkProxy>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextEdit>
+#include <QTimer>
 #include <QUdpSocket>
 
 namespace {
@@ -141,6 +145,17 @@ private slots:
 
     void cancelIndexAcrossSharedControls()
     {
+        exerciseDownload(Download::CancelIndex);
+    }
+    void repeatedLogBatch() { exerciseDownload(Download::Repeat); }
+    void retryFailedLog() { exerciseDownload(Download::RetrySecond); }
+    void cancelSecondLog() { exerciseDownload(Download::CancelSecond); }
+
+private:
+    enum class Download { CancelIndex, Repeat, RetrySecond, CancelSecond };
+
+    void exerciseDownload(Download mode)
+    {
         QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
         QTemporaryDir temp;
         QVERIFY(temp.isValid());
@@ -174,6 +189,10 @@ private slots:
         QTRY_VERIFY(server.hasPendingDatagrams());
         quint16 port = 0;
         QCOMPARE(take(server, &port), QByteArray("\0\1log/index.txt\0octet\0", 22));
+        if (mode != Download::CancelIndex) {
+            finishLogBatches(widget, server, port, QFileInfo(oldIndex).dir(), mode);
+            return;
+        }
         QByteArray first;
         QDataStream stream(&first, QIODevice::WriteOnly);
         stream << quint16(3) << quint16(1);
@@ -197,6 +216,84 @@ private slots:
         QVERIFY(!server.hasPendingDatagrams());
         QCOMPARE(result->text(), QStringLiteral("已取消传输"));
         QVERIFY(!widget.findChild<QTextEdit *>("logText")->toPlainText().contains("传输失败"));
+    }
+
+    void finishLogBatches(TftpClientWidget &widget, QUdpSocket &server, quint16 port,
+                          const QDir &dir, Download mode)
+    {
+        auto *download = widget.findChild<QPushButton *>("btnDownloadSelectedLog");
+        auto *stop = widget.findChild<QPushButton *>("btnStop");
+        auto *result = widget.findChild<QLabel *>("label_result");
+        const QHostAddress local(QHostAddress::LocalHost);
+        // Pick both logs once through the real, modal selection dialog.
+        QTimer picker;
+        connect(&picker, &QTimer::timeout, &widget, [&] {
+            auto *dialog = widget.findChild<QDialog *>();
+            if (!dialog || !dialog->isVisible())
+                return;
+            picker.stop();
+            auto *list = dialog->findChild<QListWidget *>();
+            if (!list || list->count() != 2) {
+                dialog->reject();
+                return;
+            }
+            list->selectAll();
+            dialog->accept();
+        });
+        picker.start(10);
+        const QByteArray data = QByteArray::fromHex("00030001");
+        const QByteArray ack = QByteArray::fromHex("00040001");
+        QVERIFY(server.writeDatagram(data + "A.log\nB.log\n", local, port) > 0);
+        QTRY_VERIFY(server.hasPendingDatagrams());
+        QCOMPARE(take(server), ack);
+        QVERIFY(result->text().contains(QStringLiteral("索引读取完成")));
+
+        for (int pass = 1; pass <= 2; ++pass) {
+            download->click();
+            for (const QByteArray &name : {QByteArray("A.log"), QByteArray("B.log")}) {
+                const auto request = QByteArray::fromHex("0001") + "log/" + name + QByteArray("\0octet\0", 7);
+                QTRY_VERIFY(server.hasPendingDatagrams());
+                QCOMPARE(take(server, &port), request);
+                QFile file(dir.filePath(QString::fromLatin1(name)));
+                if (pass == 2 && name == "B.log" && mode != Download::Repeat) {
+                    // A partial B must not overwrite the previous successful B.
+                    // Keep a failed transfer's error replies separate from fresh requests.
+                    QUdpSocket transfer;
+                    QVERIFY(transfer.bind(local, quint16(0)));
+                    QVERIFY(transfer.writeDatagram(data + QByteArray(512, 'x'), local, port) > 0);
+                    QTRY_VERIFY(transfer.hasPendingDatagrams());
+                    QCOMPARE(take(transfer), ack);
+                    if (mode == Download::CancelSecond) {
+                        stop->click();
+                        QCOMPARE(result->text(), QStringLiteral("已取消传输"));
+                    } else {
+                        QVERIFY(transfer.writeDatagram(QByteArray("\0\5\0\1missing\0", 12), local, port) > 0);
+                        QTRY_VERIFY(download->isEnabled());
+                        QVERIFY(!result->text().contains(QStringLiteral("日志下载完成")));
+                    }
+                    QVERIFY(file.open(QIODevice::ReadOnly));
+                    QCOMPARE(file.readAll(), QByteArray("B.log1"));
+                    file.close();
+                    download->click();
+                    if (mode == Download::CancelSecond) {
+                        QVERIFY(!stop->isEnabled()); // Cancel cleared the selection.
+                        QVERIFY(noUdpPayload(server));
+                        return;
+                    }
+                    // A failed batch resumes at B, not A.
+                    QTRY_VERIFY(server.hasPendingDatagrams());
+                    QCOMPARE(take(server, &port), request);
+                }
+                const auto content = name + QByteArray::number(pass);
+                QVERIFY(server.writeDatagram(data + content, local, port) > 0);
+                QTRY_VERIFY(server.hasPendingDatagrams());
+                QCOMPARE(take(server), ack);
+                QVERIFY(file.open(QIODevice::ReadOnly));
+                QCOMPARE(file.readAll(), content);
+            }
+            QTRY_VERIFY(download->isEnabled());
+            QVERIFY(result->text().contains(QStringLiteral("日志下载完成，共2个")));
+        }
     }
 };
 

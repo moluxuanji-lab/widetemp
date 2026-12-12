@@ -89,10 +89,14 @@ jobs:
           "WIDETEMP_CURL_DIR=$curlDir" >> $env:GITHUB_ENV
           $flags = @('-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', "-DCMAKE_CXX_COMPILER=$compiler", "-DCURL_DIR=$curlDir")
           cmake -S widetemp-desktop -B build/desktop @flags
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build/desktop --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake -S tests/tftp-download -B build/tftp-smoke @flags
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build/tftp-smoke --parallel
-          ctest --test-dir build/tftp-smoke -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build/tftp-smoke -C Release --output-on-failure --no-tests=error
           if ($LASTEXITCODE -ne 0) {
             Get-ChildItem build/tftp-smoke -Filter 'tftp_*_test.log' | Get-Content
             throw 'Windows TFTP regression tests failed'

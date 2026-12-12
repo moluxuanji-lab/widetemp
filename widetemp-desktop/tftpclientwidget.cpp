@@ -370,6 +370,8 @@ void TftpClientWidget::onTransferFinished(bool ok, const QString &reason)
                              .arg(remote, local));
             return;
         }
+        // A completed selection starts over; failed transfers still retry the current file.
+        m_downloadIndex = 0;
         setTransferActive(false);
         showResultTip(QString("日志下载完成，共%1个，保存到：%2")
                           .arg(m_selectedLogFileNames.size())
