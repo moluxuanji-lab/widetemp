@@ -31,6 +31,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
+      - name: Test VS Code tasks and Attach bindings
+        if: matrix.target == 'application'
+        run: python -W error tools/test_dev_tasks.py -v
+      - name: Test the VS Code build status bar
+        if: matrix.target == 'application'
+        run: node --test tools/vscode-statusbar/test/*.test.js
       - name: Install firmware build tools
         run: |
           sudo apt-get update
@@ -53,6 +59,12 @@ jobs:
           cp rtthread.bin "$RUNNER_TEMP/firmware/$TARGET.bin"
           cp rt-thread.elf "$RUNNER_TEMP/firmware/$TARGET.elf"
           arm-none-eabi-objcopy -O ihex rt-thread.elf "$RUNNER_TEMP/firmware/$TARGET.hex"
+      - name: Verify ELF and BIN pairing without hardware
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          base="$RUNNER_TEMP/firmware/$TARGET"
+          python -W error tools/attach.py pair "$TARGET" "$base.elf" "$base.bin"
       - name: Package application for OTA
         if: matrix.target == 'application'
         run: |
@@ -106,7 +118,10 @@ jobs:
           Copy-Item build/desktop/Widetemp.exe -Destination $package.FullName
           Copy-Item README.md, LICENSE -Destination $package.FullName
           Copy-Item $curlNotice.FullName -Destination (Join-Path $package.FullName 'LICENSE-libcurl.txt')
-          windeployqt --release --compiler-runtime --no-translations "$($package.FullName)/Widetemp.exe"
+          # This Qt Widgets app paints with QPainter and does not use Direct3D 12 shaders.
+          # Skip only optional DXC; keep the other Qt and compiler runtime dependencies.
+          windeployqt --release --compiler-runtime --no-translations --no-system-dxc-compiler "$($package.FullName)/Widetemp.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'windeployqt failed' }
           foreach ($file in 'Qt6Widgets.dll', 'platforms/qwindows.dll', 'libstdc++-6.dll', 'Qt6Sql.dll', 'sqldrivers/qsqlite.dll') {
             if (-not (Test-Path (Join-Path $package.FullName $file))) {
               throw "Missing runtime file $file"

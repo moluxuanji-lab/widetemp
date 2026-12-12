@@ -16,6 +16,28 @@
 
 #define DB_PATH_MAX            256
 
+#if defined(FDB_USING_FILE_POSIX_MODE)
+static bool get_db_file_path(fdb_db_t db, uint32_t addr, char *path, size_t size)
+{
+    enum { DB_NAME_MAX = 8 };
+    /* Eight database-name bytes, ".fdb.", ten unsigned digits and NUL. */
+    char file_name[DB_NAME_MAX + sizeof(".fdb.") + 10];
+    const uint32_t sector = FDB_ALIGN_DOWN(addr, db->sec_size) / db->sec_size;
+    const size_t dir_len = strlen(db->storage.dir);
+    const int name_len = snprintf(file_name, sizeof(file_name), "%.*s.fdb.%lu",
+                                  DB_NAME_MAX, db->name, (unsigned long)sector);
+
+    if (name_len < 0 || (size_t)name_len >= sizeof(file_name) ||
+            dir_len >= size || (size_t)name_len >= size - dir_len - 1) {
+        return false;
+    }
+
+    memcpy(path, db->storage.dir, dir_len);
+    path[dir_len] = '/';
+    memcpy(path + dir_len + 1, file_name, (size_t)name_len + 1);
+    return true;
+}
+#else
 static void get_db_file_path(fdb_db_t db, uint32_t addr, char *path, size_t size)
 {
 #define DB_NAME_MAX            8
@@ -34,7 +56,10 @@ static void get_db_file_path(fdb_db_t db, uint32_t addr, char *path, size_t size
     snprintf(path, size, "%s/%s", db->storage.dir, file_name);
 }
 
+#endif
+
 #if defined(FDB_USING_FILE_POSIX_MODE)
+#include <errno.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <fcntl.h>
@@ -90,7 +115,10 @@ static int open_db_file(fdb_db_t db, uint32_t addr, bool clean)
     char path[DB_PATH_MAX];
 
     if (fd <= 0 || clean) {
-        get_db_file_path(db, addr, path, DB_PATH_MAX);
+        if (!get_db_file_path(db, addr, path, sizeof(path))) {
+            FDB_INFO("Error: database file path is too long.\n");
+            return -1;
+        }
 
         if (fd > 0) {
             close(fd);
@@ -100,12 +128,12 @@ static int open_db_file(fdb_db_t db, uint32_t addr, bool clean)
         if (clean) {
             /* clean the old file */
             int clean_fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0777);
-            if (clean_fd <= 0) {
+            if (clean_fd < 0) {
                 FDB_INFO("Error: open (%s) file failed.\n", path);
+                return -1;
             }
-            else {
-                close(clean_fd);
-                clean_fd = -1;
+            if (close(clean_fd) != 0) {
+                return -1;
             }
         }
         if (get_file_from_cache(db, sec_addr) < 0) {
@@ -156,25 +184,28 @@ fdb_err_t _fdb_file_write(fdb_db_t db, uint32_t addr, const void *buf, size_t si
 
 fdb_err_t _fdb_file_erase(fdb_db_t db, uint32_t addr, size_t size)
 {
-    fdb_err_t result = FDB_NO_ERR;
     int fd = open_db_file(db, addr, true);
-    if (fd > 0) {
-#define BUF_SIZE 32
-        uint8_t buf[BUF_SIZE];
-        size_t i;
-        lseek(fd, 0, SEEK_SET);
-        for (i = 0; i * BUF_SIZE < size; i++)
-        {
-            memset(buf, 0xFF, BUF_SIZE);
-            write(fd, buf, BUF_SIZE);
-        }
-        memset(buf, 0xFF, BUF_SIZE);
-        write(fd, buf, size - i * BUF_SIZE);
-        fsync(fd);
-    } else {
-        result = FDB_ERASE_ERR;
+    uint8_t erased[32];
+
+    if (fd <= 0 || lseek(fd, 0, SEEK_SET) != 0) {
+        return FDB_ERASE_ERR;
     }
-    return result;
+
+    memset(erased, 0xFF, sizeof(erased));
+    while (size > 0) {
+        size_t count = size < sizeof(erased) ? size : sizeof(erased);
+        ssize_t written = write(fd, erased, count);
+
+        if (written < 0 && errno == EINTR) {
+            continue;
+        }
+        if (written <= 0 || (size_t)written > count) {
+            return FDB_ERASE_ERR;
+        }
+        size -= (size_t)written;
+    }
+
+    return fsync(fd) == 0 ? FDB_NO_ERR : FDB_ERASE_ERR;
 }
 #elif defined(FDB_USING_FILE_LIBC_MODE)
 
