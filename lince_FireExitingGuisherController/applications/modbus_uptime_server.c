@@ -129,8 +129,10 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
             int restart;
             reply_length = wd_restart_reply(request, length, response, &restart);
             if (reply_length != 0) {
+                ++counters->accepted_requests;
                 if (!send_exact(fd, response, reply_length))
                     return;
+                modbus_uptime_response_sent(counters, response, reply_length);
                 if (restart) {
                     rt_kprintf("System reset by Modbus request\n");
                     rt_thread_mdelay(100);
