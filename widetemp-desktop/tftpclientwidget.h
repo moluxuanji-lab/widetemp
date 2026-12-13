@@ -13,7 +13,8 @@ class TftpClientWidget : public QWidget
     Q_OBJECT
 
 public:
-    explicit TftpClientWidget(QWidget *parent = nullptr);
+    explicit TftpClientWidget(QWidget *parent = nullptr,
+                              const QString &downloadDirectory = {});
     ~TftpClientWidget();
 
 private slots:
@@ -33,7 +34,9 @@ private:
     Ui::TftpClientWidget *ui;
     TftpClientWorker *m_worker;
 
-    QString downloadDir() const;        // ./downloaded_logs
+    const QString m_downloadDirectory;
+    QString downloadDir() const;
+    bool ensureDownloadDirectory();
     int m_logLineNo = 0;
     QStringList m_selectedLogFileNames; //文件名列表
     int m_downloadIndex = 0;            //当前下载到第几个

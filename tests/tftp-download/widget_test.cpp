@@ -2,6 +2,7 @@
 #include "tftpclientwidget.h"
 #include "udp_test_helpers.h"
 
+#include <QCoreApplication>
 #include <QDataStream>
 #include <QDialog>
 #include <QDir>
@@ -36,17 +37,53 @@ QByteArray take(QUdpSocket &socket, quint16 *port = nullptr)
 class TransferWidgetTest : public QObject {
     Q_OBJECT
 private slots:
+    void defaultDownloadDirectoryIgnoresWorkingDirectory()
+    {
+        QTemporaryDir other;
+        QVERIFY(other.isValid());
+        const CurrentDirectoryGuard cwd;
+        QVERIFY(QDir::setCurrent(other.path()));
+
+        TftpClientWidget widget;
+        const auto expected = QDir(QCoreApplication::applicationDirPath())
+                                  .filePath(QStringLiteral("downloaded_logs"));
+        auto *summary = widget.findChild<QLabel *>("label_5");
+        QVERIFY(summary);
+        QVERIFY(summary->text().endsWith(expected));
+        QVERIFY(!QFileInfo::exists(other.filePath("downloaded_logs")));
+    }
+
+    void unavailableDownloadDirectoryStopsBeforeIndexTransfer()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto path = temp.filePath("downloaded_logs");
+        QFile existingFile(path);
+        QVERIFY(existingFile.open(QIODevice::WriteOnly));
+        existingFile.close();
+
+        TftpClientWidget widget(nullptr, path);
+        auto *choose = widget.findChild<QPushButton *>("btnSelectFile_2");
+        auto *stop = widget.findChild<QPushButton *>("btnStop");
+        auto *result = widget.findChild<QLabel *>("label_result");
+        QVERIFY(choose && stop && result);
+        choose->click();
+        QVERIFY(choose->isEnabled());
+        QVERIFY(!stop->isEnabled());
+        QVERIFY(result->text().contains(QStringLiteral("无法创建日志下载目录")));
+        QVERIFY(result->text().contains(QDir::toNativeSeparators(path)));
+        QVERIFY(!QFileInfo::exists(QDir(path).filePath("index.txt")));
+    }
+
     void sharedStopIsAvailableInLayout()
     {
         QTemporaryDir temp;
         QVERIFY(temp.isValid());
-        const CurrentDirectoryGuard cwd;
-        QVERIFY(QDir::setCurrent(temp.path()));
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 3, 0)
         QTest::failOnWarning(QRegularExpression(QStringLiteral("Could not parse stylesheet.*btnStop")));
 #endif
-        TftpClientWidget widget;
+        TftpClientWidget widget(nullptr, temp.filePath("downloaded_logs"));
         auto *stop = widget.findChild<QPushButton *>("btnStop");
         QVERIFY(stop);
         widget.show();
@@ -66,8 +103,6 @@ private slots:
         QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
         QTemporaryDir temp;
         QVERIFY(temp.isValid());
-        const CurrentDirectoryGuard cwd;
-        QVERIFY(QDir::setCurrent(temp.path()));
         QUdpSocket server;
         QVERIFY(server.bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
         QFile source(temp.filePath("sample.rbl"));
@@ -75,7 +110,7 @@ private slots:
         QCOMPARE(source.write(QByteArray(600, 'x')), qint64(600));
         source.close();
 
-        TftpClientWidget widget;
+        TftpClientWidget widget(nullptr, temp.filePath("downloaded_logs"));
         auto *worker = widget.findChild<TftpClientWorker *>();
         QVERIFY(worker);
         worker->setServer(QHostAddress::LocalHost, server.localPort());
@@ -109,8 +144,6 @@ private slots:
         QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
         QTemporaryDir temp;
         QVERIFY(temp.isValid());
-        const CurrentDirectoryGuard cwd;
-        QVERIFY(QDir::setCurrent(temp.path()));
         QUdpSocket server;
         QVERIFY(server.bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
         QFile source(temp.filePath("sample.rbl"));
@@ -118,7 +151,7 @@ private slots:
         QCOMPARE(source.write(QByteArray(512, 'x')), qint64(512));
         source.close();
 
-        TftpClientWidget widget;
+        TftpClientWidget widget(nullptr, temp.filePath("downloaded_logs"));
         auto *worker = widget.findChild<TftpClientWorker *>();
         QVERIFY(worker);
         worker->setServer(QHostAddress::LocalHost, server.localPort());
@@ -159,12 +192,10 @@ private:
         QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
         QTemporaryDir temp;
         QVERIFY(temp.isValid());
-        const CurrentDirectoryGuard cwd;
-        QVERIFY(QDir::setCurrent(temp.path()));
         QUdpSocket server;
         QVERIFY(server.bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
 
-        TftpClientWidget widget;
+        TftpClientWidget widget(nullptr, temp.filePath("downloaded_logs"));
         auto *worker = widget.findChild<TftpClientWorker *>();
         QVERIFY(worker);
         worker->setServer(QHostAddress::LocalHost, server.localPort());
@@ -176,7 +207,8 @@ private:
         QVERIFY(stop && choose && download && upload && result);
         QVERIFY(widget.isAncestorOf(stop));
         QVERIFY(!stop->isEnabled());
-        QFile oldIndex("downloaded_logs/index.txt");
+        QVERIFY(QDir().mkpath(temp.filePath("downloaded_logs")));
+        QFile oldIndex(temp.filePath("downloaded_logs/index.txt"));
         QVERIFY(oldIndex.open(QIODevice::WriteOnly));
         QCOMPARE(oldIndex.write("keep old contents"), qint64(17));
         oldIndex.close();

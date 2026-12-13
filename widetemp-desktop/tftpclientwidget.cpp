@@ -6,6 +6,7 @@
 #include "ui_tftpclientwidget.h"
 #include "maintenanceendpoint.h"
 
+#include <QCoreApplication>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHostAddress>
@@ -24,10 +25,13 @@
 static constexpr qint64 MAX_UPLOAD_BYTES   = 1 * 1024 * 1024; // 2MB
 static constexpr qint64 MAX_DOWNLOAD_BYTES = 1 * 1024 * 1024 * 1024; // 1GB
 
-TftpClientWidget::TftpClientWidget(QWidget *parent)
+TftpClientWidget::TftpClientWidget(QWidget *parent, const QString &downloadDirectory)
     : QWidget(parent)
     , ui(new Ui::TftpClientWidget)
     , m_worker(new TftpClientWorker(this))
+    , m_downloadDirectory(downloadDirectory.isEmpty()
+        ? QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("downloaded_logs"))
+        : QDir(downloadDirectory).absolutePath())
 {
     ui->setupUi(this);
     auto *outer=new QVBoxLayout(this);
@@ -100,8 +104,7 @@ TftpClientWidget::TftpClientWidget(QWidget *parent)
     ui->cmbProgramType->clear();
     ui->cmbProgramType->addItem("出厂程序", "factory");
     ui->cmbProgramType->addItem("应用程序", "download");
-    //确保下载目录存在
-    QDir().mkpath(downloadDir());
+    ui->label_5->setText(tr("0 个文件，保存到目录：%1").arg(downloadDir()));
 
 
 }
@@ -180,7 +183,18 @@ TftpClientWidget::~TftpClientWidget()
 
 QString TftpClientWidget::downloadDir() const
 {
-    return QDir(QDir::currentPath()).filePath("downloaded_logs");
+    return m_downloadDirectory;
+}
+
+bool TftpClientWidget::ensureDownloadDirectory()
+{
+    if (QDir().mkpath(downloadDir()))
+        return true;
+
+    const auto error = tr("无法创建日志下载目录：%1").arg(QDir::toNativeSeparators(downloadDir()));
+    onLogMessage(error);
+    showResultTip(error, false);
+    return false;
 }
 
 void TftpClientWidget::on_btnSelectFile_clicked()
@@ -257,6 +271,7 @@ void TftpClientWidget::on_btnDownloadSelectedLog_clicked()
         onLogMessage("请先点击“选择日志文件”(btnSelectFile_2) 获取索引并选择文件");
         return;
     }
+    if (!ensureDownloadDirectory()) return;
     if (m_downloadIndex < 0 || m_downloadIndex >= m_selectedLogFileNames.size())
         m_downloadIndex = 0;
 
@@ -386,7 +401,7 @@ void TftpClientWidget::on_btnSelectFile_2_clicked()
 {
     if (m_transferActive) return;
 
-    QDir().mkpath(downloadDir());
+    if (!ensureDownloadDirectory()) return;
     m_worker->setMaxDownloadBytes(MAX_DOWNLOAD_BYTES);
     //先下载 index.txt
     m_downloadingIndex = true;
