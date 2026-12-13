@@ -36,8 +36,12 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
     layout->addWidget(FluentUI::title(tr("设备配置"),"page",this));
     auto *device = new QGroupBox(tr("设备"), this);
     auto *deviceLayout = new QVBoxLayout(device);
-    auto *notice = new QLabel(
-        tr("配置写入仅支持维护口。读取前请先断开运行时间页。"), device);
+    const auto guidance = tr("配置写入仅支持维护口。操作前请先在“Modbus 维护”页断开连接。");
+    auto *notice = new QLabel(guidance, device);
+    notice->setObjectName(QStringLiteral("configMaintenanceNotice"));
+    const auto showBusy = [notice] {
+        notice->setText(tr("维护口正忙，本次操作未发送。请先在“Modbus 维护”页断开连接，或等待其他配置操作完成。"));
+    };
     notice->setWordWrap(true);
     deviceLayout->addWidget(notice);
     auto *position = new QComboBox(device);
@@ -84,6 +88,11 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
     const auto valid = DeviceConfigDraft::validFull;
     auto ready = std::make_shared<bool>(false);
     auto transact = [=](bool writing, Batch values) {
+        if (!m_session.tryAcquire(address, port)) {
+            showBusy();
+            return;
+        }
+        notice->setText(guidance);
         constexpr int readDeadlineMs = 3000;
         constexpr int wholeWriteDeadlineMs = 60000;
         *ready = false;
@@ -101,6 +110,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             timer->stop();
             sock->disconnect(this);
             sock->abort();
+            m_session.release();
             sock->deleteLater();
             *ready = supported;
             full->setVisible(supported);
@@ -213,6 +223,10 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
     });
     connect(restore, &QPushButton::clicked, this, [=] {
         if (!*ready) return;
+        if (ModbusSession::busy(address, port)) {
+            showBusy();
+            return;
+        }
         if (QMessageBox::question(this, tr("恢复默认"), tr("将整组配置恢复为默认值？"),
                                   QMessageBox::Yes | QMessageBox::Cancel,
                                   QMessageBox::Cancel) == QMessageBox::Yes)

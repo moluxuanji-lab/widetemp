@@ -379,6 +379,10 @@ void ModbusUptimeWidget::startConnection()
 {
     if (m_connectionState != ConnectionState::Idle)
         return;
+    if (!m_session.tryAcquire(m_address, m_port)) {
+        m_state->setText(tr("维护口正忙，未连接。请等待设备配置完成或断开其他监控。"));
+        return;
+    }
     m_hadConnection = false;
     m_probeSupported = true;
     m_retryIndex = 0;
@@ -632,6 +636,7 @@ void ModbusUptimeWidget::stopConnection(const QString &status)
     m_connectionState = ConnectionState::Idle;
     m_retryTimer.stop();
     resetSocket();
+    m_session.release();
     m_value->setText(QStringLiteral("—"));
     m_state->setText(status);
     m_connectButton->setEnabled(true);
