@@ -106,7 +106,10 @@ jobs:
           Copy-Item build/desktop/Widetemp.exe -Destination $package.FullName
           Copy-Item README.md, LICENSE -Destination $package.FullName
           Copy-Item $curlNotice.FullName -Destination (Join-Path $package.FullName 'LICENSE-libcurl.txt')
-          windeployqt --release --compiler-runtime --no-translations "$($package.FullName)/Widetemp.exe"
+          # This Qt Widgets app paints with QPainter and does not use Direct3D 12 shaders.
+          # Skip only optional DXC; keep the other Qt and compiler runtime dependencies.
+          windeployqt --release --compiler-runtime --no-translations --no-system-dxc-compiler "$($package.FullName)/Widetemp.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'windeployqt failed' }
           foreach ($file in 'Qt6Widgets.dll', 'platforms/qwindows.dll', 'libstdc++-6.dll', 'Qt6Sql.dll', 'sqldrivers/qsqlite.dll') {
             if (-not (Test-Path (Join-Path $package.FullName $file))) {
               throw "Missing runtime file $file"
