@@ -6,6 +6,74 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "fdb_low_lvl.h"
+
+#if defined(__linux__)
+#include <signal.h>
+#include <sys/resource.h>
+#endif
+
+static void test_posix_file_erase(const char *dir)
+{
+    struct fdb_db disk = {0};
+    char path[128], readback[34], invalid_dir[256];
+    int fd;
+
+    disk.name = "erase";
+    disk.sec_size = 4096;
+    disk.file_mode = true;
+    disk.storage.dir = dir;
+    for (size_t i = 0; i < FDB_FILE_CACHE_TABLE_SIZE; ++i) {
+        disk.cur_file[i] = -1;
+        disk.cur_file_sec[i] = UINT32_MAX;
+    }
+
+    assert(snprintf(path, sizeof(path), "%s/erase.fdb.0", dir) > 0);
+    assert(_fdb_flash_erase(&disk, 0, 33) == FDB_NO_ERR);
+    fd = open(path, O_RDONLY);
+    assert(fd >= 0);
+    assert(read(fd, readback, sizeof(readback)) == 33);
+    assert(close(fd) == 0);
+    for (size_t i = 0; i < 33; ++i)
+        assert((unsigned char)readback[i] == 0xFF);
+
+    memset(invalid_dir, 'x', sizeof(invalid_dir) - 1);
+    invalid_dir[sizeof(invalid_dir) - 1] = '\0';
+    disk.storage.dir = invalid_dir;
+    assert(_fdb_flash_erase(&disk, 0, 33) == FDB_ERASE_ERR);
+    disk.storage.dir = dir;
+
+#if defined(__linux__)
+    {
+        struct sigaction ignore = {0}, old_signal;
+        struct rlimit original, limited;
+        struct stat actual;
+
+        ignore.sa_handler = SIG_IGN;
+        assert(sigemptyset(&ignore.sa_mask) == 0);
+        assert(sigaction(SIGXFSZ, &ignore, &old_signal) == 0);
+        assert(getrlimit(RLIMIT_FSIZE, &original) == 0);
+        assert(original.rlim_max >= 17);
+        limited = original;
+        limited.rlim_cur = 17;
+        assert(setrlimit(RLIMIT_FSIZE, &limited) == 0);
+        /* Linux limits the first write and rejects the next. */
+        assert(_fdb_flash_erase(&disk, 0, 33) == FDB_ERASE_ERR);
+        assert(setrlimit(RLIMIT_FSIZE, &original) == 0);
+        assert(sigaction(SIGXFSZ, &old_signal, NULL) == 0);
+        assert(stat(path, &actual) == 0 && actual.st_size == 17);
+    }
+#endif
+
+    for (size_t i = 0; i < FDB_FILE_CACHE_TABLE_SIZE; ++i) {
+        if (disk.cur_file[i] >= 0) {
+            assert(close(disk.cur_file[i]) == 0);
+        }
+    }
+    assert(unlink(path) == 0);
+}
 
 static void open_db(struct fdb_kvdb *db, const char *path)
 {
@@ -33,6 +101,7 @@ int main(void)
 {
     char dir[] = "/tmp/widetemp-fdb-XXXXXX";
     assert(mkdtemp(dir));
+    test_posix_file_erase(dir);
     struct fdb_kvdb db = {0};
     ConfigStore a = config_store_default, b = a, out = {0};
     struct fdb_blob legacy;
