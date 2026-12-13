@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "modbusuptimewidget.h"
+#include "deviceconfigdraftwidget.h"
+#include <QMessageBox>
 
 extern "C" {
 #include "modbus_uptime_protocol.h"
+#include "config_store.h"
 }
 
 #include <QLabel>
@@ -56,6 +59,21 @@ void rejectLegacyVersion(QTcpSocket *peer)
     peer->write(reply(rx, 0));
 }
 
+static void serveConfigRead(QTcpServer &server)
+{
+    QTRY_VERIFY(server.hasPendingConnections());
+    auto *peer = server.nextPendingConnection();
+    QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+    const auto request = peer->readAll();
+    QCOMPARE(request.mid(4), QByteArray::fromHex("0006010301100009"));
+    uint8_t response[CONFIG_STORE_REPLY_CAPACITY]{};
+    auto read = [](ConfigStore *out) { *out = config_store_default; return CONFIG_STORE_OK; };
+    const auto count = config_store_reply(reinterpret_cast<const uint8_t *>(request.constData()),
+                                          request.size(), read, nullptr, response);
+    QCOMPARE(count, size_t(CONFIG_STORE_REPLY_CAPACITY));
+    QCOMPARE(peer->write(reinterpret_cast<const char *>(response), count), qint64(count));
+}
+
 class ModbusUptimeWidgetTest : public QObject
 {
     Q_OBJECT
@@ -65,6 +83,144 @@ private slots:
     {
         QVERIFY(m_settings.isValid());
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settings.path());
+    }
+
+    void monitoringKeepsEndpointUntilManualDisconnect()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QSignalSpy connections(&server, &QTcpServer::newConnection);
+        ModbusUptimeWidget live(nullptr, QHostAddress::LocalHost, server.serverPort());
+        DeviceConfigDraftWidget config(nullptr, QHostAddress::LocalHost, server.serverPort());
+        auto *start = live.findChild<QPushButton *>("modbusUptimeConnect");
+        auto *stop = live.findChild<QPushButton *>("modbusUptimeDisconnect");
+        auto *state = live.findChild<QLabel *>("modbusUptimeState");
+        auto *read = config.findChild<QPushButton *>("configReadDevice");
+        auto *write = config.findChild<QPushButton *>("configWriteDevice");
+        auto *restore = config.findChild<QPushButton *>("configRestoreDevice");
+        auto *notice = config.findChild<QLabel *>("configMaintenanceNotice");
+        QVERIFY(start && stop && state && read && write && restore);
+        read->click();
+        serveConfigRead(server);
+        QTRY_VERIFY(write->isEnabled() && restore->isEnabled());
+
+        start->click();
+        read->click(); // Connecting already owns the endpoint.
+        QVERIFY(read->isEnabled());
+        QVERIFY(notice && notice->text().contains(QStringLiteral("未发送")));
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *peer = server.nextPendingConnection();
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        peer->write(reply(peer->readAll(), 777));
+        rejectLegacyVersion(peer);
+        write->click();
+        // Do not even ask to restore defaults while the endpoint is busy.
+        bool asked = false;
+        QTimer dismiss;
+        connect(&dismiss, &QTimer::timeout, &config, [&] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                asked = true;
+                box->reject();
+            }
+        });
+        dismiss.start(10);
+        restore->click();
+        dismiss.stop();
+        QVERIFY(!asked && read->isEnabled() && write->isEnabled());
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12)); // Still polling, even hidden.
+        QCOMPARE(peer->readAll().at(7), char(3));
+        QCOMPARE(connections.size(), 2);
+
+        peer->disconnectFromHost();
+        QTRY_VERIFY(state->text().contains(QStringLiteral("重连")));
+        read->click();
+        QVERIFY(read->isEnabled());
+        stop->click();
+        read->click();
+        serveConfigRead(server);
+        QTRY_VERIFY(write->isEnabled());
+        QVERIFY(!notice->text().contains(QStringLiteral("未发送")));
+        QCOMPARE(connections.size(), 3);
+    }
+
+    void configurationKeepsEndpointUntilReadbackEnds()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QSignalSpy connections(&server, &QTcpServer::newConnection);
+        DeviceConfigDraftWidget config(nullptr, QHostAddress::LocalHost, server.serverPort());
+        ModbusUptimeWidget live(nullptr, QHostAddress::LocalHost, server.serverPort());
+        auto *start = live.findChild<QPushButton *>("modbusUptimeConnect");
+        auto *state = live.findChild<QLabel *>("modbusUptimeState");
+        auto *read = config.findChild<QPushButton *>("configReadDevice");
+        auto *write = config.findChild<QPushButton *>("configWriteDevice");
+        auto *snapshot = config.findChild<QLabel *>("configDeviceSnapshot");
+        QVERIFY(start && state && read && write && snapshot);
+        read->click();
+        start->click();
+        QVERIFY(start->isEnabled() && state->text().contains(QStringLiteral("未连接")));
+        serveConfigRead(server);
+        QTRY_VERIFY(write->isEnabled());
+
+        write->click();
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *peer = server.nextPendingConnection();
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(CONFIG_STORE_FC16_WRITE_SIZE));
+        const auto sent = peer->readAll();
+        QCOMPARE(sent.at(7), char(16));
+        start->click();
+        QVERIFY(start->isEnabled());
+        peer->write(sent.left(4) + QByteArray::fromHex("0006") + sent.mid(6, 6));
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        QCOMPARE(peer->readAll().mid(4), QByteArray::fromHex("0006010301100009"));
+        start->click(); // FC16 accepted, but verification is still outstanding.
+        QVERIFY(start->isEnabled());
+        peer->disconnectFromHost();
+        QTRY_VERIFY(read->isEnabled());
+        QVERIFY(!write->isEnabled() && snapshot->text().contains(QStringLiteral("写入结果未知")));
+        QCOMPARE(connections.size(), 2);
+        start->click();
+        QTRY_VERIFY(server.hasPendingConnections());
+        peer = server.nextPendingConnection();
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        QCOMPARE(peer->readAll().at(7), char(3)); // No automatic write retry.
+        QCOMPARE(connections.size(), 3);
+    }
+
+    void differentEndpointsDoNotBlock_data()
+    {
+        QTest::addColumn<bool>("samePort");
+        QTest::newRow("same IP, different port") << false;
+        QTest::newRow("different IP, same port") << true;
+    }
+
+    void differentEndpointsDoNotBlock()
+    {
+        QFETCH(bool, samePort);
+        QTcpServer a, b;
+        QVERIFY(a.listen(QHostAddress::LocalHost));
+        const auto target = samePort ? QHostAddress(QStringLiteral("127.0.0.2"))
+                                     : QHostAddress(QHostAddress::LocalHost);
+        QVERIFY2(b.listen(target, samePort ? a.serverPort() : 0), qPrintable(b.errorString()));
+        DeviceConfigDraftWidget config(nullptr, target, b.serverPort());
+        auto *read = config.findChild<QPushButton *>("configReadDevice");
+        auto *write = config.findChild<QPushButton *>("configWriteDevice");
+        QVERIFY(read && write);
+        {
+            ModbusUptimeWidget live(nullptr, QHostAddress::LocalHost, a.serverPort());
+            live.findChild<QPushButton *>("modbusUptimeConnect")->click();
+            read->click();
+            serveConfigRead(b);
+            QTRY_VERIFY(write->isEnabled());
+            QTRY_VERIFY(a.hasPendingConnections());
+            auto *peer = a.nextPendingConnection();
+            QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        }
+        // Destroying a monitoring widget also releases its original endpoint.
+        DeviceConfigDraftWidget reopened(nullptr, QHostAddress::LocalHost, a.serverPort());
+        reopened.findChild<QPushButton *>("configReadDevice")->click();
+        serveConfigRead(a);
+        QTRY_VERIFY(reopened.findChild<QPushButton *>("configWriteDevice")->isEnabled());
     }
 
     void detectorCountSettingsAreLocalAndPersistent()

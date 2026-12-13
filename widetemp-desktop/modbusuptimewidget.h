@@ -3,6 +3,7 @@
 #define MODBUSUPTIMEWIDGET_H
 
 #include "maintenanceendpoint.h"
+#include "modbussession.h"
 #include "detectortelemetry.h"
 #include "modbusreadtags.h"
 
@@ -52,6 +53,7 @@ private:
 
     void invalidateDetectors(const QString &reason);
 
+    ModbusSession m_session;
     QTcpSocket m_socket;
     QTimer m_pollTimer;
     QTimer m_deadline;
