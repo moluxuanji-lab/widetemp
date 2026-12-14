@@ -228,7 +228,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             for (size_t i = 0; i < fields.size(); ++i)
                 fields[i]->setValue(info[offsets[i]]);
             finish(writing ? tr("整组配置已保存并读回确认，重启后生效。")
-                           : tr("已读取整组配置，这是保存值。"), true);
+                           : tr("已读取当前整组配置，尚未验证是否已保存。"), true);
         });
         // Use the normal connection deadline. Only a sent FC16 is given more
         // time to complete FlashDB work; never retry a write automatically.

@@ -165,6 +165,7 @@ int main(int argc, char **argv)
     fullReadResult = CONFIG_STORE_OK;
     read->click();
     assert(done() && write->isEnabled());
+    assert(status->text() == QStringLiteral("已读取当前整组配置，尚未验证是否已保存。"));
     auto *smoke = view.findChild<QSpinBox *>("configField0");
     assert(smoke && smoke->value() == 300);
     smoke->setValue(520);
