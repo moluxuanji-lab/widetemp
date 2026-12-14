@@ -19,3 +19,10 @@ set_tests_properties(maintenance_ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offs
 
 # Link the restart UI dependency of ModbusUptimeWidget.
 target_sources(maintenance_ui_test PRIVATE "${APP}/devicerestartbutton.cpp" "${APP}/devicerestartbutton.h")
+
+add_executable(combo_style_test combo_style_test.cpp "${APP}/fluent-icons.qrc")
+set_target_properties(combo_style_test PROPERTIES AUTORCC ON)
+target_include_directories(combo_style_test PRIVATE "${APP}")
+target_link_libraries(combo_style_test PRIVATE Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Test)
+add_test(NAME combo_style COMMAND combo_style_test)
+set_tests_properties(combo_style PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

@@ -3,6 +3,7 @@
 #include "deviceconfigdraft.h"
 #include "fluentui.h"
 
+#include <QByteArray>
 #include <QComboBox>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -20,6 +21,29 @@
 #include <memory>
 
 namespace {
+constexpr quint16 ConfigStartRegister = 0x0110;
+constexpr quint16 ConfigRegisterCount = 9;
+constexpr int ConfigPayloadBytes = 2 * ConfigRegisterCount;
+
+void appendWord(QByteArray &bytes, quint16 value)
+{
+    bytes.append(static_cast<char>(value >> 8));
+    bytes.append(static_cast<char>(value));
+}
+
+QByteArray configRequest(bool writing)
+{
+    QByteArray request = QByteArray::fromHex("00000000");
+    appendWord(request, writing ? 7 + ConfigPayloadBytes : 6);
+    request.append(static_cast<char>(1)); // Unit ID
+    request.append(writing ? char(16) : char(3));
+    appendWord(request, ConfigStartRegister);
+    appendWord(request, ConfigRegisterCount);
+    if (writing)
+        request.append(static_cast<char>(ConfigPayloadBytes));
+    return request;
+}
+
 quint16 word(const QByteArray &bytes, int offset)
 {
     return (quint16(static_cast<quint8>(bytes.at(offset))) << 8)
@@ -86,16 +110,24 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
 
     using Batch = DeviceConfigDraft::FullConfig;
     const auto valid = DeviceConfigDraft::validFull;
-    auto ready = std::make_shared<bool>(false);
+    auto verifiedTarget=std::make_shared<QHostAddress>();
     auto transact = [=](bool writing, Batch values) {
-        if (!m_session.tryAcquire(address, port)) {
+        const auto target=address.isNull() ? WidetempMaintenance::savedAddress() : address;
+        if (writing && *verifiedTarget!=target) {
+            *verifiedTarget=QHostAddress{};
+            write->setEnabled(false);
+            restore->setEnabled(false);
+            snapshot->setText(tr("维护目标 IP 已更改。请先读取新设备，再写入配置。"));
+            return;
+        }
+        if (!m_session.tryAcquire(target, port)) {
             showBusy();
             return;
         }
         notice->setText(guidance);
         constexpr int readDeadlineMs = 3000;
         constexpr int wholeWriteDeadlineMs = 60000;
-        *ready = false;
+        *verifiedTarget=QHostAddress{};
         auto *sock = new QTcpSocket(this);
         auto *timer = new QTimer(sock);
         timer->setSingleShot(true);
@@ -112,7 +144,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             sock->abort();
             m_session.release();
             sock->deleteLater();
-            *ready = supported;
+            *verifiedTarget=supported ? target : QHostAddress{};
             full->setVisible(supported);
             full->setEnabled(supported);
             position->setEnabled(true);
@@ -135,15 +167,13 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             frame->received.clear();
             return sock->write(request) == request.size();
         };
-        const auto wholeRead = QByteArray::fromHex("000000000006010301100009");
+        const auto wholeRead = configRequest(false);
         connect(sock, &QTcpSocket::connected, this, [=] {
             auto request = wholeRead;
             if (writing) {
-                request = QByteArray::fromHex("00000000001901100110000912");
-                for (quint16 value : values) {
-                    request += static_cast<char>(value >> 8);
-                    request += static_cast<char>(value);
-                }
+                request = configRequest(true);
+                for (quint16 value : values)
+                    appendWord(request, value);
             }
             if (!send(request))
                 fail();
@@ -159,7 +189,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
                 return;
             const auto length = word(bytes, 4);
             const auto function = static_cast<quint8>(request.at(7));
-            const auto expected = function == 3 ? 21 : 6;
+            const auto expected = function == 3 ? 3 + ConfigPayloadBytes : 6;
             if (word(bytes, 0) != word(request, 0) || word(bytes, 2) != 0 || bytes.at(6) != 1 ||
                 (length != 3 && length != expected) || bytes.size() > length + 6) {
                 fail();
@@ -189,7 +219,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
                     fail();
                 return;
             }
-            if (bytes.at(8) != 18) { fail(); return; }
+            if (bytes.at(8) != ConfigPayloadBytes) { fail(); return; }
             Batch info{};
             for (size_t i = 0; i < info.size(); ++i)
                 info[i] = word(bytes, 9 + 2 * static_cast<int>(i));
@@ -198,12 +228,12 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             for (size_t i = 0; i < fields.size(); ++i)
                 fields[i]->setValue(info[offsets[i]]);
             finish(writing ? tr("整组配置已保存并读回确认，重启后生效。")
-                           : tr("已读取整组配置，这是保存值。"), true);
+                           : tr("已读取当前整组配置，尚未验证是否已保存。"), true);
         });
         // Use the normal connection deadline. Only a sent FC16 is given more
         // time to complete FlashDB work; never retry a write automatically.
         timer->start(readDeadlineMs);
-        sock->connectToHost(address, port);
+        sock->connectToHost(target, port);
     };
     connect(read, &QPushButton::clicked, this, [=] { transact(false, {}); });
     const auto currentValues = [=] {
@@ -213,7 +243,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
         return values;
     };
     connect(write, &QPushButton::clicked, this, [=] {
-        if (!*ready || position->currentIndex() == 0) return;
+        if (verifiedTarget->isNull() || position->currentIndex() == 0) return;
         const auto values = currentValues();
         if (!valid(values)) {
             QMessageBox::warning(this, tr("配置无效"), tr("二级温度阈值必须高于一级。"));
@@ -222,8 +252,9 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
         transact(true, values);
     });
     connect(restore, &QPushButton::clicked, this, [=] {
-        if (!*ready) return;
-        if (ModbusSession::busy(address, port)) {
+        if (verifiedTarget->isNull()) return;
+        const auto target=address.isNull() ? WidetempMaintenance::savedAddress() : address;
+        if (ModbusSession::busy(target, port)) {
             showBusy();
             return;
         }

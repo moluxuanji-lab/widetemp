@@ -281,7 +281,7 @@ int main(int argc, char **argv)
     struct fdb_kvdb db = {0};
     ConfigStore a = config_store_default, b = a, out = {0};
     struct fdb_blob legacy;
-    bool present = true;
+    bool present = true, both_invalid = true;
     b.node = 'B'; b.smoke = 500; b.warn = 100; b.alarm = 140; b.mask_lo = 0x80;
     b.bms_mask = 1; b.cabinet = 2; b.brightness = 80;
 
@@ -293,6 +293,9 @@ int main(int argc, char **argv)
     assert(config_store_flashdb_save(&db, &b) == CONFIG_STORE_OK);
     assert(config_store_flashdb_load_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out, &present) == CONFIG_STORE_OK);
     assert(!present && out.node == 'A'); /* Bench values cannot seed a new production DB. */
+    assert(config_store_flashdb_load_state(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out,
+                                           &present, &both_invalid) == CONFIG_STORE_OK);
+    assert(!present && !both_invalid);
     assert(config_store_flashdb_save_domain(&db, (ConfigStoreFlashdbDomain)99, &b) == CONFIG_STORE_INVALID);
     assert(config_store_flashdb_load_domain(&db, (ConfigStoreFlashdbDomain)99, &out, &present) == CONFIG_STORE_INVALID);
     assert(config_store_flashdb_save_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &a) == CONFIG_STORE_OK);
@@ -330,6 +333,40 @@ int main(int argc, char **argv)
     assert(fdb_kv_set_blob(&db, "cfg_v1_1", fdb_blob_make(&legacy, corrupt, sizeof(corrupt))) == FDB_NO_ERR);
     assert(config_store_flashdb_load_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out, &present) == CONFIG_STORE_OK);
     assert(present && out.node == 'A' && out.smoke == 300); /* Last valid slot survives. */
+    assert(config_store_flashdb_load_state(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out,
+                                           &present, &both_invalid) == CONFIG_STORE_OK);
+    assert(present && !both_invalid);
+    assert(fdb_kv_set_blob(&db, "cfg_v1_0", fdb_blob_make(&legacy, corrupt, sizeof(corrupt))) == FDB_NO_ERR);
+    assert(config_store_flashdb_load_state(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out,
+                                           &present, &both_invalid) == CONFIG_STORE_OK);
+    assert(!present && both_invalid);
+    assert(out.node == config_store_default.node && out.smoke == config_store_default.smoke &&
+           out.warn == config_store_default.warn && out.alarm == config_store_default.alarm &&
+           out.mask_hi == config_store_default.mask_hi && out.mask_lo == config_store_default.mask_lo &&
+           out.bms_mask == config_store_default.bms_mask && out.cabinet == config_store_default.cabinet &&
+           out.brightness == config_store_default.brightness);
+    /* Boot recovery reads defaults but must not rewrite either damaged record. */
+    char slot[CONFIG_STORE_RECORD_SIZE];
+    assert(fdb_kv_get_blob(&db, "cfg_v1_0", fdb_blob_make(&legacy, slot, sizeof(slot))) == sizeof(slot));
+    assert(memcmp(slot, corrupt, sizeof(slot)) == 0);
+    assert(fdb_kv_get_blob(&db, "cfg_v1_1", fdb_blob_make(&legacy, slot, sizeof(slot))) == sizeof(slot));
+    assert(memcmp(slot, corrupt, sizeof(slot)) == 0);
+
+    /* An explicit full maintenance write repairs the bank, not the legacy key. */
+    assert(config_store_reply(write_frame, sizeof(write_frame), read_production, write_production, reply) == 12);
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+    open_db(&db, dir);
+    assert(config_store_flashdb_load_state(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out,
+                                           &present, &both_invalid) == CONFIG_STORE_OK);
+    assert(present && !both_invalid);
+    assert(config_store_reply(read_frame, sizeof(read_frame), read_production, write_production, reply) == sizeof(reply));
+    assert(memcmp(reply + 9, write_frame + 13, 18) == 0);
+    memset(check, 0, sizeof(check));
+    assert(fdb_kv_get_blob(&db, "kv_blob_setting", fdb_blob_make(&legacy, check, sizeof(check))) == 6);
+    assert(strcmp(check, "legacy") == 0);
+    assert(config_store_flashdb_load_state(NULL, CONFIG_STORE_FLASHDB_PRODUCTION, &out,
+                                           &present, &both_invalid) == CONFIG_STORE_IO_ERROR);
+    assert(!both_invalid);
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
     remove_db(dir);
     puts("whole configuration persisted through vendored FlashDB and reopened");

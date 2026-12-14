@@ -48,6 +48,18 @@ std::optional<int> Reading::value(Field field) const
     return std::nullopt;
 }
 
+std::optional<bool> Reading::metricFault(Field field) const
+{
+    if (link!=LinkState::Online || !hasSample) return std::nullopt;
+    switch (field) {
+    case Field::Temperature: return (faultBits & TemperatureFault)!=0;
+    case Field::Smoke: return (faultBits & SmokeFault)!=0;
+    case Field::Co: return (faultBits & CoFault)!=0;
+    case Field::Fault: return std::nullopt;
+    }
+    return std::nullopt;
+}
+
 std::optional<Snapshot> decode(const QByteArray &payload, const QDateTime &receivedUtc)
 {
     if (payload.size() != PayloadBytes || !receivedUtc.isValid() ||
