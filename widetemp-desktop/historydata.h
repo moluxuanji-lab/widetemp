@@ -52,10 +52,13 @@ public:
     bool releasePages(bool &more, QString &error);
 
 private:
+    bool ensureRetentionIndex(QString &error);
+
     QString m_connection;
     QString m_path;
     QString m_openError;
     QString m_maintenanceError;
+    bool m_indexReady = false;
     QSqlDatabase m_db;
 };
 

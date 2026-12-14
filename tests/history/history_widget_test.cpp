@@ -175,6 +175,85 @@ private slots:
         QSqlDatabase::removeDatabase(connection);
     }
 
+    void refreshesAfterAnotherInstancePrunes()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("local.sqlite");
+        History::LocalStore writer(path);
+        History::LocalSample sample;
+        sample.detector = 1;
+        sample.observedAt = QDateTime::currentDateTimeUtc().addDays(-31);
+        sample.temperature = 18;
+        QString error;
+        QVERIFY(writer.append(sample, error));
+        HistoryWidget widget(nullptr, path);
+        auto table = widget.findChild<QTabWidget *>()->widget(0)->findChild<QTableView *>();
+        auto timer = widget.findChild<QTimer *>("localCleanupTimer");
+        QVERIFY(table && timer);
+        QCOMPARE(table->model()->rowCount(), 1);
+        int removed = 0;
+        QVERIFY(writer.pruneBatch(QDateTime::currentDateTimeUtc(), removed, error));
+        QCOMPARE(removed, 1);
+        timer->start(0); // This instance deletes nothing.
+        QTRY_COMPARE(table->model()->rowCount(), 0);
+    }
+
+    void retriesReadAfterCommittedCleanup_data()
+    {
+        QTest::addColumn<bool>("manual");
+        QTest::newRow("expiry") << false;
+        QTest::newRow("manual") << true;
+    }
+
+    void retriesReadAfterCommittedCleanup()
+    {
+        QFETCH(bool, manual);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("local.sqlite");
+        History::LocalStore writer(path);
+        History::LocalSample sample;
+        sample.detector = 1;
+        sample.observedAt = QDateTime::currentDateTimeUtc().addDays(-31);
+        sample.temperature = 7;
+        QString error;
+        QVERIFY(writer.append(sample, error));
+        HistoryWidget widget(nullptr, path);
+        auto table = widget.findChild<QTabWidget *>()->widget(0)->findChild<QTableView *>();
+        auto timer = widget.findChild<QTimer *>("localCleanupTimer");
+        auto clear = widget.findChild<QPushButton *>("clearLocalHistory");
+        QVERIFY(table && timer && clear);
+        QCOMPARE(table->model()->rowCount(), 1);
+        const auto connection = QStringLiteral("history-transient-read");
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", connection);
+            db.setDatabaseName(path);
+            QVERIFY(db.open());
+            QSqlQuery fixture(db);
+            // Make only the displayed column unreadable in this disposable DB.
+            // The DELETE can commit normally; there is no race with a lock timer.
+            QVERIFY(fixture.exec("ALTER TABLE sample_v1 RENAME COLUMN temperature TO unavailable"));
+            if (manual)
+                QVERIFY(chooseClear(clear, true));
+            else
+                timer->start(0);
+            QTRY_COMPARE(table->model()->rowCount(), 0);
+            QVERIFY(fixture.exec("SELECT COUNT(*) FROM sample_v1"));
+            QVERIFY(fixture.next());
+            QCOMPARE(fixture.value(0).toInt(), 0);
+            fixture.finish();
+            QVERIFY(fixture.exec("ALTER TABLE sample_v1 RENAME COLUMN unavailable TO temperature"));
+        }
+        QSqlDatabase::removeDatabase(connection);
+        timer->stop(); // No new cleanup pass or sample in this widget.
+        // A second deletion would remove this backdated sample, too.
+        sample.temperature = 29;
+        QVERIFY(writer.append(sample, error));
+        QTRY_COMPARE(table->model()->rowCount(), 1);
+        QCOMPARE(table->model()->index(0, 2).data().toString(), QStringLiteral("29"));
+    }
+
     void automaticallyPrunesWithoutNewSamples()
     {
         QTemporaryDir dir;

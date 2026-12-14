@@ -319,7 +319,6 @@ HistoryWidget::HistoryWidget(QWidget *parent, const QString &databasePath)
     connect(m_cleanupTimer, &QTimer::timeout, this, &HistoryWidget::cleanupStep);
     if (m_clearButton->isEnabled())
         m_cleanupTimer->start(1000);
-    refreshLocal();
 
     connect(refreshButton, &QPushButton::clicked, this, &HistoryWidget::refreshLocal);
     connect(exportLocalButton, &QPushButton::clicked, this, &HistoryWidget::exportLocal);
@@ -331,6 +330,7 @@ HistoryWidget::HistoryWidget(QWidget *parent, const QString &databasePath)
     m_refreshTimer->setInterval(1000);
     m_refreshTimer->setSingleShot(true);
     connect(m_refreshTimer, &QTimer::timeout, this, &HistoryWidget::refreshLocal);
+    refreshLocal();
 }
 
 HistoryWidget::~HistoryWidget() = default;
@@ -413,9 +413,15 @@ bool HistoryWidget::refreshLocal()
     QString error;
     auto data = m_localStore->recent(error);
     if (!error.isEmpty()) {
-        m_localHint->setText(tr("无法读取本机历史：%1").arg(error));
+        if (!m_appendError)
+            m_localHint->setText(tr("无法读取本机历史，将自动重试：%1").arg(error));
+        // Retry only the bounded read, not a committed clear or cleanup.
+        m_refreshTimer->start();
         return false;
     }
+    m_refreshTimer->stop();
+    if (data.isEmpty())
+        m_detectorStreamRecorded = false;
     // New samples prepend rows. Keep the records, not the old row numbers,
     // selected after replacement; the bounded list can evict old records.
     auto *selection = m_localView->selectionModel();
@@ -528,14 +534,7 @@ void HistoryWidget::cleanupStep()
         if (ok || count > 0) {
             // On partial completion do not leave deleted rows painted.
             m_localTable->replace({});
-            if (!refreshLocal()) {
-                status(ok ? tr("已删除 %1 行，列表暂未刷新。").arg(count)
-                          : tr("本机历史未清空，已删除 %1 行，列表暂未刷新：%2").arg(count).arg(error));
-                m_cleanupTimer->start(hourly);
-                return;
-            }
-            if (ok && m_localTable->rows.isEmpty())
-                m_detectorStreamRecorded = false;
+            refreshLocal();
         }
         status(ok ? tr("已清空确认时的本机历史，共删除 %1 行。").arg(count)
                   : tr("本机历史未清空，已删除 %1 行：%2").arg(count).arg(error));
@@ -550,13 +549,11 @@ void HistoryWidget::cleanupStep()
             m_cleanupTimer->start(nextBatch);
             return;
         }
-        const bool refreshed = !m_removedOldRows || refreshLocal();
-        if (!refreshed)
+        // Another instance can remove rows even when our DELETE affected none.
+        if ((ok || m_removedOldRows) && !refreshLocal())
             m_localTable->replace({});
         if (!ok)
             status(tr("本机历史自动清理未完成：%1").arg(error), true);
-        else if (!refreshed)
-            status(tr("超期记录已删除，列表暂未刷新。"), true);
         else if (m_maintenanceWarning) {
             m_cleanupHint->hide();
             m_cleanupHint->clear();

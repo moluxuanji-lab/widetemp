@@ -176,10 +176,10 @@ LocalStore::LocalStore(const QString &path)
         m_db.close();
         return;
     }
-    // This is a one-time migration on old files, before acquisition starts.
-    // An index failure must not turn off collection or permit a full scan per timer tick.
-    if (!q.exec(QStringLiteral("CREATE INDEX IF NOT EXISTS sample_v1_utc ON sample_v1(observed_utc)")))
-        m_maintenanceError = q.lastError().text();
+    // Try the one-time migration before acquisition. A busy writer must
+    // neither disable collection nor permanently disable retention.
+    QString deferredError;
+    ensureRetentionIndex(deferredError);
 }
 
 LocalStore::~LocalStore()
@@ -266,6 +266,22 @@ private:
 };
 }
 
+bool LocalStore::ensureRetentionIndex(QString &error)
+{
+    if (m_indexReady)
+        return true;
+    MaintenanceWindow window(m_db);
+    if (!window.enter(error))
+        return false;
+    QSqlQuery q(m_db);
+    if (!q.exec(QStringLiteral("CREATE INDEX IF NOT EXISTS sample_v1_utc ON sample_v1(observed_utc)"))) {
+        error = q.lastError().text();
+        return false;
+    }
+    m_indexReady = true;
+    return true;
+}
+
 bool LocalStore::pruneBatch(const QDateTime &now, int &removed, QString &error)
 {
     removed = 0;
@@ -275,6 +291,9 @@ bool LocalStore::pruneBatch(const QDateTime &now, int &removed, QString &error)
             ? m_maintenanceError : QStringLiteral("Invalid cleanup time.");
         return false;
     }
+    // Retry failed setup once per sweep, never prune with an unindexed scan.
+    if (!ensureRetentionIndex(error))
+        return false;
     MaintenanceWindow window(m_db);
     if (!window.enter(error))
         return false;

@@ -121,6 +121,49 @@ private slots:
         QCOMPARE(rows.last().observedAt, cutoff);
     }
 
+    void indexCreationRetriesAfterAnotherWriterReleasesLock()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("local.sqlite");
+        const auto now = QDateTime::currentDateTimeUtc();
+        QString error;
+        History::LocalSample row;
+        row.detector = 1;
+        row.temperature = 4;
+        row.observedAt = now.addDays(-31);
+        {
+            History::LocalStore seed(path);
+            QVERIFY(seed.append(row, error));
+        }
+        const auto connection = QStringLiteral("history-index-lock");
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", connection);
+            db.setDatabaseName(path);
+            QVERIFY(db.open());
+            QSqlQuery writer(db);
+            QVERIFY(writer.exec("DROP INDEX sample_v1_utc")); // Pre-index database.
+            QVERIFY(writer.exec("BEGIN IMMEDIATE"));
+            History::LocalStore store(path);
+            QVERIFY(store.isOpen());
+            int removed = -1;
+            QVERIFY(!store.pruneBatch(now, removed, error));
+            QCOMPARE(removed, 0);
+            QVERIFY(!error.isEmpty());
+            QCOMPARE(store.recent(error).size(), 1);
+            QVERIFY(writer.exec("ROLLBACK"));
+
+            row.observedAt = now;
+            QVERIFY(store.append(row, error));
+            QVERIFY2(store.pruneBatch(now, removed, error), qPrintable(error));
+            QCOMPARE(removed, 1);
+            QVERIFY(writer.exec("SELECT COUNT(*) FROM sample_v1 INDEXED BY sample_v1_utc"));
+            QVERIFY(writer.next());
+            QCOMPARE(writer.value(0).toInt(), 1);
+        }
+        QSqlDatabase::removeDatabase(connection);
+    }
+
     void manualBatchesKeepNewSamplesAndReuseEmptyStore()
     {
         QTemporaryDir dir;
