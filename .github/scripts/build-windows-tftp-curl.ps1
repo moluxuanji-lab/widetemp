@@ -8,19 +8,28 @@ $ErrorActionPreference = 'Stop'
 # or third-party TLS/compression runtime is needed in the output package.
 $version = '8.23.0'
 $expectedSha256 = '8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5'
+function Get-ArchiveSha256([string]$Path) {
+  $stream = [IO.File]::OpenRead($Path)
+  try {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+    finally { $sha.Dispose() }
+  } finally { $stream.Dispose() }
+}
+
 $WorkDirectory = [IO.Path]::GetFullPath($WorkDirectory)
 New-Item -Type Directory -Force -Path $WorkDirectory | Out-Null
 $archive = Join-Path $WorkDirectory "curl-$version.tar.xz"
 if (-not (Test-Path -LiteralPath $archive)) {
   $partial = "$archive.part"
   Invoke-WebRequest -Uri "https://curl.se/download/curl-$version.tar.xz" -OutFile $partial
-  if ((Get-FileHash -LiteralPath $partial -Algorithm SHA256).Hash -ne $expectedSha256) {
+  if ((Get-ArchiveSha256 $partial) -ne $expectedSha256) {
     Remove-Item -LiteralPath $partial
     throw 'Unexpected SHA-256 for downloaded curl source'
   }
   Move-Item -LiteralPath $partial -Destination $archive
 }
-if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expectedSha256) {
+if ((Get-ArchiveSha256 $archive) -ne $expectedSha256) {
   throw 'Unexpected SHA-256 for cached curl source'
 }
 $source = Join-Path $WorkDirectory "curl-$version"
