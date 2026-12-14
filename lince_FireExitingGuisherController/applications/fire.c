@@ -346,7 +346,7 @@ static QState Fire_idle(Fire * const me, QEvt const * const e) {
             /* 待机时做无命令故障检测；若火警仍在持续且气瓶恢复可用，则立即触发喷放 */
             FireChannel *ch = me->ch;
             for (uint8_t i = 0; i < FIRE_CH_NUM; i++, ch++) {
-                if (!ch->valveCmd && ch->state != CYL_STATE_EMPTY) {
+                if (!ch->valveCmd) {
                     fire_checkUncmdFault(me, i);
                 }
             }
@@ -452,10 +452,8 @@ static QState Fire_l1_act(Fire * const me, QEvt const * const e) {
             
             for (uint8_t i = 0; i < FIRE_CH_NUM; i++, ch++) {
                 if (!ch->valveCmd) {
-                    /* 未开启气瓶的无命令故障检测 */
-                    if (ch->state != CYL_STATE_EMPTY) {
-                        fire_checkUncmdFault(me, i);
-                    }
+                    /* 未开启气瓶的无命令故障检测（空瓶同样监测并保持 CYL_STATE_EMPTY） */
+                    fire_checkUncmdFault(me, i);
                     continue;
                 }
                 
@@ -652,10 +650,8 @@ static QState Fire_l2_act(Fire * const me, QEvt const * const e) {
             
             for (uint8_t i = 0; i < FIRE_CH_NUM; i++, ch++) {
                 if (!ch->valveCmd) {
-                    /* 未开启气瓶的无命令故障检测 */
-                    if (ch->state != CYL_STATE_EMPTY) {
-                        fire_checkUncmdFault(me, i);
-                    }
+                    /* 未开启气瓶的无命令故障检测（空瓶同样监测并保持 CYL_STATE_EMPTY） */
+                    fire_checkUncmdFault(me, i);
                     continue;
                 }
                 
@@ -1061,24 +1057,28 @@ static void fire_checkUncmdFault(Fire * const me, uint8_t idx) {
        ch->fault &= ~FAULT_UNCMD_PRS_FB;
    }
    
-   /* 状态更新 */
+   /* 状态更新：已空瓶保持 CYL_STATE_EMPTY，防止故障恢复后被误判为可用并重复喷放 */
    if (ch->fault != oldFault) {
-       if (ch->fault & FAULT_UNCMD_PRS_FB) {
-           ch->state = CYL_STATE_PRS_FAULT;
-       } else if (ch->fault & FAULT_UNCMD_ACT_FB) {
-           ch->state = CYL_STATE_ACTION_FAULT;
-       } else {
-           ch->state = CYL_STATE_NORMAL;
+       if (oldState != CYL_STATE_EMPTY) {
+           if (ch->fault & FAULT_UNCMD_PRS_FB) {
+               ch->state = CYL_STATE_PRS_FAULT;
+           } else if (ch->fault & FAULT_UNCMD_ACT_FB) {
+               ch->state = CYL_STATE_ACTION_FAULT;
+           } else {
+               ch->state = CYL_STATE_NORMAL;
+           }
        }
        
        uint8_t faultSet = ch->fault & ~oldFault;
        uint8_t faultClr = oldFault & ~ch->fault;
        
        if (faultSet & FAULT_UNCMD_ACT_FB) {
-           LOG_W("CH%d:UNCMD_ACT_FB fault, state=ACTION_FAULT", idx);
+           LOG_W("CH%d:UNCMD_ACT_FB fault, state=%s", idx,
+                 ch->state == CYL_STATE_EMPTY ? "EMPTY" : "ACTION_FAULT");
        }
        if (faultSet & FAULT_UNCMD_PRS_FB) {
-           LOG_W("CH%d:UNCMD_PRS_FB fault, state=PRS_FAULT", idx);
+           LOG_W("CH%d:UNCMD_PRS_FB fault, state=%s", idx,
+                 ch->state == CYL_STATE_EMPTY ? "EMPTY" : "PRS_FAULT");
        }
        if (faultClr & FAULT_UNCMD_ACT_FB) {
            LOG_I("CH%d:Action fault cleared", idx);
@@ -1093,7 +1093,7 @@ static void fire_checkUncmdFault(Fire * const me, uint8_t idx) {
            oldState == CYL_STATE_PRS_FAULT) {
            LOG_I("CH%d:State restored to ACTION_FAULT", idx);
        }
-        Fire_PublishStatus(me);
+       Fire_PublishStatus(me);
    }
 }
 
