@@ -8,6 +8,7 @@ extern "C" {
 #include "config_store.h"
 }
 
+#include <QElapsedTimer>
 #include <QLabel>
 #include <QRegularExpression>
 #include <QComboBox>
@@ -648,7 +649,90 @@ private slots:
         QCOMPARE(value->text(), Unavailable);
     }
 
-    void firstFailureRequiresManualRetry()
+    void oneClickCoversBoardBoot()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        const quint16 port = server.serverPort();
+        server.close();
+        ModbusUptimeWidget widget(nullptr, QHostAddress::LocalHost, port);
+        auto *state = widget.findChild<QLabel *>("modbusUptimeState");
+        auto *value = widget.findChild<QLabel *>("modbusUptimeValue");
+        auto *start = widget.findChild<QPushButton *>("modbusUptimeConnect");
+        auto *stop = widget.findChild<QPushButton *>("modbusUptimeDisconnect");
+        QElapsedTimer elapsed;
+        elapsed.start();
+        start->click();
+        QVERIFY(state->text().contains(QStringLiteral("等待板卡上线")));
+        QTest::qWait(11000);
+        QVERIFY(!start->isEnabled() && stop->isEnabled());
+        QCOMPARE(value->text(), Unavailable);
+        QVERIFY(ModbusSession::busy(QHostAddress::LocalHost, port));
+
+        QVERIFY(server.listen(QHostAddress::LocalHost, port));
+        QTRY_VERIFY_WITH_TIMEOUT(server.hasPendingConnections(), 4000);
+        auto *peer = server.nextPendingConnection();
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        const auto request = peer->readAll();
+        QCOMPARE(request.mid(2).toHex(), QByteArray("00000006010300400004"));
+        QCOMPARE(value->text(), Unavailable);
+        QVERIFY(!state->text().contains(QStringLiteral("在线")));
+        const auto response = reply(request, 7);
+        peer->write(response.left(8));
+        QTest::qWait(60);
+        QCOMPARE(value->text(), Unavailable);
+        QVERIFY(!state->text().contains(QStringLiteral("在线")));
+        peer->write(response.mid(8));
+        QTRY_COMPARE(value->text(), QStringLiteral("7"));
+        QCOMPARE(state->text(), QStringLiteral("在线，数据有效"));
+        rejectLegacyVersion(peer);
+
+        // Losing an online session must not resurrect the initial deadline.
+        server.close();
+        peer->disconnectFromHost();
+        QTRY_VERIFY(state->text().contains(QStringLiteral("1 秒后重连")));
+        QTest::qWait(qMax(0, 15500 - int(elapsed.elapsed())));
+        QVERIFY(!start->isEnabled() && stop->isEnabled());
+        QVERIFY(state->text().contains(QStringLiteral("重连")));
+        stop->click();
+    }
+
+    void firstConnectionStopsAtDeadline()
+    {
+        QTcpServer silent;
+        QVERIFY(silent.listen(QHostAddress::LocalHost));
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        const quint16 port = server.serverPort();
+        server.close();
+        ModbusUptimeWidget widget(nullptr, QHostAddress::LocalHost, port);
+        auto *state = widget.findChild<QLabel *>("modbusUptimeState");
+        auto *start = widget.findChild<QPushButton *>("modbusUptimeConnect");
+        auto *stop = widget.findChild<QPushButton *>("modbusUptimeDisconnect");
+        QElapsedTimer elapsed;
+        // A peer accepting TCP but never responding shares the same total budget.
+        ModbusUptimeWidget other(nullptr, QHostAddress::LocalHost, silent.serverPort());
+        auto *otherState = other.findChild<QLabel *>("modbusUptimeState");
+        elapsed.start();
+        start->click();
+        other.findChild<QPushButton *>("modbusUptimeConnect")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(state->text().contains(QStringLiteral("手动重试")), 17000);
+        QTRY_VERIFY(otherState->text().contains(QStringLiteral("手动重试")));
+        QVERIFY(otherState->text().contains(QStringLiteral("读取超时")) ||
+                otherState->text().contains(QStringLiteral("未收到有效的首次读数")));
+        QVERIFY(!ModbusSession::busy(QHostAddress::LocalHost, silent.serverPort()));
+        QVERIFY(elapsed.elapsed() >= 14900 && elapsed.elapsed() < 17500);
+        QVERIFY(state->text().contains(QStringLiteral("等待板卡上线超时")));
+        QVERIFY(start->isEnabled() && !stop->isEnabled());
+        QVERIFY(!ModbusSession::busy(QHostAddress::LocalHost, port));
+        QVERIFY(server.listen(QHostAddress::LocalHost, port));
+        QTest::qWait(1200);
+        QVERIFY(!server.hasPendingConnections());
+        start->click();
+        QTRY_VERIFY(server.hasPendingConnections());
+    }
+
+    void cancelStartupStopsAllAttempts()
     {
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
@@ -657,14 +741,60 @@ private slots:
         ModbusUptimeWidget widget(nullptr, QHostAddress::LocalHost, port);
         auto *state = widget.findChild<QLabel *>("modbusUptimeState");
         auto *start = widget.findChild<QPushButton *>("modbusUptimeConnect");
+        auto *stop = widget.findChild<QPushButton *>("modbusUptimeDisconnect");
         start->click();
-        QTRY_VERIFY(state->text().contains(QStringLiteral("手动重试")));
-        QVERIFY(start->isEnabled());
+        stop->click();
+        QVERIFY(start->isEnabled() && !ModbusSession::busy(QHostAddress::LocalHost, port));
+        start->click();
+        QTRY_VERIFY(state->text().contains(QStringLiteral("秒后重试")));
+        stop->click();
+        QVERIFY(start->isEnabled() && !stop->isEnabled());
+        QVERIFY(!ModbusSession::busy(QHostAddress::LocalHost, port));
         QVERIFY(server.listen(QHostAddress::LocalHost, port));
-        QTest::qWait(1100);
+        QTest::qWait(1250);
         QVERIFY(!server.hasPendingConnections());
+        QCOMPARE(state->text(), QStringLiteral("已断开"));
+    }
+
+    void startupRetriesStayOnOriginalTarget()
+    {
+        QTcpServer a, b;
+        const QHostAddress second(QStringLiteral("127.0.0.2"));
+        QVERIFY(a.listen(QHostAddress::LocalHost));
+        const quint16 port = a.serverPort();
+        a.close();
+        QVERIFY(b.listen(second, port));
+        QSettings settings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("widetemp"),
+                           QStringLiteral("czxmhxt"));
+        const auto key = QStringLiteral("network/maintenanceTargetIp");
+        const auto old = settings.value(key);
+        const auto reset = qScopeGuard([&] {
+            if (old.isValid()) settings.setValue(key, old);
+            else settings.remove(key);
+            settings.sync();
+        });
+        settings.setValue(key, QStringLiteral("127.0.0.1"));
+        settings.sync();
+        ModbusUptimeWidget widget(nullptr, {}, port);
+        auto *state = widget.findChild<QLabel *>("modbusUptimeState");
+        auto *start = widget.findChild<QPushButton *>("modbusUptimeConnect");
+        auto *stop = widget.findChild<QPushButton *>("modbusUptimeDisconnect");
         start->click();
-        QTRY_VERIFY(server.hasPendingConnections());
+        QTRY_VERIFY(state->text().contains(QStringLiteral("秒后重试")));
+        settings.setValue(key, second.toString());
+        settings.sync();
+        widget.refreshMaintenanceTarget();
+        QVERIFY(ModbusSession::busy(QHostAddress::LocalHost, port));
+        QVERIFY(!ModbusSession::busy(second, port));
+        QVERIFY(a.listen(QHostAddress::LocalHost, port));
+        QTRY_VERIFY(a.hasPendingConnections());
+        QVERIFY(!b.hasPendingConnections());
+        stop->click();
+        QVERIFY(!ModbusSession::busy(QHostAddress::LocalHost, port));
+        start->click();
+        QTRY_VERIFY(b.hasPendingConnections());
+        QVERIFY(ModbusSession::busy(second, port));
+        stop->click();
     }
 
     void acceptedConnectionWithoutFirstFrameRetries()
@@ -681,7 +811,10 @@ private slots:
         QTRY_COMPARE(silentPeer->bytesAvailable(), qint64(12));
         QCOMPARE(silentPeer->readAll().mid(2).toHex(), QByteArray("00000006010300400004"));
         QCOMPARE(value->text(), Unavailable);
+        QElapsedTimer read;
+        read.start();
         QTRY_VERIFY(state->text().contains(QStringLiteral("读取超时")));
+        QVERIFY(read.elapsed() >= 1100 && read.elapsed() < 2400);
         QVERIFY(state->text().contains(QStringLiteral("1 秒后重连")));
 
         QTRY_VERIFY(server.hasPendingConnections());

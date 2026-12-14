@@ -60,6 +60,8 @@ private:
     QTimer m_pollTimer;
     QTimer m_deadline;
     QTimer m_retryTimer;
+    QTimer m_startupDeadline;
+    QString m_startupFailure;
     const QHostAddress m_fixedAddress;
     QHostAddress m_sessionAddress;
     const quint16 m_port;

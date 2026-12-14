@@ -21,6 +21,10 @@
 #include <initializer_list>
 
 namespace {
+// The board needs about 11 s after reset. A silent network permits
+// attempts at 0, 4, 8 and 12 s without extending the per-attempt timeout.
+constexpr int StartupWindowMs = 15000;
+constexpr int StartupRetryMs = 1000;
 constexpr int ConnectTimeoutMs = 3000;
 constexpr int ReadTimeoutMs = 1500;
 constexpr int PollIntervalMs = 1000;
@@ -254,6 +258,17 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     m_socket.setReadBufferSize(MaxResponseSize + 1);
     m_pollTimer.setInterval(PollIntervalMs);
     m_deadline.setSingleShot(true);
+    m_startupDeadline.setSingleShot(true);
+    m_startupDeadline.setTimerType(Qt::PreciseTimer);
+    connect(&m_startupDeadline, &QTimer::timeout, this, [this] {
+        QString detail = m_startupFailure;
+        if (m_connectionState == ConnectionState::Connecting)
+            detail = tr("尚未建立 TCP 连接");
+        else if (m_connectionState == ConnectionState::Connected)
+            detail = tr("TCP 已连接，未收到有效的首次读数");
+        stopConnection(tr("等待板卡上线超时（%1 秒）。%2，请检查设备和网络后手动重试")
+                           .arg(StartupWindowMs / 1000).arg(detail));
+    });
     m_retryTimer.setSingleShot(true);
     m_retryTimer.setTimerType(Qt::PreciseTimer);
     connect(&m_retryTimer, &QTimer::timeout, this, [this] {
@@ -333,6 +348,8 @@ void ModbusUptimeWidget::startConnection()
     m_sessionAddress = target;
     m_restartButton->setTargetAddress(m_sessionAddress.toString());
     m_hadConnection = false;
+    // One budget per click, including retry waits and the first valid read.
+    m_startupDeadline.start(StartupWindowMs);
     m_probeSupported = true;
     m_retryIndex = 0;
     m_connectButton->setEnabled(false);
@@ -344,7 +361,8 @@ void ModbusUptimeWidget::connectSocket()
 {
     m_connectionState = ConnectionState::Connecting;
     refreshMaintenanceTarget();
-    m_state->setText(m_hadConnection ? tr("正在重连，数据失效") : tr("连接中"));
+    m_state->setText(m_hadConnection ? tr("正在重连，数据失效")
+                                     : tr("正在连接，等待板卡上线（总计最多 %1 秒）").arg(StartupWindowMs / 1000));
     m_value->setText(QStringLiteral("—"));
     m_deadline.start(ConnectTimeoutMs);
     m_socket.connectToHost(m_sessionAddress, m_port);
@@ -360,18 +378,18 @@ void ModbusUptimeWidget::handleConnectionLoss(const QString &reason)
     // Do not repeat it on automatic reconnects; keep the button unavailable.
     if (m_pending == Read::Capability)
         m_probeSupported = false;
-    if (!m_hadConnection) {
-        stopConnection(tr("%1，请检查网线和设备后手动重试").arg(reason));
-        return;
-    }
+    if (m_startupDeadline.isActive())
+        m_startupFailure = reason;
 
-    const int delayMs = RetryDelayMs[m_retryIndex];
-    if (m_retryIndex < static_cast<int>(RetryDelayMs.size()) - 1)
+    const int delayMs = m_hadConnection ? RetryDelayMs[m_retryIndex] : StartupRetryMs;
+    if (m_hadConnection && m_retryIndex < static_cast<int>(RetryDelayMs.size()) - 1)
         ++m_retryIndex;
     m_connectionState = ConnectionState::RetryWait;
     resetSocket();
     m_value->setText(QStringLiteral("—"));
-    m_state->setText(tr("%1，数据失效，%2 秒后重连").arg(reason).arg(delayMs / 1000));
+    m_state->setText(m_hadConnection
+        ? tr("%1，数据失效，%2 秒后重连").arg(reason).arg(delayMs / 1000)
+        : tr("%1，等待板卡上线，%2 秒后重试").arg(reason).arg(delayMs / 1000));
     m_retryTimer.start(delayMs);
 }
 
@@ -527,6 +545,7 @@ void ModbusUptimeWidget::receiveRead()
                                   tr("CCU 校验故障")}, tr("快照未报告故障"))
                 : tr("未知（尚无快照）"));
         }
+        m_startupDeadline.stop();
         m_value->setText(QString::number(seconds));
         m_state->setText(tr("在线，数据有效"));
     }
@@ -565,6 +584,7 @@ void ModbusUptimeWidget::resetSocket()
 void ModbusUptimeWidget::stopConnection(const QString &status)
 {
     m_connectionState = ConnectionState::Idle;
+    m_startupDeadline.stop();
     m_retryTimer.stop();
     resetSocket();
     m_session.release();
