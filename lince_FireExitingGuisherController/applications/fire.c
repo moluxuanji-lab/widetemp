@@ -14,7 +14,6 @@
 #include "config.h"
 #include "signals.h"
 #include "events.h"
-#include "mid_eth.h"
 
 Q_DEFINE_THIS_FILE
 
@@ -23,46 +22,15 @@ Q_DEFINE_THIS_FILE
 #include <rtdbg.h>
 
 /*===========================================================================*/
-/*                              支援通信接口（弱定义）                        */
-/*===========================================================================*/
-/* 支援消息类型 */
-#define FIRE_MSG_REQ_SUPPORT   0x01   /* 请求支援 */
-#define FIRE_MSG_ACK_SUPPORT   0x02   /* 确认支援 */
-#define FIRE_MSG_NAK_SUPPORT   0x03   /* 拒绝支援 */
-#define FIRE_MSG_SUPPORT_DONE  0x04   /* 支援完成 */
-
-/* 内部发送封装 */
-static void fire_sendReqSupport(void) {
-    LOG_I("TX: Request support");
-    mid_udp_write(1, 1);
-}
-
-static void fire_sendAck(void) {
-    LOG_D("TX: Acknowledge support");
-}
-
-static void fire_sendNak(void) {
-    LOG_D("TX: Reject support");
-}
-
-static void fire_sendSupportDone(void) {
-    LOG_D("TX: Support done");
-}
-
-/*===========================================================================*/
 /*                              时序参数                                      */
 /*===========================================================================*/
 #define FIRE_FB_CHECK_PERIOD_MS         1000    /* 反馈检测周期 1s */
 #define FIRE_VALVE_SPRAY_TIME_S         30      /* 气瓶喷放时长 30s */
-#define FIRE_CMD_FB_TIMEOUT_S           10      /* 10s检测判定时间 */
+#define FIRE_CMD_FB_TIMEOUT_S           10      /* 10s检测判定时间（已验证阈值） */
 #define FIRE_UNCMD_ACT_TIMEOUT_S        1       /* 无命令动作反馈故障判定 1s */
 #define FIRE_UNCMD_PRS_TIMEOUT_S        3       /* 无命令低压信号故障判定 3s */
 #define FIRE_RECHECK_NORMAL_MS          180000  /* 正常复检时间 3min */
 #define FIRE_RECHECK_IMMEDIATE_MS       100     /* 立即复检 (短延时) */
-#define FIRE_RSP_VALVE_DELAY_MS         1000    /* 响应支援阀门延迟 1s */
-#define FIRE_RSP_TIMEOUT_MS             40000   /* 响应支援总超时 40s */
-#define FIRE_SUPPORT_WAIT_TIMEOUT_MS    15000   /* 等待支援响应超时 15s */
-#define FIRE_SUPPORT_EXEC_TIMEOUT_MS    40000   /* 支援执行超时 40s */
 
 /*===========================================================================*/
 /*                              气瓶优先级定义                                */
@@ -90,24 +58,6 @@ typedef enum {
     RECHECK_NORMAL = 0,             /* 等待3分钟 */
     RECHECK_IMMEDIATE               /* 立即复检 */
 } RecheckType;
-
-/*===========================================================================*/
-/*                              响应支援阶段                                  */
-/*===========================================================================*/
-typedef enum {
-    RSP_PHASE_VALVE = 0,            /* 开阀阶段 */
-    RSP_PHASE_CYL                   /* 开气瓶阶段 */
-} RspPhase;
-
-/*===========================================================================*/
-/*                              2级单气瓶支援状态                             */
-/*===========================================================================*/
-typedef enum {
-    L2_SUPPORT_NONE = 0,            /* 无支援请求 */
-    L2_SUPPORT_WAITING,             /* 等待支援结果 */
-    L2_SUPPORT_SUCCESS,             /* 支援成功 */
-    L2_SUPPORT_FAILED               /* 支援失败/超时 */
-} L2SupportState;
 
 /*===========================================================================*/
 /*                              硬件定义                                      */
@@ -156,8 +106,6 @@ typedef struct {
     /* QP定时器 */
     QTimeEvt fbCheckTimer;          /* 1s周期定时器 */
     QTimeEvt recheckTimeEvt;        /* 复检定时器 */
-    QTimeEvt phaseTimeEvt;          /* 阶段定时器 */
-    QTimeEvt supportTimeEvt;        /* 支援超时定时器 */
    
     /* 通道数据 */
     FireChannel ch[FIRE_CH_NUM];
@@ -169,13 +117,6 @@ typedef struct {
     
    /* 复检类型 */
    RecheckType recheckType;
-   
-   /* 2级单气瓶支援状态 */
-   L2SupportState l2SupportState;
-   
-   /* 响应支援阶段 */
-   RspPhase rspPhase;
-   
 } Fire;
 
 static Fire Fire_inst;
@@ -193,17 +134,11 @@ static QState Fire_extinguish(Fire * const me, QEvt const * const e);
 static QState Fire_l1(Fire * const me, QEvt const * const e);
 static QState Fire_l1_act(Fire * const me, QEvt const * const e);
 static QState Fire_l1_recheck(Fire * const me, QEvt const * const e);
-static QState Fire_l1_reqSup(Fire * const me, QEvt const * const e);
 
 /* 2级灭火状态 */
 static QState Fire_l2(Fire * const me, QEvt const * const e);
-static QState Fire_l2_waitSup(Fire * const me, QEvt const * const e);
 static QState Fire_l2_act(Fire * const me, QEvt const * const e);
 static QState Fire_l2_recheck(Fire * const me, QEvt const * const e);
-static QState Fire_l2_reqSup(Fire * const me, QEvt const * const e);
-
-/* 响应支援状态 */
-static QState Fire_rspSup(Fire * const me, QEvt const * const e);
 
 /*===========================================================================*/
 /*                              辅助函数声明                                  */
@@ -228,9 +163,8 @@ static uint8_t fire_countAvailableCyl(Fire * const me);
 static uint8_t fire_countActiveCyl(Fire * const me);
 
 /* 目标状态选择函数 */
-static QStateHandler fire_selectL1Target(Fire * const me);
-static QStateHandler fire_selectL2Target(Fire * const me);
-static QStateHandler fire_selectL2ActTarget(Fire * const me);
+static QState fire_enterAlarmFromIdle(Fire * const me, AlarmLevel level);
+static QState fire_upgradeToL2(Fire * const me);
 
 /* 气瓶操作 */
 static void fire_openCylinder(Fire * const me, uint8_t idx);
@@ -263,66 +197,6 @@ static void Fire_PublishStatus(Fire * const me);
 static void Fire_PublishNormal(void);
 static void Fire_PublishLevel1(void);
 static void Fire_PublishLevel2(void);
-static void Fire_PublishReqSupport(void);
-static void Fire_PublishExtSupport(void);
-/*===========================================================================*/
-/*                              接收接口                                     */
-/*===========================================================================*/
-/**
- * @brief 收到支援消息时调用（由以太网通信模块调用）
- * @param msgType 消息类型 FIRE_MSG_xxx
- */
-void Fire_OnSupportMsgReceived(uint8_t msgType) {
-    QEvt *evt = NULL;
-    if (AO_Fire == RT_NULL || AO_Fire->prio == 0) {
-        LOG_E("AO_Fire not ready");
-        return;
-    }
-    switch (msgType) {
-        case FIRE_MSG_REQ_SUPPORT:
-            LOG_I("RX: Req support");
-            evt = Q_NEW(QEvt, ASSIST_REQ_SIG);
-            break;
-        
-        case FIRE_MSG_ACK_SUPPORT:
-            LOG_I("RX: Acknowledge support");
-            evt = Q_NEW(QEvt, ASSIST_ACK_SIG);
-            break;
-        
-        case FIRE_MSG_NAK_SUPPORT:
-            LOG_I("RX: Reject support");
-            evt = Q_NEW(QEvt, ASSIST_NAK_SIG);
-            break;
-        
-        case FIRE_MSG_SUPPORT_DONE:
-            LOG_I("RX: Support done");
-            evt = Q_NEW(QEvt, ASSIST_DONE_SIG);
-            break;
-        
-        default:
-            LOG_W("RX: Unknown msgType=%d", msgType);
-            return;
-    }
-    
-    if (evt) {
-        QACTIVE_POST(AO_Fire, evt, (void*)0);
-    }
-}
-
-void rx_ind(const uint8_t *buf, rt_ssize_t len) {
-    if (len != 17 || !buf) {
-        LOG_E("RX: Req support len:%d",len);
-        return;
-    }
-    
-    uint8_t sum = (uint8_t)(0x64 + buf[5] + buf[6] + buf[7]);
-    if (sum != buf[16]) {
-        LOG_E("RX: Req support sum:%d!=%d", buf[16], sum);
-        return;
-    }
-    if (buf[7])
-        Fire_OnSupportMsgReceived(FIRE_MSG_REQ_SUPPORT);
-}
 
 /*===========================================================================*/
 /*                              构造与启动                                    */
@@ -333,8 +207,6 @@ void Fire_ctor(void) {
    
    QTimeEvt_ctorX(&me->fbCheckTimer, &me->super, FIRE_FB_CHECK_SIG, 0U);
    QTimeEvt_ctorX(&me->recheckTimeEvt, &me->super, FIRE_TEMP_RECHECK_SIG, 0U);
-   QTimeEvt_ctorX(&me->phaseTimeEvt, &me->super, FIRE_PHASE_TIMEOUT_SIG, 0U);
-   QTimeEvt_ctorX(&me->supportTimeEvt, &me->super, FIRE_SUPPORT_TIMEOUT_SIG, 0U);
 }
 
 void Fire_start(QPrioSpec const prioSpec,
@@ -356,61 +228,38 @@ void Fire_start(QPrioSpec const prioSpec,
 /*===========================================================================*/
 
 /**
-* @brief 选择 L1 的目标状态
-* @return L1_act (有气瓶) 或 L1_reqSup (无气瓶)
+* @brief 待机态收到火警时的状态转换；无可用气瓶时不锁死状态机，仅上报火警并保持待机监控
 */
-static QStateHandler fire_selectL1Target(Fire * const me) {
-   if (fire_countAvailableCyl(me) > 0) {
-       return Q_STATE_CAST(&Fire_l1_act);
+static QState fire_enterAlarmFromIdle(Fire * const me, AlarmLevel level) {
+   if (level == ALARM_L2) {
+       if (fire_countActiveCyl(me) > 0 || fire_countAvailableCyl(me) > 0) {
+           return Q_TRAN(&Fire_l2_act);
+       }
+       LOG_W("L2: No available cylinder, stay in idle");
+       Fire_PublishLevel2();
+       return Q_HANDLED();
    }
-   LOG_I("L1: No available cylinder, go to reqSup");
-   return Q_STATE_CAST(&Fire_l1_reqSup);
+   if (level == ALARM_L1) {
+       if (fire_countAvailableCyl(me) > 0) {
+           return Q_TRAN(&Fire_l1_act);
+       }
+       LOG_W("L1: No available cylinder, stay in idle");
+       Fire_PublishLevel1();
+       return Q_HANDLED();
+   }
+   return Q_HANDLED();
 }
 
 /**
-* @brief 选择 L2 的目标状态
-* @return L2_act (双气瓶) / L2_waitSup (单气瓶) / L2_reqSup (无气瓶)
+* @brief 从 L1 升级到 L2；无可用或喷放中气瓶时补发 L2 报警并回到待机态
 */
-static QStateHandler fire_selectL2Target(Fire * const me) {
-   uint8_t activeCount = fire_countActiveCyl(me);
-   uint8_t availCount = fire_countAvailableCyl(me);
-   
-   /* 有气瓶正在喷放（从 L1 升级） */
-   if (activeCount > 0) {
-       LOG_I("L2: %d cyl active, go to act", activeCount);
-       return Q_STATE_CAST(&Fire_l2_act);
+static QState fire_upgradeToL2(Fire * const me) {
+   if (fire_countActiveCyl(me) > 0 || fire_countAvailableCyl(me) > 0) {
+       return Q_TRAN(&Fire_l2_act);
    }
-   
-   /* 双气瓶可用 */
-   if (availCount >= 2) {
-       LOG_I("L2: Dual cylinder mode");
-       return Q_STATE_CAST(&Fire_l2_act);
-   }
-   
-   /* 单气瓶：先请求支援 改为先使用本地单气瓶再请求*/
-   if (availCount == 1) {
-//       LOG_I("L2: Single cylinder, request support first");
-//       me->l2SupportState = L2_SUPPORT_WAITING;
-//       return Q_STATE_CAST(&Fire_l2_waitSup);
-       LOG_I("L2: Single cylinder, use local first");
-       return Q_STATE_CAST(&Fire_l2_act);
-   }
-   
-   /* 无气瓶 */
-   LOG_I("L2: No available cylinder, request support");
-   return Q_STATE_CAST(&Fire_l2_reqSup);
-}
-
-/**
-* @brief 选择 L2 act 或 reqSup（用于支援失败后的降级）
-* @return L2_act (有气瓶) 或 L2_reqSup (无气瓶)
-*/
-static QStateHandler fire_selectL2ActTarget(Fire * const me) {
-   if (fire_countAvailableCyl(me) > 0) {
-       return Q_STATE_CAST(&Fire_l2_act);
-   }
-   LOG_I("L2: No available cylinder after support failed");
-   return Q_STATE_CAST(&Fire_l2_reqSup);
+   LOG_W("L2: No available cylinder, return to idle");
+   Fire_PublishLevel2();
+   return Q_TRAN(&Fire_idle);
 }
 
 /*===========================================================================*/
@@ -430,18 +279,13 @@ static QState Fire_initial(Fire *me, QEvt const * const e) {
     rt_memset(me->detectorLevel, ALARM_NORM, sizeof(me->detectorLevel));
     
     me->recheckType      = RECHECK_NORMAL;
-    me->l2SupportState   = L2_SUPPORT_NONE;
-    me->rspPhase         = RSP_PHASE_VALVE;
     
     rt_memset(me->ch, 0, sizeof(me->ch));
    
     QActive_subscribe(&me->super, FB_STATE_SIG);
     QActive_subscribe(&me->super, DETECTOR_STATUS_SIG);
     QActive_subscribe(&me->super, BMS_STATUS_SIG);
-    QActive_subscribe(&me->super, CCU_CMD_SIG);
     QActive_subscribe(&me->super, SYS_RESET_SIG);
-    
-    mid_udp_set_rx_indicate(rx_ind);
     
     LOG_D("initialized");
     return Q_TRAN(&Fire_idle);
@@ -487,7 +331,6 @@ static QState Fire_idle(Fire * const me, QEvt const * const e) {
     switch (e->sig) {
         case Q_ENTRY_SIG:
             LOG_D("Enter idle");
-            me->l2SupportState   = L2_SUPPORT_NONE;
             fire_softResetChannels(me);
             Fire_PublishStatus(me);
             return Q_HANDLED();
@@ -509,42 +352,14 @@ static QState Fire_idle(Fire * const me, QEvt const * const e) {
         case DETECTOR_STATUS_SIG: {
             DetectorStatusEvt const *det = Q_EVT_CAST(DetectorStatusEvt);
             AlarmLevel level = fire_updateAlarmLevel(me, det->id, (AlarmLevel)det->alarmLevel);
-            if (level == ALARM_L2) return Q_TRAN(fire_selectL2Target(me));
-            if (level == ALARM_L1) return Q_TRAN(fire_selectL1Target(me));
-            return Q_HANDLED();
+            return fire_enterAlarmFromIdle(me, level);
         }
 
         case BMS_STATUS_SIG: {
             AlarmLevel level = fire_updateAlarmLevel(me, 0, (AlarmLevel)Q_EVT_CAST(BmsStatusEvt)->alarmLevel);
-            if (level == ALARM_L2) return Q_TRAN(fire_selectL2Target(me));
-            if (level == ALARM_L1) return Q_TRAN(fire_selectL1Target(me));
-            return Q_HANDLED();
+            return fire_enterAlarmFromIdle(me, level);
         }
 
-       
-        case ASSIST_REQ_SIG: {
-            /* 检查本地是否有可用气瓶 */
-            uint8_t availCount = fire_countAvailableCyl(me);
-            if (availCount == 0) {
-                LOG_W("No available cylinder, reject support request");
-                fire_sendNak();
-                return Q_HANDLED();
-            }
-            LOG_I("Received assist request, %d cyl available", availCount);
-            return Q_TRAN(&Fire_rspSup);
-        }
-       
-        case CCU_CMD_SIG: {
-            CcuCmdEvt const *cmd = Q_EVT_CAST(CcuCmdEvt);
-            if (cmd->fire) {
-                LOG_I("Remote L2 command");
-                me->alarmLevel = ALARM_L2;
-                return Q_TRAN(fire_selectL2Target(me));
-            }
-            return Q_HANDLED();
-        }
-
-        
         default:
             return Q_SUPER(&Fire_top);
     }
@@ -561,12 +376,6 @@ static QState Fire_extinguish(Fire * const me, QEvt const * const e) {
         case Q_EXIT_SIG:
             fire_closeAllCylinders(me);
             fire_stopAllTimers(me);
-            return Q_HANDLED();
-        
-        /* 自己在灭火时，拒绝支援请求 */
-        case ASSIST_REQ_SIG:
-            LOG_W("Busy in extinguish, reject support request");
-            fire_sendNak();
             return Q_HANDLED();
        
         default:
@@ -597,7 +406,7 @@ static QState Fire_l1(Fire * const me, QEvt const * const e) {
             DetectorStatusEvt const *det = Q_EVT_CAST(DetectorStatusEvt);
             if (fire_updateAlarmLevel(me, det->id, (AlarmLevel)det->alarmLevel) == ALARM_L2) {
                 LOG_I("L1 -> L2 upgrade (detector %d)", det->id);
-                return Q_TRAN(fire_selectL2Target(me));
+                return fire_upgradeToL2(me);
             }
             return Q_HANDLED();
         }
@@ -605,17 +414,7 @@ static QState Fire_l1(Fire * const me, QEvt const * const e) {
         case BMS_STATUS_SIG: {
             if (fire_updateAlarmLevel(me, 0, (AlarmLevel)Q_EVT_CAST(BmsStatusEvt)->alarmLevel) == ALARM_L2) {
                 LOG_I("L1 -> L2 upgrade (bms)");
-                return Q_TRAN(fire_selectL2Target(me));
-            }
-            return Q_HANDLED();
-        }
-
-        case CCU_CMD_SIG: {
-            CcuCmdEvt const *cmd = Q_EVT_CAST(CcuCmdEvt);
-            if (cmd->fire) {
-                LOG_I("Remote L2 command");
-                me->alarmLevel = ALARM_L2;
-                return Q_TRAN(fire_selectL2Target(me));
+                return fire_upgradeToL2(me);
             }
             return Q_HANDLED();
         }
@@ -751,40 +550,13 @@ static QState Fire_l1_recheck(Fire * const me, QEvt const * const e) {
             if (me->alarmLevel >= ALARM_L1) {
                 /* 仍有火警 */
                 fire_resetForNewAction(me);
-                return Q_TRAN(fire_selectL1Target(me));
+                if (fire_countAvailableCyl(me) > 0) {
+                    return Q_TRAN(&Fire_l1_act);
+                }
+                LOG_W("L1: No available cylinder, return to idle");
+                return Q_TRAN(&Fire_idle);
             }
             LOG_I("L1: Alarm cleared, success");
-            return Q_TRAN(&Fire_idle);
-       
-        default:
-            return Q_SUPER(&Fire_l1);
-    }
-}
-
-/**
-* @brief 1级灭火请求支援状态
-* @note 进入此状态时本地气瓶已全部耗尽
-*/
-static QState Fire_l1_reqSup(Fire * const me, QEvt const * const e) {
-    switch (e->sig) {
-        case Q_ENTRY_SIG:
-            LOG_I("Enter L1_reqSup");
-            fire_closeAllCylinders(me);
-
-            /* 发送支援请求 */
-            fire_sendReqSupport();
-           
-            Fire_PublishReqSupport();
-            Fire_PublishStatus(me);
-            return Q_HANDLED();
-       
-        case Q_EXIT_SIG:
-            Fire_PublishExtSupport();
-            return Q_HANDLED();
-       
-        /* 收到支援完成，本地无资源，直接回idle */
-        case ASSIST_DONE_SIG:
-            LOG_I("L1_reqSup: Support done, return to idle");
             return Q_TRAN(&Fire_idle);
        
         default:
@@ -827,67 +599,6 @@ static QState Fire_l2(Fire * const me, QEvt const * const e) {
 }
 
 /**
-* @brief 2级灭火等待支援状态 (单气瓶情况)
-* @note 流程: 发送请求 -> 等待ACK(15s) -> 等待DONE(40s) -> 复检
-*/
-static QState Fire_l2_waitSup(Fire * const me, QEvt const * const e) {
-    switch (e->sig) {
-        case Q_ENTRY_SIG:
-            LOG_I("Enter L2_waitSup");
-            me->l2SupportState = L2_SUPPORT_WAITING;
-
-            /* 启动支援响应超时 */
-            QTimeEvt_armX(&me->supportTimeEvt, FIRE_SUPPORT_WAIT_TIMEOUT_MS, 0U);
-           
-            /* 发送支援请求 */
-            fire_sendReqSupport();
-           
-            Fire_PublishReqSupport();
-            Fire_PublishStatus(me);
-            return Q_HANDLED();
-       
-        case Q_EXIT_SIG:
-            QTimeEvt_disarm(&me->supportTimeEvt);
-            return Q_HANDLED();
-       
-        case ASSIST_ACK_SIG:
-            /* 支援方响应，切换到执行超时 */
-            LOG_I("L2_waitSup: Support acknowledged, waiting for done (%ds timeout)", 
-                    FIRE_SUPPORT_EXEC_TIMEOUT_MS / 1000);
-            me->l2SupportState = L2_SUPPORT_SUCCESS;
-            QTimeEvt_disarm(&me->supportTimeEvt);
-            QTimeEvt_armX(&me->supportTimeEvt, FIRE_SUPPORT_EXEC_TIMEOUT_MS, 0U);
-            Fire_PublishStatus(me);
-            return Q_HANDLED();
-       
-        case ASSIST_DONE_SIG:
-            /* 支援完成，进入复检 */
-            LOG_I("L2_waitSup: Support done, go to recheck");
-            me->recheckType = RECHECK_NORMAL;
-            return Q_TRAN(&Fire_l2_recheck);
-       
-        case FIRE_SUPPORT_TIMEOUT_SIG:
-            if (me->l2SupportState == L2_SUPPORT_WAITING) {
-                LOG_W("L2_waitSup: No ACK (%ds), fallback to single cylinder", 
-                        FIRE_SUPPORT_WAIT_TIMEOUT_MS / 1000);
-            } else {
-                LOG_W("L2_waitSup: Execution timeout (%ds), fallback to single cylinder", 
-                        FIRE_SUPPORT_EXEC_TIMEOUT_MS / 1000);
-            }
-            me->l2SupportState = L2_SUPPORT_FAILED;
-            return Q_TRAN(fire_selectL2ActTarget(me));
-       
-        case ASSIST_NAK_SIG:
-            LOG_W("L2_waitSup: Support rejected, fallback to single cylinder");
-            me->l2SupportState = L2_SUPPORT_FAILED;
-            return Q_TRAN(fire_selectL2ActTarget(me));
-       
-        default:
-            return Q_SUPER(&Fire_l2);
-    }
-}
-
-/**
 * @brief 2级灭火动作状态
 * @note 进入此状态时已保证有可用气瓶（或有正在喷放的气瓶）
 */
@@ -917,7 +628,7 @@ static QState Fire_l2_act(Fire * const me, QEvt const * const e) {
                 /* 正常双气瓶模式 */
                 fire_startDualAction(me);
             } else if (availCount == 1) {
-                /* 单气瓶模式 (支援失败后的降级) */
+                /* 单气瓶降级模式 */
                 fire_startSingleAction(me, "L2 degraded");
             }
             
@@ -1006,160 +717,17 @@ static QState Fire_l2_recheck(Fire * const me, QEvt const * const e) {
            if (me->alarmLevel >= ALARM_L1) {
                /* 仍有火警 */
                fire_resetForNewAction(me);
-               return Q_TRAN(fire_selectL2Target(me));
+               if (fire_countActiveCyl(me) > 0 || fire_countAvailableCyl(me) > 0) {
+                   return Q_TRAN(&Fire_l2_act);
+               }
+               LOG_W("L2: No available cylinder, return to idle");
+               return Q_TRAN(&Fire_idle);
            }
            LOG_I("L2: Alarm cleared, success");
            return Q_TRAN(&Fire_idle);
        
        default:
            return Q_SUPER(&Fire_l2);
-   }
-}
-
-/**
-* @brief 2级灭火请求支援状态
-* @note 进入此状态时本地气瓶已全部耗尽
-*/
-static QState Fire_l2_reqSup(Fire * const me, QEvt const * const e) {
-   switch (e->sig) {
-       case Q_ENTRY_SIG:
-           LOG_I("Enter L2_reqSup");
-           fire_closeAllCylinders(me);
-
-           /* 发送支援请求 */
-           fire_sendReqSupport();
-           
-           Fire_PublishReqSupport();
-           Fire_PublishStatus(me);
-           return Q_HANDLED();
-       
-        case Q_EXIT_SIG:
-            return Q_HANDLED();
-       
-       /* 收到支援完成，本地无资源，直接回idle */
-       case ASSIST_DONE_SIG:
-           LOG_I("L2_reqSup: Support done, return to idle");
-           return Q_TRAN(&Fire_idle);
-       
-       default:
-           return Q_SUPER(&Fire_l2);
-   }
-}
-
-/**
-* @brief 响应支援状态
-*/
-static QState Fire_rspSup(Fire * const me, QEvt const * const e) {
-   switch (e->sig) {
-       case Q_ENTRY_SIG:
-           LOG_I("Enter rspSup");
-           me->rspPhase = RSP_PHASE_VALVE;
-           
-           /* 发送支援确认 */
-           fire_sendAck();
-           
-           /* 启动1s阶段延时 */
-           QTimeEvt_armX(&me->phaseTimeEvt, FIRE_RSP_VALVE_DELAY_MS, 0U);
-           
-           Fire_PublishStatus(me);
-           return Q_HANDLED();
-       
-       case Q_EXIT_SIG:
-            LOG_I("Exit rspSup");
-            fire_closeAllCylinders(me);
-            QTimeEvt_disarm(&me->phaseTimeEvt);
-            QTimeEvt_disarm(&me->supportTimeEvt);
-            return Q_HANDLED();
-       
-        /* 响应支援中也拒绝新的支援请求 */
-        case ASSIST_REQ_SIG:
-           LOG_W("Already responding support, reject new request");
-           fire_sendNak();
-           return Q_HANDLED();
-       
-       case FIRE_PHASE_TIMEOUT_SIG: {
-           LOG_I("RspSup: Phase timeout, open cylinders");
-           me->rspPhase = RSP_PHASE_CYL;
-           
-           /* 开所有可用气瓶 */
-           FireChannel *ch = me->ch;
-           for (uint8_t i = 0; i < FIRE_CH_NUM; i++, ch++) {
-               if (fire_isCylAvailable(ch)) {
-                   fire_openCylinder(me, i);
-               }
-           }
-           
-           /* 启动总超时 */
-           QTimeEvt_armX(&me->supportTimeEvt, FIRE_RSP_TIMEOUT_MS, 0U);
-           
-           Fire_PublishStatus(me);
-           return Q_HANDLED();
-       }
-       
-       case FIRE_FB_CHECK_SIG: {
-           /* 阀门阶段只发布状态 */
-           if (me->rspPhase != RSP_PHASE_CYL) {
-               Fire_PublishStatus(me);
-               return Q_HANDLED();
-           }
-           
-           uint8_t activeCount = 0;
-           FireChannel *ch = me->ch;
-           
-           for (uint8_t i = 0; i < FIRE_CH_NUM; i++, ch++) {
-               if (!ch->valveCmd) continue;
-               
-               /* 开启中的气瓶 */
-               activeCount++;
-               
-               /* 有命令故障检测 */
-               fire_checkCmdFault(me, i);
-               
-               /* 独立30s喷放倒计时 */
-               if (ch->sprayTimer > 0 && --ch->sprayTimer == 0) {
-                   LOG_I("RspSup CH%d: 30s timeout, close", i);
-                   fire_closeCylinder(me, i);
-                   fire_markCylEmpty(me, i);
-                   activeCount--;
-               }
-           }
-           
-           /* 所有气瓶完成 */
-           if (activeCount == 0) {
-               LOG_I("RspSup: All cylinders done");
-               fire_sendSupportDone();
-               return Q_TRAN(&Fire_idle);
-           }
-           
-           Fire_PublishStatus(me);
-           return Q_HANDLED();
-       }
-       
-       case FIRE_SUPPORT_TIMEOUT_SIG:
-           LOG_I("RspSup: Total timeout (%ds), complete", FIRE_RSP_TIMEOUT_MS / 1000);
-           fire_sendSupportDone();
-           return Q_TRAN(&Fire_idle);
-       
-       /* 响应支援期间：更新报警等级，但不触发转换 */
-       case DETECTOR_STATUS_SIG: {
-           DetectorStatusEvt const *det = Q_EVT_CAST(DetectorStatusEvt);
-           AlarmLevel level = fire_updateAlarmLevel(me, det->id, (AlarmLevel)det->alarmLevel);
-           if (level >= ALARM_L1) {
-               LOG_W("RspSup: Local alarm %d (det %d)", level, det->id);
-           }
-           return Q_HANDLED();
-       }
-       
-       case BMS_STATUS_SIG: {
-           AlarmLevel level = fire_updateAlarmLevel(me, 0, (AlarmLevel)Q_EVT_CAST(BmsStatusEvt)->alarmLevel);
-           if (level >= ALARM_L1) {
-               LOG_W("RspSup: Local alarm %d (BMS)", level);
-           }
-           return Q_HANDLED();
-       }
-       
-       default:
-           return Q_SUPER(&Fire_extinguish);
    }
 }
 
@@ -1413,6 +981,9 @@ static inline void fire_markCylEmpty(Fire * const me, uint8_t idx) {
 
 /**
 * @brief 有命令故障检测 (10s判定)
+* @note  按规范设计：有命令故障（FAULT_CMD_NO_ACT / FAULT_ACT_SENSOR / FAULT_PRS_SENSOR）
+*        锁存至人工排查换瓶并手动复位（fire_hardResetChannels），不在软重置或新一轮动作时清除；
+*        无命令故障（FAULT_UNCMD_*）在反馈恢复后自动清除。10s 判定阈值已经过台架验证。
 */
 static void fire_checkCmdFault(Fire * const me, uint8_t idx) {
    FireChannel *ch = &me->ch[idx];
@@ -1565,12 +1136,10 @@ static void fire_startRecheck(Fire * const me, RecheckType type) {
 */
 static void fire_stopAllTimers(Fire * const me) {
    QTimeEvt_disarm(&me->recheckTimeEvt);
-   QTimeEvt_disarm(&me->phaseTimeEvt);
-   QTimeEvt_disarm(&me->supportTimeEvt);
 }
 
 /**
- * @brief 软重置 - 保留气瓶物理状态（用于正常流程结束）
+ * @brief 软重置 - 保留气瓶物理状态与已锁存的有命令故障（仅手动复位清除）
  */
 static void fire_softResetChannels(Fire * const me) {
     FireChannel *ch = me->ch;
@@ -1698,15 +1267,6 @@ static void Fire_PublishLevel2(void) {
     if (evt) QACTIVE_PUBLISH(evt, AO_Fire);
 }
 
-static void Fire_PublishReqSupport(void) {
-    QEvt *evt = Q_NEW(QEvt, FIRE_REQ_SUPPORT_SIG);
-    if (evt) QACTIVE_PUBLISH(evt, AO_Fire);
-}
-static void Fire_PublishExtSupport(void) {
-    QEvt *evt = Q_NEW(QEvt, FIRE_EXT_SUPPORT_SIG);
-    if (evt) QACTIVE_PUBLISH(evt, AO_Fire);
-}
-
 /*===========================================================================*/
 /*                              MSH 测试命令                                  */
 /*===========================================================================*/
@@ -1731,13 +1291,9 @@ static const char* fire_stateStr(QStateHandler state) {
         {Q_STATE_CAST(&Fire_l1),         "l1"},
         {Q_STATE_CAST(&Fire_l1_act),     "l1_act"},
         {Q_STATE_CAST(&Fire_l1_recheck), "l1_recheck"},
-        {Q_STATE_CAST(&Fire_l1_reqSup),  "l1_reqSup"},
         {Q_STATE_CAST(&Fire_l2),         "l2"},
-        {Q_STATE_CAST(&Fire_l2_waitSup), "l2_waitSup"},
         {Q_STATE_CAST(&Fire_l2_act),     "l2_act"},
         {Q_STATE_CAST(&Fire_l2_recheck), "l2_recheck"},
-        {Q_STATE_CAST(&Fire_l2_reqSup),  "l2_reqSup"},
-        {Q_STATE_CAST(&Fire_rspSup),     "rspSup"},
         {Q_STATE_CAST(&Fire_extinguish), "extinguish"},
         {Q_STATE_CAST(&Fire_top),        "top"},
         {NULL, "unknown"}
@@ -1819,8 +1375,6 @@ static void fire_cmd_help(void) {
     rt_kprintf("  fire              - Show status\n");
     rt_kprintf("  fire cyl <ch> <s> - Set cyl state (s: n/a/p/e)\n");
     rt_kprintf("  fire fb <ch> <f> <p> - Set feedback\n");
-    rt_kprintf("  fire assist/ack/nak/done - Support simulation\n");
-    rt_kprintf("  fire req          - Send request support\n");
 }
 
 static void fire(int argc, char **argv) {
@@ -1872,48 +1426,6 @@ static void fire(int argc, char **argv) {
             return;
         }
         fire_set_feedback(ch, atoi(argv[3]), atoi(argv[4]));
-        return;
-    }
-    
-    if (rt_strcmp(cmd, "req") == 0) {
-        fire_sendReqSupport();
-        rt_kprintf("Send request support\n");
-        return;
-    }
-    
-    if (rt_strcmp(cmd, "assist") == 0) {
-        QEvt *evt = Q_NEW(QEvt, ASSIST_REQ_SIG);
-        if (evt) {
-            QACTIVE_POST(AO_Fire, evt, (void*)0);
-            rt_kprintf("ASSIST_REQ_SIG\n");
-        }
-        return;
-    }
-    
-    if (rt_strcmp(cmd, "ack") == 0) {
-        QEvt *evt = Q_NEW(QEvt, ASSIST_ACK_SIG);
-        if (evt) {
-            QACTIVE_POST(AO_Fire, evt, (void*)0);
-            rt_kprintf("ASSIST_ACK_SIG\n");
-        }
-        return;
-    }
-    
-    if (rt_strcmp(cmd, "nak") == 0) {
-        QEvt *evt = Q_NEW(QEvt, ASSIST_NAK_SIG);
-        if (evt) {
-            QACTIVE_POST(AO_Fire, evt, (void*)0);
-            rt_kprintf("ASSIST_NAK_SIG\n");
-        }
-        return;
-    }
-    
-    if (rt_strcmp(cmd, "done") == 0) {
-        QEvt *evt = Q_NEW(QEvt, ASSIST_DONE_SIG);
-        if (evt) {
-            QACTIVE_POST(AO_Fire, evt, (void*)0);
-            rt_kprintf("ASSIST_DONE_SIG\n");
-        }
         return;
     }
     

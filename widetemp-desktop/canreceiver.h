@@ -2,6 +2,7 @@
 #define CANRECEIVER_H
 
 #include <QObject>
+#include <QDateTime>
 #include "canparser.h"
 #include <QTimer>
 

@@ -395,16 +395,6 @@
               <FilePath>applications\fire.c</FilePath>
             </File>
             <File>
-              <FileName>ccu.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>applications\ccu.c</FilePath>
-            </File>
-            <File>
-              <FileName>mid_eth.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>applications\mid_eth.c</FilePath>
-            </File>
-            <File>
               <FileName>bms.c</FileName>
               <FileType>1</FileType>
               <FilePath>applications\bms.c</FilePath>

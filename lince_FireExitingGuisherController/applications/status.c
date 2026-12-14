@@ -14,6 +14,7 @@
 #include "config.h"
 #include "signals.h"
 #include "events.h"
+#include "modbus_uptime_protocol.h"
 
 Q_DEFINE_THIS_FILE
 
@@ -26,14 +27,15 @@ typedef struct {
     uint32_t detector_fault;
     uint32_t detector_masked_bits;
     uint32_t detector_online_bits;
+    uint32_t detector_bus_open_bits;
     uint8_t fire_fault[FIRE_CH_NUM];
     
     /* 状态 */
     uint8_t bms_offline     : 1;    /* BMS 离线 */
     uint8_t bms_checksumErr : 1;    /* BMS 校验错误 */
     uint8_t bms_masked      : 1;    /* BMS 被屏蔽 */
-    uint8_t ccu_offline     : 1;    /* CCU/6A 离线 */
-    uint8_t ccu_err         : 1;    /* CCU/6A 通信错误 */
+    uint8_t alarm_l1        : 1;    /* 一级火警锁存位（人工复位前保持） */
+    uint8_t alarm_l2        : 1;    /* 二级火警锁存位（人工复位前保持） */
     uint8_t reserved        : 3;
     uint8_t valve_on_bits;          /* 各通道阀门状态位 */
     uint8_t sys_fault;
@@ -53,6 +55,14 @@ static QState Status_active(Status *me, QEvt const * const e);
 /*==========================================================================*/
 static void Status_led_ctr(uint8_t chx, uint16_t onT, uint16_t offT);
 static void Status_sys_reset(Status *me);
+static void status_update_modbus_snapshot(Status const *me);
+
+/* 单字原子的 Modbus 运行状态/故障快照（供维护口 Modbus 服务读取） */
+static volatile uint32_t modbus_diagnostic_state;
+
+uint32_t status_modbus_diagnostic_state(void) {
+    return modbus_diagnostic_state;
+}
 
 /*==========================================================================*/
 /* 构造函数 */
@@ -90,12 +100,14 @@ static QState Status_initial(Status *me, QEvt const * const e) {
     me->detector_fault          = 0;
     me->detector_masked_bits    = 0;
     me->detector_online_bits    = 0;
+    me->detector_bus_open_bits  = 0;
     rt_memset(me->fire_fault, 0, sizeof(me->fire_fault));
     me->bms_offline             = 1;
+    me->bms_checksumErr         = 0;
     me->bms_masked              = 0;
+    me->alarm_l1                = 0;
+    me->alarm_l2                = 0;
     me->valve_on_bits           = 0;
-    me->ccu_err                 = 0;
-    me->ccu_offline             = 1;
     me->sys_fault               = 0;
     
     Status_led_ctr(POWER_LED, 1000, 0);
@@ -112,11 +124,8 @@ static QState Status_initial(Status *me, QEvt const * const e) {
     QActive_subscribe(&me->super, FIRE_STATUS_SIG);
     QActive_subscribe(&me->super, FB_STATE_SIG);
     QActive_subscribe(&me->super, BTN_CODE_SIG);
-    QActive_subscribe(&me->super, CCU_ERR_SIG);
-    QActive_subscribe(&me->super, CCU_CMD_SIG);
-    QActive_subscribe(&me->super, FIRE_REQ_SUPPORT_SIG);
-    QActive_subscribe(&me->super, FIRE_EXT_SUPPORT_SIG);
     
+    status_update_modbus_snapshot(me);
     return Q_TRAN(&Status_active);
 }
 
@@ -145,6 +154,9 @@ static void status_update_detector(Status *me, DetectorStatusEvt const *evt) {
     
     if (evt->online) me->detector_online_bits |= bit;
     else me->detector_online_bits &= ~bit;
+    
+    if (evt->busBroken) me->detector_bus_open_bits |= bit;
+    else me->detector_bus_open_bits &= ~bit;
 }
 
 /* 检查是否有任一通道灭火故障 */
@@ -163,13 +175,42 @@ static uint8_t status_eval_sys_fault(Status const *me) {
     uint8_t bms_fault = me->bms_offline;
     uint8_t bms_eff = me->bms_masked ? 0U : bms_fault;
     
-    /* CCU/6A 故障 */
-    uint8_t ccu_eff = me->ccu_offline || me->ccu_err;
-    
     /* 灭火故障 */
     uint8_t fire_eff = status_has_fire_fault(me);
 
-    return (det_eff || fire_eff || bms_eff || ccu_eff) ? 1U : 0U;
+    return (det_eff || fire_eff || bms_eff) ? 1U : 0U;
+}
+
+static void status_update_modbus_snapshot(Status const *me) {
+    uint8_t all_fire_fault = 0;
+    for (uint8_t ch = 0; ch < FIRE_CH_NUM; ch++) {
+        all_fire_fault |= me->fire_fault[ch];
+    }
+
+    const uint16_t valve_on = (me->valve_on_bits != 0U) ? 1U : 0U;
+    const uint16_t bus_open = (me->detector_bus_open_bits != 0U) ? 1U : 0U;
+    const uint16_t fault_pressure =
+        (all_fire_fault & (FAULT_UNCMD_PRS_FB | FAULT_PRS_SENSOR)) ? 1U : 0U;
+    const uint16_t act_err =
+        (all_fire_fault & (FAULT_CMD_NO_ACT | FAULT_ACT_SENSOR | FAULT_PRS_SENSOR)) ? 1U : 0U;
+    const uint16_t fault_fb =
+        (all_fire_fault & (FAULT_UNCMD_ACT_FB | FAULT_ACT_SENSOR)) ? 1U : 0U;
+
+    /* 0x0040 状态位：bit15=有效，bit0=一级报警，bit1=二级报警，bit2=阀门开启。
+     * 按国内及欧洲轨交防火规范，alarm_l1/alarm_l2 锁存至人工手动复位。 */
+    const uint16_t status = MODBUS_CCU_SNAPSHOT_VALID |
+                            ((uint16_t)me->alarm_l1 << 0) |
+                            ((uint16_t)me->alarm_l2 << 1) |
+                            (valve_on << 2);
+    /* 0x0041 故障位：bit15=有效，bit0..4=总线开路/BMS超时/压力/动作/反馈故障；
+     * bit5..8 原为 6A/CCU 故障位，已移除 6A 通信，恒为 0。 */
+    const uint16_t faults = MODBUS_CCU_SNAPSHOT_VALID |
+                            (bus_open << 0) |
+                            ((uint16_t)me->bms_offline << 1) |
+                            (fault_pressure << 2) |
+                            (act_err << 3) |
+                            (fault_fb << 4);
+    modbus_diagnostic_state = ((uint32_t)status << 16) | faults;
 }
 
 /* 统一重算 + 去重发布 */
@@ -200,23 +241,6 @@ static void status_recalc(Status *me) {
 /*==========================================================================*/
 static QState Status_active(Status *me, QEvt const * const e) {
     switch(e->sig) {
-        case CCU_CMD_SIG: {
-            CcuCmdEvt const *evt = Q_EVT_CAST(CcuCmdEvt);
-            if(!evt->reset) {
-                return Q_HANDLED();
-            } 
-            if(AO_Led != RT_NULL && AO_Led->prio != 0){
-                QEvt *evt = Q_NEW(QEvt, LED_CLOSE_SIG);
-                if(evt != RT_NULL){
-                    QACTIVE_POST(AO_Led, evt, AO_Status);
-                }
-            }
-            LOG_W("System reset by CCU cmd");
-            rt_thread_mdelay(100);
-            rt_hw_cpu_reset();
-            return Q_HANDLED();
-        }
-        
         case BTN_CODE_SIG:{
             BtnEvt const *evt = Q_EVT_CAST(BtnEvt);
             if(evt->code != BUTTON_LONG){
@@ -243,6 +267,7 @@ static QState Status_active(Status *me, QEvt const * const e) {
                 Status_led_ctr(CONDETECT_LED, 0, 1000);
             }
             status_recalc(me);
+            status_update_modbus_snapshot(me);
             return Q_HANDLED();
         }
         
@@ -256,12 +281,22 @@ static QState Status_active(Status *me, QEvt const * const e) {
             me->bms_checksumErr = evt->checksumErr;
             me->bms_masked = evt->masked;
             status_recalc(me);
+            status_update_modbus_snapshot(me);
             return Q_HANDLED();
         }
 
-        case FIRE_LEVEL1_SIG: 
-        case FIRE_LEVEL2_SIG:
+        /* 按国内及欧洲轨交防火规范，火警状态与面板火警灯必须锁存至人工手动复位，
+         * 不订阅 FIRE_CLEAR_SIG，不允许因现场探测信号回落自动消除火警。 */
+        case FIRE_LEVEL1_SIG:
+            me->alarm_l1 = 1;
             Status_led_ctr(FIRE_LED, 1000, 0);
+            status_update_modbus_snapshot(me);
+            return Q_HANDLED();
+        
+        case FIRE_LEVEL2_SIG:
+            me->alarm_l2 = 1;
+            Status_led_ctr(FIRE_LED, 1000, 0);
+            status_update_modbus_snapshot(me);
             return Q_HANDLED();
         
         case FIRE_VALVE_ON_SIG: {
@@ -275,6 +310,7 @@ static QState Status_active(Status *me, QEvt const * const e) {
                 QEvt *sysEvt = Q_NEW(QEvt, SYS_VALVE_ON_SIG);
                 if (sysEvt) QACTIVE_PUBLISH(sysEvt, &me->super);
             }
+            status_update_modbus_snapshot(me);
             return Q_HANDLED();
         }
         
@@ -287,6 +323,7 @@ static QState Status_active(Status *me, QEvt const * const e) {
                 QEvt *sysEvt = Q_NEW(QEvt, SYS_VALVE_OFF_SIG);
                 if (sysEvt) QACTIVE_PUBLISH(sysEvt, &me->super);
             }
+            status_update_modbus_snapshot(me);
             return Q_HANDLED();
         }
         
@@ -296,6 +333,7 @@ static QState Status_active(Status *me, QEvt const * const e) {
                 me->fire_fault[ch] = evt->cylFault[ch];
             }
             status_recalc(me);
+            status_update_modbus_snapshot(me);
             return Q_HANDLED();
         }
         
@@ -305,31 +343,6 @@ static QState Status_active(Status *me, QEvt const * const e) {
             else Status_led_ctr(MAINTAIN_LED, 0, 1000);
             return Q_HANDLED();
         }
-        
-        case CCU_ERR_SIG: {
-            CcuErrEvt const *evt = Q_EVT_CAST(CcuErrEvt);
-            
-            me->ccu_offline = evt->offline;
-            me->ccu_err = evt->tx_err;
-            
-            if (!evt->offline) {
-                Status_led_ctr(CON6A_LED, 500, 500);
-            } else {
-                Status_led_ctr(CON6A_LED, 0, 1000);
-            }
-            
-            status_recalc(me);
-            return Q_HANDLED();
-        }
-        
-        
-        case FIRE_REQ_SUPPORT_SIG:
-            Status_led_ctr(REQ_LED, 1000, 0);
-            return Q_HANDLED();
-        
-        case FIRE_EXT_SUPPORT_SIG:
-            Status_led_ctr(REQ_LED, 0, 1000);
-            return Q_HANDLED();
         
         default: 
             return Q_SUPER(&QHsm_top);
@@ -353,9 +366,12 @@ static void Status_led_ctr(uint8_t chx, uint16_t onT, uint16_t offT) {
 
 static void Status_sys_reset(Status *me) {
     LOG_I("System reset");
+    me->alarm_l1 = 0;
+    me->alarm_l2 = 0;
     QEvt *evt = Q_NEW(QEvt, SYS_RESET_SIG);
     if (evt) QACTIVE_PUBLISH(evt, &me->super);
     Status_led_ctr(FIRE_LED, 0, 1000);
+    status_update_modbus_snapshot(me);
 }
 
 /*==========================================================================*/
@@ -378,14 +394,12 @@ static void status(int argc, char **argv){
     if (me->sys_fault) {
         uint32_t det_eff = me->detector_fault & ~me->detector_masked_bits;
         uint8_t bms_eff = me->bms_masked ? 0U : me->bms_offline;
-        uint8_t ccu_eff = me->ccu_offline || me->ccu_err;
         uint8_t fire_eff = status_has_fire_fault(me);
         
         rt_kprintf("  Fault Source  : ");
         if (det_eff) rt_kprintf("DETECTOR ");
         if (bms_eff) rt_kprintf("BMS ");
         if (fire_eff) rt_kprintf("FIRE ");
-        if (ccu_eff) rt_kprintf("CCU ");
         rt_kprintf("\n");
     }
     
