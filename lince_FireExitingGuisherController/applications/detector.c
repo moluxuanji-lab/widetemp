@@ -937,6 +937,8 @@ static void Detector_cmdMask(int argc, char **argv){
        return;
    }
    
+   if (!Paras_check_legacy_edit())
+       return;
    ParasSetEvt * const evt = Q_NEW(ParasSetEvt, PARAS_SET_REQ_SIG);
    if(evt == RT_NULL){
        rt_kprintf("Err:OOM\n");

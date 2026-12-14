@@ -13,7 +13,7 @@ class TftpClientWidget : public QWidget
     Q_OBJECT
 
 public:
-    explicit TftpClientWidget(QWidget *parent = nullptr);
+    explicit TftpClientWidget(QWidget *parent = nullptr,quint16 serverPort = 69);
     ~TftpClientWidget();
 
 private slots:
@@ -32,10 +32,12 @@ private slots:
 private:
     Ui::TftpClientWidget *ui;
     TftpClientWorker *m_worker;
+    const quint16 m_serverPort;
 
     QString downloadDir() const;        // ./downloaded_logs
     int m_logLineNo = 0;
     QStringList m_selectedLogFileNames; //文件名列表
+    QHostAddress m_logSelectionTarget;
     int m_downloadIndex = 0;            //当前下载到第几个
 
     enum class UiTransferKind { None, UploadProgram, DownloadLog };

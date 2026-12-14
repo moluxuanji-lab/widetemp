@@ -537,6 +537,8 @@ static void Led_cmdBright(int argc, char **argv) {
         rt_kprintf("Paras not ready\n");
         return;
     }
+    if (!Paras_check_legacy_edit())
+        return;
     int val = atoi(argv[2]);
     if (val < 0) val = 0; if (val > 100) val = 100;
     
@@ -546,7 +548,7 @@ static void Led_cmdBright(int argc, char **argv) {
         evt->change_flags = CFG_CHG_BRIGHT;
         evt->reply_to = RT_NULL;
         QACTIVE_POST(AO_Paras, &evt->super, RT_NULL);
-        rt_kprintf("Bright->%d%%\n", val);
+        rt_kprintf("Posted bright=%d%% (apply/save not confirmed)\n", val);
     }
 }
 

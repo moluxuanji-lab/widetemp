@@ -23,7 +23,8 @@ Q_DEFINE_THIS_FILE
 #define DBG_LVL     DBG_INFO
 #include <rtdbg.h>
 #include "config_store_flashdb.h"
-static bool production_config_loaded;
+/* The active source is fixed at boot, even after staging a full replacement. */
+static enum { SETTING_LEGACY, SETTING_PRODUCTION, SETTING_RECOVERY } setting_source;
 static struct rt_mutex production_db_lock;
 static bool production_config_ready;
 static ConfigStoreCache production_config_cache = { .result = CONFIG_STORE_IO_ERROR };
@@ -47,8 +48,8 @@ struct record {
 };
 
 struct running {
-   rt_uint64_t run_time;      /* µ•Œª£∫∑÷÷” */
-   rt_uint64_t fault_time;    /* µ•Œª£∫∑÷÷” */
+   rt_uint64_t run_time;      /* Âçï‰ΩçÔºöÂàÜÈíü */
+   rt_uint64_t fault_time;    /* Âçï‰ΩçÔºöÂàÜÈíü */
    rt_uint32_t reboot_times;
 };
 
@@ -159,6 +160,14 @@ ConfigStoreResult paras_production_config_write(const ConfigStore *next)
     return result;
 }
 
+bool Paras_check_legacy_edit(void)
+{
+    if (setting_source != SETTING_RECOVERY)
+        return true;
+    rt_kprintf("Rejected: both configs invalid at boot; write full config via maintenance and reboot.\n");
+    return false;
+}
+
 /* ========================= flash worker (merge/overwrite) ========================= */
 #define PFLAG_RECORD        (1u<<0)
 #define PFLAG_RUNNING       (1u<<1)
@@ -169,7 +178,7 @@ static rt_thread_t paras_flash_th = RT_NULL;
 static rt_event_t paras_evt = RT_NULL;
 static rt_mutex_t paras_wlock = RT_NULL;
 
-/* ª∫¥Ê«¯£∫±£¥Ê"◊Ó–¬“™–¥»Îflashµƒ ˝æ›" */
+/* ÁºìÂ≠òÂå∫Ôºö‰øùÂ≠ò"ÊúÄÊñ∞Ë¶ÅÂÜôÂÖ•flashÁöÑÊï∞ÊçÆ" */
 static struct record  wr_record;
 static struct running wr_running;
 static bool wr_running_ready;
@@ -182,7 +191,7 @@ static bool legacy_setting_ready;
 
 static bool setting_baseline_ready(void)
 {
-    if (production_config_loaded)
+    if (setting_source == SETTING_PRODUCTION)
         return true;
     rt_mutex_take(paras_wlock, RT_WAITING_FOREVER);
     const bool ready = legacy_setting_ready;
@@ -193,7 +202,7 @@ static bool setting_baseline_ready(void)
 static void write_legacy_setting(Paras *me, const struct setting *setting)
 {
     /* An isolated read candidate must not persist its overlay to fallback keys. */
-    if (production_config_loaded)
+    if (setting_source != SETTING_LEGACY)
         return;
     if (fdb_write_kv_blob(me, KV_SETTING_BLOB_NAME, setting, sizeof(*setting)) != RT_EOK ||
         setting_baseline_ready())
@@ -362,7 +371,7 @@ static void paras_flash_post_reset_all(Paras *me) {
    rt_event_send(paras_evt, PFLAG_RESET_ALL);
 }
 
-/* ======================== ≈‰÷√±‰ªØºÏ≤‚ ======================== */
+/* ======================== ÈÖçÁΩÆÂèòÂåñÊ£ÄÊµã ======================== */
 
 static uint16_t setting_diff(const struct setting *old_cfg, const struct setting *new_cfg) {
     uint16_t flags = CFG_CHG_NONE;
@@ -527,6 +536,8 @@ static QState paras_active(Paras *me, QEvt const * const e) {
             return Q_HANDLED();
 
         case PARAS_RESET_SIG:
+            if (setting_source == SETTING_RECOVERY)
+                return Q_HANDLED();
             paras_reset_default(me);
             paras_flash_post_reset_all(me);
             paras_pub_setting_change(me, CFG_CHG_ALL);
@@ -536,7 +547,9 @@ static QState paras_active(Paras *me, QEvt const * const e) {
             ParasSetEvt const *evt = Q_EVT_CAST(ParasSetEvt);
             uint16_t request_flags = evt->change_flags;
             uint16_t applied = CFG_CHG_NONE;
-            if (!setting_baseline_ready()) {
+            if (setting_source == SETTING_RECOVERY) {
+                LOG_W("setting update rejected: production configuration recovery");
+            } else if (!setting_baseline_ready()) {
                 /* Inferred changes depend on an unreadable baseline. Even an
                  * explicit full update must pass every existing field check. */
                 const uint16_t fields = CFG_CHG_SMOKE_PRE | CFG_CHG_TEMP_WARN | CFG_CHG_TEMP_ALARM |
@@ -718,11 +731,12 @@ int db_paras_init(void) {
           (unsigned)me->setting.detector_mask, (unsigned)me->setting.bms_mask);
     
     ConfigStore stored;
-    bool present = false;
-    const ConfigStoreResult status = config_store_flashdb_load_domain(
-        &me->db, CONFIG_STORE_FLASHDB_PRODUCTION, &stored, &present);
-    if (status == CONFIG_STORE_OK && present) {
-        production_config_loaded = true;
+    bool present = false, both_invalid = false;
+    const ConfigStoreResult status = config_store_flashdb_load_state(
+        &me->db, CONFIG_STORE_FLASHDB_PRODUCTION, &stored, &present, &both_invalid);
+    setting_source = SETTING_LEGACY;
+    if (status == CONFIG_STORE_OK && (present || both_invalid)) {
+        setting_source = both_invalid ? SETTING_RECOVERY : SETTING_PRODUCTION;
         me->setting.node = (uint8_t)stored.node;
         me->setting.smokepre = stored.smoke;
         me->setting.tempWarn = (uint8_t)stored.warn;
@@ -731,7 +745,10 @@ int db_paras_init(void) {
         me->setting.bms_mask = (uint8_t)stored.bms_mask;
         me->setting.cabinet_id = (uint8_t)stored.cabinet;
         me->setting.bright = (uint8_t)stored.brightness;
-        LOG_I("production configuration loaded");
+        if (both_invalid)
+            LOG_W("both saved production configurations are invalid; using built-in defaults");
+        else
+            LOG_I("production configuration loaded");
     } else if (status != CONFIG_STORE_OK) {
         LOG_W("production configuration unavailable: %d", (int)status);
     }
@@ -740,7 +757,7 @@ int db_paras_init(void) {
         (uint16_t)(me->setting.detector_mask >> 16), (uint16_t)me->setting.detector_mask,
         me->setting.bms_mask, me->setting.cabinet_id, me->setting.bright
     };
-    const ConfigStoreResult cache_status = status == CONFIG_STORE_OK && !present && legacy_status != RT_EOK
+    const ConfigStoreResult cache_status = status == CONFIG_STORE_OK && !present && !both_invalid && legacy_status != RT_EOK
         ? CONFIG_STORE_IO_ERROR : status;
     config_store_cache_seed(&production_config_cache, cache_status, present, &stored, &active);
     production_config_ready = true;
@@ -754,12 +771,12 @@ int db_paras_init(void) {
 INIT_ENV_EXPORT(db_paras_init);
 
 /*==========================================================================*/
-/* MSH µ˜ ‘√¸¡Ó */
+/* MSH Ë∞ÉËØïÂëΩ‰ª§ */
 /*==========================================================================*/
 #define PARAS_USING_MSH
 #if defined(FINSH_USING_MSH) && defined(PARAS_USING_MSH)
 
-/* ∏Ò ΩªØ ±º‰£∫∑÷÷” -> "Xd HH:MM" */
+/* Ê†ºÂºèÂåñÊó∂Èó¥ÔºöÂàÜÈíü -> "Xd HH:MM" */
 static void fmt_time(rt_uint64_t mins, char *buf, size_t len) {
     rt_uint32_t d = (rt_uint32_t)(mins / 1440);
     rt_uint32_t h = (rt_uint32_t)((mins % 1440) / 60);
@@ -814,6 +831,8 @@ static void paras_cmd_set(Paras *me, int argc, char **argv) {
         return;
     }
     
+    if (!Paras_check_legacy_edit())
+        return;
     ParasSetEvt *evt = Q_NEW(ParasSetEvt, PARAS_SET_REQ_SIG);
     if (evt == RT_NULL) return;
     
@@ -867,10 +886,12 @@ static void paras(int argc, char **argv) {
         paras_cmd_set(me, argc, argv);
     }
     else if (rt_strcmp(cmd, "reset") == 0) {
-        if (AO_Paras && AO_Paras->prio) {
+        if (AO_Paras && AO_Paras->prio && Paras_check_legacy_edit()) {
             QEvt *evt = Q_NEW(QEvt, PARAS_RESET_SIG);
-            if (evt) QACTIVE_POST(AO_Paras, evt, RT_NULL);
-            rt_kprintf("Reset sent\n");
+            if (evt) {
+                QACTIVE_POST(AO_Paras, evt, RT_NULL);
+                rt_kprintf("Reset posted (apply/save not confirmed)\n");
+            }
         }
     }
     else if (rt_strcmp(cmd, "help") == 0 || rt_strcmp(cmd, "?") == 0) {

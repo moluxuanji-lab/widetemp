@@ -1,5 +1,11 @@
 #include "configmanager.h"
+#include "localpreferences.h"
+#include "maintenanceendpoint.h"
+#include "detectorreadoutstyle.h"
+#include "readonly_ini_fixture.h"
 
+#include <QDirIterator>
+#include <QProcess>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -12,6 +18,8 @@ private slots:
     void defaults();
     void persistenceAndInvalidInput();
     void badStoredData();
+    void oneLocalFileSurvivesRestart();
+    void failedSaveRetainsPersistedTarget();
 };
 
 void NetworkSettingsTest::defaults()
@@ -101,5 +109,153 @@ void NetworkSettingsTest::badStoredData()
     QCOMPARE(result.allowedIPs.size(), 6);
 }
 
-QTEST_GUILESS_MAIN(NetworkSettingsTest)
+void NetworkSettingsTest::oneLocalFileSurvivesRestart()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
+
+    // Existing installations still use the old file and on-disk keys.
+    const QString expectedFile = QDir(dir.path()).filePath(QStringLiteral("widetemp/czxmhxt.ini"));
+    {
+        QSettings legacy(expectedFile, QSettings::IniFormat);
+        legacy.setValue(QStringLiteral("appearance/dark"), false);
+        legacy.sync();
+        QCOMPARE(legacy.status(), QSettings::NoError);
+    }
+    QCOMPARE(LocalPreferences::themeChoice(), 0);
+
+    LocalNetworkSettings input;
+    input.udpPort = 19700;
+    input.canRxPort = 19701;
+    input.timeoutSec = 23;
+    QVERIFY(ConfigManager::saveNetworkSettings(input).isEmpty());
+    using namespace WidetempMaintenance;
+    QCOMPARE(savedAddress().toString(),QString::fromLatin1(Address));
+    QVERIFY(saveAddress(QStringLiteral("127.0.0.1")).isEmpty());
+    for (const auto &bad : {QStringLiteral("127.1"),QStringLiteral("300.2.3.4"),
+                            QStringLiteral("224.0.0.1"),QStringLiteral("::1"),QStringLiteral("127.0.0.1:502")}) {
+        QVERIFY(!saveAddress(bad).isEmpty());
+        QCOMPARE(savedAddress().toString(),QStringLiteral("127.0.0.1"));
+    }
+    QVERIFY(saveAddress(QStringLiteral("127.0.0.2")).isEmpty());
+    QVERIFY(LocalPreferences::saveThemeChoice(1));
+    QCOMPARE(LocalPreferences::saveDetectorDisplayCount(6), 6);
+    {
+        namespace Style=DetectorReadoutStyle;
+        Style::Units units{};
+        units[Style::Temperature]={1,QString{}};
+        units[Style::Smoke]={3,QString{}};
+        units[Style::Co]={3,QStringLiteral("本地标记")};
+        QVERIFY(Style::save(units).isEmpty());
+        for (const auto &bad : {QStringLiteral("ppb"),QStringLiteral("<b>"),
+                                QStringLiteral("a\nb"),QString(17,QLatin1Char('x'))}) {
+            units[Style::Co].custom=bad;
+            QVERIFY(!Style::save(units).isEmpty());
+            QCOMPARE(Style::label(Style::Co,Style::saved()[Style::Co]),QStringLiteral("本地标记"));
+        }
+        QVERIFY(!Style::validateCustom(Style::Temperature,QStringLiteral("℉")).isEmpty());
+        QVERIFY(!Style::validateCustom(Style::Smoke,QStringLiteral("µg/m³")).isEmpty());
+        QCOMPARE(Style::formatNumber(36.8),QStringLiteral("36.8"));
+        QCOMPARE(Style::formatNumber(12),QStringLiteral("12.0"));
+        QCOMPARE(Style::formatNumber(8),QStringLiteral("8.0"));
+    }
+    {
+        auto store = LocalPreferences::open();
+        store.sync();
+        QCOMPARE(store.status(), QSettings::NoError);
+    }
+
+    QDirIterator files(dir.path(), QDir::Files, QDirIterator::Subdirectories);
+    QVERIFY(files.hasNext());
+    QCOMPARE(QDir::cleanPath(files.next()), QDir::cleanPath(expectedFile));
+    QVERIFY(!files.hasNext());
+
+    QProcess reopened;
+    reopened.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--read-local-preferences"), dir.path()});
+    QVERIFY2(reopened.waitForFinished(), qPrintable(reopened.errorString()));
+    QCOMPARE(reopened.exitStatus(), QProcess::NormalExit);
+    QCOMPARE(reopened.exitCode(), 0);
+}
+
+void NetworkSettingsTest::failedSaveRetainsPersistedTarget()
+{
+#ifndef Q_OS_UNIX
+    QSKIP("Read-only INI fixture uses POSIX directory permissions");
+#else
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+    using namespace WidetempMaintenance;
+    QVERIFY(saveAddress(QStringLiteral("127.0.0.1")).isEmpty());
+    QVERIFY(LocalPreferences::saveThemeChoice(1));
+    QCOMPARE(LocalPreferences::saveDetectorDisplayCount(7),7);
+    LocalNetworkSettings net;
+    net.udpPort=19041;
+    QVERIFY(ConfigManager::saveNetworkSettings(net).isEmpty());
+    QVERIFY(LocalPreferences::saveValues({{QStringLiteral("test/path/child"),12}}));
+    const auto fileName=LocalPreferences::open().fileName();
+    QFile file(fileName);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto bytes=file.readAll();
+    file.close();
+    ReadOnlyIni ro(fileName);
+    QVERIFY(ro.lock());
+    if (!ro.effective())
+        QSKIP("Effective privileges bypass the isolated read-only fixture");
+    QVERIFY(!saveAddress(QStringLiteral("127.0.0.2")).isEmpty());
+    QCOMPARE(savedAddress().toString(),QStringLiteral("127.0.0.1"));
+    QVERIFY(!LocalPreferences::saveThemeChoice(0));
+    QCOMPARE(LocalPreferences::themeChoice(),1);
+    QCOMPARE(LocalPreferences::saveDetectorDisplayCount(1),7);
+    net.udpPort=19042;
+    QVERIFY(!ConfigManager::saveNetworkSettings(net).isEmpty());
+    QCOMPARE(ConfigManager::savedNetworkSettings().udpPort,19041);
+    QVERIFY(!LocalPreferences::saveValues({{QStringLiteral("test/path"),99}}));
+    QVERIFY(!LocalPreferences::readValue(QStringLiteral("test/path")).isValid());
+    QCOMPARE(LocalPreferences::readValue(QStringLiteral("test/path/child")).toInt(),12);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(),bytes);
+    file.close();
+    const auto reopen=[&](const QString &expected) {
+        QProcess child;
+        child.start(QCoreApplication::applicationFilePath(),
+                    {QStringLiteral("--read-target"),dir.path(),expected});
+        QVERIFY(child.waitForFinished());
+        QCOMPARE(child.exitStatus(),QProcess::NormalExit);
+        QCOMPARE(child.exitCode(),0);
+    };
+    reopen(QStringLiteral("127.0.0.1"));
+    ro.restore();
+    QVERIFY(saveAddress(QStringLiteral("127.0.0.2")).isEmpty());
+    QCOMPARE(savedAddress().toString(),QStringLiteral("127.0.0.2"));
+    reopen(QStringLiteral("127.0.0.2"));
+#endif
+}
+
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    const auto arguments = app.arguments();
+    if (arguments.size()==4 && arguments.at(1)==QStringLiteral("--read-target")) {
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,arguments.at(2));
+        return WidetempMaintenance::savedAddress().toString()==arguments.at(3) ? 0 : 1;
+    }
+    if (arguments.size() == 3 && arguments.at(1) == QStringLiteral("--read-local-preferences")) {
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, arguments.at(2));
+        const auto network = ConfigManager::savedNetworkSettings();
+        namespace Style=DetectorReadoutStyle;
+        const auto units=Style::saved();
+        return network.udpPort == 19700 && network.canRxPort == 19701 && network.timeoutSec == 23
+               && LocalPreferences::themeChoice() == 1 && LocalPreferences::detectorDisplayCount() == 6
+               && WidetempMaintenance::savedAddress().toString()==QStringLiteral("127.0.0.2")
+               && Style::label(Style::Temperature,units[Style::Temperature])==QStringLiteral("°C")
+               && Style::label(Style::Smoke,units[Style::Smoke])==QStringLiteral("%")
+               && Style::label(Style::Co,units[Style::Co])==QStringLiteral("本地标记")
+            ? 0 : 1;
+    }
+    NetworkSettingsTest test;
+    return QTest::qExec(&test, argc, argv);
+}
+
 #include "settings_test.moc"
