@@ -55,7 +55,7 @@ void tftp_transfer_err(struct tftp_xfer *xfer, uint16_t err_no, const char *err_
         str_len = 512;
     }
     /* maloc mem */
-    snd_packet = malloc(str_len + 5);
+    snd_packet = malloc(str_len + 4);
     if (snd_packet == NULL)
     {
         return;
@@ -64,9 +64,8 @@ void tftp_transfer_err(struct tftp_xfer *xfer, uint16_t err_no, const char *err_
     // Send err msg.
     snd_packet[0] = htons(TFTP_CMD_ERROR);
     snd_packet[1] = htons(err_no);
-    memcpy((char *)&snd_packet[2], err_msg, str_len);
-    ((char *)&snd_packet[2])[str_len] = '\0';
-    sendto(xfer->sock, snd_packet, str_len + 5, 0, (struct sockaddr *)&_private->sender, sizeof(struct sockaddr_in));
+    strncpy((char *)&snd_packet[2], err_msg, str_len);
+    sendto(xfer->sock, snd_packet, str_len + 4, 0, (struct sockaddr *)&_private->sender, sizeof(struct sockaddr_in));
     free(snd_packet);
 }
 
