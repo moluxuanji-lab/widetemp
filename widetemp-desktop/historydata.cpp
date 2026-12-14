@@ -339,33 +339,26 @@ bool LocalStore::clearBatch(ClearProgress &progress, QString &error)
         m_db.rollback();
         return false;
     };
+    // Under the writer lock, stop if another connection committed since the
+    // first batch. A deleted boundary row might otherwise be reused.
+    if (!q.exec(QStringLiteral("PRAGMA data_version")) || !q.next())
+        return fail();
+    const qint64 version = q.value(0).toLongLong();
+    q.finish();
+    if (progress.through && version != progress.dataVersion) {
+        fail();
+        error = QStringLiteral("History changed in another session. Please confirm again.");
+        return false;
+    }
     if (!progress.through) {
-        if (!q.exec(QStringLiteral("SELECT id,observed_utc FROM sample_v1 ORDER BY id DESC LIMIT 1")))
+        if (!q.exec(QStringLiteral("SELECT COALESCE(MAX(id), 0) FROM sample_v1")) || !q.next())
             return fail();
-        if (q.next()) {
-            progress.through = q.value(0).toLongLong();
-            progress.lastTimestamp = q.value(1).toString();
-        } else if (q.lastError().isValid()) {
-            return fail();
-        } else {
-            progress.through = 0;
-        }
-        q.finish();
-    } else {
-        if (!q.prepare(QStringLiteral("SELECT observed_utc FROM sample_v1 WHERE id=?")))
-            return fail();
-        q.addBindValue(*progress.through);
-        if (!q.exec())
-            return fail();
-        if (!q.next() || q.value(0).toString() != progress.lastTimestamp) {
-            fail();
-            error = QStringLiteral("History changed in another session. Please confirm again.");
-            return false;
-        }
+        progress.through = q.value(0).toLongLong();
+        progress.dataVersion = version;
         q.finish();
     }
-    // Retain the largest existing id until the last batch. A new sample
-    // cannot reuse an id in the cleared range while we yield to the UI.
+    // Deletion is ordered by id, so same-connection appends get larger ids
+    // while a batch still leaves any rows inside the snapshot.
     if (!q.prepare(QStringLiteral(
             "DELETE FROM sample_v1 WHERE id IN (SELECT id FROM sample_v1"
             " WHERE id <= ? ORDER BY id LIMIT ?)")))

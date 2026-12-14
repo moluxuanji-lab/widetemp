@@ -15,8 +15,8 @@ constexpr int CleanupRows = 256;
 constexpr int ManualCleanupRows = 1024;
 
 struct ClearProgress {
-    std::optional<qint64> through; // Frozen at confirmation, not at each batch.
-    QString lastTimestamp;
+    std::optional<qint64> through; // Frozen in the first write transaction.
+    qint64 dataVersion = 0; // SQLite connection-local version of external commits.
     qint64 removed = 0;
     bool more = false;
 };

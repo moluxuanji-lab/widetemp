@@ -475,12 +475,12 @@ void HistoryWidget::confirmClear()
     const int remaining = m_cleanupTimer->remainingTime();
     m_cleanupTimer->stop();
     QMessageBox box(QMessageBox::Warning, tr("清空本机历史？"),
-                    tr("将分批删除确认时保存的全部本机记录，不仅是表格中的最近记录。"
-                       "删除后无法恢复。新采集的记录、MCU 日志和已导出的 CSV 不受影响。"),
+                    tr("确认后，将分批删除清理开始时已入库的本机记录，不仅是表格中的最近记录。"
+                       "清理开始后新增的记录、MCU 日志和已导出的 CSV 不受影响。删除后无法恢复。"),
                     QMessageBox::Cancel, this);
     box.setTextFormat(Qt::PlainText);
     box.setInformativeText(tr("数据库：%1\n共用这份数据库的其他用户也会受影响。"
-                              "请等待清理完成，中途退出只会删除已完成的批次。")
+                              "其他窗口写入时将停止清理；已完成的批次不会撤销。")
                            .arg(QDir::toNativeSeparators(m_localStore->filePath())));
     auto confirm = box.addButton(tr("清空本机历史"), QMessageBox::DestructiveRole);
     box.setDefaultButton(QMessageBox::Cancel);
@@ -496,7 +496,7 @@ void HistoryWidget::confirmClear()
     m_reclaiming = false;
     m_sweepTime = {};
     m_removedOldRows = false;
-    cleanupStep(); // Snapshot before yielding to new samples.
+    cleanupStep(); // Define the deletion set in the first transaction.
 }
 
 void HistoryWidget::cleanupStep()
@@ -536,7 +536,7 @@ void HistoryWidget::cleanupStep()
             m_localTable->replace({});
             refreshLocal();
         }
-        status(ok ? tr("已清空确认时的本机历史，共删除 %1 行。").arg(count)
+        status(ok ? tr("已清空清理开始时的本机历史，共删除 %1 行。").arg(count)
                   : tr("本机历史未清空，已删除 %1 行：%2").arg(count).arg(error));
         m_reclaiming = ok;
     } else {

@@ -3,6 +3,7 @@
 #include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <algorithm>
 #include <limits>
 
 class HistoryTest : public QObject
@@ -202,6 +203,38 @@ private slots:
         QVERIFY(store.append(sample, error)); // id 1 may be reused.
         QVERIFY(store.clearBatch(last, error));
         QCOMPARE(store.recent(error).size(), 1);
+    }
+
+    void manualClearStopsWhenAnotherWindowWrites()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("shared-clear.sqlite");
+        History::LocalStore clearing(path);
+        History::LocalStore writer(path);
+        QVERIFY(clearing.isOpen());
+        QVERIFY(writer.isOpen());
+        QString error;
+        History::LocalSample sample;
+        sample.observedAt = QDateTime::currentDateTimeUtc();
+        sample.detector = 1;
+        sample.temperature = 15;
+        for (int i = 0; i <= History::ManualCleanupRows; ++i)
+            QVERIFY(clearing.append(sample, error));
+        History::ClearProgress progress;
+        QVERIFY2(clearing.clearBatch(progress, error), qPrintable(error));
+        QVERIFY(progress.more);
+        QCOMPARE(progress.removed, qint64(History::ManualCleanupRows));
+
+        sample.temperature = 27;
+        QVERIFY(writer.append(sample, error));
+        QVERIFY(!clearing.clearBatch(progress, error));
+        QVERIFY(!error.isEmpty());
+        QCOMPARE(progress.removed, qint64(History::ManualCleanupRows));
+        const auto remaining = writer.recent(error);
+        QCOMPARE(remaining.size(), 2);
+        QVERIFY(std::any_of(remaining.cbegin(), remaining.cend(),
+                           [](const auto &row) { return row.temperature == 27.0; }));
     }
 
     void sqliteReleasesFreePages()
