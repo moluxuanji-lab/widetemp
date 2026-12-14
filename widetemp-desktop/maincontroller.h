@@ -19,7 +19,7 @@ public:
     NetworkManager* networkManager() const { return m_networkManager; }
 
 public slots:
-    void startCanMonitoring();  // CAN MCU→BMS
+    bool startCanMonitoring();  // CAN MCU→BMS
     void stopCanMonitoring();
 
 private slots:

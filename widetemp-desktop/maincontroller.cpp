@@ -13,7 +13,7 @@ MainController::MainController(QObject *parent)
             this, &MainController::onCanUdpReceived);
 }
 
-void MainController::startCanMonitoring()
+bool MainController::startCanMonitoring()
 {
     auto cfg = ConfigManager::instance();
     quint16 canPort = 0;
@@ -24,6 +24,7 @@ void MainController::startCanMonitoring()
     emit signalStatusChanged(okCan
                                  ? QString("CAN监听已启动 port=%1").arg(canPort)
                                  : "CAN监听启动失败");
+    return okCan;
 }
 
 void MainController::stopCanMonitoring()

@@ -312,6 +312,10 @@ static QState Fire_top(Fire * const me, QEvt const * const e) {
             fire_closeAllCylinders(me);
             fire_stopAllTimers(me);
             fire_hardResetChannels(me);
+            me->alarmLevel  = ALARM_NORM;
+            me->bmsLevel    = ALARM_NORM;
+            rt_memset(me->detectorLevel, ALARM_NORM, sizeof(me->detectorLevel));
+            me->recheckType = RECHECK_NORMAL;
             Fire_PublishNormal();
             return Q_TRAN(&Fire_idle);
        
@@ -339,12 +343,15 @@ static QState Fire_idle(Fire * const me, QEvt const * const e) {
             return Q_HANDLED();
        
         case FIRE_FB_CHECK_SIG: {
-            /* 待机时只做无命令故障检测 */
+            /* 待机时做无命令故障检测；若火警仍在持续且气瓶恢复可用，则立即触发喷放 */
             FireChannel *ch = me->ch;
             for (uint8_t i = 0; i < FIRE_CH_NUM; i++, ch++) {
                 if (!ch->valveCmd && ch->state != CYL_STATE_EMPTY) {
                     fire_checkUncmdFault(me, i);
                 }
+            }
+            if (me->alarmLevel >= ALARM_L1 && fire_countAvailableCyl(me) > 0) {
+                return fire_enterAlarmFromIdle(me, me->alarmLevel);
             }
             return Q_HANDLED();
         }

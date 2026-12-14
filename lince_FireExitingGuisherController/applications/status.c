@@ -344,6 +344,10 @@ static QState Status_active(Status *me, QEvt const * const e) {
             return Q_HANDLED();
         }
         
+        case STATUS_RESET_REQ_SIG:
+            Status_sys_reset(me);
+            return Q_HANDLED();
+        
         default: 
             return Q_SUPER(&QHsm_top);
     }
@@ -384,7 +388,14 @@ static void status(int argc, char **argv){
     Status *me = &Status_inst;
     
     if (argc >= 2 && rt_strcmp(argv[1], "reset") == 0) {
-        Status_sys_reset(me);
+        if (AO_Status == RT_NULL || AO_Status->prio == 0) {
+            LOG_E("AO_Status not ready");
+            return;
+        }
+        QEvt *evt = Q_NEW(QEvt, STATUS_RESET_REQ_SIG);
+        if (evt != RT_NULL) {
+            QACTIVE_POST(AO_Status, evt, (void *)0);
+        }
         return;
     }
 

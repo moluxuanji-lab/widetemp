@@ -101,6 +101,7 @@ enum AppSignals {
     FIRE_TEMP_RECHECK_SIG,               /* 温度复检 */
 
     /* ======================== Status 模块信号 ======================== */
+    STATUS_RESET_REQ_SIG,           /* posted：请求执行系统热复位（MSH -> Status AO）*/
     SYS_RESET_SIG,                  /* publish：热复位 */
     SYS_FAULT_SIG,                  /* publish：系统总故障状态变化（0无/1有）*/
     SYS_VALVE_ON_SIG,               /* publish：电磁阀打开 */

@@ -240,8 +240,8 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     connection->addRow(tr("连接目标"),m_targetState);
     refreshMaintenanceTarget();
     connection->addRow(tr("运行时间（秒）"), m_value);
-    connection->addRow(tr("板卡状态（CCU 快照）"), m_boardStatus);
-    connection->addRow(tr("板卡故障（CCU 快照）"), m_boardFaults);
+    connection->addRow(tr("板卡状态"), m_boardStatus);
+    connection->addRow(tr("板卡故障"), m_boardFaults);
     connection->addRow(new MaintenanceCommands(
         {m_connectButton, m_disconnectButton, restartButton}, connection->parentWidget()));
 
@@ -541,8 +541,7 @@ void ModbusUptimeWidget::receiveRead()
                 : tr("未知（尚无快照）"));
             m_boardFaults->setText(faults & SnapshotValid
                 ? summary(faults, {tr("总线开路"), tr("BMS 通信超时"), tr("压力故障"), tr("动作故障"),
-                                  tr("反馈故障"), tr("CCU 离线"), tr("CCU 发送故障"), tr("CCU 接收故障"),
-                                  tr("CCU 校验故障")}, tr("快照未报告故障"))
+                                  tr("反馈故障")}, tr("未报告故障"))
                 : tr("未知（尚无快照）"));
         }
         m_startupDeadline.stop();
