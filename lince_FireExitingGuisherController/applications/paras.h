@@ -10,7 +10,12 @@
 #define _PARAS_H
 
 
+#include <stdbool.h>
+
 extern QActive * const AO_Paras;
+
+/* MSH writers: refuse and explain a boot-time recovery before posting. */
+bool Paras_check_legacy_edit(void);
 
 void Paras_ctor(void);
 void Paras_start(QPrioSpec const prioSpec,
