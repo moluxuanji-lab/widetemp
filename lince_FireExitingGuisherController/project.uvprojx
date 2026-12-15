@@ -455,6 +455,16 @@
               <FilePath>applications\modbus_uptime_server.c</FilePath>
             </File>
             <File>
+              <FileName>tftp_policy.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>applications\tftp_policy.c</FilePath>
+            </File>
+            <File>
+              <FileName>tftp_service.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>applications\tftp_service.c</FilePath>
+            </File>
+            <File>
               <FileName>status.c</FileName>
               <FileType>1</FileType>
               <FilePath>applications\status.c</FilePath>
