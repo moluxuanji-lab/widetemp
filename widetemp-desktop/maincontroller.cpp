@@ -6,55 +6,14 @@ MainController::MainController(QObject *parent)
     : QObject(parent)
 {
     m_networkManager = new NetworkManager(this);
-    m_dataParser = new DataParser(this);
-
-    connect(this, &MainController::signalDeviceStatusUpdate,
-            [](const DeviceStatus &status){
-                // 可以用于调试
-                qDebug() << "设备:" << status.deviceName
-                         << "心跳:" << status.heartbeat
-                         << "校验:" << status.checksumValid;
-            });
-    m_healthMonitor = new DeviceHealthMonitor(this);
-
-    // connect(m_healthMonitor, &DeviceHealthMonitor::signalDeviceOffline,
-    //         this, [this](const QString& name){
-    //             emit signalStatusChanged(QString("设备 %1 离线").arg(name));
-    //         });
-
-    // connect(m_healthMonitor, &DeviceHealthMonitor::signalDeviceOnline,
-    //         this, [this](const QString& name){
-    //             emit signalStatusChanged(QString("设备 %1 恢复在线").arg(name));
-    //         });
-
-
     m_canReceiver = new CanReceiver(this);
-
     m_canSender = new CanSender(m_networkManager, this);
-    connect(m_networkManager, &NetworkManager::signalRawDataReceived,
-            this, &MainController::onRawDataReceived);
+
     connect(m_networkManager, &NetworkManager::signalCanUdpReceived,
             this, &MainController::onCanUdpReceived);
 }
 
-void MainController::startFireMonitoring()
-{
-    auto cfg = ConfigManager::instance();
-    quint16 firePort = cfg->defaultPort();
-    QHostAddress bindAddr = QHostAddress::Any;
-    bool okFire = m_networkManager->startListeningFire(bindAddr, firePort);
-    emit signalStatusChanged(okFire
-                                 ? QString("🔥灭火监听已启动 port=%1").arg(firePort)
-                                 : "🔥灭火监听启动失败");
-}
-
-void MainController::stopFireMonitoring()
-{
-    m_networkManager->stopListeningFire(); // 只关 Fire socket
-    emit signalStatusChanged("🔥灭火监听已停止");
-}
-
-void MainController::startCanMonitoring()
+bool MainController::startCanMonitoring()
 {
     auto cfg = ConfigManager::instance();
     quint16 canPort = 0;
@@ -63,45 +22,15 @@ void MainController::startCanMonitoring()
     QHostAddress bindAddr = QHostAddress::Any;
     bool okCan = m_networkManager->startListeningCan(bindAddr, canPort);
     emit signalStatusChanged(okCan
-                                 ? QString("🚚CAN监听已启动 port=%1").arg(canPort)
-                                 : "🚚CAN监听启动失败");
+                                 ? QString("CAN监听已启动 port=%1").arg(canPort)
+                                 : "CAN监听启动失败");
+    return okCan;
 }
 
 void MainController::stopCanMonitoring()
 {
     m_networkManager->stopListeningCan(); // 只关 CAN socket
-    emit signalStatusChanged("🚚CAN监听已停止");
-}
-
-void MainController::onRawDataReceived(const QByteArray &data, const QHostAddress &sender)
-{
-    // ========= 灭火控制器（320字节）处理 =========
-    if (data.size() != 320) {
-        qDebug() << "[MainController] 非灭火控制器数据，长度不符，丢弃:" << data.size();
-        return;
-    }
-    auto allowed = ConfigManager::instance()->allowedIPs();
-    QString senderIp = sender.toString();
-    // 如果是 "::ffff:192.168.x.x" 形式，则只取 IPv4 部分
-    if (senderIp.startsWith("::ffff:"))
-        senderIp = senderIp.mid(7);
-
-    if (!allowed.isEmpty() && !allowed.contains(senderIp)) {
-        qDebug() << "[MainController] 灭火控制器 非允许 IP:" << senderIp;
-        return;
-    }
-
-    DeviceStatus status;
-    status.ipAddress = sender.toString();
-    status.deviceName = sender.toString();
-
-    if (m_dataParser->parsePacket(data, status)) {
-        emit signalDeviceStatusUpdate(status);
-
-        m_healthMonitor->updateHeartbeat(status.deviceName);
-    } else {
-        //LogManager::instance()->logError("灭火控制器数据解析失败 from " + sender.toString());
-    }
+    emit signalStatusChanged("CAN监听已停止");
 }
 
 void MainController::onCanUdpReceived(const QByteArray &data, const QHostAddress &sender)
@@ -133,4 +62,3 @@ void MainController::onCanUdpReceived(const QByteArray &data, const QHostAddress
     }
     m_canReceiver->handleCanUdp(data, senderIp);
 }
-

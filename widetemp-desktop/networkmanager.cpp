@@ -8,7 +8,6 @@ NetworkManager::NetworkManager(QObject *parent)
 
 NetworkManager::~NetworkManager()
 {
-    stopListeningFire();
     stopListeningCan();
 }
 
@@ -25,29 +24,12 @@ QHostAddress NetworkManager::findPreferredIPv4()
             if (addr.protocol() == QAbstractSocket::IPv4Protocol) {
                 QString ipStr = addr.toString();
                 if (ipStr.startsWith("10.0.")) {
-                    return addr; //找到匹配的10.0.x.x就返回
+                    return addr; // 找到匹配的 10.0.x.x 就返回
                 }
             }
         }
     }
-    return QHostAddress(); //空表示没找到
-}
-
-bool NetworkManager::startListeningFire(const QHostAddress& bindAddr, quint16 port)
-{
-    if (m_isListeningFire) return true;
-
-    m_udpSocketFire = new QUdpSocket(this);
-    bool ok = m_udpSocketFire->bind(bindAddr, port, QUdpSocket::ShareAddress);
-    if (ok) {
-        m_isListeningFire = true;
-        connect(m_udpSocketFire, &QUdpSocket::readyRead,
-                this, &NetworkManager::onFireReadyRead);
-        qDebug() << "[NetworkManager] 灭火控制器监听启动:" << bindAddr.toString() << port;
-    } else {
-        qWarning() << "[NetworkManager] 灭火控制器监听启动失败:" << m_udpSocketFire->errorString();
-    }
-    return ok;
+    return QHostAddress(); // 空表示没找到
 }
 
 bool NetworkManager::startListeningCan(const QHostAddress& bindAddr, quint16 port)
@@ -67,16 +49,6 @@ bool NetworkManager::startListeningCan(const QHostAddress& bindAddr, quint16 por
     return ok;
 }
 
-void NetworkManager::stopListeningFire()
-{
-    if (m_udpSocketFire) {
-        m_udpSocketFire->close();
-        m_udpSocketFire->deleteLater();
-        m_udpSocketFire = nullptr;
-        m_isListeningFire = false;
-    }
-}
-
 void NetworkManager::stopListeningCan()
 {
     if (m_udpSocketCan) {
@@ -84,22 +56,6 @@ void NetworkManager::stopListeningCan()
         m_udpSocketCan->deleteLater();
         m_udpSocketCan = nullptr;
         m_isListeningCan = false;
-    }
-}
-
-void NetworkManager::onFireReadyRead()
-{
-    while (m_udpSocketFire && m_udpSocketFire->hasPendingDatagrams()) {
-        QByteArray datagram;
-        datagram.resize(int(m_udpSocketFire->pendingDatagramSize()));
-        QHostAddress sender;
-        quint16 senderPort = 0;
-        m_udpSocketFire->readDatagram(datagram.data(), datagram.size(), &sender, &senderPort);
-
-        qDebug() << "[Fire] UDP from" << sender.toString() << ":" << senderPort
-                 << "size=" << datagram.size() << "hex=" << datagram.toHex(' ');
-
-        emit signalRawDataReceived(datagram, sender);
     }
 }
 

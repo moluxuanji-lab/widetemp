@@ -282,35 +282,6 @@ typedef uint8_t ml_enum;            /* 枚举类型 */
 #define USB_POLL_MS                     1000U       /* USB 轮询周期（ms）*/
 #endif
 
-/* ======================== CCU 通信模块配置 ======================== */
-#ifndef CCU_DEF_STACK_SIZE
-#define CCU_DEF_STACK_SIZE              2048U       /* 线程栈大小（字节）*/
-#endif
-
-#ifndef CCU_DEF_QUEUE_SIZE
-#define CCU_DEF_QUEUE_SIZE              16U         /* 事件队列大小 */
-#endif
-
-#ifndef CCU_DEF_PRIORITY
-#define CCU_DEF_PRIORITY                10U         /* 线程优先级 */
-#endif
-
-#ifndef CCU_DEF_TX_PERIOD_MS
-#define CCU_DEF_TX_PERIOD_MS            1000U       /* 向 6A 发送周期（ms）*/
-#endif
-
-#ifndef CCU_DEF_CHK_PERIOD_MS
-#define CCU_DEF_CHK_PERIOD_MS           500U        /* 超时/错误检查周期（ms）*/
-#endif
-
-#ifndef CCU_DEF_RX_TIMEOUT_MS
-#define CCU_DEF_RX_TIMEOUT_MS           1500U       /* 6A 接收超时（ms）*/
-#endif
-
-#ifndef CCU_DEF_TX_TIMEOUT_MS
-#define CCU_DEF_TX_TIMEOUT_MS           3000U       /* 6A 发送超时（ms）*/
-#endif
-
 /* ======================== PARAS 参数管理模块配置 ======================== */
 #ifndef PARAS_DEF_STACK_SIZE
 #define PARAS_DEF_STACK_SIZE            1024U       /* 线程栈大小（字节）*/

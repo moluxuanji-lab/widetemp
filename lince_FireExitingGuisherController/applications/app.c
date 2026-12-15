@@ -19,7 +19,6 @@
 #include "status.h"
 #include "logstore.h"
 #include "logxfer.h"
-#include "ccu.h"
 #include "paras.h"
 #include "signals.h"
 #include "events.h"
@@ -142,15 +141,6 @@ void App_Start(void){
               logxferStackSto, Q_DIM(logxferStackSto),
               "LogXfer");
     
-    CCU_ctor();
-    static QEvt const *ccuQSto[CCU_DEF_QUEUE_SIZE];
-    static rt_uint8_t ccuStackSto[CCU_DEF_STACK_SIZE];
-
-    CCU_start(Q_PRIO(CCU_DEF_PRIORITY, 0U),
-              ccuQSto, Q_DIM(ccuQSto),
-              ccuStackSto, Q_DIM(ccuStackSto),
-              "CCU");
-
     Paras_ctor();
     static QEvt const *parasQSto[PARAS_DEF_QUEUE_SIZE];
     static rt_uint8_t parasStackSto[PARAS_DEF_STACK_SIZE];

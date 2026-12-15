@@ -44,7 +44,7 @@ struct timeval { long tv_sec; long tv_usec; };
 static struct modbus_boot_version boot_version;
 static int boot_version_valid;
 void Detector_getModbusSnapshot(ModbusDetectorSnapshot *s) { (void)s; abort(); }
-static uint32_t ccu_modbus_diagnostic_state(void) { return 0; }
+static uint32_t status_modbus_diagnostic_state(void) { return 0; }
 static uint32_t uptime_seconds(void) { return 42; }
 static const uint8_t *input;
 static size_t remaining;
