@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "modbusuptimewidget.h"
 #include "fluentui.h"
+#include "detectorcardview.h"
+#include "detectorpanel.h"
 
 #include <QApplication>
 #include <QDir>
@@ -60,14 +62,14 @@ private slots:
         auto *scroll = page.findChild<QScrollArea *>("maintenanceOverviewScroll");
         auto *connection = page.findChild<QWidget *>("maintenanceConnectionCard");
         auto *versions = page.findChild<QWidget *>("maintenanceVersionsCard");
-        auto *diagnostics = page.findChild<QWidget *>("maintenanceDiagnosticsCard");
         auto *state = page.findChild<QLabel *>("modbusUptimeState");
         auto *uptime = page.findChild<QLabel *>("modbusUptimeValue");
         auto *connectButton = page.findChild<QPushButton *>("modbusUptimeConnect");
         auto *disconnectButton = page.findChild<QPushButton *>("modbusUptimeDisconnect");
-        auto *readButton = page.findChild<QPushButton *>("modbusDiagnosticsRefresh");
-        QVERIFY(scroll && connection && versions && diagnostics && state && uptime);
-        QVERIFY(connectButton && disconnectButton && readButton);
+        QVERIFY(scroll && connection && versions && state && uptime);
+        QVERIFY(connectButton && disconnectButton);
+        QVERIFY(!page.findChild<QWidget *>("maintenanceDiagnosticsCard"));
+        QVERIFY(!page.findChild<QPushButton *>("modbusDiagnosticsRefresh"));
         auto *restartButton = page.findChild<QPushButton *>(QStringLiteral("deviceRestartButton"));
         auto *commands = page.findChild<QWidget *>(QStringLiteral("maintenanceCommands"));
         QVERIFY(restartButton && commands);
@@ -85,24 +87,24 @@ private slots:
             const auto right = button->mapTo(scroll->viewport(), button->rect().bottomRight()).x();
             QVERIFY(right < scroll->viewport()->width());
         }
-        QVERIFY(scroll->horizontalScrollBar()->maximum() == 0);
+        QCOMPARE(scroll->horizontalScrollBar()->maximum(),0);
+        auto *firstCard=page.findChild<QWidget *>("detectorCard1");
+        QVERIFY(firstCard&&firstCard->width()>=DetectorCards::Card::MinWidth);
+        // The actual narrow maintenance page must leave enough space for
+        // the complete built-in units, not solve clipping by scrolling.
+        const auto cardRight=firstCard->mapTo(scroll->viewport(),firstCard->rect().bottomRight()).x();
+        QVERIFY(cardRight<scroll->viewport()->width());
         QCOMPARE(uptime->text(), QStringLiteral("—"));
         QCOMPARE(state->text(), QStringLiteral("未连接"));
         QVERIFY(connectButton->isEnabled());
         QVERIFY(!disconnectButton->isEnabled());
-        QVERIFY(!readButton->isEnabled());
         QVERIFY(contrast(state->palette().color(QPalette::WindowText),
                          connection->palette().color(QPalette::Base)) >= 4.5);
 
         const auto versionPos = versions->mapTo(scroll->widget(), QPoint{0, 0});
-        const auto diagnosticPos = diagnostics->mapTo(scroll->widget(), QPoint{0, 0});
-        if (width < 500) {
-            QCOMPARE(versionPos.x(), diagnosticPos.x());
-            QVERIFY(versionPos.y() < diagnosticPos.y());
-        } else {
-            QCOMPARE(versionPos.y(), diagnosticPos.y());
-            QVERIFY(versionPos.x() < diagnosticPos.x());
-        }
+        const auto connectionPos = connection->mapTo(scroll->widget(), QPoint{0, 0});
+        QCOMPARE(versionPos.x(), connectionPos.x());
+        QVERIFY(versionPos.y() > connectionPos.y());
 
         connectButton->setFocus(Qt::TabFocusReason); // do not activate controls or open any connection
         QTRY_VERIFY(connectButton->hasFocus());
@@ -136,6 +138,182 @@ private slots:
         const auto target = connectButton->mapTo(scroll->viewport(), connectButton->rect().bottomRight());
         QVERIFY(target.x() < scroll->viewport()->width());
     }
+    void detectorCardGeometryAndColors_data()
+    {
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<int>("width");
+        QTest::newRow("light-wide") << false << 710;
+        QTest::newRow("dark-wide") << true << 710;
+        QTest::newRow("light-narrow") << false << DetectorCards::Card::MinWidth;
+        QTest::newRow("dark-narrow") << true << DetectorCards::Card::MinWidth;
+    }
+
+    void detectorCardGeometryAndColors()
+    {
+        using namespace DetectorCards;
+        QFETCH(bool,dark); QFETCH(int,width);
+        FluentUI::applyTheme(dark);
+        Grid grid(nullptr);
+        auto *card=new Card(1,&grid);
+        auto *other=new Card(2,&grid);
+        grid.addCard(card); grid.addCard(other); grid.setCount(2);
+        grid.resize(width,grid.height()); grid.show();
+        QCoreApplication::processEvents();
+        if (width<400)
+            QVERIFY(other->y()>card->y());
+        else
+            QCOMPARE(other->y(),card->y());
+        auto *alarm=card->findChild<QLabel *>("detector1Alarm");
+        auto *temperature=card->findChild<QLabel *>("detector1Temperature");
+        auto *smoke=card->findChild<QLabel *>("detector1Smoke");
+        auto *co=card->findChild<QLabel *>("detector1Co");
+        auto *coUnit=card->findChild<QLabel *>("detector1CoUnit");
+        auto *smokeUnit=card->findChild<QLabel *>("detector1SmokeUnit");
+        auto *coFault=card->findChild<QLabel *>("detector1CoFault");
+        QVERIFY(alarm&&temperature&&smoke&&co&&coUnit&&smokeUnit&&coFault);
+        QVERIFY(!card->findChild<QLabel *>("detector1Fault"));
+        card->showUnits({});
+        State mock;
+        mock.link=Link::Online; mock.current=true; mock.values={-40,516,2047}; mock.faults={false,false,false};
+        const auto geometry=card->geometry();
+        const QString shotDir=qEnvironmentVariable("WIDETEMP_CARD_SCREENSHOTS");
+        for (const auto mode:{Alarm::Clear,Alarm::Level1,Alarm::Level2}) {
+            mock.alarm=mode;
+            for (int bits=0;bits<8;++bits) {
+                for(int field=0;field<3;++field) mock.faults[field]=(bits & (1<<field))!=0;
+                card->showState(mock);
+                QCoreApplication::processEvents();
+                QCOMPARE(card->geometry(),geometry);
+                QCOMPARE(temperature->text(),QStringLiteral("-40.0"));
+                QCOMPARE(smoke->text(),QStringLiteral("516.0"));
+                QCOMPARE(co->text(),QStringLiteral("2047.0"));
+                QCOMPARE(coFault->text(),bits&4?QStringLiteral("一氧化碳故障"):QString{});
+                QVERIFY(co->x()+co->width()<=coUnit->x());
+                QVERIFY(coUnit->x()+coUnit->width()<=coUnit->parentWidget()->width());
+                QVERIFY2(coUnit->text()==QStringLiteral("ppm"),
+                    qPrintable(QStringLiteral("ppm elided: %1, number %2px/%3px, unit %4px at card %5px")
+                    .arg(coUnit->text()).arg(co->width()).arg(co->font().pixelSize()).arg(coUnit->width()).arg(card->width())));
+                QCOMPARE(smokeUnit->text(),QStringLiteral("mg/m³"));
+                QCOMPARE(co->y()+QFontMetrics(co->font()).ascent(),
+                         coUnit->y()+QFontMetrics(coUnit->font()).ascent());
+                const auto pal=QApplication::palette();
+                const auto col=colors(pal,false,mock.link,mock.alarm);
+                QVERIFY(contrast(col.ink,col.bg)>=4.5);
+                QVERIFY(contrast(col.alarm,col.bg)>=4.5);
+                QVERIFY(contrast(col.warn,col.bg)>=4.5);
+                const auto pix=card->grab();
+                QCOMPARE(pix.toImage().pixelColor(qRound(9*pix.devicePixelRatio()),qRound(66*pix.devicePixelRatio())),col.bg);
+                if (mode==Alarm::Level2&&bits==7&&!shotDir.isEmpty())
+                    QVERIFY(pix.save(QDir(shotDir).filePath(QString::fromLatin1(QTest::currentDataTag())+QStringLiteral("-preview-L2.png"))));
+            }
+        }
+        namespace Units=DetectorReadoutStyle;
+        Units::Units longPresets{};
+        const std::array<QString,3> labels{QStringLiteral("摄氏度"),QStringLiteral("毫克/立方米"),QStringLiteral("百万分之一")};
+        const std::array<const char *,3> unitIds{"detector1TemperatureUnit","detector1SmokeUnit","detector1CoUnit"};
+        for (int i=0;i<3;++i) {
+            longPresets[i].selection=int(Units::presets(static_cast<Units::Metric>(i)).indexOf(labels[i]));
+            QVERIFY(longPresets[i].selection>=0);
+        }
+        card->showUnits(longPresets);
+        QCoreApplication::processEvents();
+        for (int i=0;i<3;++i) {
+            auto *unitLabel=card->findChild<QLabel *>(unitIds[i]);
+            QVERIFY(unitLabel&&unitLabel->isVisible());
+            QCOMPARE(unitLabel->text(),labels[i]);
+            QVERIFY2(QFontMetrics(unitLabel->font()).horizontalAdvance(labels[i])<=unitLabel->width(),
+                     qPrintable(labels[i]+QStringLiteral(" did not fit unit box")));
+            QVERIFY(unitLabel->mapTo(card,unitLabel->rect().bottomRight()).x()<card->width()-5);
+        }
+        QVERIFY(co->mapTo(card,co->rect().bottomRight()).x()<card->width()-5);
+        QCOMPARE(card->geometry(),geometry);
+        auto custom=DetectorReadoutStyle::Units{};
+        const auto longLabel=QStringLiteral("自定义探头单位").repeated(2);
+        custom[DetectorReadoutStyle::Co]={int(DetectorReadoutStyle::presets(DetectorReadoutStyle::Co).size()),longLabel};
+        card->showUnits(custom);
+        QCoreApplication::processEvents();
+        QCOMPARE(co->text(),QStringLiteral("2047.0"));
+        QCOMPARE(coUnit->accessibleName(),longLabel);
+        QVERIFY(coUnit->toolTip().contains(longLabel));
+        QCOMPARE(card->geometry(),geometry);
+        card->showUnits({});
+        mock.link=Link::Offline;
+        card->showState(mock);
+        QCOMPARE(card->geometry(),geometry);
+        QCOMPARE(alarm->text(),QStringLiteral("二级火警")); // Injected display state, not an actual Modbus reading.
+        const auto offline=colors(QApplication::palette(),false,mock.link,mock.alarm);
+        QCOMPARE(offline.bg,QColor(dark?"#252525":"#e8e9eb"));
+        QVERIFY(contrast(offline.alarm,offline.bg)>=4.5);
+        const auto neutral=card->grab();
+        QCOMPARE(neutral.toImage().pixelColor(qRound(9*neutral.devicePixelRatio()),qRound(66*neutral.devicePixelRatio())),offline.bg);
+        if (!shotDir.isEmpty())
+            QVERIFY(neutral.save(QDir(shotDir).filePath(QString::fromLatin1(QTest::currentDataTag())+QStringLiteral("-preview-offline.png"))));
+        auto system=QApplication::palette();
+        system.setColor(QPalette::Base,QColor(0,20,10));
+        system.setColor(QPalette::Text,QColor(240,250,100));
+        const auto forced=colors(system,true,mock.link,mock.alarm);
+        QCOMPARE(forced.bg,system.color(QPalette::Base));
+        QCOMPARE(forced.alarm,system.color(QPalette::Text));
+        QCOMPARE(forced.warn,system.color(QPalette::Text));
+        card->showState(State{});
+        QCOMPARE(alarm->text(),QStringLiteral("火警未知"));
+        QCOMPARE(co->text(),QStringLiteral("—"));
+        QCOMPARE(coFault->text(),QStringLiteral("故障未知"));
+    }
+
+    void cardReadingsAndFaultMemoryAreIndependent()
+    {
+        using namespace DetectorTelemetry;
+        DetectorPanel panel;
+        panel.resize(710,560);
+        panel.show();
+        auto text=[&](const char *id){ return panel.findChild<QLabel *>(id)->text(); };
+        Snapshot src;
+        src.receivedUtc=QDateTime::currentDateTimeUtc();
+        src.detectorCount=2;
+        src.detectors[0]={LinkState::Online,true,33,0,25,0};
+        src.detectors[1]={LinkState::Online,true,45,50,5,0x02};
+        panel.present(src);
+        QCOMPARE(text("detector1Smoke"),QStringLiteral("0.0"));
+        QCOMPARE(text("detector2Smoke"),QStringLiteral("—")); // No independently valid smoke value.
+        QCOMPARE(text("detector2SmokeFault"),QStringLiteral("烟雾故障"));
+        src.detectors[0]={LinkState::Online,true,100,12,28,0x08};
+        panel.present(src);
+        QCOMPARE(text("detector1Temperature"),QStringLiteral("—"));
+        QCOMPARE(text("detector1TemperatureFault"),QStringLiteral("温度故障"));
+        QCOMPARE(text("detector1Smoke"),QStringLiteral("12.0"));
+        src.detectors[0]={LinkState::Offline};
+        panel.present(src);
+        QCOMPARE(text("detector1Link"),QStringLiteral("离线"));
+        QCOMPARE(text("detector1Temperature"),QStringLiteral("33.0"));
+        QCOMPARE(text("detector1TemperatureFault"),QStringLiteral("温度故障"));
+        QCOMPARE(text("detector1Smoke"),QStringLiteral("12.0"));
+        QCOMPARE(text("detector1Alarm"),QStringLiteral("火警未知"));
+        src.detectors[0]={LinkState::Masked};
+        panel.present(src);
+        QCOMPARE(text("detector1Link"),QStringLiteral("已屏蔽"));
+        src.detectors[0]={LinkState::Offline};
+        panel.present(src);
+        QCOMPARE(text("detector1Temperature"),QStringLiteral("—"));
+        panel.setUnavailable(QStringLiteral("连接已断开"),src.receivedUtc,true);
+        QCOMPARE(text("detector2Temperature"),QStringLiteral("45.0"));
+        // The slot can go offline and be repopulated without changing the
+        // controller IP or losing its TCP connection. Do not inherit readings.
+        src.detectors[1]={LinkState::Offline};
+        panel.present(src);
+        QCOMPARE(text("detector2Temperature"),QStringLiteral("45.0"));
+        src.detectors[1]={LinkState::Online,true,75,70,2,0x08};
+        panel.present(src);
+        src.detectors[1]={LinkState::Offline};
+        panel.present(src);
+        QCOMPARE(text("detector2Temperature"),QStringLiteral("—"));
+        QCOMPARE(text("detector2TemperatureFault"),QStringLiteral("温度故障"));
+        QCOMPARE(text("detector2Smoke"),QStringLiteral("70.0"));
+        panel.resetReadoutCache();
+        QCOMPARE(text("detector2Temperature"),QStringLiteral("—"));
+        QCOMPARE(text("detector2SmokeFault"),QStringLiteral("故障未知"));
+    }
+
 };
 
 QTEST_MAIN(MaintenanceUiTest)
