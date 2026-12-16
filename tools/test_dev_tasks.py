@@ -81,6 +81,28 @@ class Contract(unittest.TestCase):
             self.assertEqual((verify["type"], verify["command"]), ("process", "py"))
             self.assertEqual(verify["args"], ["-3", "${workspaceFolder}/tools/attach.py", "check", target])
 
+    def test_gcc_intellisense_preserves_toolchain_layout(self):
+        configs = config("c_cpp_properties.json")["configurations"]
+        gcc = {c["name"]: c["compilerPath"] for c in configs if c["name"].endswith("(gcc)")}
+        compiler = "${workspaceFolder}/.widetemp-tools/armHome/bin/arm-none-eabi-gcc.exe"
+        self.assertEqual(gcc, {"Firmware application (gcc)": compiler, "Firmware bootloader (gcc)": compiler})
+
+    def test_arm_aliases_keep_gdb_and_compiler_paths_separate(self):
+        links = runpy.run_path(str(ROOT / "tools/dev.py"))["links"]
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            arm = root / "GNU Arm" / "bin"
+            arm.mkdir(parents=True)
+            tools = dict.fromkeys(("qt", "mingw", "cmake", "jlink", "svd", "armclang", "ninja", "armBin"), "")
+            with patch.dict(links.__globals__, ROOT=root), patch("subprocess.run") as run, patch("os.path.samefile", return_value=True):
+                links(tools)
+                run.assert_not_called()
+                links(dict(tools, armBin=str(arm)))
+                envs = [call.kwargs["env"] for call in run.call_args_list]
+                aliases = {Path(e["WIDETEMP_LINK"]): Path(e["WIDETEMP_DEST"]) for e in envs}
+                self.assertEqual(aliases, {root / ".widetemp-tools/armBin": arm,
+                                           root / ".widetemp-tools/armHome": arm.parent})
+
     def test_keil_ac6_intellisense_uses_project_c_settings(self):
         app = "lince_FireExitingGuisherController"
         xml = ET.parse(ROOT / app / "project.uvprojx")

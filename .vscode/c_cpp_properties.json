@@ -72,7 +72,7 @@
                 "_POSIX_C_SOURCE=1",
                 "__RTTHREAD__"
             ],
-            "compilerPath": "${workspaceFolder}/.widetemp-tools/armBin/arm-none-eabi-gcc.exe",
+            "compilerPath": "${workspaceFolder}/.widetemp-tools/armHome/bin/arm-none-eabi-gcc.exe",
             "cStandard": "c99",
             "cppStandard": "c++11",
             "intelliSenseMode": "gcc-arm",
@@ -131,7 +131,7 @@
                 "_POSIX_C_SOURCE=1",
                 "__RTTHREAD__"
             ],
-            "compilerPath": "${workspaceFolder}/.widetemp-tools/armBin/arm-none-eabi-gcc.exe",
+            "compilerPath": "${workspaceFolder}/.widetemp-tools/armHome/bin/arm-none-eabi-gcc.exe",
             "cStandard": "c99",
             "cppStandard": "c++11",
             "intelliSenseMode": "gcc-arm",

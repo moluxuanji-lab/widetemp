@@ -10,6 +10,7 @@
 - **编译与符号**：VS Code 的两个嵌入式 Download and Debug 预任务使用 `size-debug`（-Os + DWARF，避免 -O0 在受限分区内膨胀）。调试中某些变量可能因优化不可见。CI 保留原有 release 优化与产物，没有改变固件运行逻辑。Keil 的警告要单独注明，不用退出码 1 冒充错误或零警告。生成物和本机 paths 不进 Git。
 - **GitHub**：`.github/workflows/build-release.yml` 在 main/PR 编译桌面、应用、Boot；既有版本标签触发真正的 Release 发布。验证时查 Actions 的 commit、三个 job 以及标签的 publish job 和附件。普通 main 上 publish 为 skipped 属于设计，不需为验证发新版本。
 - **安装不在默认位置**：使用当前终端的 `WIDETEMP_QT_ROOT` 或 `WIDETEMP_QT_DIR`、`WIDETEMP_MINGW_BIN`、`WIDETEMP_CMAKE`、`WIDETEMP_NINJA`，以及 `WIDETEMP_RT_ENV`、`WIDETEMP_ARM_BIN`、`WIDETEMP_SCONS`、`WIDETEMP_JLINK`、`WIDETEMP_KEIL`、`WIDETEMP_SVD` 覆盖自动发现；ArmClang 可用 `WIDETEMP_ARMCLANG` 指定。再运行 init，检查 doctor 列出的安装。初始化不安装额外工具。
+- **固件 GCC 代码提示**：升级后运行一次 `py -3 tools/dev.py init`。自定义安装时，将 `WIDETEMP_ARM_BIN` 指向完整工具链的 `bin` 目录。应用与 Bootloader 的 C/C++ 配置通过 `.widetemp-tools/armHome/bin` 启动 GCC，以便找到工具链内的 `cc1` 和系统头文件。GDB 继续使用 `armBin`。
 
 本机映射在被 Git 忽略的 .widetemp-tools 目录中，指向已经安装的工具。不要递归清理链接指向的安装目录。初始化不下载/擦除 MCU，也不发起调试。
 

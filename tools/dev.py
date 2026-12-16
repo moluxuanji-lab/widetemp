@@ -53,7 +53,11 @@ def links(t):
     linkroot=ROOT/'.widetemp-tools'
     if linkroot.is_symlink() or (linkroot.exists() and linkroot.resolve()!=linkroot.absolute()): sys.exit('Local tool directory is itself a link; not writing through it')
     linkroot.mkdir(exist_ok=True)
-    destinations={'qt':t['qt'],'mingw':t['mingw'],'mingwHome':str(Path(t['mingw']).parent) if t['mingw'] else '', 'armBin':t['armBin'],'cmake':str(Path(t['cmake']).parent) if t['cmake'] else '',
+    destinations={'qt':t['qt'],'mingw':t['mingw'],'mingwHome':str(Path(t['mingw']).parent) if t['mingw'] else '',
+        'armBin':t['armBin'],
+        # GCC resolves cc1 and system headers relative to bin/../lib.
+        'armHome':str(Path(t['armBin']).parent) if t['armBin'] and Path(t['armBin']).name.lower() == 'bin' else '',
+        'cmake':str(Path(t['cmake']).parent) if t['cmake'] else '',
         'jlink':str(Path(t['jlink']).parent) if t['jlink'] else '', 'svd':str(Path(t['svd']).parent) if t['svd'] else '',
         'armclang':str(Path(t['armclang']).parent) if t['armclang'] else '',
         'ninja':str(Path(t['ninja']).parent) if t['ninja'] else ''}
