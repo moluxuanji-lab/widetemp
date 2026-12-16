@@ -1,124 +1,56 @@
-# BSP README 模板
+# Fire Controller Application Firmware (`lince_FireExitingGuisherController`)
 
 ## 简介
 
-本文档为 xxx 开发板的 BSP (板级支持包) 说明。
+本目录包含 Widetemp 灭火控制器的 **应用固件**（基于 STM32F407ZET6 + RT-Thread + QP/C），运行地址为 `0x08020000`（`app` 分区，384 KiB），由 `lince_FireExitingGuisherController-bootloader`（QBoot）引导启动。
 
-主要内容如下：
+> [!WARNING]
+> **请勿随意执行 `pkgs --update`、`menuconfig` 保存或 `scons --target=mdk5`！**
+>
+> 本工程根目录的 `rtconfig.h` 为手工维护配置，且部分第三方目录中仍保留少量就地定制改动（见下方清单）。直接执行 `pkgs --update` 会将 `_latest` 软件包覆盖回上游版本，执行 `menuconfig` 保存会重写 `rtconfig.h`，执行 `scons --target=mdk5` 可能会丢失工程手工配置。如需升级软件包或调整内核配置，必须先核对下方清单并在合并后重新通过全量编译与实板验收。
 
-- 开发板资源介绍
-- BSP 快速上手
-- 进阶使用方法
+## 目录说明与定制改动清单
 
-通过阅读快速上手章节开发者可以快速地上手该 BSP，将 RT-Thread 运行在开发板上。在进阶使用指南章节，将会介绍更多高级功能，帮助开发者利用 RT-Thread 驱动更多板载资源。
+### 已迁移至 `applications/` 的定制代码
 
-## 开发板介绍
+- **TFTP 服务与 OTA 搬运**（原在 `packages/netutils-latest/tftp/tftp_port.c`）：
+  - `applications/tftp_service.c`：使用强符号覆盖 `tftp_file_open/read/write/close`，仅对 `tftps` 服务线程作用域启用每会话独立句柄、并发虚拟文件 `/log/index.txt`、低优先级 `tftps`（优先级 27）、写入并发互斥、残包清理以及擦写 Flash 前的完整 QBoot RBL 校验。
+  - `applications/tftp_policy.c` / `applications/tftp_policy.h`：写权限白名单（仅允许 `/download/<name>.rbl` 与 `/factory/<name>.rbl`）、写传输完整性跟踪与 QuickLZ RBL 头校验纯逻辑（支持主机端单元测试）。
+  - `applications/config.h`：集中定义 `TFTP_SERVER_*`、`TFTP_FW_COPY_*` 及 `TFTP_RBL_PRODUCT_CODE` 配置宏。
+  - `packages/netutils-latest/tftp/tftp_port.c` 已恢复为最小 `RT_WEAK` 默认实现。
 
-【此处简单介绍一下开发板】
+### 仍保留在第三方目录的就地改动清单
 
-开发板外观如下图所示：
+| 文件路径 | 定制说明 |
+| --- | --- |
+| `rt-thread/components/utilities/ulog/backend/file_be.c` | ulog 双文件后端（`sys` / `data` 分流至 `/log/` 及轮转参数） |
+| `rt-thread/components/utilities/ulog/backend/console_be.c` | ulog 控制台输出过滤定制 |
+| `rt-thread/components/fal/samples/porting/fal_cfg.h` | STM32F407 片内 Flash + W25Q01 外置 Flash 的 FAL 分区表（`bl`、`app`、`paras`、`download`、`factory`、`system`、`filesystem`） |
 
-![board](figures/board.png)
+### 工程根目录手工维护配置
 
-该开发板常用 **板载资源** 如下：
+- `rtconfig.h`：手工维护的 RT-Thread 内核、组件与软件包功能宏配置（`menuconfig` 保存会直接重写该文件）。
 
-- MCU：STM32xxx，主频 xxxMHz，xxxKB FLASH ，xxxKB RAM
-- 外部 RAM：型号，xMB
-- 外部 FLASH：型号，xMB
-- 常用外设
-  - LED：x个，DS0（红色，PB1），DS1（绿色，PB0）
-  - 按键：x个，K0（兼具唤醒功能，PA0），K1（PC13）
-- 常用接口：USB 转串口、SD 卡接口、以太网接口、LCD 接口等
-- 调试接口，标准 JTAG/SWD
+> **说明**：禁止直接修改 `rt-thread`、`qboot`、`qpc` 核心源码；新增业务定制代码应优先放在 `applications/` 或 `board/` 中。
 
-开发板更多详细信息请参考【厂商名】 [xxx开发板介绍](https://xxx)。
+## 构建说明
 
-## 外设支持
+### GCC（SCons，与 GitHub Actions CI 一致）
 
-本 BSP 目前对外设的支持情况如下：
-
-| **板载外设**      | **支持情况** | **备注**                              |
-| :----------------- | :----------: | :------------------------------------- |
-| USB 转串口        |     支持     |                                       |
-| SPI Flash         |     支持     |                                       |
-| 以太网            |     支持     |                                       |
-| SD卡              |   暂不支持   |                                       |
-| CAN               |   暂不支持   |                                       |
-| **片上外设**      | **支持情况** | **备注**                              |
-| GPIO              |     支持     | PA0, PA1... PK15 ---> PIN: 0, 1...176 |
-| UART              |     支持     | UART1/x/x                             |
-| SPI               |     支持     | SPI1/x/x                              |
-| I2C               |     支持     | 软件 I2C                              |
-| SDIO              |   暂不支持   | 即将支持                              |
-| RTC               |   暂不支持   | 即将支持                              |
-| PWM               |   暂不支持   | 即将支持                              |
-| USB Device        |   暂不支持   | 即将支持                              |
-| USB Host          |   暂不支持   | 即将支持                              |
-| IWG               |   暂不支持   | 即将支持                              |
-| xxx               |   暂不支持   | 即将支持                              |
-| **扩展模块**      | **支持情况** | **备注**                              |
-|     xxx 模块      |   支持   |                                      |
-
-## 使用说明
-
-使用说明分为如下两个章节：
-
-- 快速上手
-
-    本章节是为刚接触 RT-Thread 的新手准备的使用说明，遵循简单的步骤即可将 RT-Thread 操作系统运行在该开发板上，看到实验效果 。
-
-- 进阶使用
-
-    本章节是为需要在 RT-Thread 操作系统上使用更多开发板资源的开发者准备的。通过使用 ENV 工具对 BSP 进行配置，可以开启更多板载资源，实现更多高级功能。
-
-
-### 快速上手
-
-本 BSP 为开发者提供 MDK4、MDK5 和 IAR 工程，并且支持 GCC 开发环境。下面以 MDK5 开发环境为例，介绍如何将系统运行起来。
-
-#### 硬件连接
-
-使用数据线连接开发板到 PC，打开电源开关。
-
-#### 编译下载
-
-双击 project.uvprojx 文件，打开 MDK5 工程，编译并下载程序到开发板。
-
-> 工程默认配置使用 xxx 仿真器下载程序，在通过 xxx 连接开发板的基础上，点击下载按钮即可下载程序到开发板
-
-#### 运行结果
-
-下载程序成功之后，系统会自动运行，【这里写开发板运行起来之后的现象，如：LED 闪烁等】。
-
-连接开发板对应串口到 PC , 在终端工具里打开相应的串口（115200-8-1-N），复位设备后，可以看到 RT-Thread 的输出信息:
+在安装 `arm-none-eabi-gcc` 和 `scons==4.8.1` 的环境下，于本目录执行：
 
 ```bash
- \ | /
-- RT -     Thread Operating System
- / | \     3.1.1 build Nov 19 2018
- 2006 - 2018 Copyright by rt-thread team
-msh >
+RTT_CC=gcc RTT_BUILD=release scons -j
 ```
-### 进阶使用
 
-此 BSP 默认只开启了 GPIO 和 串口1 的功能，如果需使用 SD 卡、Flash 等更多高级功能，需要利用 ENV 工具对BSP 进行配置，步骤如下：
+构建产物位于本目录：`rtthread.bin`、`rt-thread.elf`（OTA 包通过仓库根目录 `.github/scripts/package-ota.py` 生成 QuickLZ 压缩的 `.rbl`）。
 
-1. 在 bsp 下打开 env 工具。
+### Keil MDK5
 
-2. 输入`menuconfig`命令配置工程，配置好之后保存退出。
+直接打开 `project.uvprojx` 编译。新增 `applications/*.c` 文件时需同步更新 `project.uvprojx`（SCons 会通过 `applications/SConscript` 自动收录）。
 
-3. 输入`pkgs --update`命令更新软件包。
+## 调试与下载
 
-4. 输入`scons --target=mdk4/mdk5/iar` 命令重新生成工程。
-
-本章节更多详细的介绍请参考 [STM32 系列 BSP 外设驱动使用教程](../docs/STM32系列BSP外设驱动使用教程.md)。
-
-## 注意事项
-
-- xxx
-
-## 联系人信息
-
-维护人:
-
--  [xxx](https://个人主页), 邮箱：<xxx@xxx.com>
+- 串口调试终端：`UART1`，`115200 8N1`。
+- 烧录地址：应用固件位于 `0x08020000`（Bootloader 位于 `0x08000000`，日常仅更新应用固件时请勿擦写 Bootloader 区域）。
+- TFTP 服务：监听维护口 `69/UDP`，仅允许向 `/download/<name>.rbl`（升级并重启）与 `/factory/<name>.rbl`（更新出厂区，不重启）写入合法 QuickLZ 无加密 RBL 包（校验产品识别码与 CRC-32），其余路径只读。

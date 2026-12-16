@@ -42,6 +42,12 @@ jobs:
           cmake -S tests/modbus/config-shadow -B build/config-storage-ci -DCMAKE_BUILD_TYPE=Release
           cmake --build build/config-storage-ci --parallel
           ctest --test-dir build/config-storage-ci --output-on-failure --no-tests=error
+      - name: Run TFTP policy and RBL validation regressions
+        if: github.event_name == 'pull_request' && matrix.target == 'application'
+        run: |
+          cmake -S tests/tftp-policy -B build/tftp-policy-ci -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/tftp-policy-ci --parallel
+          ctest --test-dir build/tftp-policy-ci --output-on-failure --no-tests=error
       - name: Check Modbus diagnostic counters in memory
         if: github.event_name == 'pull_request' && matrix.target == 'application'
         run: python3 tests/modbus/server_counters_test.py
