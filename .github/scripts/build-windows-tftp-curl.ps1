@@ -8,6 +8,7 @@ $ErrorActionPreference = 'Stop'
 # or third-party TLS/compression runtime is needed in the output package.
 $version = '8.23.0'
 $expectedSha256 = '8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5'
+# Get-FileHash was unavailable in a restricted CI profile (96209cc).
 function Get-ArchiveSha256([string]$Path) {
   $stream = [IO.File]::OpenRead($Path)
   try {

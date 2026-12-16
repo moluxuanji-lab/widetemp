@@ -54,6 +54,7 @@ if PLATFORM == 'gcc':
     if BUILD == 'debug':
         CFLAGS += ' -O0 -gdwarf-2 -g'
         AFLAGS += ' -gdwarf-2'
+    # tools/dev.py uses this profile for local GCC builds with debug symbols.
     elif BUILD == 'size-debug':
         CFLAGS += ' -Os -gdwarf-2 -g'
         AFLAGS += ' -gdwarf-2'

@@ -224,3 +224,27 @@ test('changing target while the action picker is open cancels the selection', as
   assert.equal(h.saved.size, 0);
   assert.equal(h.called.length, 0);
 });
+
+test('missing files are quiet but unexpected lookup and menu failures are reported', async t => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const h = harness();
+  h.editor(firmware);
+  const realpath = h.files.realpath;
+  h.files.realpath = async () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); };
+  await h.controller.refresh();
+  assert.equal(warn.mock.callCount(), 0);
+  h.files.realpath = async () => { throw new TypeError('lookup'); };
+  await h.controller.refresh();
+  assert.equal(warn.mock.callCount(), 1);
+  h.files.realpath = realpath;
+  h.setPicker(async () => { throw new Error('menu'); });
+  await h.click(menu);
+  assert.deepEqual(h.notices, ['error']);
+  h.pick('Use Keil');
+  await h.click(menu);
+  assert.equal(h.saved.get('toolchain.Firmware'), 'Keil');
+  h.vscode.commands.executeCommand = async () => { throw new Error('context'); };
+  await h.controller.refresh();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(warn.mock.calls.some(call => call.arguments[0].includes('context update')));
+});

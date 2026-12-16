@@ -111,7 +111,8 @@ function activateWith(vscode, context, fileSystem = fs) {
       if (stats.some(ok => !ok)) return;
       const target = activeTarget(realRoot, realFile);
       return target?.folder === lexical.folder ? { ...target, workspace: folder } : undefined;
-    } catch {
+    } catch (error) {
+      if (error?.code !== 'ENOENT') console.warn('Widetemp target lookup failed', error);
       return undefined;
     }
   }
@@ -127,7 +128,7 @@ function activateWith(vscode, context, fileSystem = fs) {
   }
 
   function paint(target) {
-    void Promise.resolve(vscode.commands.executeCommand('setContext', targetKey, Boolean(target))).catch(() => {});
+    void Promise.resolve(vscode.commands.executeCommand('setContext', targetKey, Boolean(target))).catch(error => console.warn('Widetemp context update failed', error));
     if (!target) {
       build.hide();
       menu.hide();
@@ -213,6 +214,9 @@ function activateWith(vscode, context, fileSystem = fs) {
       } else if (choice.action) {
         await run(choice.action, target, selected);
       }
+    } catch (error) {
+      console.warn('Widetemp build options failed', error);
+      void vscode.window.showErrorMessage('Could not apply Widetemp build options. See the extension host log.');
     } finally {
       menuOpen = false;
     }

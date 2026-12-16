@@ -1,4 +1,4 @@
-"""Prepare private Windows IDE paths, then build via the same entries as the IDE."""
+"""Discover tools (doctor), prepare local aliases (init), and build or clean Qt, GCC and Keil targets."""
 import argparse, datetime, hashlib, json, os, shutil, subprocess, sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -8,12 +8,15 @@ APP='lince_FireExitingGuisherController'
 DESKTOP_PRESETS={profile: 'mingw-'+profile.lower()
                  for profile in ('Debug','Release','RelWithDebInfo','MinSizeRel')}
 def paths(name, choices, marker=None):
-    items=[os.environ.get(name), *choices]
+    override=os.environ.get(name)
+    items=[override] if override else choices
     for s in items:
         if s:
             p=Path(s)
             if (p/marker if marker else p).is_file():
                 return str(p.resolve())
+    if override:
+        print(f'Invalid {name}={override!r}; expected {marker or "a file"}. Correct or unset {name}.',file=sys.stderr)
     return ''
 def child(p,s): return Path(p)/s if p else None
 def find_tools():
@@ -37,9 +40,15 @@ def find_tools():
 def need(t,*names):
     for key in names:
         if not t.get(key): sys.exit('Missing '+key+'; use tools/dev.py doctor and docs/development-environments.md')
+def read_presets(path):
+    try:
+        return json.loads(path.read_text(encoding='utf-8-sig'))
+    except (ValueError, OSError) as exc:
+        sys.exit(f'Cannot read {path}; repair the presets file first: {exc}')
+
 def generated(path,data):
     if path.exists():
-        old=json.loads(path.read_text(encoding='utf-8-sig'))
+        old=read_presets(path)
         own=old.get('vendor',{}).get('widetemp.dev/local')=='v1'
         if not own: sys.exit('Refusing to replace unmanaged file: '+str(path))
     body=json.dumps(data,indent=2,ensure_ascii=False)+'\n'
@@ -66,8 +75,9 @@ def links(t):
         dest=Path(base).resolve(); link=linkroot/key
         if os.path.lexists(link):
             if not link.is_dir() or not os.path.samefile(link,dest):
-                sys.exit('Existing tool alias points elsewhere; refusing to replace: '+str(link))
+                sys.exit('Existing tool alias points elsewhere; refusing to replace: '+str(link)+'. Check the override and move the stale alias aside before init.')
             continue
+        # Directory junctions work without Windows symlink privileges.
         env=dict(os.environ,WIDETEMP_LINK=str(link),WIDETEMP_DEST=str(dest))
         subprocess.run(['powershell.exe','-NoProfile','-Command',"$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path $env:WIDETEMP_LINK -Target $env:WIDETEMP_DEST | Out-Null"],env=env,check=True)
         if not os.path.samefile(link,dest):sys.exit('Tool alias mismatch: '+str(link))
@@ -83,12 +93,11 @@ def old_generated_presets(t):
                 buildPresets=[dict(name=c['name'],configurePreset=c['name']) for c in cfg])
 def setup(t):
     need(t,'qt','mingw','cmake','ninja')
-    links(t)
     legacy=DESK/'CMakeUserPresets.json'
-    if legacy.is_file() and legacy.resolve()==legacy.absolute():
-        old=json.loads(legacy.read_text(encoding='utf-8-sig'))
-        if old==old_generated_presets(t):
-            generated(legacy,dict(version=3,vendor={'widetemp.dev/local':'v1'},configurePresets=[],buildPresets=[]))
+    old=read_presets(legacy) if legacy.is_file() and legacy.resolve()==legacy.absolute() else None
+    links(t)
+    if old is not None and old==old_generated_presets(t):
+        generated(legacy,dict(version=3,vendor={'widetemp.dev/local':'v1'},configurePresets=[],buildPresets=[]))
 def discard_gcc_outputs(base):
     # Never remove a directory, unmanaged source file or the sibling target.
     base=base.resolve()
@@ -109,7 +118,12 @@ def discard_gcc_outputs(base):
     if any(f.resolve()!=f.absolute() or not f.resolve().is_relative_to(base) for f in paths_now):
         sys.exit('Refusing to remove a redirected output')
     if paths_now:
-        tracked=set(subprocess.check_output(['git','-C',str(base),'ls-files','-z'],stderr=subprocess.DEVNULL).decode('utf-8').split('\0'))
+        try:
+            names=subprocess.check_output(['git','-C',str(base),'ls-files','-z'],stderr=subprocess.PIPE)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            detail=getattr(exc,'stderr',None)
+            sys.exit('Cannot check tracked files; refusing to clean: '+(detail.decode(errors='replace').strip() if detail else str(exc)))
+        tracked=set(names.decode('utf-8',errors='surrogateescape').split('\0'))
         if any(f.relative_to(base).as_posix() in tracked for f in paths_now):
             sys.exit('Refusing to remove a Git-tracked output')
         for f in paths_now:f.unlink()
@@ -136,13 +150,41 @@ def clean_desktop(t):
     prefix=[t['ninja'],'-C',str(out),'-t']
     outputs=subprocess.check_output([*prefix,'targets','all'],text=True,encoding='utf-8').splitlines()
     for row in outputs:
-        name,rule=row.rsplit(': ',1)
+        name,sep,rule=row.rpartition(': ')
+        if not sep or not name.strip() or not rule.strip():
+            sys.exit('Refusing to clean malformed Ninja output: '+repr(row))
         if rule=='phony':continue
         dest=out/name
         if not dest.resolve().is_relative_to(out) or dest.absolute()!=dest.resolve():
             sys.exit('Ninja output is redirected or outside this target; refusing to clean: '+name)
     # Tool mode does not reconfigure or invoke a compiler. It leaves the curl cache and presets intact.
     subprocess.run([*prefix,'clean'],check=True)
+
+def prepare_curl(curl,compiler,env):
+    script=ROOT/'.github/scripts/build-windows-tftp-curl.ps1'
+    config=curl/'install/lib/cmake/CURL/CURLConfig.cmake'
+    library=curl/'install/lib/libcurl.a'
+    stamp=curl/'compiler.json'
+    if not compiler.is_file():
+        sys.exit('Missing MinGW C compiler: '+str(compiler))
+    identity=json.dumps([str(compiler.resolve()),hashlib.sha256(compiler.read_bytes()).hexdigest(),
+                         hashlib.sha256(script.read_bytes()).hexdigest()])
+    for path in (curl,stamp,config,library,curl/'build'):
+        if path.resolve()!=path.absolute():
+            sys.exit('Refusing redirected curl cache: '+str(path))
+    def installed():
+        return all(p.is_file() and p.stat().st_size for p in (config,library))
+    if stamp.is_file() and stamp.read_bytes()==identity.encode() and installed():
+        return
+    # Do not trust an old stamp after an interrupted rebuild, even when switching back.
+    curl.mkdir(parents=True,exist_ok=True)
+    stamp.write_bytes(b'')
+    shell=shutil.which('pwsh.exe') or 'powershell.exe'
+    subprocess.run([shell,'-NoProfile','-File',str(script),'-WorkDirectory',str(curl),
+                    '-CCompiler',str(compiler)],env=env,cwd=ROOT,check=True)
+    if not installed():
+        sys.exit('Incomplete static curl installation: '+str(curl))
+    stamp.write_bytes(identity.encode())
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('action',choices='doctor init desktop desktop-rebuild desktop-clean deps app boot app-rebuild boot-rebuild app-clean boot-clean app-keil boot-keil app-keil-build boot-keil-build app-keil-clean boot-keil-clean'.split());ap.add_argument('--jobs',type=int,default=4)
@@ -162,8 +204,7 @@ def main():
         env=os.environ.copy()
         env['PATH']=os.pathsep.join(map(str,[Path(t['cmake']).parent,Path(t['ninja']).parent,t['mingw'],Path(t['qt'])/'bin',env.get('PATH','')]))
         curl=ROOT/'build/curl'
-        if not (curl/'install/lib/cmake/CURL/CURLConfig.cmake').is_file():
-            subprocess.run(['powershell.exe','-NoProfile','-File',str(ROOT/'.github/scripts/build-windows-tftp-curl.ps1'),'-WorkDirectory',str(curl),'-CCompiler',str(Path(t['mingw'])/'gcc.exe')],env=env,cwd=ROOT,check=True)
+        prepare_curl(curl,Path(t['mingw'])/'gcc.exe',env)
         if act in ('desktop','desktop-rebuild'):
             preset=DESKTOP_PRESETS[arg.profile]
             subprocess.run([t['cmake'],'--preset',preset],cwd=DESK,env=env,check=True)
@@ -184,6 +225,8 @@ def main():
         targets=project.findall('./Targets/Target')
         if len(targets)!=1 or targets[0].findtext('TargetName')!='rt-thread':sys.exit('Refusing unknown Keil project layout')
         tc=targets[0].find('TargetOption/TargetCommonOption')
+        if tc is None or not all(tc.findtext(k) for k in ('OutputDirectory','ListingPath')):
+            sys.exit('Refusing incomplete Keil output settings')
         for key,expected in [('OutputDirectory',obj),('ListingPath',outputs/'List')]:
             dst=base/tc.findtext(key)
             if dst.resolve()!=expected or expected.resolve()!=expected.absolute():sys.exit('Keil output redirects outside its target')

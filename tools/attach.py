@@ -51,6 +51,7 @@ def image_digest(elf, target):
             raise ValueError("Overlapping ELF load segments")
         image.extend(bytes(gap))
         image.extend(elf[offset:offset + length])
+    # Compare code addresses without the Thumb bit. This checks image identity, not the initial stack.
     reset, = struct.unpack_from("<I", image, 4)
     if not (reset & 1 and lo <= reset < lo + len(image) and (reset & ~1) == (entry & ~1)):
         raise ValueError("Unexpected reset vector or entry point")

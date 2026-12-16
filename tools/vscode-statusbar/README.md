@@ -11,13 +11,13 @@ not start a build. Clean requires an explicit confirmation.
 Root-level files, unrelated files, unsaved untitled editors, multi-root
 windows and Restricted Mode do not choose a target. The extension does not
 create tasks or start a shell. It only dispatches an existing, uniquely
-matching folder task from the 15 checked-in build operations. It never starts
+matching folder task from the 15 visible build operations (five additional tasks are hidden). It never starts
 a debug session or writes a board. F5 is unchanged.
 
 ## Preview without a global install
 
 Place this directory at tools/vscode-statusbar in a disposable copy containing
-the 15-task configuration (R4 baseline 0570941c9a3982e8b0969e8156d6c16777fea75a).
+the matching tasks.json with 15 visible operations.
 From that copy's repository root, in PowerShell:
 
     $review = Join-Path $env:TEMP ("widetemp-vscode-preview-" + [guid]::NewGuid())
@@ -43,7 +43,7 @@ install). The mock exercises menu clicks, the existing Tasks API contract,
 trust and target switching, confirmation, and duplicate prevention. It does
 not replace a real Windows Extension Development Host test.
 
-The notebook's Windows VS Code 1.150.0 fixture verified three clicked task
+Historical fixture (R4, 0570941c9a3982e8b0969e8156d6c16777fea75a). The notebook's Windows VS Code 1.150.0 fixture verified three clicked task
 routes (Qt, Firmware Keil, Bootloader GCC), that selecting Keil did not start a
 task or change Bootloader's selection, and that the buttons disappear in the
 root README. Its test tasks printed their route without running a compiler.
