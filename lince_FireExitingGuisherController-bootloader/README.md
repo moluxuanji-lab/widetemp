@@ -1,124 +1,46 @@
-# BSP README 模板
+# Fire Controller Bootloader (`lince_FireExitingGuisherController-bootloader`)
 
 ## 简介
 
-本文档为 xxx 开发板的 BSP (板级支持包) 说明。
+本目录包含 Widetemp 灭火控制器的 **Bootloader 固件**（基于 STM32F407ZET6 + RT-Thread + QBoot），运行地址为 `0x08000000`（`bl` 分区，128 KiB），负责校验并释放 `download` / `factory` 分区中的 QuickLZ 压缩 RBL 镜像至 `app` 分区（`0x08020000`，384 KiB），随后跳转运行应用固件。
 
-主要内容如下：
+> [!WARNING]
+> **请勿随意执行 `pkgs --update`、`menuconfig` 保存或 `scons --target=mdk5`！**
+>
+> 本工程根目录的 `rtconfig.h`（包含 `QBOOT_PRODUCT_CODE` 与版本配置）为手工维护文件，且第三方目录中存在就地改动（见下方清单）。直接执行 `pkgs --update` 会覆盖 `_latest` 软件包，执行 `menuconfig` 保存会重写 `rtconfig.h`，可能导致产品码、版本信息或分区表丢失。
 
-- 开发板资源介绍
-- BSP 快速上手
-- 进阶使用方法
+## 定制改动清单
 
-通过阅读快速上手章节开发者可以快速地上手该 BSP，将 RT-Thread 运行在开发板上。在进阶使用指南章节，将会介绍更多高级功能，帮助开发者利用 RT-Thread 驱动更多板载资源。
+### 第三方目录就地改动清单
 
-## 开发板介绍
+| 文件路径 | 定制说明 |
+| --- | --- |
+| `packages/qboot-latest/src/qboot.c` | 保留 `widetemp_boot_version` 锚点供应用读取实际 Bootloader 版本 |
+| `rt-thread/components/fal/samples/porting/fal_cfg.h` | STM32F407 片内 Flash + W25Q01 外置 Flash 的 FAL 分区表（须与应用工程完全一致） |
 
-【此处简单介绍一下开发板】
+### 工程根目录手工维护配置
 
-开发板外观如下图所示：
+- `rtconfig.h`：手工维护的 QBoot 配置（含 `QBOOT_PRODUCT_CODE`、QuickLZ `QLZ_COMPRESSION_LEVEL 3` 与产品版本宏）。
 
-![board](figures/board.png)
+> **说明**：分区表改动必须同时保持应用工程与 Bootloader 工程的 `fal_cfg.h` 完全一致。
 
-该开发板常用 **板载资源** 如下：
+## 构建说明
 
-- MCU：STM32xxx，主频 xxxMHz，xxxKB FLASH ，xxxKB RAM
-- 外部 RAM：型号，xMB
-- 外部 FLASH：型号，xMB
-- 常用外设
-  - LED：x个，DS0（红色，PB1），DS1（绿色，PB0）
-  - 按键：x个，K0（兼具唤醒功能，PA0），K1（PC13）
-- 常用接口：USB 转串口、SD 卡接口、以太网接口、LCD 接口等
-- 调试接口，标准 JTAG/SWD
+### GCC（SCons，与 GitHub Actions CI 一致）
 
-开发板更多详细信息请参考【厂商名】 [xxx开发板介绍](https://xxx)。
-
-## 外设支持
-
-本 BSP 目前对外设的支持情况如下：
-
-| **板载外设**      | **支持情况** | **备注**                              |
-| :----------------- | :----------: | :------------------------------------- |
-| USB 转串口        |     支持     |                                       |
-| SPI Flash         |     支持     |                                       |
-| 以太网            |     支持     |                                       |
-| SD卡              |   暂不支持   |                                       |
-| CAN               |   暂不支持   |                                       |
-| **片上外设**      | **支持情况** | **备注**                              |
-| GPIO              |     支持     | PA0, PA1... PK15 ---> PIN: 0, 1...176 |
-| UART              |     支持     | UART1/x/x                             |
-| SPI               |     支持     | SPI1/x/x                              |
-| I2C               |     支持     | 软件 I2C                              |
-| SDIO              |   暂不支持   | 即将支持                              |
-| RTC               |   暂不支持   | 即将支持                              |
-| PWM               |   暂不支持   | 即将支持                              |
-| USB Device        |   暂不支持   | 即将支持                              |
-| USB Host          |   暂不支持   | 即将支持                              |
-| IWG               |   暂不支持   | 即将支持                              |
-| xxx               |   暂不支持   | 即将支持                              |
-| **扩展模块**      | **支持情况** | **备注**                              |
-|     xxx 模块      |   支持   |                                      |
-
-## 使用说明
-
-使用说明分为如下两个章节：
-
-- 快速上手
-
-    本章节是为刚接触 RT-Thread 的新手准备的使用说明，遵循简单的步骤即可将 RT-Thread 操作系统运行在该开发板上，看到实验效果 。
-
-- 进阶使用
-
-    本章节是为需要在 RT-Thread 操作系统上使用更多开发板资源的开发者准备的。通过使用 ENV 工具对 BSP 进行配置，可以开启更多板载资源，实现更多高级功能。
-
-
-### 快速上手
-
-本 BSP 为开发者提供 MDK4、MDK5 和 IAR 工程，并且支持 GCC 开发环境。下面以 MDK5 开发环境为例，介绍如何将系统运行起来。
-
-#### 硬件连接
-
-使用数据线连接开发板到 PC，打开电源开关。
-
-#### 编译下载
-
-双击 project.uvprojx 文件，打开 MDK5 工程，编译并下载程序到开发板。
-
-> 工程默认配置使用 xxx 仿真器下载程序，在通过 xxx 连接开发板的基础上，点击下载按钮即可下载程序到开发板
-
-#### 运行结果
-
-下载程序成功之后，系统会自动运行，【这里写开发板运行起来之后的现象，如：LED 闪烁等】。
-
-连接开发板对应串口到 PC , 在终端工具里打开相应的串口（115200-8-1-N），复位设备后，可以看到 RT-Thread 的输出信息:
+在安装 `arm-none-eabi-gcc` 和 `scons==4.8.1` 的环境下，于本目录执行：
 
 ```bash
- \ | /
-- RT -     Thread Operating System
- / | \     3.1.1 build Nov 19 2018
- 2006 - 2018 Copyright by rt-thread team
-msh >
+RTT_CC=gcc RTT_BUILD=release scons -j
 ```
-### 进阶使用
 
-此 BSP 默认只开启了 GPIO 和 串口1 的功能，如果需使用 SD 卡、Flash 等更多高级功能，需要利用 ENV 工具对BSP 进行配置，步骤如下：
+构建产物位于本目录：`rtthread.bin`、`rt-thread.elf`。
 
-1. 在 bsp 下打开 env 工具。
+### Keil MDK5
 
-2. 输入`menuconfig`命令配置工程，配置好之后保存退出。
+直接打开 `project.uvprojx` 编译。
 
-3. 输入`pkgs --update`命令更新软件包。
+## 调试与下载
 
-4. 输入`scons --target=mdk4/mdk5/iar` 命令重新生成工程。
-
-本章节更多详细的介绍请参考 [STM32 系列 BSP 外设驱动使用教程](../docs/STM32系列BSP外设驱动使用教程.md)。
-
-## 注意事项
-
-- xxx
-
-## 联系人信息
-
-维护人:
-
--  [xxx](https://个人主页), 邮箱：<xxx@xxx.com>
+- 串口调试终端：`UART1`，`115200 8N1`。
+- 烧录地址：`0x08000000`（仅在明确需要更新 Bootloader 时刷写，日常应用验证不应修改 Bootloader 分区）。

@@ -260,13 +260,12 @@ static QState BMS_initial(BMS * const me, QEvt const * const e) {
     rt_memset(me->detCache, 0, sizeof(me->detCache));
     rt_memset(&me->currentSetting, 0, sizeof(me->currentSetting));
     
-    /* 订阅信号 */
+    /* 订阅信号（按国内及欧洲轨交防火规范，火警状态对外上报锁存至人工手动复位，不订阅 FIRE_CLEAR_SIG） */
     QActive_subscribe(&me->super, SYS_RESET_SIG);
     QActive_subscribe(&me->super, DETECTOR_STATUS_SIG);
     QActive_subscribe(&me->super, DETECTOR_DATA_SIG);
     QActive_subscribe(&me->super, FIRE_LEVEL1_SIG);
     QActive_subscribe(&me->super, FIRE_LEVEL2_SIG);
-    QActive_subscribe(&me->super, FIRE_CLEAR_SIG);
     QActive_subscribe(&me->super, SYS_VALVE_ON_SIG);
     QActive_subscribe(&me->super, SYS_VALVE_OFF_SIG);
     QActive_subscribe(&me->super, PARAS_SETTING_SIG);
@@ -362,6 +361,7 @@ static QState BMS_active(BMS * const me, QEvt const * const e) {
             
             if (evt->id >= 1U && evt->id <= DETECTOR_DEF_NUM) {
                 uint8_t idx = evt->id - 1U;
+                /* 按消防与轨交规范，单探测器火警标志锁存至人工手动复位（SYS_RESET_SIG） */
                 if(evt->alarmLevel != 0U) me->detCache[idx].isFire = 1U;
                 me->detCache[idx].hasFltTemp    = (evt->fault & 0x08U) ? 1U : 0U;
                 me->detCache[idx].hasFltCo      = (evt->fault & 0x04U) ? 1U : 0U;
@@ -393,8 +393,11 @@ static QState BMS_active(BMS * const me, QEvt const * const e) {
             return Q_HANDLED();
         }
         
+        /* 按国内及欧洲轨交防火规范，火警等级锁存至人工手动复位（SYS_RESET_SIG），不随现场信号回落自动清除 */
         case FIRE_LEVEL1_SIG:
-            me->txFireLevel = ALARM_L1;
+            if (me->txFireLevel < ALARM_L1) {
+                me->txFireLevel = ALARM_L1;
+            }
             return Q_HANDLED();
         
         case FIRE_LEVEL2_SIG:

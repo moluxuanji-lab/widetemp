@@ -99,26 +99,9 @@ enum AppSignals {
     FIRE_STATUS_SIG,                /* publish：火警状态/故障更新 */
     /* 内部定时器信号 */
     FIRE_TEMP_RECHECK_SIG,               /* 温度复检 */
-    FIRE_PHASE_TIMEOUT_SIG,              /* 响应支援阶段超时 */
-    FIRE_SUPPORT_TIMEOUT_SIG,            /* 响应支援总超时 */
-    
-    /* 发布信号 */
-    FIRE_REQ_SUPPORT_SIG,           /* publish：请求变流柜支援 */
-    FIRE_EXT_SUPPORT_SIG,           /* publish：退出请求变流柜支援 */
-    
-    /* ======================== CCU 通信信号 ======================== */
-    CCU_TX_DONE_SIG,                /* posted：发送完成（回调投递） */
-    CCU_RX_SIG,                     /* posted：以太网收到一帧（回调投递）*/
-    CCU_TX_SIG,                     /* posted：请求发送 FCU 数据给 6A */
-    CCU_CHK_SIG,                    /* posted：周期检查超时/链路/错误状态 */
-    ASSIST_REQ_SIG,                 /* publish：6A请求支援 */
-    ASSIST_NAK_SIG,                 /* publish：6A响应拒绝 */
-    ASSIST_ACK_SIG,                 /* publish：6A响应正常 */
-    ASSIST_DONE_SIG,                /* publish：6A支援完成 */
-    CCU_CMD_SIG,                    /* publish：收到 6A 命令（灭火/复位/探头隔离）*/
-    CCU_ERR_SIG,                    /* publish：CCU 通讯错误状态 */
 
     /* ======================== Status 模块信号 ======================== */
+    STATUS_RESET_REQ_SIG,           /* posted：请求执行系统热复位（MSH -> Status AO）*/
     SYS_RESET_SIG,                  /* publish：热复位 */
     SYS_FAULT_SIG,                  /* publish：系统总故障状态变化（0无/1有）*/
     SYS_VALVE_ON_SIG,               /* publish：电磁阀打开 */

@@ -1,0 +1,185 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Desktop (Qt): Debug",
+      "type": "cppdbg",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "program": "${workspaceFolder}/build/vscode-desktop/Widetemp.exe",
+      "MIMode": "gdb",
+      "miDebuggerPath": "${workspaceFolder}/.widetemp-tools/mingwHome/bin/gdb.exe",
+      "preLaunchTask": "Desktop (Qt): Build",
+      "environment": [
+        {
+          "name": "PATH",
+          "value": "${workspaceFolder}/.widetemp-tools/qt/bin;${workspaceFolder}/.widetemp-tools/mingw;${env:PATH}"
+        },
+        {
+          "name": "QT_QPA_PLATFORM_PLUGIN_PATH",
+          "value": "${workspaceFolder}/.widetemp-tools/qt/plugins/platforms"
+        }
+      ],
+      "setupCommands": [
+        {
+          "text": "-enable-pretty-printing",
+          "ignoreFailures": true
+        }
+      ]
+    },
+    {
+      "name": "Desktop (Qt): Release",
+      "type": "cppdbg",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "program": "${workspaceFolder}/build/desktop-release/Widetemp.exe",
+      "MIMode": "gdb",
+      "miDebuggerPath": "${workspaceFolder}/.widetemp-tools/mingwHome/bin/gdb.exe",
+      "preLaunchTask": "Desktop (Qt, Release): Build",
+      "environment": [
+        {
+          "name": "PATH",
+          "value": "${workspaceFolder}/.widetemp-tools/qt/bin;${workspaceFolder}/.widetemp-tools/mingw;${env:PATH}"
+        },
+        {
+          "name": "QT_QPA_PLATFORM_PLUGIN_PATH",
+          "value": "${workspaceFolder}/.widetemp-tools/qt/plugins/platforms"
+        }
+      ],
+      "setupCommands": [
+        {
+          "text": "-enable-pretty-printing",
+          "ignoreFailures": true
+        }
+      ]
+    },
+    {
+      "name": "Desktop (Qt): RelWithDebInfo",
+      "type": "cppdbg",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "program": "${workspaceFolder}/build/desktop-relwithdebinfo/Widetemp.exe",
+      "MIMode": "gdb",
+      "miDebuggerPath": "${workspaceFolder}/.widetemp-tools/mingwHome/bin/gdb.exe",
+      "preLaunchTask": "Desktop (Qt, RelWithDebInfo): Build",
+      "environment": [
+        {
+          "name": "PATH",
+          "value": "${workspaceFolder}/.widetemp-tools/qt/bin;${workspaceFolder}/.widetemp-tools/mingw;${env:PATH}"
+        },
+        {
+          "name": "QT_QPA_PLATFORM_PLUGIN_PATH",
+          "value": "${workspaceFolder}/.widetemp-tools/qt/plugins/platforms"
+        }
+      ],
+      "setupCommands": [
+        {
+          "text": "-enable-pretty-printing",
+          "ignoreFailures": true
+        }
+      ]
+    },
+    {
+      "name": "Desktop (Qt): MinSizeRel",
+      "type": "cppdbg",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "program": "${workspaceFolder}/build/desktop-minsizerel/Widetemp.exe",
+      "MIMode": "gdb",
+      "miDebuggerPath": "${workspaceFolder}/.widetemp-tools/mingwHome/bin/gdb.exe",
+      "preLaunchTask": "Desktop (Qt, MinSizeRel): Build",
+      "environment": [
+        {
+          "name": "PATH",
+          "value": "${workspaceFolder}/.widetemp-tools/qt/bin;${workspaceFolder}/.widetemp-tools/mingw;${env:PATH}"
+        },
+        {
+          "name": "QT_QPA_PLATFORM_PLUGIN_PATH",
+          "value": "${workspaceFolder}/.widetemp-tools/qt/plugins/platforms"
+        }
+      ],
+      "setupCommands": [
+        {
+          "text": "-enable-pretty-printing",
+          "ignoreFailures": true
+        }
+      ]
+    },
+    {
+      "name": "Firmware (J-Link): Attach",
+      "type": "cortex-debug",
+      "request": "attach",
+      "cwd": "${workspaceFolder}",
+      "executable": "${workspaceFolder}/.widetemp-tools/attach/application.elf",
+      "device": "STM32F407ZE",
+      "interface": "swd",
+      "servertype": "jlink",
+      "serverpath": "${workspaceFolder}/.widetemp-tools/jlink/JLinkGDBServerCL.exe",
+      "gdbPath": "${workspaceFolder}/.widetemp-tools/armBin/arm-none-eabi-gdb.exe",
+      "armToolchainPath": "${workspaceFolder}/.widetemp-tools/armBin",
+      "svdFile": "${workspaceFolder}/.widetemp-tools/svd/STM32F407.svd",
+      "overrideRestartCommands": [],
+      "preLaunchTask": "Firmware (J-Link): Verify Attach",
+      "serverArgs": [
+        "-noreset",
+        "-noir",
+        "-nohalt"
+      ],
+      "overrideAttachCommands": []
+    },
+    {
+      "name": "Firmware (J-Link): Download and Debug",
+      "type": "cortex-debug",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "executable": "${workspaceFolder}/lince_FireExitingGuisherController/rt-thread.elf",
+      "device": "STM32F407ZE",
+      "interface": "swd",
+      "servertype": "jlink",
+      "serverpath": "${workspaceFolder}/.widetemp-tools/jlink/JLinkGDBServerCL.exe",
+      "gdbPath": "${workspaceFolder}/.widetemp-tools/armBin/arm-none-eabi-gdb.exe",
+      "armToolchainPath": "${workspaceFolder}/.widetemp-tools/armBin",
+      "svdFile": "${workspaceFolder}/.widetemp-tools/svd/STM32F407.svd",
+      "runToEntryPoint": "main",
+      "preLaunchTask": "Firmware (GCC): Build"
+    },
+    {
+      "name": "Bootloader (J-Link): Attach",
+      "type": "cortex-debug",
+      "request": "attach",
+      "cwd": "${workspaceFolder}",
+      "executable": "${workspaceFolder}/.widetemp-tools/attach/bootloader.elf",
+      "device": "STM32F407ZE",
+      "interface": "swd",
+      "servertype": "jlink",
+      "serverpath": "${workspaceFolder}/.widetemp-tools/jlink/JLinkGDBServerCL.exe",
+      "gdbPath": "${workspaceFolder}/.widetemp-tools/armBin/arm-none-eabi-gdb.exe",
+      "armToolchainPath": "${workspaceFolder}/.widetemp-tools/armBin",
+      "svdFile": "${workspaceFolder}/.widetemp-tools/svd/STM32F407.svd",
+      "overrideRestartCommands": [],
+      "preLaunchTask": "Bootloader (J-Link): Verify Attach",
+      "serverArgs": [
+        "-noreset",
+        "-noir",
+        "-nohalt"
+      ],
+      "overrideAttachCommands": []
+    },
+    {
+      "name": "Bootloader (J-Link): Download and Debug",
+      "type": "cortex-debug",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "executable": "${workspaceFolder}/lince_FireExitingGuisherController-bootloader/rt-thread.elf",
+      "device": "STM32F407ZE",
+      "interface": "swd",
+      "servertype": "jlink",
+      "serverpath": "${workspaceFolder}/.widetemp-tools/jlink/JLinkGDBServerCL.exe",
+      "gdbPath": "${workspaceFolder}/.widetemp-tools/armBin/arm-none-eabi-gdb.exe",
+      "armToolchainPath": "${workspaceFolder}/.widetemp-tools/armBin",
+      "svdFile": "${workspaceFolder}/.widetemp-tools/svd/STM32F407.svd",
+      "runToEntryPoint": "main",
+      "preLaunchTask": "Bootloader (GCC): Build"
+    }
+  ]
+}
