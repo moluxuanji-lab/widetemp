@@ -36,9 +36,6 @@ jobs:
         run: |
           python -W error tools/test_dev_tasks.py -v
           python -W error tools/test_dev_guards.py -v
-      - name: Test the VS Code build status bar
-        if: matrix.target == 'application'
-        run: node --test tools/vscode-statusbar/test/*.test.js
       - name: Install firmware build tools
         run: |
           sudo apt-get update

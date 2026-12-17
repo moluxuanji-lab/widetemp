@@ -2,8 +2,8 @@
 
 在仓库根目录执行 `py -3 tools/dev.py doctor` 查看当前设备实际工具，再用 `py -3 tools/dev.py init` 生成本机工具路径映射。路径映射不进 Git，不修改系统 PATH，也不覆盖手工创建的 CMakeUserPresets.json。四套预设由仓库统一维护；只有当旧预设的 JSON 内容与按当前工具路径生成的旧版配置一致时，初始化才会停用这两套重复预设。工具移动或配置有改动时会保留原文件。
 
-- **VS Code**：文件 → 打开文件夹 → 选整个 widetemp 仓库根目录。上位机、应用和 Boot 同窗出现，不需要专用工作区文件。运行任务可选上位机、固件应用或 Boot。F5 选择对应调试配置。上位机在 `widetemp-desktop/main.cpp` 的第一条可执行语句下断，Windows Qt 入口符号为 `qMain`；只看到 CRT 的 `main` 不代表源码调试通过。
-- **VS Code 上位机两种操作路径**：运行和调试下拉有四条固定入口，分别为 Desktop (Qt): Debug / Release / RelWithDebInfo / MinSizeRel。每条 F5 仅构建与启动对应文件，不跟随 CMake Tools 当前选项。CMake Tools 中先安装 MinGW、Qt、CMake 和 Ninja，再运行一次 `py -3 tools/dev.py deps` 定位工具、创建本机别名并构建静态 libcurl，再通过 Configure Preset 选 MinGW Debug / Release / RelWithDebInfo / MinSizeRel；生成、运行、调试三个按钮跟随当前选中的预设，启动目标为 Widetemp。底栏扩展仍执行原有 Qt Debug 任务，不改变它的菜单。
+- **VS Code**：文件 → 打开文件夹 → 选整个 widetemp 仓库根目录。上位机、应用和 Boot 同窗出现，不需要专用工作区文件。按 `Ctrl+Shift+B` 或选择“终端 → 运行任务”，按目标和工具链选择 Build、Rebuild 或 Clean。例如，`Firmware (Keil): Build` 构建应用，`Bootloader (GCC): Build` 构建 Boot。F5 选择对应调试配置。上位机在 `widetemp-desktop/main.cpp` 的第一条可执行语句下断，Windows Qt 入口符号为 `qMain`；只看到 CRT 的 `main` 不代表源码调试通过。
+- **VS Code 上位机两种操作路径**：运行和调试下拉有四条固定入口，分别为 Desktop (Qt): Debug / Release / RelWithDebInfo / MinSizeRel。每条 F5 仅构建与启动对应文件，不跟随 CMake Tools 当前选项。CMake Tools 中先安装 MinGW、Qt、CMake 和 Ninja，再运行一次 `py -3 tools/dev.py deps` 定位工具、创建本机别名并构建静态 libcurl，再通过 Configure Preset 选 MinGW Debug / Release / RelWithDebInfo / MinSizeRel；生成、运行、调试三个按钮跟随当前选中的预设，启动目标为 Widetemp。
 - **上位机产物**：Debug 使用 build/vscode-desktop，Release / RelWithDebInfo / MinSizeRel 分别使用 build/desktop-release、build/desktop-relwithdebinfo、build/desktop-minsizerel。Debug 保留原来的构建目录。首次配置从本机映射选择 MinGW；已有 CMake 缓存不会只因工具路径有了别名而被视作换了编译器。仓库迁移后若旧缓存仍指向原目录，先移走对应的本地构建输出，再配置。四套按 CMake 原生优化与符号配置构建：Debug 有完整源码调试，RelWithDebInfo 带符号但优化会改变单步与变量可用性；Release 和 MinSizeRel 可以用调试器启动，不保证源码断点或变量。
 - **Qt Creator**：先运行 `py -3 tools/dev.py deps`。打开 `widetemp-desktop/CMakeLists.txt`，选 `mingw-debug` 预设和与 Qt 匹配的 MinGW Desktop kit。构建目标 Widetemp；在 main.cpp 首条可执行语句打断点，然后从菜单“调试 → 开始调试”运行，并核对调用栈文件和行号。
 - **Keil**：分别打开 `lince_FireExitingGuisherController/project.uvprojx` 和 `lince_FireExitingGuisherController-bootloader/project.uvprojx`，目标均为 rt-thread；应用使用 AC6，Boot 使用 AC5。Build/Rebuild 查看输出的错误与警告数；只有隔离且获准的目标才能进入实板调试，进入调试可能复位、下载或暂停目标。硬件页必须记录 probe 和实际源码断点；模拟器不等于实板。
@@ -56,7 +56,7 @@ VS Code 的 `Attach` 用于查看**已烧录版本**，不重新编译，不发�
 
 3. 选 `Firmware (J-Link): Attach` 或 `Bootloader (J-Link): Attach`，按 F5。两份 ELF 副本与配对记录分别保存在 Git 忽略的 `.widetemp-tools/attach/`。每次附加前，隐藏任务会查目标分区、符号表、ELF 完整摘要，以及从加载地址还原的 BIN 摘要。若缺少配对、校验失败或重绑失败，须重新绑定。本仓库的 `debug.onTaskErrors: abort` 会在任何调试预任务报错时停止启动，避免忽略错误后继续用过期产物。
 
-绑定和预检**不访问探针，不核验当前板上内容**。换板、更换目标、升级或重新下载后，应先核对并重新绑定。`py -3 tools/attach.py pair application .\application.elf .\application.bin` 只离线比对文件，不会建立绑定。CI 对应用和 Boot 分别做此检查；开发任务与底栏回归可在本地执行 `py -3 -W error tools/test_dev_tasks.py -v`、`node --test tools/vscode-statusbar/test/*.test.js`（后者在 Bash 中运行）。
+绑定和预检**不访问探针，不核验当前板上内容**。换板、更换目标、升级或重新下载后，应先核对并重新绑定。`py -3 tools/attach.py pair application .\application.elf .\application.bin` 只离线比对文件，不会建立绑定。CI 对应用和 Boot 分别做此检查；开发任务回归可在本地执行 `py -3 -W error tools/test_dev_tasks.py -v`、`py -3 -W error tools/test_dev_guards.py -v`。
 
 配对通过不代表源码行可用。CI Release ELF 可能缺少行号；需要源码断点时应在允许的隔离台架上使用同次构建并已验证写入的带调试信息版本，不能给 Release 固件套用另一份 `size-debug` ELF。Keil 镜像请使用原配的 AXF。
 
