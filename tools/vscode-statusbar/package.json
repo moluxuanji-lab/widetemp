@@ -1,0 +1,46 @@
+{
+  "name": "widetemp-statusbar",
+  "displayName": "Widetemp Build Status Bar",
+  "version": "0.1.0",
+  "publisher": "widetemp-local",
+  "private": true,
+  "description": "Local Widetemp build controls for the active source file.",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "workspaceContains:widetemp-desktop/CMakeLists.txt"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Build controls run tasks from this repository, so they are disabled in Restricted Mode."
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "widetempLocal.buildActive",
+        "title": "Build Active Target",
+        "category": "Widetemp",
+        "enablement": "widetempLocal.targetActive"
+      },
+      {
+        "command": "widetempLocal.buildOptions",
+        "title": "Active Target Build Options",
+        "category": "Widetemp",
+        "enablement": "widetempLocal.targetActive"
+      }
+    ]
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

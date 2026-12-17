@@ -1,0 +1,263 @@
+"""Offline failure-path tests. Never invoke an IDE or touch real build outputs."""
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+class Guards(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.dev = runpy.run_path(str(Path(__file__).with_name("dev.py")))["main"].__globals__
+        self.desk = self.root / "widetemp-desktop"
+        self.dev.update(ROOT=self.root, DESK=self.desk)
+        self.app = self.root / self.dev["APP"]
+        self.boot = self.root / (self.dev["APP"] + "-bootloader")
+        self.clean = self.dev["discard_gcc_outputs"]
+
+    def file(self, path, body="keep"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+        return path
+
+    def test_gcc_clean_scope(self):
+        for base in (self.app, self.boot):
+            outputs = [self.file(base / n) for n in
+                       ("rt-thread.elf", "rtthread.bin", "rt-thread.map", ".sconsign.dblite",
+                        "build/kernel/nested/example.o")]
+            keep = [self.file(base / n) for n in
+                    ("applications/main.c", "build/kernel/x.c", "build/keil/x.o", "other.o")]
+            sibling = self.file((self.boot if base == self.app else self.app) / "rtthread.bin")
+            with patch("subprocess.check_output", return_value=b"applications/main.c\0"):
+                self.assertEqual(self.clean(base), len(outputs))
+            self.assertFalse(any(f.exists() for f in outputs))
+            self.assertTrue(all(f.read_bytes() == b"keep" for f in keep + [sibling]))
+
+    def test_gcc_clean_checks_all_files_before_removing_any(self):
+        first = self.file(self.app / "rt-thread.elf")
+        tracked = self.file(self.app / "build/board/tracked.o")
+        with self.assertRaisesRegex(SystemExit, "Unexpected"):
+            self.clean(self.root)
+        with patch("subprocess.check_output", return_value=b"other\0build/board/tracked.o\0"):
+            with self.assertRaisesRegex(SystemExit, "Git-tracked"):
+                self.clean(self.app)
+        for error in (FileNotFoundError("git unavailable"),
+                      subprocess.CalledProcessError(128, "git", stderr=b"git ownership")):
+            with patch("subprocess.check_output", side_effect=error):
+                with self.assertRaisesRegex(SystemExit, "git (ownership|unavailable)"):
+                    self.clean(self.app)
+        self.assertTrue(first.exists() and tracked.exists())
+
+    @unittest.skipIf(os.name == "nt", "Linux CI creates real symlinks without Windows privileges")
+    def test_redirected_cleanup(self):
+        outside = self.file(self.root / "external/a.o")
+        self.app.mkdir()
+        for name in ("build", "build/kernel", "rtthread.bin"):
+            link = self.app / name
+            link.parent.mkdir(exist_ok=True)
+            link.symlink_to(outside if name == "rtthread.bin" else outside.parent)
+            with self.assertRaisesRegex(SystemExit, "redirected"):
+                self.clean(self.app)
+            link.unlink()
+        (self.root / ".widetemp-tools").symlink_to(outside.parent)
+        with self.assertRaisesRegex(SystemExit, "itself a link"):
+            self.dev["links"]({})
+        self.assertEqual(outside.read_bytes(), b"keep")
+
+    @unittest.skipUnless(os.name == "nt", "Windows directory junction")
+    def test_windows_junction(self):
+        outside = self.file(self.root / "external/keep.o")
+        self.app.mkdir()
+        for link in (self.app / "build", self.root / ".widetemp-tools"):
+            subprocess.run(["powershell.exe", "-NoProfile", "-Command",
+                            "$ErrorActionPreference='Stop'; New-Item -ItemType Junction "
+                            "-Path $env:LINK -Target $env:DEST | Out-Null"],
+                           env=dict(os.environ, LINK=str(link), DEST=str(outside.parent)), check=True)
+        with self.assertRaisesRegex(SystemExit, "redirected"):
+            self.clean(self.app)
+        with self.assertRaisesRegex(SystemExit, "itself a link"):
+            self.dev["links"]({})
+        self.assertEqual(outside.read_bytes(), b"keep")
+
+    def test_desktop_clean(self):
+        out = self.root / "build/vscode-desktop"
+        clean = self.dev["clean_desktop"]
+        tools = {"ninja": "ninja"}
+        self.file(out / "build.ninja")
+        with patch("subprocess.run") as run, patch("subprocess.check_output") as query:
+            with self.assertRaisesRegex(SystemExit, "incomplete"):
+                clean(tools)
+            cache = ("CMAKE_HOME_DIRECTORY:INTERNAL=" + str(self.desk) +
+                     "\nCMAKE_CACHEFILE_DIR:INTERNAL=" + str(out) +
+                     "\nCMAKE_GENERATOR:INTERNAL=Ninja")
+            for bad in (cache.replace("Ninja", "Make"), cache.replace("widetemp-desktop", "foreign")):
+                self.file(out / "CMakeCache.txt", bad)
+                with self.assertRaisesRegex(SystemExit, "different project"):
+                    clean(tools)
+            query.assert_not_called()
+            self.file(out / "CMakeCache.txt", cache)
+            for row in ("bad format", "../foreign: CXX", ": rule", "a: "):
+                query.return_value = row
+                with self.assertRaises(SystemExit):
+                    clean(tools)
+            run.assert_not_called()
+            query.return_value = "all: phony\nmain.obj: CXX"
+            clean(tools)
+            run.assert_called_once_with(["ninja", "-C", str(out), "-t", "clean"], check=True)
+
+    def test_alias_mismatch(self):
+        tools = dict.fromkeys(("qt", "mingw", "cmake", "jlink", "svd", "armclang", "ninja", "armBin"), "")
+        tools["qt"] = str(self.root / "real")
+        Path(tools["qt"]).mkdir()
+        link = self.root / ".widetemp-tools/qt"
+        with patch("subprocess.run") as run:
+            run.side_effect = lambda *a, **kw: link.mkdir()
+            with self.assertRaisesRegex(SystemExit, "alias mismatch"):
+                self.dev["links"](tools)
+            with self.assertRaisesRegex(SystemExit, "refusing to replace"):
+                self.dev["links"](tools)
+            run.assert_called_once()
+            self.assertTrue(link.is_dir())
+
+    def test_bad_override_and_presets(self):
+        fallback = self.file(self.root / "good")
+        with patch.dict(os.environ, WIDETEMP_TEST=str(self.root / "absent")), patch("sys.stderr") as err:
+            self.assertEqual(self.dev["paths"]("WIDETEMP_TEST", [fallback]), "")
+            self.assertIn("WIDETEMP_TEST", str(err.write.call_args_list))
+        bad = self.file(self.desk / "CMakeUserPresets.json", "{")
+        with self.assertRaisesRegex(SystemExit, "repair"):
+            self.dev["read_presets"](bad)
+        self.assertEqual(bad.read_bytes(), b"{")
+
+    def test_keil_guards_and_log(self):
+        self.dev.update(find_tools=lambda: {"keil": "UV4"}, links=lambda _: None)
+        project = self.app / "project.uvprojx"
+        obj = self.app / "build/keil/Obj"
+        xml = ("<Project><Targets><Target><TargetName>rt-thread</TargetName><TargetOption>"
+               "<TargetCommonOption><OutputDirectory>build/keil/Obj</OutputDirectory>"
+               "<ListingPath>build/keil/List</ListingPath></TargetCommonOption>"
+               "</TargetOption></Target></Targets></Project>")
+        with patch("sys.argv", ["dev.py", "app-keil"]), patch("subprocess.run") as run:
+            for bad, reason in (
+                (xml.replace("rt-thread", "unknown"), "unknown Keil project layout"),
+                (xml.replace("build/keil/Obj", "../other"), "redirects outside its target"),
+                (xml.replace("build/keil/List", ""), "incomplete Keil output settings"),
+                (xml.replace("TargetCommonOption", "Absent"), "incomplete Keil output settings"),
+            ):
+                self.file(project, bad)
+                with self.subTest(reason=reason), self.assertRaisesRegex(SystemExit, reason):
+                    self.dev["main"]()
+            run.assert_not_called()
+            self.file(project, xml)
+            self.file(obj / "rt-thread.axf")
+            self.file(obj / "rtthread.bin")
+            def uv4(args, **kwargs):
+                self.file(Path(args[-1]), summary)
+                return subprocess.CompletedProcess(args, 1)
+            run.side_effect = uv4
+            summary = "unexpected format"
+            with self.assertRaisesRegex(SystemExit, "could not be verified"):
+                self.dev["main"]()
+            summary = '"rt-thread.axf" - 0 Error(s), 98 Warning(s).'
+            self.dev["main"]()
+            (obj / "rtthread.bin").unlink()
+            with self.assertRaisesRegex(SystemExit, "could not be verified"):
+                self.dev["main"]()
+
+    def test_qt_root(self):
+        with patch.dict(os.environ, {"SystemDrive": str(self.root), "WIDETEMP_QT_ROOT": "",
+                                     "USERPROFILE": str(self.root), "HOME": str(self.root)}, clear=True):
+            qt = self.root / "Qt/6.12.0/mingw_64"
+            self.file(qt / "bin/Qt6Core.dll")
+            self.assertEqual(self.dev["find_tools"]()["qt"], str(qt))
+            os.environ["WIDETEMP_QT_ROOT"] = str(self.root / "typo")
+            with patch("sys.stderr") as err:
+                self.assertFalse(self.dev["find_tools"]()["qt"])
+                self.assertIn("WIDETEMP_QT_ROOT", str(err.write.call_args_list))
+
+    def test_curl_identity_and_partial_install(self):
+        script = self.file(self.root / ".github/scripts/build-windows-tftp-curl.ps1")
+        cc = self.file(self.root / "bin/gcc.exe")
+        curl = self.root / "curl"
+        stamp = curl / "compiler.json"
+        lib = curl / "install/lib/libcurl.a"
+        prepare = self.dev["prepare_curl"]
+        env = {"PATH": "test"}
+        stages = set()
+
+        def build(args, **kwargs):
+            self.assertEqual(kwargs, dict(env=env, cwd=self.root, check=True))
+            self.assertEqual(stamp.read_bytes(), b"")
+            stage = Path(args[5])
+            self.assertEqual(stage.parent, curl)
+            self.assertNotIn(stage, stages)
+            self.assertEqual(list(stage.iterdir()), [])
+            stages.add(stage)
+            self.assertEqual(args[1:], ["-NoProfile", "-File", str(script), "-WorkDirectory",
+                                        str(stage), "-ArchiveDirectory", str(curl), "-CCompiler", str(cc)])
+            self.file(stage / "install/lib/cmake/CURL/CURLConfig.cmake")
+            self.file(stage / "install/lib/libcurl.a", str(len(stages)))
+
+        with patch("subprocess.run", side_effect=build) as run:
+            self.file(curl / "build/CMakeCache.txt", "old source")
+            prepare(curl, cc, env)
+            self.assertTrue(stamp.read_bytes())
+            prepare(curl, cc, env)
+            run.assert_called_once()
+            self.file(cc, "new compiler")
+            prepare(curl, cc, env)
+            cc = self.file(self.root / "other/gcc.exe", "new compiler")
+            prepare(curl, cc, env)
+            self.file(script, "new version")
+            prepare(curl, cc, env)
+            self.assertEqual(lib.read_bytes(), b"4")
+            lib.write_bytes(b"")
+            prepare(curl, cc, env)
+            self.assertEqual(lib.read_bytes(), b"5")
+            self.file(script, "interrupted")
+            run.side_effect = subprocess.CalledProcessError(1, "powershell")
+            with self.assertRaisesRegex(SystemExit, "build-windows-tftp-curl.ps1"):
+                prepare(curl, cc, env)
+            self.assertEqual(stamp.read_bytes(), b"")
+            run.side_effect = None
+            with self.assertRaisesRegex(SystemExit, "Incomplete"):
+                prepare(curl, cc, env)
+            self.assertEqual(stamp.read_bytes(), b"")
+            run.side_effect = build
+            prepare(curl, cc, env)
+            self.assertEqual(lib.read_bytes(), b"6")
+            self.file(script, "changed before build")
+            def changing_build(args, **kwargs):
+                build(args, **kwargs)
+                self.file(cc, "changed during build")
+            run.side_effect = changing_build
+            with self.assertRaisesRegex(SystemExit, "changed during build"):
+                prepare(curl, cc, env)
+            self.assertEqual(stamp.read_bytes(), b"")
+            self.assertEqual(lib.read_bytes(), b"6")
+            script.unlink()
+            with self.assertRaisesRegex(SystemExit, "build-windows-tftp-curl.ps1"):
+                prepare(curl, cc, env)
+
+    def test_curl_redirects(self):
+        cc = self.file(self.root / "gcc.exe")
+        self.file(self.root / ".github/scripts/build-windows-tftp-curl.ps1")
+        curl = self.root / "curl"
+        resolve = Path.resolve
+        for name in (".", "build", "compiler.json", "install/lib/libcurl.a",
+                     "install/lib/cmake/CURL/CURLConfig.cmake"):
+            def redirect(path):
+                return self.root / "outside" if path == curl / name else resolve(path)
+            with self.subTest(name=name), patch.object(Path, "resolve", redirect), patch("subprocess.run") as run:
+                with self.assertRaisesRegex(SystemExit, "redirected curl cache"):
+                    self.dev["prepare_curl"](curl, cc, {})
+                run.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
