@@ -10,9 +10,9 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 if __package__:
-    from . import attach
+    from . import attach, release, probe
 else:
-    import attach
+    import attach, release, probe
 
 ROOT = Path(__file__).resolve().parents[1]
 def config(name):
@@ -29,11 +29,38 @@ class Contract(unittest.TestCase):
         groups = ("Desktop (Qt)", "Firmware (GCC)", "Firmware (Keil)", "Bootloader (GCC)", "Bootloader (Keil)")
         tasks = config("tasks.json")["tasks"]
         visible = [t for t in tasks if not t.get("hide")]
-        self.assertEqual(len(visible), 15)
-        self.assertEqual({t["label"] for t in visible}, {f"{g}: {a}" for g in groups for a in ("Build", "Rebuild", "Clean")})
-        self.assertEqual(len({t["args"][-1] for t in visible}), 15)
-        self.assertEqual(len(tasks) - len(visible), 5)
+        labels = {f"{g}: {a}" for g in groups for a in ("Build", "Rebuild", "Clean")}
+        labels.add("release")
+        labels.update(("Firmware (J-Link): Download", "Bootloader (J-Link): Download"))
+        self.assertEqual({t["label"] for t in visible}, labels)
+        self.assertEqual(len({t["args"][-1] for t in visible}), len(labels))
+        local = next(t for t in visible if t["label"] == "release")
+        self.assertEqual(local["args"], ["-3", "-u", "${workspaceFolder}/tools/release.py"])
+        self.assertEqual(len(tasks) - len(visible), 7)
         self.assertEqual(len({t["label"] for t in tasks}), len(tasks))
+
+    def test_release_replaces_both_and_preserves_unrelated_files(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            dist = root / "dist"
+            dist.mkdir()
+            (dist / "notes").write_text("keep")
+            for chain in release.CHAINS:
+                (dist / chain).mkdir()
+                (dist / chain / "obsolete").touch()
+                (root / chain).mkdir()
+                (root / chain / "new").write_text(chain)
+            release.publish(root, dist)
+            self.assertTrue((dist / "notes").exists())
+            for chain in release.CHAINS:
+                self.assertFalse((dist / chain / "obsolete").exists())
+                self.assertEqual((dist / chain / "new").read_text(), chain)
+            # A failed second rename must roll back both directories.
+            (root / "gcc").mkdir()
+            with self.assertRaises(OSError):
+                release.publish(root, dist)
+            for chain in release.CHAINS:
+                self.assertEqual((dist / chain / "new").read_text(), chain)
 
     def test_f5_dispatch(self):
         tasks = {t["label"]: t for t in config("tasks.json")["tasks"]}
@@ -57,17 +84,25 @@ class Contract(unittest.TestCase):
         for title, target, suffix in (("Firmware", "application", ""),
                                       ("Bootloader", "bootloader", "-bootloader")):
             prefix = title + " (J-Link): "
-            program = launches[prefix + "Download and Debug"]
-            self.assertEqual(program["request"], "launch")
-            self.assertEqual(program["preLaunchTask"], title + " (GCC): Build")
-            self.assertIn(program["preLaunchTask"], tasks)
-            self.assertEqual(program["executable"],
-                             "${workspaceFolder}/lince_FireExitingGuisherController" + suffix + "/rt-thread.elf")
-            self.assertEqual(program["runToEntryPoint"], "main")
+            self.assertNotIn(prefix + "Download and Debug", launches)
+            folder = "${workspaceFolder}/lince_FireExitingGuisherController" + suffix
+            debug = launches[prefix + "Debug"]
+            self.assertEqual(debug["cwd"], folder)
+            self.assertEqual(debug["executable"], folder + "/build/verify/input.elf")
+            self.assertEqual(debug["serverArgs"], ["-noreset", "-noir"])
+            self.assertEqual(debug["request"], "attach")
+            self.assertEqual(debug["overrideAttachCommands"], [
+                "monitor halt", "set trust-readonly-sections off", "source build/verify/read.gdb",
+                "symbol-file build/verify/verified.elf"])
+            for task, action in ((tasks[debug["preLaunchTask"]], "debug"),
+                                 (tasks[prefix + "Download"], "download")):
+                self.assertEqual(task["args"], ["-3", "${workspaceFolder}/tools/probe.py", action, target])
+                self.assertNotIn("dependsOn", task)
 
             c = launches[prefix + "Attach"]
             self.assertEqual(c["request"], "attach")
-            self.assertEqual(c["executable"], program["executable"])
+            self.assertEqual(c["cwd"], folder)
+            self.assertEqual(c["executable"], folder + "/build/attach/rt-thread.elf")
             self.assertEqual(c["overrideAttachCommands"], [])
             self.assertEqual(c["overrideRestartCommands"], [])
             self.assertEqual(c["serverArgs"], ["-noreset", "-noir", "-nohalt"])
@@ -79,9 +114,7 @@ class Contract(unittest.TestCase):
             self.assertTrue(verify["hide"])
             self.assertNotIn("dependsOn", verify)
             self.assertEqual((verify["type"], verify["command"]), ("process", "py"))
-            folder = program["executable"].rsplit("/", 1)[0]
-            self.assertEqual(verify["args"], ["-3", "${workspaceFolder}/tools/attach.py", "pair", target,
-                                              c["executable"], folder + "/rtthread.bin"])
+            self.assertEqual(verify["args"], ["-3", "${workspaceFolder}/tools/attach.py", "select", target])
 
     def test_gcc_intellisense_preserves_toolchain_layout(self):
         configs = config("c_cpp_properties.json")["configurations"]
@@ -186,7 +219,7 @@ class Contract(unittest.TestCase):
             ini = ROOT / name / options.findtext("tIfile").replace(chr(92), "/")
             self.assertEqual(ini.resolve(), (ROOT / "tools/keil-attach.ini").resolve())
             self.assertEqual(ini.read_text(encoding="ascii").split(), ["LOAD", "%L", "INCREMENTAL", "NOCODE"])
-        attach = [c for c in config("launch.json")["configurations"] if c.get("request") == "attach"]
+        attach = [c for c in config("launch.json")["configurations"] if c["name"].endswith(": Attach")]
         self.assertEqual(len(attach), 2)
         for c in attach:
             self.assertTrue({"-noreset", "-nohalt", "-noir"} <= set(c.get("serverArgs", [])))
@@ -210,6 +243,69 @@ class AttachBinding(unittest.TestCase):
         sh = bytes(40) + struct.pack("<10I", 0, 2, 0, 0, 212, 32, 0, 0, 4, 16)
         raw = header + ph + sh + text + data + bytes(32)
         return raw, hashlib.sha256(text + bytes(4) + data).hexdigest()
+
+    def test_verified_debug_and_download(self):
+        for target, (start, _) in attach.SLOTS.items():
+            with TemporaryDirectory() as tmp:
+                base = Path(tmp).resolve()
+                raw, _ = self.fixture(target)
+                image = raw[196:208] + bytes(4) + raw[208:212]
+                (base / "rt-thread.elf").write_bytes(raw)
+                (base / "rtthread.bin").write_bytes(image)
+                probe.prepare_debug(base, target)
+                folder = base / "build/verify"
+                self.assertIn(f"{start:#x} {start+len(image):#x}", (folder / "read.gdb").read_text())
+                flash = folder / "flash.bin"
+                verified = folder / "verified.elf"
+                flash.write_bytes(image)
+                probe.check(base, target)
+                self.assertEqual(verified.read_bytes(), raw)
+                flash.write_bytes(image[:-1] + b"X")
+                with self.assertRaisesRegex(ValueError, "Flash differs"):
+                    probe.check(base, target)
+                self.assertFalse(verified.exists() or flash.exists())
+                def commander(args, cwd, check):
+                    self.assertTrue(check)
+                    self.assertEqual(args[args.index("-ExitOnError")+1], "1")
+                    self.assertEqual((cwd / "image.bin").read_bytes(), image)
+                    self.assertEqual((cwd / "download.jlink").read_text().splitlines(),
+                                     [f"LoadFile image.bin {start:#x}", f"VerifyBin image.bin {start:#x}",
+                                      "r", "g", "exit"])
+                with patch.object(probe.dev, "find_tools", return_value={"jlink": "server.exe"}), \
+                        patch.object(probe.subprocess, "run", side_effect=commander) as run:
+                    probe.download(base, target)
+                    (base / "rtthread.bin").write_bytes(b"wrong")
+                    with self.assertRaises(ValueError):
+                        probe.download(base, target)
+                    run.assert_called_once()
+
+    def test_attach_selects_unique_matching_payload(self):
+        for target in ("application", "bootloader"):
+            with TemporaryDirectory() as tmp:
+                base = Path(tmp).resolve()
+                gcc, _ = self.fixture(target)
+                keil = bytearray(gcc)
+                struct.pack_into("<I", keil, 24, attach.SLOTS[target][0] + 11)
+                keil[204] ^= 1
+                (base / "rt-thread.elf").write_bytes(gcc)
+                axf = base / "rt-thread.axf"
+                axf.write_bytes(keil)
+                binary = base / "rtthread.bin"
+                staged = base / "build/attach/rt-thread.elf"
+                for raw, suffix in ((keil, ".axf"), (gcc, ".elf")):
+                    binary.write_bytes(raw[196:208] + bytes(4) + raw[208:212])
+                    self.assertEqual(attach.select_symbols(base, target).suffix, suffix)
+                    self.assertEqual(staged.read_bytes(), raw)
+                axf.write_bytes(gcc)
+                with self.assertRaisesRegex(ValueError, "Both"):
+                    attach.select_symbols(base, target)
+                self.assertFalse(staged.exists())
+                binary.write_bytes(b"other")
+                with self.assertRaisesRegex(ValueError, "No symbols"):
+                    attach.select_symbols(base, target)
+                struct.pack_into("<I", keil, 24, 0)
+                with self.assertRaisesRegex(ValueError, "outside executable"):
+                    attach.image_digest(keil, target, keil=True)
 
     def test_bind_preserves_the_original_and_separates_targets(self):
         with TemporaryDirectory() as tmp:

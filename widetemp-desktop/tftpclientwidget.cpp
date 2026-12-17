@@ -7,6 +7,7 @@
 #include "maintenanceendpoint.h"
 
 #include <QFileDialog>
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <QHostAddress>
 #include <QDir>
@@ -24,11 +25,13 @@
 static constexpr qint64 MAX_UPLOAD_BYTES   = 1 * 1024 * 1024; // 2MB
 static constexpr qint64 MAX_DOWNLOAD_BYTES = 1 * 1024 * 1024 * 1024; // 1GB
 
-TftpClientWidget::TftpClientWidget(QWidget *parent,quint16 serverPort)
+TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QString &applicationDirectory)
     : QWidget(parent)
     , ui(new Ui::TftpClientWidget)
     , m_worker(new TftpClientWorker(this))
     , m_serverPort(serverPort)
+    , m_applicationDirectory(QDir::isAbsolutePath(applicationDirectory)
+                                 ? applicationDirectory : QCoreApplication::applicationDirPath())
 {
     ui->setupUi(this);
     auto *outer=new QVBoxLayout(this);
@@ -180,7 +183,7 @@ TftpClientWidget::~TftpClientWidget()
 
 QString TftpClientWidget::downloadDir() const
 {
-    const auto root=QDir(QDir::currentPath()).filePath(QStringLiteral("downloaded_logs"));
+    const auto root=QDir(m_applicationDirectory).filePath(QStringLiteral("downloaded_logs"));
     const auto target=m_logSelectionTarget.isNull() ? WidetempMaintenance::savedAddress() : m_logSelectionTarget;
     const QHostAddress legacy(QString::fromLatin1(WidetempMaintenance::Address));
     return target==legacy ? root : QDir(root).filePath(target.toString());
@@ -293,10 +296,12 @@ void TftpClientWidget::onLogMessage(const QString &msg)
     const QString line = QString("%1) %2").arg(++m_logLineNo).arg(msg);
     ui->logText->append(line);
 
-    QFile logFile("data.log");
-    if (logFile.open(QIODevice::Append | QIODevice::Text)) {
-        logFile.write((line + "\n").toUtf8());
-        logFile.close();
+    const QDir logs(QDir(m_applicationDirectory).filePath(QStringLiteral("logs")));
+    QFile logFile(logs.filePath(QStringLiteral("data.log")));
+    const auto bytes = (line + "\n").toUtf8();
+    if (!logs.mkpath(QStringLiteral(".")) || !logFile.open(QIODevice::Append | QIODevice::Text)
+        || logFile.write(bytes) != bytes.size() || !logFile.flush()) {
+        ui->logText->append(tr("无法写入上位机日志：%1").arg(logFile.fileName()));
     }
 }
 

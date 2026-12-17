@@ -100,6 +100,24 @@ def setup(t):
     links(t)
     if old is not None and old==old_generated_presets(t):
         generated(legacy,dict(version=3,vendor={'widetemp.dev/local':'v1'},configurePresets=[],buildPresets=[]))
+def root_is_keil(base):
+    root=base/'rtthread.bin'
+    keil=base/'build/keil/Obj/rtthread.bin'
+    return (all(p.resolve()==p.absolute() and p.is_file() for p in (root,keil))
+            and root.read_bytes()==keil.read_bytes())
+
+def publish_artifact(base,source):
+    dest=base/source.name
+    if dest.is_symlink() or dest.resolve()!=dest.absolute():
+        sys.exit('Refusing redirected artifact: '+str(dest))
+    if not source.is_file() or not source.stat().st_size:
+        sys.exit('Missing or empty artifact: '+str(source))
+    with tempfile.TemporaryDirectory(dir=base/'build') as tmp:
+        staged=Path(tmp)/dest.name
+        shutil.copyfile(source,staged)
+        os.replace(staged,dest)
+    return dest
+
 def discard_gcc_outputs(base):
     # Never remove a directory, unmanaged source file or the sibling target.
     base=base.resolve()
@@ -107,7 +125,8 @@ def discard_gcc_outputs(base):
         sys.exit('Unexpected source directory for rebuild')
     obj=base/'build'
     if obj.resolve()!=obj.absolute():sys.exit('Refusing to clean a redirected build tree')
-    targets=[base/n for n in ('rt-thread.elf','rtthread.bin','rt-thread.map','.sconsign.dblite')]
+    targets=[base/n for n in ('rt-thread.elf','rt-thread.map','.sconsign.dblite')]
+    if not root_is_keil(base):targets.append(base/'rtthread.bin')
     for group in ('applications','board','kernel','libraries','packages'):
         tree=obj/group
         if not tree.is_dir():continue
@@ -116,6 +135,9 @@ def discard_gcc_outputs(base):
             parent=Path(directory)
             children[:]=[n for n in children if (parent/n).resolve()==(parent/n).absolute()]
             targets.extend(parent/n for n in files if n.endswith('.o'))
+    return remove_generated(base,targets)
+
+def remove_generated(base,targets):
     paths_now=[f for f in targets if f.is_file()]
     if any(f.resolve()!=f.absolute() or not f.resolve().is_relative_to(base) for f in paths_now):
         sys.exit('Refusing to remove a redirected output')
@@ -125,11 +147,34 @@ def discard_gcc_outputs(base):
         except (OSError, subprocess.CalledProcessError) as exc:
             detail=getattr(exc,'stderr',None)
             sys.exit('Cannot check tracked files; refusing to clean: '+(detail.decode(errors='replace').strip() if detail else str(exc)))
-        tracked=set(names.decode('utf-8',errors='surrogateescape').split('\0'))
-        if any(f.relative_to(base).as_posix() in tracked for f in paths_now):
+        tracked={Path(n) for n in names.decode('utf-8',errors='surrogateescape').split('\0')}
+        if any(f.relative_to(base) in tracked for f in paths_now):
             sys.exit('Refusing to remove a Git-tracked output')
         for f in paths_now:f.unlink()
     return len(paths_now)
+
+def discard_keil_outputs(base):
+    outputs=base/'build/keil'
+    targets=[]
+    for folder,suffixes,names in (
+        ('Obj',{'.o','.d','.crf','.__i','._ia'},{'project_rt-thread.dep','rt-thread.lnp','rt-thread.htm',
+                                  'rt-thread.build_log.htm','rt-thread.axf','rtthread.bin','rt-thread.hex'}),
+        ('List',{'.lst'},{'rt-thread.map'}),
+    ):
+        directory=outputs/folder
+        if directory.resolve()!=directory.absolute():
+            sys.exit('Refusing redirected Keil output directory')
+        if not directory.exists():continue
+        for f in directory.iterdir():
+            if f.resolve()!=f.absolute():sys.exit('Refusing redirected Keil files')
+            if f.suffix.lower() in suffixes or f.name.lower() in names:
+                targets.append(f)
+    if root_is_keil(base):targets.append(base/'rtthread.bin')
+    axf=base/'rt-thread.axf'
+    original=outputs/'Obj/rt-thread.axf'
+    if axf.is_file() and original.is_file() and axf.read_bytes()==original.read_bytes():
+        targets.append(axf)
+    return remove_generated(base,targets)
 
 def clean_desktop(t):
     out=ROOT/'build'/'vscode-desktop'
@@ -234,12 +279,7 @@ def main():
     if act in ('app-clean','boot-clean'):
         print('Clean '+act+': '+str(discard_gcc_outputs(base))+' generated outputs; no compiler invoked')
         return
-    links(t)
     if '-keil' in act:
-        need(t,'keil')
-        logs=ROOT/'build/ide-logs';logs.mkdir(parents=True,exist_ok=True)
-        log=logs/(act+'-'+datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')+'.log')
-        mode='-c' if act.endswith('-clean') else '-b' if act.endswith('-build') else '-r'
         outputs=base/'build'/'keil'; obj=outputs/'Obj'; binary=obj/'rtthread.bin';axf=obj/'rt-thread.axf'
         project=ET.parse(base/'project.uvprojx')
         targets=project.findall('./Targets/Target')
@@ -252,26 +292,33 @@ def main():
             if dst.resolve()!=expected or expected.resolve()!=expected.absolute():sys.exit('Keil output redirects outside its target')
         if any(f.exists() and f.resolve()!=f.absolute() for f in (axf,binary)):
             sys.exit('Refusing to operate on redirected Keil artifacts')
-        if mode=='-c' and outputs.exists():
-            for directory,ds,fs in os.walk(outputs):
-                d=Path(directory)
-                if any((d/n).resolve()!=(d/n).absolute() for n in ds+fs):sys.exit('Refusing redirected Keil files')
+        if act.endswith('-clean'):
+            print(f'Clean {base.name}: removed {discard_keil_outputs(base)} generated files from {outputs}')
+            return
+        need(t,'keil')
+        logs=ROOT/'build/ide-logs';logs.mkdir(parents=True,exist_ok=True)
+        log=logs/(act+'-'+datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')+'.log')
+        mode='-b' if act.endswith('-build') else '-r'
+        if mode=='-r':
+            print(f'Rebuild {base.name}: removed {discard_keil_outputs(base)} generated files')
         args=[t['keil'],mode,'project.uvprojx','-t','rt-thread','-j0','-sg','-o',str(log)]
+        print('Project:',base,'Mode:',mode)
         print('Keil task log:',log,flush=True)
         result=subprocess.run(args,cwd=base)
         content=log.read_text(errors='replace') if log.exists() else ''
-        print('\n'.join(content.splitlines()[-5:]))
-        if result.returncode not in (0,1):sys.exit('Keil failed: '+str(log))
-        if mode=='-c':
-            # fromelf is an after-build step, so its custom BIN is not removed by all uVision versions.
-            binary.unlink(missing_ok=True)
-            if axf.exists():sys.exit('Keil did not clean the AXF: '+str(axf))
-        else:
-            if ' - 0 Error(s),' not in content or not axf.is_file() or not binary.is_file():
-                sys.exit('Keil build could not be verified: '+str(log))
+        print(content,end='\n')
         with log.open('ab') as fp:fp.write(('\nUV4 exit code: '+str(result.returncode)+'\n').encode('ascii'))
+        if result.returncode not in (0,1):sys.exit('Keil failed: '+str(log))
+        if ' - 0 Error(s),' not in content or not axf.is_file() or not binary.is_file():
+            sys.exit('Keil build could not be verified: '+str(log))
+        count=sum(line.lower().startswith(('compiling ','assembling ')) for line in content.splitlines())
+        print(f'Files compiled or assembled: {count}')
+        print('AXF:',publish_artifact(base,axf))
+        print('BIN:',publish_artifact(base,binary))
+        print('Keil BIN:',binary)
         print('UV4 exit code:',result.returncode,'(warnings only)' if result.returncode==1 else '')
         return
+    links(t)
     need(t,'scons','armBin')
     logs=ROOT/'build/ide-logs';logs.mkdir(parents=True,exist_ok=True)
     stamp=datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
@@ -292,6 +339,8 @@ def main():
         if act.endswith('-rebuild'):
             record('Clean target-only GCC outputs: '+str(discard_gcc_outputs(base)))
         record('Command: '+subprocess.list2cmdline(cmd))
+        binary=base/'rtthread.bin'
+        previous=binary.stat().st_mtime_ns if binary.is_file() else None
         with subprocess.Popen(cmd,cwd=base,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT) as proc:
             for line in proc.stdout:
                 out.write(line);out.flush()
@@ -299,6 +348,14 @@ def main():
             rc=proc.wait()
         record('SCons exit code: '+str(rc))
         if rc:sys.exit(rc)
+        # SCons only runs its objcopy post-action when the ELF is relinked.
+        if not binary.is_file() or binary.stat().st_mtime_ns==previous:
+            objcopy=Path(t['armBin'])/'arm-none-eabi-objcopy.exe'
+            with tempfile.TemporaryDirectory(dir=base/'build') as tmp:
+                image=Path(tmp)/'rtthread.bin'
+                subprocess.run([str(objcopy),'-O','binary','rt-thread.elf',str(image)],cwd=base,check=True)
+                if not binary.is_file() or binary.read_bytes()!=image.read_bytes():
+                    publish_artifact(base,image)
         for name in ('rt-thread.elf','rtthread.bin'):
             f=base/name
             if not f.is_file():sys.exit('Expected artifact missing: '+str(f))

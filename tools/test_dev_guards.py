@@ -134,6 +134,38 @@ class Guards(unittest.TestCase):
             self.dev["read_presets"](bad)
         self.assertEqual(bad.read_bytes(), b"{")
 
+    def test_keil_clean_scope(self):
+        clean = self.dev["discard_keil_outputs"]
+        out = self.app / "build/keil"
+        generated = [self.file(out / name) for name in (
+            "Obj/main.o", "Obj/main.d", "Obj/main.crf", "Obj/rt-thread.axf",
+            "Obj/rtthread.bin", "Obj/rt-thread.build_log.htm", "List/rt-thread.map")]
+        keep = [self.file(p) for p in (out / "Obj/notes.txt",
+                                      self.boot / "build/keil/Obj/main.o")]
+        gcc = self.file(self.app / "rtthread.bin", "gcc")
+        with patch("subprocess.check_output", return_value=b"build/keil/Obj/main.o\0"):
+            with self.assertRaisesRegex(SystemExit, "Git-tracked"):
+                clean(self.app)
+        self.assertTrue(all(p.exists() for p in generated))
+        with patch("subprocess.check_output", return_value=b""):
+            self.assertEqual(clean(self.app), len(generated))
+            self.assertEqual(clean(self.app), 0)
+        self.assertFalse(any(p.exists() for p in generated))
+        self.assertTrue(all(p.exists() for p in keep))
+        self.assertEqual(gcc.read_bytes(), b"gcc")
+
+    def test_keil_root_bin(self):
+        for base in (self.app, self.boot):
+            image = self.file(base / "build/keil/Obj/rtthread.bin", "keil")
+            root = self.file(base / "rtthread.bin", "gcc")
+            self.dev["publish_artifact"](base, image)
+            self.assertEqual(root.read_bytes(), b"keil")
+            with patch("subprocess.check_output", return_value=b""):
+                self.clean(base)
+                self.assertTrue(root.exists())
+                self.dev["discard_keil_outputs"](base)
+                self.assertFalse(root.exists())
+
     def test_keil_guards_and_log(self):
         self.dev.update(find_tools=lambda: {"keil": "UV4"}, links=lambda _: None)
         project = self.app / "project.uvprojx"
@@ -142,7 +174,7 @@ class Guards(unittest.TestCase):
                "<TargetCommonOption><OutputDirectory>build/keil/Obj</OutputDirectory>"
                "<ListingPath>build/keil/List</ListingPath></TargetCommonOption>"
                "</TargetOption></Target></Targets></Project>")
-        with patch("sys.argv", ["dev.py", "app-keil"]), patch("subprocess.run") as run:
+        with patch("sys.argv", ["dev.py", "app-keil-build"]), patch("subprocess.run") as run:
             for bad, reason in (
                 (xml.replace("rt-thread", "unknown"), "unknown Keil project layout"),
                 (xml.replace("build/keil/Obj", "../other"), "redirects outside its target"),
@@ -163,11 +195,23 @@ class Guards(unittest.TestCase):
             summary = "unexpected format"
             with self.assertRaisesRegex(SystemExit, "could not be verified"):
                 self.dev["main"]()
-            summary = '"rt-thread.axf" - 0 Error(s), 98 Warning(s).'
-            self.dev["main"]()
+            summary = 'compiling main.c...\n' + '...\n'*5 + '"rt-thread.axf" - 0 Error(s), 98 Warning(s).'
+            with patch("builtins.print") as output:
+                self.dev["main"]()
+                self.assertIn("compiling main.c", str(output.call_args_list))
+            self.assertEqual(run.call_args.args[0][1], "-b")
+            self.assertEqual((self.app / "rtthread.bin").read_bytes(), b"keep")
+            self.assertEqual((self.app / "rt-thread.axf").read_bytes(), b"keep")
             (obj / "rtthread.bin").unlink()
             with self.assertRaisesRegex(SystemExit, "could not be verified"):
                 self.dev["main"]()
+            self.file(obj / "rtthread.bin")
+            with patch("sys.argv", ["dev.py", "app-keil"]), patch("subprocess.check_output", return_value=b""):
+                with self.assertRaisesRegex(SystemExit, "could not be verified"):
+                    self.dev["main"]()
+                self.assertEqual(run.call_args.args[0][1], "-r")
+                self.assertFalse((obj / "rt-thread.axf").exists())
+                self.assertFalse((self.app / "rt-thread.axf").exists())
 
     def test_qt_root(self):
         with patch.dict(os.environ, {"SystemDrive": str(self.root), "WIDETEMP_QT_ROOT": "",

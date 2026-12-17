@@ -5,7 +5,7 @@
       "name": "Desktop (Qt): Debug",
       "type": "cppdbg",
       "request": "launch",
-      "cwd": "${workspaceFolder}",
+      "cwd": "${workspaceFolder}/build/vscode-desktop",
       "program": "${workspaceFolder}/build/vscode-desktop/Widetemp.exe",
       "MIMode": "gdb",
       "miDebuggerPath": "${workspaceFolder}/.widetemp-tools/mingwHome/bin/gdb.exe",
@@ -31,7 +31,7 @@
       "name": "Desktop (Qt): Release",
       "type": "cppdbg",
       "request": "launch",
-      "cwd": "${workspaceFolder}",
+      "cwd": "${workspaceFolder}/build/desktop-release",
       "program": "${workspaceFolder}/build/desktop-release/Widetemp.exe",
       "MIMode": "gdb",
       "miDebuggerPath": "${workspaceFolder}/.widetemp-tools/mingwHome/bin/gdb.exe",
@@ -57,7 +57,7 @@
       "name": "Desktop (Qt): RelWithDebInfo",
       "type": "cppdbg",
       "request": "launch",
-      "cwd": "${workspaceFolder}",
+      "cwd": "${workspaceFolder}/build/desktop-relwithdebinfo",
       "program": "${workspaceFolder}/build/desktop-relwithdebinfo/Widetemp.exe",
       "MIMode": "gdb",
       "miDebuggerPath": "${workspaceFolder}/.widetemp-tools/mingwHome/bin/gdb.exe",
@@ -83,7 +83,7 @@
       "name": "Desktop (Qt): MinSizeRel",
       "type": "cppdbg",
       "request": "launch",
-      "cwd": "${workspaceFolder}",
+      "cwd": "${workspaceFolder}/build/desktop-minsizerel",
       "program": "${workspaceFolder}/build/desktop-minsizerel/Widetemp.exe",
       "MIMode": "gdb",
       "miDebuggerPath": "${workspaceFolder}/.widetemp-tools/mingwHome/bin/gdb.exe",
@@ -109,8 +109,8 @@
       "name": "Firmware (J-Link): Attach",
       "type": "cortex-debug",
       "request": "attach",
-      "cwd": "${workspaceFolder}",
-      "executable": "${workspaceFolder}/lince_FireExitingGuisherController/rt-thread.elf",
+      "cwd": "${workspaceFolder}/lince_FireExitingGuisherController",
+      "executable": "${workspaceFolder}/lince_FireExitingGuisherController/build/attach/rt-thread.elf",
       "device": "STM32F407ZE",
       "interface": "swd",
       "servertype": "jlink",
@@ -128,11 +128,11 @@
       "overrideAttachCommands": []
     },
     {
-      "name": "Firmware (J-Link): Download and Debug",
+      "name": "Firmware (J-Link): Debug",
       "type": "cortex-debug",
-      "request": "launch",
-      "cwd": "${workspaceFolder}",
-      "executable": "${workspaceFolder}/lince_FireExitingGuisherController/rt-thread.elf",
+      "request": "attach",
+      "cwd": "${workspaceFolder}/lince_FireExitingGuisherController",
+      "executable": "${workspaceFolder}/lince_FireExitingGuisherController/build/verify/input.elf",
       "device": "STM32F407ZE",
       "interface": "swd",
       "servertype": "jlink",
@@ -140,15 +140,22 @@
       "gdbPath": "${workspaceFolder}/.widetemp-tools/armBin/arm-none-eabi-gdb.exe",
       "armToolchainPath": "${workspaceFolder}/.widetemp-tools/armBin",
       "svdFile": "${workspaceFolder}/.widetemp-tools/svd/STM32F407.svd",
-      "runToEntryPoint": "main",
-      "preLaunchTask": "Firmware (GCC): Build"
+      "preLaunchTask": "Firmware (J-Link): Prepare Debug",
+      "serverArgs": ["-noreset", "-noir"],
+      "overrideRestartCommands": [],
+      "overrideAttachCommands": [
+        "monitor halt",
+        "set trust-readonly-sections off",
+        "source build/verify/read.gdb",
+        "symbol-file build/verify/verified.elf"
+      ]
     },
     {
       "name": "Bootloader (J-Link): Attach",
       "type": "cortex-debug",
       "request": "attach",
-      "cwd": "${workspaceFolder}",
-      "executable": "${workspaceFolder}/lince_FireExitingGuisherController-bootloader/rt-thread.elf",
+      "cwd": "${workspaceFolder}/lince_FireExitingGuisherController-bootloader",
+      "executable": "${workspaceFolder}/lince_FireExitingGuisherController-bootloader/build/attach/rt-thread.elf",
       "device": "STM32F407ZE",
       "interface": "swd",
       "servertype": "jlink",
@@ -166,11 +173,11 @@
       "overrideAttachCommands": []
     },
     {
-      "name": "Bootloader (J-Link): Download and Debug",
+      "name": "Bootloader (J-Link): Debug",
       "type": "cortex-debug",
-      "request": "launch",
-      "cwd": "${workspaceFolder}",
-      "executable": "${workspaceFolder}/lince_FireExitingGuisherController-bootloader/rt-thread.elf",
+      "request": "attach",
+      "cwd": "${workspaceFolder}/lince_FireExitingGuisherController-bootloader",
+      "executable": "${workspaceFolder}/lince_FireExitingGuisherController-bootloader/build/verify/input.elf",
       "device": "STM32F407ZE",
       "interface": "swd",
       "servertype": "jlink",
@@ -178,8 +185,15 @@
       "gdbPath": "${workspaceFolder}/.widetemp-tools/armBin/arm-none-eabi-gdb.exe",
       "armToolchainPath": "${workspaceFolder}/.widetemp-tools/armBin",
       "svdFile": "${workspaceFolder}/.widetemp-tools/svd/STM32F407.svd",
-      "runToEntryPoint": "main",
-      "preLaunchTask": "Bootloader (GCC): Build"
+      "preLaunchTask": "Bootloader (J-Link): Prepare Debug",
+      "serverArgs": ["-noreset", "-noir"],
+      "overrideRestartCommands": [],
+      "overrideAttachCommands": [
+        "monitor halt",
+        "set trust-readonly-sections off",
+        "source build/verify/read.gdb",
+        "symbol-file build/verify/verified.elf"
+      ]
     }
   ]
 }

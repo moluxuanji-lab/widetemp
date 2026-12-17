@@ -1,0 +1,157 @@
+"""Build both local Windows distributions without touching the IDE build trees."""
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+if __package__:
+    from . import dev, attach
+else:
+    import dev, attach
+
+ROOT = dev.ROOT
+CHAINS = ("gcc", "keil")
+DESKTOP = "widetemp-windows-x64.zip"
+
+
+def run(*args, **kwargs):
+    subprocess.run(args, check=True, **kwargs)
+
+
+def desktop(work, tools, env):
+    print("Building Windows x64 Release...", flush=True)
+    curl = ROOT / "build/curl"
+    mingw = Path(tools["mingw"])
+    dev.prepare_curl(curl, mingw / "gcc.exe", env)
+    build = work / "qt"
+    run(tools["cmake"], "-S", dev.DESK, "-B", build, "-G", "Ninja",
+        "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_CXX_COMPILER={mingw / 'g++.exe'}",
+        f"-DCMAKE_PREFIX_PATH={tools['qt']}", f"-DCURL_DIR={curl / 'install/lib/cmake/CURL'}", env=env)
+    run(tools["cmake"], "--build", build, "--parallel", "4", env=env)
+    package = work / "windows"
+    package.mkdir()
+    for path in (build / "Widetemp.exe", ROOT / "README.md", ROOT / "LICENSE"):
+        shutil.copyfile(path, package / path.name)
+    # The cached install may outlive the extracted curl sources.
+    with tarfile.open(curl / "curl-8.23.0.tar.xz") as archive:
+        notice = archive.extractfile("curl-8.23.0/COPYING").read()
+        (package / "LICENSE-libcurl.txt").write_bytes(notice)
+    run(Path(tools["qt"]) / "bin/windeployqt.exe", "--release", "--compiler-runtime",
+        "--no-translations", "--no-system-dxc-compiler", package / "Widetemp.exe", env=env)
+    for name in ("Qt6Core.dll", "Qt6Widgets.dll", "Qt6Network.dll", "platforms/qwindows.dll",
+                 "libstdc++-6.dll", "Qt6Sql.dll", "sqldrivers/qsqlite.dll"):
+        if not (package / name).is_file():
+            raise RuntimeError(f"Missing Windows dependency: {name}")
+    shutil.make_archive(str(work / Path(DESKTOP).stem), "zip", package)
+
+
+def firmware(work, tools, env):
+    objcopy = Path(tools["armBin"]) / "arm-none-eabi-objcopy.exe"
+    for target, suffix in (("application", ""), ("bootloader", "-bootloader")):
+        base = work / target
+        print(f"Preparing clean {target} sources...", flush=True)
+        shutil.copytree(ROOT / (dev.APP + suffix), base, ignore=shutil.ignore_patterns(
+            "build", "__pycache__", ".git", ".sconsign.dblite", "rt-thread.elf",
+            "rt-thread.axf", "rtthread.bin", "rt-thread.map"))
+        print(f"GCC Release: {target}", flush=True)
+        run(tools["scons"], "-j4", cwd=base, env=dict(os.environ, RTT_BUILD="release",
+            RTT_CC="gcc", RTT_EXEC_PATH=tools["armBin"], RTT_ROOT=str(base / "rt-thread")))
+        collect(work / "gcc", target, base, "elf", objcopy)
+
+        print(f"Keil Rebuild: {target}", flush=True)
+        log = base / "release.log"
+        result = subprocess.run([tools["keil"], "-r", "project.uvprojx", "-t", "rt-thread",
+                                 "-j0", "-sg", "-o", str(log)], cwd=base)
+        report = log.read_text(errors="replace") if log.exists() else ""
+        if result.returncode not in (0, 1) or " - 0 Error(s)," not in report:
+            raise RuntimeError(f"Keil {target} failed ({result.returncode})\n{report}")
+        print("\n".join(report.splitlines()[-4:]), flush=True)
+        collect(work / "keil", target, base / "build/keil/Obj", "axf", objcopy)
+
+    stamp = int(time.time())
+    for chain in CHAINS:
+        out = work / chain
+        run(sys.executable, ROOT / ".github/scripts/package-ota.py", out / "application.bin",
+            out / "application.rbl", f"{chain}-{stamp}", str(stamp), work / "bootloader/rtconfig.h",
+            env=env)
+
+
+def collect(out, target, source, ext, objcopy):
+    binary = source / "rtthread.bin"
+    symbols = source / ("rt-thread." + ext)
+    if attach.image_digest(symbols.read_bytes(), target, keil=ext == "axf") != attach.digest(binary.read_bytes()):
+        raise RuntimeError(f"{target} {ext} and BIN payloads differ")
+    shutil.copyfile(symbols, out / f"{target}.{ext}")
+    shutil.copyfile(binary, out / f"{target}.bin")
+    # Keil AXF also contains RAM sections. Encode only the verified flash bytes.
+    run(objcopy, "-I", "binary", "-O", "ihex", "--change-addresses",
+        hex(attach.SLOTS[target][0]), binary, out / f"{target}.hex")
+
+
+def finish(out, archive):
+    shutil.copyfile(archive, out / DESKTOP)
+    sums = []
+    for path in sorted(out.iterdir()):
+        if not path.stat().st_size:
+            raise RuntimeError(f"Empty release file: {path}")
+        sums.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n")
+    (out / "SHA256SUMS.txt").write_bytes("".join(sums).encode("ascii"))
+
+
+def publish(work, dist):
+    # Move only the two managed directories. Keep prior packages until both replacements succeed.
+    for path in (dist, *(dist / chain for chain in CHAINS)):
+        if path.is_symlink() or path.resolve() != path.absolute() or (path.exists() and not path.is_dir()):
+            raise RuntimeError(f"Unexpected distribution path: {path}")
+    dist.mkdir(exist_ok=True)
+    previous = Path(tempfile.mkdtemp(dir=dist, prefix=".previous-"))
+    installed = []
+    try:
+        for chain in CHAINS:
+            dest = dist / chain
+            if dest.exists():
+                dest.rename(previous / chain)
+            (work / chain).rename(dest)
+            installed.append(chain)
+    except BaseException:
+        for chain in reversed(installed):
+            (dist / chain).rename(work / chain)
+        for old in previous.iterdir():
+            old.rename(dist / old.name)
+        previous.rmdir()
+        raise
+    shutil.rmtree(previous)
+
+
+def main():
+    tools = dev.find_tools()
+    dev.need(tools, "qt", "mingw", "ninja", "cmake", "armBin", "scons", "keil")
+    env = dict(os.environ, CC=str(Path(tools["mingw"]) / "gcc.exe"))
+    env["PATH"] = os.pathsep.join(map(str, (Path(tools["qt"]) / "bin", tools["mingw"],
+        Path(tools["ninja"]).parent, Path(tools["cmake"]).parent, env.get("PATH", ""))))
+    build = ROOT / "build"
+    if build.resolve() != build.absolute():
+        raise RuntimeError("Refusing redirected build directory")
+    build.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=build, prefix="rel-") as tmp:
+        work = Path(tmp)
+        for chain in CHAINS:
+            (work / chain).mkdir()
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            windows = executor.submit(desktop, work, tools, env)
+            firmware(work, tools, env)
+            windows.result()
+        for chain in CHAINS:
+            finish(work / chain, work / DESKTOP)
+        publish(work, ROOT / "dist")
+    print("Local release complete:", ROOT / "dist/gcc", ROOT / "dist/keil")
+
+
+if __name__ == "__main__":
+    main()
