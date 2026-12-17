@@ -67,7 +67,7 @@ class Contract(unittest.TestCase):
 
             c = launches[prefix + "Attach"]
             self.assertEqual(c["request"], "attach")
-            self.assertEqual(c["executable"], "${workspaceFolder}/.widetemp-tools/attach/" + target + ".elf")
+            self.assertEqual(c["executable"], program["executable"])
             self.assertEqual(c["overrideAttachCommands"], [])
             self.assertEqual(c["overrideRestartCommands"], [])
             self.assertEqual(c["serverArgs"], ["-noreset", "-noir", "-nohalt"])
@@ -79,7 +79,9 @@ class Contract(unittest.TestCase):
             self.assertTrue(verify["hide"])
             self.assertNotIn("dependsOn", verify)
             self.assertEqual((verify["type"], verify["command"]), ("process", "py"))
-            self.assertEqual(verify["args"], ["-3", "${workspaceFolder}/tools/attach.py", "check", target])
+            folder = program["executable"].rsplit("/", 1)[0]
+            self.assertEqual(verify["args"], ["-3", "${workspaceFolder}/tools/attach.py", "pair", target,
+                                              c["executable"], folder + "/rtthread.bin"])
 
     def test_gcc_intellisense_preserves_toolchain_layout(self):
         configs = config("c_cpp_properties.json")["configurations"]

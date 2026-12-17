@@ -46,17 +46,9 @@ VS Code 的任务固定为 `<Target> (<Toolchain>): Build / Rebuild / Clean`：D
 
 VS Code 的 `Attach` 用于查看**已烧录版本**，不重新编译，不发出下载、复位或 `monitor halt` 命令。`Download and Debug` 仍会先构建 `size-debug`、写入目标并运行到 `main`，两者不能互换。
 
-1. 先按前文运行 `py -3 tools/dev.py init`。保留实际烧录时的原始 ELF 和对应 BIN，核对烧录或读回记录中的目标及 BIN 的 SHA-256（仅实际文件长度，不是整个分区、压缩包或 ELF 的摘要）。不要用刚重编的文件代替。没有可靠的烧录记录时不要猜。
-2. 在仓库根目录的 PowerShell 中，为要附加的目标绑定一次原始 ELF。下面的文件路径和占位符须替换成实际值。已有烧录记录核对过的 BIN 文件时，可用 `(Get-FileHash .\application.bin -Algorithm SHA256).Hash` 读取它的摘要。
+首次使用先运行 `py -3 tools/dev.py init`。在 VS Code 选择 `Firmware (J-Link): Attach` 或 `Bootloader (J-Link): Attach`，按 F5。应用使用 `lince_FireExitingGuisherController/`，Boot 使用 `lince_FireExitingGuisherController-bootloader/`。启动前自动比对所选目录下的 `rt-thread.elf` 和 `rtthread.bin`，通过后直接用该 ELF 加载符号。无需手动绑定或保存 SHA-256。
 
-   ```powershell
-   py -3 tools/attach.py bind application .\application.elf "<应用 BIN 的 64 位十六进制 SHA-256>"
-   py -3 tools/attach.py bind bootloader .\bootloader.elf "<Boot BIN 的 64 位十六进制 SHA-256>"
-   ```
-
-3. 选 `Firmware (J-Link): Attach` 或 `Bootloader (J-Link): Attach`，按 F5。两份 ELF 副本与配对记录分别保存在 Git 忽略的 `.widetemp-tools/attach/`。每次附加前，隐藏任务会查目标分区、符号表、ELF 完整摘要，以及从加载地址还原的 BIN 摘要。若缺少配对、校验失败或重绑失败，须重新绑定。本仓库的 `debug.onTaskErrors: abort` 会在任何调试预任务报错时停止启动，避免忽略错误后继续用过期产物。
-
-绑定和预检**不访问探针，不核验当前板上内容**。换板、更换目标、升级或重新下载后，应先核对并重新绑定。`py -3 tools/attach.py pair application .\application.elf .\application.bin` 只离线比对文件，不会建立绑定。CI 对应用和 Boot 分别做此检查；开发任务回归可在本地执行 `py -3 -W error tools/test_dev_tasks.py -v`、`py -3 -W error tools/test_dev_guards.py -v`。
+文件比对只检查本机产物。源码调试时，请使用与板上固件对应的那次构建产物。如果重新编译后尚未烧录，当前目录的符号可能与板上程序不同。
 
 配对通过不代表源码行可用。CI Release ELF 可能缺少行号；需要源码断点时应在允许的隔离台架上使用同次构建并已验证写入的带调试信息版本，不能给 Release 固件套用另一份 `size-debug` ELF。Keil 镜像请使用原配的 AXF。
 

@@ -308,8 +308,10 @@
       "args": [
         "-3",
         "${workspaceFolder}/tools/attach.py",
-        "check",
-        "application"
+        "pair",
+        "application",
+        "${workspaceFolder}/lince_FireExitingGuisherController/rt-thread.elf",
+        "${workspaceFolder}/lince_FireExitingGuisherController/rtthread.bin"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -324,8 +326,10 @@
       "args": [
         "-3",
         "${workspaceFolder}/tools/attach.py",
-        "check",
-        "bootloader"
+        "pair",
+        "bootloader",
+        "${workspaceFolder}/lince_FireExitingGuisherController-bootloader/rt-thread.elf",
+        "${workspaceFolder}/lince_FireExitingGuisherController-bootloader/rtthread.bin"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
