@@ -9,19 +9,24 @@
 - **Keil**：分别打开 `lince_FireExitingGuisherController/project.uvprojx` 和 `lince_FireExitingGuisherController-bootloader/project.uvprojx`，目标均为 rt-thread；应用使用 AC6，Boot 使用 AC5。Build/Rebuild 查看输出的错误与警告数；只有隔离且获准的目标才能进入实板调试，进入调试可能复位、下载或暂停目标。硬件页必须记录 probe 和实际源码断点；模拟器不等于实板。
 - **编译与符号**：VS Code 的两个嵌入式 Download and Debug 预任务使用 `size-debug`（-Os + DWARF，避免 -O0 在受限分区内膨胀）。调试中某些变量可能因优化不可见。CI 保留原有 release 优化与产物，没有改变固件运行逻辑。Keil 的警告要单独注明，不用退出码 1 冒充错误或零警告。生成物和本机 paths 不进 Git。
 - **GitHub**：`.github/workflows/build-release.yml` 在 main/PR 编译桌面、应用、Boot；既有版本标签触发真正的 Release 发布。验证时查 Actions 的 commit、三个 job 以及标签的 publish job 和附件。普通 main 上 publish 为 skipped 属于设计，不需为验证发新版本。
-- **安装不在默认位置**：使用当前终端的 `WIDETEMP_QT_ROOT` 或 `WIDETEMP_QT_DIR`、`WIDETEMP_MINGW_BIN`、`WIDETEMP_CMAKE`、`WIDETEMP_NINJA`，以及 `WIDETEMP_RT_ENV`、`WIDETEMP_ARM_BIN`、`WIDETEMP_SCONS`、`WIDETEMP_JLINK`、`WIDETEMP_KEIL`、`WIDETEMP_SVD` 覆盖自动发现；ArmClang 可用 `WIDETEMP_ARMCLANG` 指定。再运行 init，检查 doctor 列出的安装。初始化不安装额外工具。显式指定无效路径时会打印变量名，不会自动改用默认版本。请更正或取消该变量。旧别名指向其他位置时，先核对并移走对应的本机别名，再运行 init。
+- **工具发现**。用当前终端的环境变量覆盖下表路径，运行 `py -3 tools/dev.py doctor` 查看结果。空值按未设置处理。具体工具的显式路径优先，失效时向标准错误输出变量名，该工具不再回退。doctor 仍可返回 0，请检查空字段和诊断。更正路径后运行 init，旧别名指向其他安装时先核对并移走对应的本机别名。init 不安装工具。
 
-默认位置以系统盘 C 为例。Qt 工具根目录可用 `WIDETEMP_QT_ROOT` 调整。
+下表省略变量名前缀 `WIDETEMP_`。系统盘取自 `%SystemDrive%`，未设置时用 C 盘。Q 代表 `QT_ROOT` 指定的搜索根目录，默认在系统盘的 Qt 目录。它同时影响 Qt、MinGW、CMake 和 Ninja。根目录不存在会打印提示，独立指定的工具仍优先，CMake 和 Ninja 仍可从 PATH 发现。
 
-| 工具 | 默认搜索位置 |
+| 变量 | 默认位置和判定条件（按查找顺序） |
 | --- | --- |
-| Qt 6.12.0 / MinGW 15.1 | `C:/Qt/6.12.0/mingw_64`、`C:/Qt/Tools/mingw1510_64/bin` |
-| CMake / Ninja | `C:/Qt/Tools/CMake_64/bin`、`C:/Qt/Tools/Ninja`，也查找 PATH |
-| RT-Thread Env | `C:/env-windows` 或用户目录下的 `env-windows` |
-| Arm GCC / SCons | Env 下的 `tools/gnu_gcc/arm_gcc/mingw/bin`、`.venv/Scripts/scons.exe`（SCons 也查找 PATH） |
-| Keil / ArmClang | `C:/Keil_v5/UV4/UV4.exe`、`C:/Keil_v5/ARM/ARMCLANG/bin/armclang.exe` |
+| `QT_DIR` | `Q/6.12.0/mingw_64`，须含 `bin/Qt6Core.dll` |
+| `MINGW_BIN` | `Q/Tools/mingw1510_64/bin`，须含 `g++.exe`，构建 curl 还需要 `gcc.exe` |
+| `QT_GDB` | MinGW bin 下的 `gdb.exe` |
+| `CMAKE`、`NINJA` | 分别查找 `Q/Tools/CMake_64/bin/cmake.exe`、`Q/Tools/Ninja/ninja.exe`，再查 PATH |
+| `RT_ENV` | 系统盘根目录、用户主目录下的 `env-windows`，须含 `.venv/Scripts/scons.exe`。两处均未命中时也无法从 Env 推导 Arm GCC 路径 |
+| `ARM_BIN`、`ARM_GDB` | Env 下的 `tools/gnu_gcc/arm_gcc/mingw/bin`，须含 `arm-none-eabi-gcc.exe`。GDB 默认取该 bin 下的 `arm-none-eabi-gdb.exe` |
+| `SCONS` | Env 下的 `.venv/Scripts/scons.exe`，再查 PATH 中的 scons |
+| `JLINK` | PATH 中的 `JLinkGDBServerCL.exe`，再依次查 `%ProgramFiles%` 和 `%ProgramFiles(x86)%` 下的 `SEGGER/JLink*/JLinkGDBServerCL.exe`，各自按目录名降序 |
+| `KEIL`、`ARMCLANG` | 系统盘下的 `Keil_v5/UV4/UV4.exe`、`Keil_v5/ARM/ARMCLANG/bin/armclang.exe` |
+| `SVD` | 系统盘下的 `Keil_v5/Packs/Keil/STM32F4xx_DFP/3.1.1/CMSIS/SVD/STM32F407.svd` |
 
-本地 curl 构建优先使用 PowerShell 7，缺失时使用 Windows PowerShell。首次升级、编译器路径或文件内容改变、依赖脚本更新、静态库或 CMake 包配置缺失时会重新构建。构建记录存放在 `build/curl/compiler.json`。
+本地 curl 构建优先使用 PowerShell 7，缺失时使用 Windows PowerShell。`build/curl/compiler.json` 记录 gcc.exe 路径、文件哈希和依赖脚本哈希。首次升级、记录不匹配、静态库或 CMake 包配置缺失或为空时，deps 在新目录解压、配置、编译和安装，仅复用经 SHA-256 校验的源码包。成功后切换 install 并写入记录。旧安装保留在 `build/curl/previous-new-*`，确认不再需要后可移走。此检查不覆盖单独变更的 cc1、头文件或 CRT。遇到此类更新，请先移走 compiler.json 再运行 deps。
 
 - **固件 GCC 代码提示**：升级后运行一次 `py -3 tools/dev.py init`。自定义安装时，将 `WIDETEMP_ARM_BIN` 指向完整工具链的 `bin` 目录。应用与 Bootloader 的 C/C++ 配置通过 `.widetemp-tools/armHome/bin` 启动 GCC，以便找到工具链内的 `cc1` 和系统头文件。GDB 继续使用 `armBin`。
 

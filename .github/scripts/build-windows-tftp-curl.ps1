@@ -1,6 +1,7 @@
 param(
   [Parameter(Mandatory = $true)][string]$WorkDirectory,
-  [Parameter(Mandatory = $true)][string]$CCompiler
+  [Parameter(Mandatory = $true)][string]$CCompiler,
+  [string]$ArchiveDirectory = $WorkDirectory
 )
 $ErrorActionPreference = 'Stop'
 
@@ -20,7 +21,7 @@ function Get-ArchiveSha256([string]$Path) {
 
 $WorkDirectory = [IO.Path]::GetFullPath($WorkDirectory)
 New-Item -Type Directory -Force -Path $WorkDirectory | Out-Null
-$archive = Join-Path $WorkDirectory "curl-$version.tar.xz"
+$archive = Join-Path ([IO.Path]::GetFullPath($ArchiveDirectory)) "curl-$version.tar.xz"
 if (-not (Test-Path -LiteralPath $archive)) {
   $partial = "$archive.part"
   Invoke-WebRequest -Uri "https://curl.se/download/curl-$version.tar.xz" -OutFile $partial

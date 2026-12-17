@@ -1,5 +1,5 @@
 """Discover tools (doctor), prepare local aliases (init), and build or clean Qt, GCC and Keil targets."""
-import argparse, datetime, hashlib, json, os, shutil, subprocess, sys
+import argparse, datetime, hashlib, json, os, shutil, subprocess, sys, tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
@@ -21,7 +21,9 @@ def paths(name, choices, marker=None):
 def child(p,s): return Path(p)/s if p else None
 def find_tools():
     drive=Path(os.getenv('SystemDrive','C:')+'/')
-    qtroot=Path(os.environ.get('WIDETEMP_QT_ROOT',drive/'Qt'))
+    qtroot=Path(os.environ.get('WIDETEMP_QT_ROOT') or drive/'Qt')
+    if os.environ.get('WIDETEMP_QT_ROOT') and not qtroot.is_dir():
+        print(f'Invalid WIDETEMP_QT_ROOT={qtroot}; expected a directory. Correct or unset it.',file=sys.stderr)
     m=paths('WIDETEMP_MINGW_BIN',[qtroot/'Tools/mingw1510_64/bin'],'g++.exe')
     qt=paths('WIDETEMP_QT_DIR',[qtroot/'6.12.0/mingw_64'],'bin/Qt6Core.dll')
     rt=paths('WIDETEMP_RT_ENV',[drive/'env-windows',Path.home()/'env-windows'],'.venv/Scripts/scons.exe')
@@ -162,29 +164,47 @@ def clean_desktop(t):
 
 def prepare_curl(curl,compiler,env):
     script=ROOT/'.github/scripts/build-windows-tftp-curl.ps1'
-    config=curl/'install/lib/cmake/CURL/CURLConfig.cmake'
-    library=curl/'install/lib/libcurl.a'
+    try:
+        _prepare_curl(curl,compiler,env,script)
+    except (OSError,subprocess.CalledProcessError,RuntimeError) as exc:
+        sys.exit(f'Cannot prepare curl using {script} with {compiler}: {exc}. '
+                 'Check file access, PowerShell and the build output, then rerun deps.')
+
+def _prepare_curl(curl,compiler,env,script):
     stamp=curl/'compiler.json'
-    if not compiler.is_file():
-        sys.exit('Missing MinGW C compiler: '+str(compiler))
-    identity=json.dumps([str(compiler.resolve()),hashlib.sha256(compiler.read_bytes()).hexdigest(),
-                         hashlib.sha256(script.read_bytes()).hexdigest()])
-    for path in (curl,stamp,config,library,curl/'build'):
+    install=curl/'install'
+    files=('lib/cmake/CURL/CURLConfig.cmake','lib/libcurl.a')
+    def installed(prefix):
+        return all(p.is_file() and p.stat().st_size for p in (prefix/name for name in files))
+    def identity():
+        # Change the schema so a stamp from the old incremental build never counts.
+        return json.dumps(['fresh-v1',str(compiler.resolve()),hashlib.sha256(compiler.read_bytes()).hexdigest(),
+                           hashlib.sha256(script.read_bytes()).hexdigest()]).encode()
+    for path in (curl,stamp,curl/'build',install,*(install/name for name in files)):
         if path.resolve()!=path.absolute():
             sys.exit('Refusing redirected curl cache: '+str(path))
-    def installed():
-        return all(p.is_file() and p.stat().st_size for p in (config,library))
-    if stamp.is_file() and stamp.read_bytes()==identity.encode() and installed():
+    if not compiler.is_file():
+        sys.exit('Missing MinGW C compiler: '+str(compiler))
+    key=identity()
+    if stamp.is_file() and stamp.read_bytes()==key and installed(install):
         return
-    # Do not trust an old stamp after an interrupted rebuild, even when switching back.
     curl.mkdir(parents=True,exist_ok=True)
     stamp.write_bytes(b'')
     shell=shutil.which('pwsh.exe') or 'powershell.exe'
-    subprocess.run([shell,'-NoProfile','-File',str(script),'-WorkDirectory',str(curl),
-                    '-CCompiler',str(compiler)],env=env,cwd=ROOT,check=True)
-    if not installed():
-        sys.exit('Incomplete static curl installation: '+str(curl))
-    stamp.write_bytes(identity.encode())
+    # Ninja cannot detect replacement of gcc at the same path. Only share the verified archive.
+    with tempfile.TemporaryDirectory(dir=curl,prefix='new-') as tmp:
+        stage=Path(tmp)
+        subprocess.run([shell,'-NoProfile','-File',str(script),'-WorkDirectory',str(stage),
+                        '-ArchiveDirectory',str(curl),'-CCompiler',str(compiler)],env=env,cwd=ROOT,check=True)
+        if not installed(stage/'install'):
+            sys.exit('Incomplete static curl installation: '+str(stage))
+        if identity()!=key:
+            sys.exit('Compiler or curl script changed during build; rerun deps.')
+        # Preserve any existing local files, including installations from older versions.
+        if install.exists():
+            install.rename(curl/('previous-'+stage.name))
+        (stage/'install').rename(install)
+        stamp.write_bytes(key)
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('action',choices='doctor init desktop desktop-rebuild desktop-clean deps app boot app-rebuild boot-rebuild app-clean boot-clean app-keil boot-keil app-keil-build boot-keil-build app-keil-clean boot-keil-clean'.split());ap.add_argument('--jobs',type=int,default=4)

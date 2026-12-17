@@ -143,10 +143,14 @@ class Guards(unittest.TestCase):
                "<ListingPath>build/keil/List</ListingPath></TargetCommonOption>"
                "</TargetOption></Target></Targets></Project>")
         with patch("sys.argv", ["dev.py", "app-keil"]), patch("subprocess.run") as run:
-            for bad in (xml.replace("rt-thread", "unknown"), xml.replace("build/keil/Obj", "../other"),
-                        xml.replace("build/keil/List", "")):
+            for bad, reason in (
+                (xml.replace("rt-thread", "unknown"), "unknown Keil project layout"),
+                (xml.replace("build/keil/Obj", "../other"), "redirects outside its target"),
+                (xml.replace("build/keil/List", ""), "incomplete Keil output settings"),
+                (xml.replace("TargetCommonOption", "Absent"), "incomplete Keil output settings"),
+            ):
                 self.file(project, bad)
-                with self.assertRaises(SystemExit):
+                with self.subTest(reason=reason), self.assertRaisesRegex(SystemExit, reason):
                     self.dev["main"]()
             run.assert_not_called()
             self.file(project, xml)
@@ -165,26 +169,94 @@ class Guards(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "could not be verified"):
                 self.dev["main"]()
 
+    def test_qt_root(self):
+        with patch.dict(os.environ, {"SystemDrive": str(self.root), "WIDETEMP_QT_ROOT": "",
+                                     "USERPROFILE": str(self.root), "HOME": str(self.root)}, clear=True):
+            qt = self.root / "Qt/6.12.0/mingw_64"
+            self.file(qt / "bin/Qt6Core.dll")
+            self.assertEqual(self.dev["find_tools"]()["qt"], str(qt))
+            os.environ["WIDETEMP_QT_ROOT"] = str(self.root / "typo")
+            with patch("sys.stderr") as err:
+                self.assertFalse(self.dev["find_tools"]()["qt"])
+                self.assertIn("WIDETEMP_QT_ROOT", str(err.write.call_args_list))
+
     def test_curl_identity_and_partial_install(self):
-        self.file(self.root / ".github/scripts/build-windows-tftp-curl.ps1")
+        script = self.file(self.root / ".github/scripts/build-windows-tftp-curl.ps1")
         cc = self.file(self.root / "bin/gcc.exe")
         curl = self.root / "curl"
+        stamp = curl / "compiler.json"
         lib = curl / "install/lib/libcurl.a"
-        self.file(curl / "install/lib/cmake/CURL/CURLConfig.cmake")
         prepare = self.dev["prepare_curl"]
-        with patch("subprocess.run") as run:
-            with self.assertRaisesRegex(SystemExit, "Incomplete"):
-                prepare(curl, cc, {})
-            self.file(lib)
-            prepare(curl, cc, {})
-            prepare(curl, cc, {})
-            self.assertEqual(run.call_count, 2)
+        env = {"PATH": "test"}
+        stages = set()
+
+        def build(args, **kwargs):
+            self.assertEqual(kwargs, dict(env=env, cwd=self.root, check=True))
+            self.assertEqual(stamp.read_bytes(), b"")
+            stage = Path(args[5])
+            self.assertEqual(stage.parent, curl)
+            self.assertNotIn(stage, stages)
+            self.assertEqual(list(stage.iterdir()), [])
+            stages.add(stage)
+            self.assertEqual(args[1:], ["-NoProfile", "-File", str(script), "-WorkDirectory",
+                                        str(stage), "-ArchiveDirectory", str(curl), "-CCompiler", str(cc)])
+            self.file(stage / "install/lib/cmake/CURL/CURLConfig.cmake")
+            self.file(stage / "install/lib/libcurl.a", str(len(stages)))
+
+        with patch("subprocess.run", side_effect=build) as run:
+            self.file(curl / "build/CMakeCache.txt", "old source")
+            prepare(curl, cc, env)
+            self.assertTrue(stamp.read_bytes())
+            prepare(curl, cc, env)
+            run.assert_called_once()
             self.file(cc, "new compiler")
-            prepare(curl, cc, {})
-            self.assertEqual(run.call_count, 3)
-            lib.unlink()
+            prepare(curl, cc, env)
+            cc = self.file(self.root / "other/gcc.exe", "new compiler")
+            prepare(curl, cc, env)
+            self.file(script, "new version")
+            prepare(curl, cc, env)
+            self.assertEqual(lib.read_bytes(), b"4")
+            lib.write_bytes(b"")
+            prepare(curl, cc, env)
+            self.assertEqual(lib.read_bytes(), b"5")
+            self.file(script, "interrupted")
+            run.side_effect = subprocess.CalledProcessError(1, "powershell")
+            with self.assertRaisesRegex(SystemExit, "build-windows-tftp-curl.ps1"):
+                prepare(curl, cc, env)
+            self.assertEqual(stamp.read_bytes(), b"")
+            run.side_effect = None
             with self.assertRaisesRegex(SystemExit, "Incomplete"):
-                prepare(curl, cc, {})
+                prepare(curl, cc, env)
+            self.assertEqual(stamp.read_bytes(), b"")
+            run.side_effect = build
+            prepare(curl, cc, env)
+            self.assertEqual(lib.read_bytes(), b"6")
+            self.file(script, "changed before build")
+            def changing_build(args, **kwargs):
+                build(args, **kwargs)
+                self.file(cc, "changed during build")
+            run.side_effect = changing_build
+            with self.assertRaisesRegex(SystemExit, "changed during build"):
+                prepare(curl, cc, env)
+            self.assertEqual(stamp.read_bytes(), b"")
+            self.assertEqual(lib.read_bytes(), b"6")
+            script.unlink()
+            with self.assertRaisesRegex(SystemExit, "build-windows-tftp-curl.ps1"):
+                prepare(curl, cc, env)
+
+    def test_curl_redirects(self):
+        cc = self.file(self.root / "gcc.exe")
+        self.file(self.root / ".github/scripts/build-windows-tftp-curl.ps1")
+        curl = self.root / "curl"
+        resolve = Path.resolve
+        for name in (".", "build", "compiler.json", "install/lib/libcurl.a",
+                     "install/lib/cmake/CURL/CURLConfig.cmake"):
+            def redirect(path):
+                return self.root / "outside" if path == curl / name else resolve(path)
+            with self.subTest(name=name), patch.object(Path, "resolve", redirect), patch("subprocess.run") as run:
+                with self.assertRaisesRegex(SystemExit, "redirected curl cache"):
+                    self.dev["prepare_curl"](curl, cc, {})
+                run.assert_not_called()
 
 
 if __name__ == "__main__":
