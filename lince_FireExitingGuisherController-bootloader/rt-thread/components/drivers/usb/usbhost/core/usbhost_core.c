@@ -113,6 +113,11 @@ rt_err_t rt_usbh_attatch_instance(uinst_t device)
 
     /* get device descriptor head */
     ret = rt_usbh_get_descriptor(device, USB_DESC_TYPE_DEVICE, (void*)dev_desc, 8);
+    if (ret != RT_EOK && rt_usbh_hub_reset_port(device->parent_hub, device->port) == RT_EOK)
+    {
+        /* Retry only the initial descriptor at address zero, never a storage write. */
+        ret = rt_usbh_get_descriptor(device, USB_DESC_TYPE_DEVICE, (void*)dev_desc, 8);
+    }
     if(ret != RT_EOK)
     {
         rt_kprintf("get device descriptor head failed\n");

@@ -60,9 +60,23 @@ static rt_err_t drv_reset_port(rt_uint8_t port)
     return RT_EOK;
 }
 
+/* Stop the HAL from reactivating a timed-out control IN on every NAK. */
+static void abort_control_pipe(upipe_t pipe)
+{
+    uint8_t channel = pipe->pipe_index;
+    rt_base_t level = rt_hw_interrupt_disable();
+    HAL_HCD_HC_Halt(&stm32_hhcd_fs, channel);
+    HAL_HCD_HC_Init(&stm32_hhcd_fs, channel, pipe->ep.bEndpointAddress,
+                    pipe->inst->address, USB_OTG_SPEED_FULL, EP_TYPE_CTRL,
+                    pipe->ep.wMaxPacketSize);
+    rt_hw_interrupt_enable(level);
+}
+
 static int drv_pipe_xfer(upipe_t pipe, rt_uint8_t token, void *buffer, int nbytes, int timeouts)
 {
 	int timeout = timeouts;
+    const rt_tick_t started = rt_tick_get();
+    const rt_bool_t control = pipe->ep.bmAttributes == EP_TYPE_CTRL;
     HCD_URBStateTypeDef urbstate;  
     int status = 0;
 	int count = 0;    
@@ -75,6 +89,18 @@ static int drv_pipe_xfer(upipe_t pipe, rt_uint8_t token, void *buffer, int nbyte
 			pipe->status = UPIPE_STATUS_ERROR;
 			return -1;
 		}
+        /* Completion also signals NAK. Do not restart the deadline on each wakeup. */
+        if (control && timeouts > 0)
+        {
+            rt_tick_t elapsed = rt_tick_get() - started;
+            if (elapsed >= (rt_tick_t)timeouts)
+            {
+                abort_control_pipe(pipe);
+                pipe->status = UPIPE_STATUS_ERROR;
+                return -1;
+            }
+            timeout = timeouts - (int)elapsed;
+        }
         switch(status)
 		{
 		case 0:
@@ -91,7 +117,8 @@ static int drv_pipe_xfer(upipe_t pipe, rt_uint8_t token, void *buffer, int nbyte
 		case 1:
 			if(rt_completion_wait(&urb_completion, timeout) != RT_EOK)
 			{
-				LOG_D("timeout!");
+				if (control) abort_control_pipe(pipe);
+                LOG_D("timeout!");
 				pipe->status = UPIPE_STATUS_ERROR;
 				return -1;
 			}
@@ -289,4 +316,5 @@ int stm_usbh_register(void)
 
     return RT_EOK;
 }
-INIT_DEVICE_EXPORT(stm_usbh_register);
+/* Mount the root filesystem and create /usb before enumerating a pre-inserted disk. */
+INIT_APP_EXPORT(stm_usbh_register);
