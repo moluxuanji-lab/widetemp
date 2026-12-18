@@ -62,6 +62,7 @@ cmake --build $build --parallel | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Could not build the pinned libcurl' }
 cmake --install $build | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Could not install the pinned libcurl into the staging folder' }
+Copy-Item -LiteralPath (Join-Path $source 'COPYING') -Destination (Join-Path $prefix 'LICENSE-libcurl.txt')
 
 $configs = @(Get-ChildItem -LiteralPath $prefix -Recurse -Filter 'CURLConfig.cmake')
 if ($configs.Count -ne 1) { throw 'Installed libcurl does not provide one CMake package config' }

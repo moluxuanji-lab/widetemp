@@ -2,12 +2,12 @@
 
 在仓库根目录执行 `py -3 tools/dev.py doctor` 查看当前设备实际工具，再用 `py -3 tools/dev.py init` 生成本机工具路径映射。路径映射不进 Git，不修改系统 PATH，也不覆盖手工创建的 CMakeUserPresets.json。四套预设由仓库统一维护；只有当旧预设的 JSON 内容与按当前工具路径生成的旧版配置一致时，初始化才会停用这两套重复预设。工具移动或配置有改动时会保留原文件。
 
-- **VS Code**：文件 → 打开文件夹 → 选整个 widetemp 仓库根目录。上位机、应用和 Boot 同窗出现，不需要专用工作区文件。运行任务可选上位机、固件应用或 Boot。F5 选择对应调试配置。上位机在 `widetemp-desktop/main.cpp` 的第一条可执行语句下断，Windows Qt 入口符号为 `qMain`；只看到 CRT 的 `main` 不代表源码调试通过。
-- **VS Code 上位机两种操作路径**：运行和调试下拉有四条固定入口，分别为 Desktop (Qt): Debug / Release / RelWithDebInfo / MinSizeRel。每条 F5 仅构建与启动对应文件，不跟随 CMake Tools 当前选项。CMake Tools 中先安装 MinGW、Qt、CMake 和 Ninja，再运行一次 `py -3 tools/dev.py deps` 定位工具、创建本机别名并构建静态 libcurl，再通过 Configure Preset 选 MinGW Debug / Release / RelWithDebInfo / MinSizeRel；生成、运行、调试三个按钮跟随当前选中的预设，启动目标为 Widetemp。底栏扩展仍执行原有 Qt Debug 任务，不改变它的菜单。
+- **VS Code**：文件 → 打开文件夹 → 选整个 widetemp 仓库根目录。上位机、应用和 Boot 同窗出现，不需要专用工作区文件。按 `Ctrl+Shift+B` 或选择“终端 → 运行任务”，按目标和工具链选择 Build、Rebuild 或 Clean。例如，`Firmware (Keil): Build` 构建应用，`Bootloader (GCC): Build` 构建 Boot。F5 选择对应调试配置。上位机在 `widetemp-desktop/main.cpp` 的第一条可执行语句下断，Windows Qt 入口符号为 `qMain`；只看到 CRT 的 `main` 不代表源码调试通过。
+- **VS Code 上位机两种操作路径**：运行和调试下拉有四条固定入口，分别为 Desktop (Qt): Debug / Release / RelWithDebInfo / MinSizeRel。每条 F5 仅构建与启动对应文件，不跟随 CMake Tools 当前选项。CMake Tools 中先安装 MinGW、Qt、CMake 和 Ninja，再运行一次 `py -3 tools/dev.py deps` 定位工具、创建本机别名并构建静态 libcurl，再通过 Configure Preset 选 MinGW Debug / Release / RelWithDebInfo / MinSizeRel；生成、运行、调试三个按钮跟随当前选中的预设，启动目标为 Widetemp。
 - **上位机产物**：Debug 使用 build/vscode-desktop，Release / RelWithDebInfo / MinSizeRel 分别使用 build/desktop-release、build/desktop-relwithdebinfo、build/desktop-minsizerel。Debug 保留原来的构建目录。首次配置从本机映射选择 MinGW；已有 CMake 缓存不会只因工具路径有了别名而被视作换了编译器。仓库迁移后若旧缓存仍指向原目录，先移走对应的本地构建输出，再配置。四套按 CMake 原生优化与符号配置构建：Debug 有完整源码调试，RelWithDebInfo 带符号但优化会改变单步与变量可用性；Release 和 MinSizeRel 可以用调试器启动，不保证源码断点或变量。
 - **Qt Creator**：先运行 `py -3 tools/dev.py deps`。打开 `widetemp-desktop/CMakeLists.txt`，选 `mingw-debug` 预设和与 Qt 匹配的 MinGW Desktop kit。构建目标 Widetemp；在 main.cpp 首条可执行语句打断点，然后从菜单“调试 → 开始调试”运行，并核对调用栈文件和行号。
 - **Keil**：分别打开 `lince_FireExitingGuisherController/project.uvprojx` 和 `lince_FireExitingGuisherController-bootloader/project.uvprojx`，目标均为 rt-thread；应用使用 AC6，Boot 使用 AC5。Build/Rebuild 查看输出的错误与警告数；只有隔离且获准的目标才能进入实板调试，进入调试可能复位、下载或暂停目标。硬件页必须记录 probe 和实际源码断点；模拟器不等于实板。
-- **编译与符号**：VS Code 的两个嵌入式 Download and Debug 预任务使用 `size-debug`（-Os + DWARF，避免 -O0 在受限分区内膨胀）。调试中某些变量可能因优化不可见。CI 保留原有 release 优化与产物，没有改变固件运行逻辑。Keil 的警告要单独注明，不用退出码 1 冒充错误或零警告。生成物和本机 paths 不进 Git。
+- **编译与符号**：VS Code 的应用和 Bootloader GCC Build 使用 `size-debug`（-Os + DWARF）。调试中某些变量可能因优化不可见。CI 保留原有 release 优化与产物。Keil 的警告要单独注明。生成物和本机路径不进 Git。
 - **GitHub**：`.github/workflows/build-release.yml` 在 main/PR 编译桌面、应用、Boot；既有版本标签触发真正的 Release 发布。验证时查 Actions 的 commit、三个 job 以及标签的 publish job 和附件。普通 main 上 publish 为 skipped 属于设计，不需为验证发新版本。
 - **工具发现**。用当前终端的环境变量覆盖下表路径，运行 `py -3 tools/dev.py doctor` 查看结果。空值按未设置处理。具体工具的显式路径优先，失效时向标准错误输出变量名，该工具不再回退。doctor 仍可返回 0，请检查空字段和诊断。更正路径后运行 init，旧别名指向其他安装时先核对并移走对应的本机别名。init 不安装工具。
 
@@ -26,7 +26,7 @@
 | `KEIL`、`ARMCLANG` | 系统盘下的 `Keil_v5/UV4/UV4.exe`、`Keil_v5/ARM/ARMCLANG/bin/armclang.exe` |
 | `SVD` | 系统盘下的 `Keil_v5/Packs/Keil/STM32F4xx_DFP/3.1.1/CMSIS/SVD/STM32F407.svd` |
 
-本地 curl 构建优先使用 PowerShell 7，缺失时使用 Windows PowerShell。`build/curl/compiler.json` 记录 gcc.exe 路径、文件哈希和依赖脚本哈希。首次升级、记录不匹配、静态库或 CMake 包配置缺失或为空时，deps 在新目录解压、配置、编译和安装，仅复用经 SHA-256 校验的源码包。成功后切换 install 并写入记录。旧安装保留在 `build/curl/previous-new-*`，确认不再需要后可移走。此检查不覆盖单独变更的 cc1、头文件或 CRT。遇到此类更新，请先移走 compiler.json 再运行 deps。
+本地 curl 构建优先使用 PowerShell 7，缺失时使用 Windows PowerShell。`build/curl/compiler.json` 记录 gcc.exe 路径、文件哈希和依赖脚本哈希。首次升级、记录不匹配、静态库、CMake 包配置或许可证文件缺失或为空时，deps 在新目录解压、配置、编译和安装，仅复用经 SHA-256 校验的源码包。成功后切换 install 并写入记录。旧安装保留在 `build/curl/previous-new-*`，确认不再需要后可移走。此检查不覆盖单独变更的 cc1、头文件或 CRT。遇到此类更新，请先移走 compiler.json 再运行 deps。
 
 - **固件 GCC 代码提示**：升级后运行一次 `py -3 tools/dev.py init`。自定义安装时，将 `WIDETEMP_ARM_BIN` 指向完整工具链的 `bin` 目录。应用与 Bootloader 的 C/C++ 配置通过 `.widetemp-tools/armHome/bin` 启动 GCC，以便找到工具链内的 `cc1` 和系统头文件。GDB 继续使用 `armBin`。
 
@@ -38,25 +38,35 @@ VS Code 的上位机构建和 F5 会在缺少依赖时自动准备 libcurl；不
 
 三个目标都有“编译 / 重新构建 / 清理”。“清理”只删除所选目标可再生的编译输出，不会运行编译器；Qt Debug 清理使用该构建的 Ninja 输出清单，不动 CMake 预设、用户配置和 libcurl 缓存。
 
-应用和 Boot 两个工程均可从 VS Code 分别选 GCC 或 Keil 的编译/重新构建/清理。Keil 使用本项目的 `project.uvprojx` 调用 μVision（Build -b、Rebuild -r、Clean -c）；其 AXF 与 BIN 均在本工程 `build/keil/Obj/`，不再覆盖工程根的 GCC BIN。VS Code 的 Keil 任务不是原生 IDE 图形界面测试。
+在 VS Code 的“终端 → 运行任务”中选择 `Firmware (Keil)` 或 `Bootloader (Keil)`。Build 用 μVision `-b` 增量编译当前工程的 `project.uvprojx`。Rebuild 先清理该工程的 Keil 产物，再用 `-r` 全量重编。Clean 直接清理该工程 `build/keil/Obj/` 和 `build/keil/List/` 下已知的生成文件，包括交叉引用文件和构建日志，不调用 μVision。
 
-VS Code 的任务固定为 `<Target> (<Toolchain>): Build / Rebuild / Clean`：Desktop (Qt)、Firmware (GCC)、Firmware (Keil)、Bootloader (GCC)、Bootloader (Keil)。Build 增量；Rebuild 只重编所选目标；Clean 不编译。
+构建结束后，终端显示完整编译输出、编译和汇编文件数以及产物路径。详细日志保存在仓库根目录的 `build/ide-logs/`。Keil 的 `rt-thread.axf` 和 `rtthread.bin` 保留在各工程的 `build/keil/Obj/`。VS Code 的 Keil Build 和 Rebuild 成功后还会将 AXF 和 BIN 复制到该工程根目录，即使本次无需重编源码。Keil Clean 逐个比对根目录副本，只删除与 Keil 输出内容一致的文件。
+
+VS Code 的 GCC 和 Keil 任务共用工程根目录的 `rtthread.bin`，切换工具链会更新这个文件。直接打开 `project.uvprojx` 构建时请取 `build/keil/Obj/` 下的 BIN。根目录的 `rt-thread.elf` 是 GCC 符号文件，不能用于调试 Keil 镜像。
+
+VS Code 的单目标任务采用 `<Target> (<Toolchain>): Build / Rebuild / Clean`。Build 增量编译，Rebuild 只重编所选目标，Clean 不编译。
+
+### release
+
+在 VS Code 按 `Ctrl+Shift+B` 选择 `release`，或在仓库根目录执行 `py -3 -u tools/release.py`。需要本机安装 Arm GCC、SCons、Keil、Qt MinGW、CMake 和 Ninja。首次准备 curl 时可能需要联网，已有匹配的编译器记录和完整安装缓存（含 `build/curl/install/LICENSE-libcurl.txt`）时可离线构建，无需保留 curl 源码归档。无需 GitHub、标签或推送。
+
+每次均从当前工作区复制固件源码到临时目录，用 GCC 的 `RTT_BUILD=release` 和 Keil 的 `rt-thread` 目标分别全量构建应用和 Bootloader。上位机在独立目录全量构建一次 Release，打包 Qt、MinGW 运行库和 SQLite 插件。构建不会替换当前工程根目录的调试文件。
+
+成功后整体替换 `dist/gcc/` 和 `dist/keil/`，这两个目录中的旧文件会被删除。构建失败保留上一次成功的结果。每套包含应用和 Bootloader 的 BIN、HEX、符号文件（GCC 为 ELF，Keil 为 AXF）、`application.rbl`、`widetemp-windows-x64.zip` 和 `SHA256SUMS.txt`。OTA 版本由工具链名称和构建时间戳组成。交付上位机时解压整个 ZIP 到可写目录。
 
 ### 实板调试：附加与下载分开
 
-VS Code 的 `Attach` 用于查看**已烧录版本**，不重新编译，不发出下载、复位或 `monitor halt` 命令。`Download and Debug` 仍会先构建 `size-debug`、写入目标并运行到 `main`，两者不能互换。
+应用和 Bootloader 各有三个 J-Link 入口。首次使用运行 `py -3 tools/dev.py init`。三个入口都使用所选工程根目录已有的 `rtthread.bin` 和匹配的 `rt-thread.elf` 或 `rt-thread.axf`，不会自动构建。需要新固件时先运行相应工具链的 Build。使用前确认目标板和探针，多支探针时只连接目标探针。
 
-1. 先按前文运行 `py -3 tools/dev.py init`。保留实际烧录时的原始 ELF 和对应 BIN，核对烧录或读回记录中的目标及 BIN 的 SHA-256（仅实际文件长度，不是整个分区、压缩包或 ELF 的摘要）。不要用刚重编的文件代替。没有可靠的烧录记录时不要猜。
-2. 在仓库根目录的 PowerShell 中，为要附加的目标绑定一次原始 ELF。下面的文件路径和占位符须替换成实际值。已有烧录记录核对过的 BIN 文件时，可用 `(Get-FileHash .\application.bin -Algorithm SHA256).Hash` 读取它的摘要。
+| 入口 | 位置 | 行为 |
+| --- | --- | --- |
+| Attach | 运行和调试，F5 | 只校验本地文件并加载符号。不主动下载、复位或暂停，也不读回 Flash 校验。 |
+| Debug | 运行和调试，F5 | 暂停内核，在当前 GDB 连接上按 BIN 长度读回 Flash，从应用的 `0x08020000` 或 Bootloader 的 `0x08000000` 开始。SHA-256 不一致或读取失败时启动失败。不会自动烧写或运行到 main。 |
+| Download | 终端 → 运行任务 | 使用 J-Link Commander 写入已匹配的 BIN，执行 `VerifyBin`，成功后复位运行。不启动调试会话。 |
 
-   ```powershell
-   py -3 tools/attach.py bind application .\application.elf "<应用 BIN 的 64 位十六进制 SHA-256>"
-   py -3 tools/attach.py bind bootloader .\bootloader.elf "<Boot BIN 的 64 位十六进制 SHA-256>"
-   ```
+启动前，`tools/attach.py select` 从工程根目录的 GCC `rt-thread.elf` 和 Keil `rt-thread.axf` 分别还原 Flash 镜像，与同目录的 `rtthread.bin` 比对 SHA-256。只有唯一匹配时才把该符号文件原样复制到 `build/attach/rt-thread.elf` 供 Cortex-Debug 加载。终端会显示选中的工具链和源文件路径。没有匹配或两者都匹配时停止，请检查同次构建的文件。可用 `py -3 tools/attach.py select application` 或 `py -3 tools/attach.py select bootloader` 离线验证。
 
-3. 选 `Firmware (J-Link): Attach` 或 `Bootloader (J-Link): Attach`，按 F5。两份 ELF 副本与配对记录分别保存在 Git 忽略的 `.widetemp-tools/attach/`。每次附加前，隐藏任务会查目标分区、符号表、ELF 完整摘要，以及从加载地址还原的 BIN 摘要。若缺少配对、校验失败或重绑失败，须重新绑定。本仓库的 `debug.onTaskErrors: abort` 会在任何调试预任务报错时停止启动，避免忽略错误后继续用过期产物。
-
-绑定和预检**不访问探针，不核验当前板上内容**。换板、更换目标、升级或重新下载后，应先核对并重新绑定。`py -3 tools/attach.py pair application .\application.elf .\application.bin` 只离线比对文件，不会建立绑定。CI 对应用和 Boot 分别做此检查；开发任务与底栏回归可在本地执行 `py -3 -W error tools/test_dev_tasks.py -v`、`node --test tools/vscode-statusbar/test/*.test.js`（后者在 Bash 中运行）。
+需要更换固件再调试时，先执行 Download，再启动 Debug。Debug 会暂停设备，校验失败后也可能保持暂停。只在允许暂停或复位的隔离台架操作。必须保持运行时不要连接探针。Attach 只检查本机产物，重新编译后尚未烧录时，符号可能与板上程序不同。
 
 配对通过不代表源码行可用。CI Release ELF 可能缺少行号；需要源码断点时应在允许的隔离台架上使用同次构建并已验证写入的带调试信息版本，不能给 Release 固件套用另一份 `size-debug` ELF。Keil 镜像请使用原配的 AXF。
 

@@ -6,13 +6,15 @@ import runpy
 import struct
 from tempfile import TemporaryDirectory
 import unittest
+from subprocess import CompletedProcess
+from zipfile import ZipFile
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 if __package__:
-    from . import attach
+    from . import attach, release, probe
 else:
-    import attach
+    import attach, release, probe
 
 ROOT = Path(__file__).resolve().parents[1]
 def config(name):
@@ -29,11 +31,38 @@ class Contract(unittest.TestCase):
         groups = ("Desktop (Qt)", "Firmware (GCC)", "Firmware (Keil)", "Bootloader (GCC)", "Bootloader (Keil)")
         tasks = config("tasks.json")["tasks"]
         visible = [t for t in tasks if not t.get("hide")]
-        self.assertEqual(len(visible), 15)
-        self.assertEqual({t["label"] for t in visible}, {f"{g}: {a}" for g in groups for a in ("Build", "Rebuild", "Clean")})
-        self.assertEqual(len({t["args"][-1] for t in visible}), 15)
-        self.assertEqual(len(tasks) - len(visible), 5)
+        labels = {f"{g}: {a}" for g in groups for a in ("Build", "Rebuild", "Clean")}
+        labels.add("release")
+        labels.update(("Firmware (J-Link): Download", "Bootloader (J-Link): Download"))
+        self.assertEqual({t["label"] for t in visible}, labels)
+        self.assertEqual(len({t["args"][-1] for t in visible}), len(labels))
+        local = next(t for t in visible if t["label"] == "release")
+        self.assertEqual(local["args"], ["-3", "-u", "${workspaceFolder}/tools/release.py"])
+        self.assertEqual(len(tasks) - len(visible), 7)
         self.assertEqual(len({t["label"] for t in tasks}), len(tasks))
+
+    def test_release_replaces_both_and_preserves_unrelated_files(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            dist = root / "dist"
+            dist.mkdir()
+            (dist / "notes").write_text("keep")
+            for chain in release.CHAINS:
+                (dist / chain).mkdir()
+                (dist / chain / "obsolete").touch()
+                (root / chain).mkdir()
+                (root / chain / "new").write_text(chain)
+            release.publish(root, dist)
+            self.assertTrue((dist / "notes").exists())
+            for chain in release.CHAINS:
+                self.assertFalse((dist / chain / "obsolete").exists())
+                self.assertEqual((dist / chain / "new").read_text(), chain)
+            # A failed second rename must roll back both directories.
+            (root / "gcc").mkdir()
+            with self.assertRaises(OSError):
+                release.publish(root, dist)
+            for chain in release.CHAINS:
+                self.assertEqual((dist / chain / "new").read_text(), chain)
 
     def test_f5_dispatch(self):
         tasks = {t["label"]: t for t in config("tasks.json")["tasks"]}
@@ -45,6 +74,7 @@ class Contract(unittest.TestCase):
             c = desktop["Desktop (Qt): "+profile]
             task = tasks[c["preLaunchTask"]]
             self.assertEqual(c["program"], "${workspaceFolder}/build/"+folder+"/Widetemp.exe")
+            self.assertEqual(c["cwd"], "${workspaceFolder}/build/"+folder)
             self.assertEqual(c["request"], "launch")
             if profile != "Debug":
                 self.assertIs(task["hide"], True)
@@ -57,17 +87,25 @@ class Contract(unittest.TestCase):
         for title, target, suffix in (("Firmware", "application", ""),
                                       ("Bootloader", "bootloader", "-bootloader")):
             prefix = title + " (J-Link): "
-            program = launches[prefix + "Download and Debug"]
-            self.assertEqual(program["request"], "launch")
-            self.assertEqual(program["preLaunchTask"], title + " (GCC): Build")
-            self.assertIn(program["preLaunchTask"], tasks)
-            self.assertEqual(program["executable"],
-                             "${workspaceFolder}/lince_FireExitingGuisherController" + suffix + "/rt-thread.elf")
-            self.assertEqual(program["runToEntryPoint"], "main")
+            self.assertNotIn(prefix + "Download and Debug", launches)
+            folder = "${workspaceFolder}/lince_FireExitingGuisherController" + suffix
+            debug = launches[prefix + "Debug"]
+            self.assertEqual(debug["cwd"], folder)
+            self.assertEqual(debug["executable"], folder + "/build/verify/input.elf")
+            self.assertEqual(debug["serverArgs"], ["-noreset", "-noir"])
+            self.assertEqual(debug["request"], "attach")
+            self.assertEqual(debug["overrideAttachCommands"], [
+                "monitor halt", "set trust-readonly-sections off", "source build/verify/read.gdb",
+                "symbol-file build/verify/verified.elf"])
+            for task, action in ((tasks[debug["preLaunchTask"]], "debug"),
+                                 (tasks[prefix + "Download"], "download")):
+                self.assertEqual(task["args"], ["-3", "${workspaceFolder}/tools/probe.py", action, target])
+                self.assertNotIn("dependsOn", task)
 
             c = launches[prefix + "Attach"]
             self.assertEqual(c["request"], "attach")
-            self.assertEqual(c["executable"], "${workspaceFolder}/.widetemp-tools/attach/" + target + ".elf")
+            self.assertEqual(c["cwd"], folder)
+            self.assertEqual(c["executable"], folder + "/build/attach/rt-thread.elf")
             self.assertEqual(c["overrideAttachCommands"], [])
             self.assertEqual(c["overrideRestartCommands"], [])
             self.assertEqual(c["serverArgs"], ["-noreset", "-noir", "-nohalt"])
@@ -79,7 +117,7 @@ class Contract(unittest.TestCase):
             self.assertTrue(verify["hide"])
             self.assertNotIn("dependsOn", verify)
             self.assertEqual((verify["type"], verify["command"]), ("process", "py"))
-            self.assertEqual(verify["args"], ["-3", "${workspaceFolder}/tools/attach.py", "check", target])
+            self.assertEqual(verify["args"], ["-3", "${workspaceFolder}/tools/attach.py", "select", target])
 
     def test_gcc_intellisense_preserves_toolchain_layout(self):
         configs = config("c_cpp_properties.json")["configurations"]
@@ -184,13 +222,13 @@ class Contract(unittest.TestCase):
             ini = ROOT / name / options.findtext("tIfile").replace(chr(92), "/")
             self.assertEqual(ini.resolve(), (ROOT / "tools/keil-attach.ini").resolve())
             self.assertEqual(ini.read_text(encoding="ascii").split(), ["LOAD", "%L", "INCREMENTAL", "NOCODE"])
-        attach = [c for c in config("launch.json")["configurations"] if c.get("request") == "attach"]
+        attach = [c for c in config("launch.json")["configurations"] if c["name"].endswith(": Attach")]
         self.assertEqual(len(attach), 2)
         for c in attach:
             self.assertTrue({"-noreset", "-nohalt", "-noir"} <= set(c.get("serverArgs", [])))
 
 
-class AttachBinding(unittest.TestCase):
+class FirmwareArtifacts(unittest.TestCase):
     """Tiny ELF fixtures exercise load addresses, not probe or Cortex-Debug behavior."""
 
     @staticmethod
@@ -209,45 +247,241 @@ class AttachBinding(unittest.TestCase):
         raw = header + ph + sh + text + data + bytes(32)
         return raw, hashlib.sha256(text + bytes(4) + data).hexdigest()
 
-    def test_bind_preserves_the_original_and_separates_targets(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            source = root / "reused elf.elf"
-            for target in ("application", "bootloader"):
-                raw, expected = self.fixture(target)
-                source.write_bytes(raw)
-                attach.bind(root, target, source, expected.upper())
-            source.write_bytes(b"fresh local build")
-            for target in ("application", "bootloader"):
-                raw, expected = self.fixture(target)
-                pin = attach.check(root, target)
-                self.assertEqual(pin["elf_sha256"], hashlib.sha256(raw).hexdigest())
-                self.assertEqual(pin["bin_sha256"], expected)
+    def test_release_payload_and_manifest(self):
+        for chain, ext in (("gcc", "elf"), ("keil", "axf")):
+            with self.subTest(chain=chain), TemporaryDirectory() as tmp:
+                base = Path(tmp).resolve()
+                out = base / chain
+                out.mkdir()
+                expected = {"application.rbl": b"ota", release.DESKTOP: b"zip"}
+                for target, address in (("application", 0x08020000), ("bootloader", 0x08000000)):
+                    raw, _ = self.fixture(target)
+                    image = raw[196:208] + bytes(4) + raw[208:212]
+                    (base / ("rt-thread." + ext)).write_bytes(raw)
+                    binary = base / "rtthread.bin"
+                    binary.write_bytes(b"wrong")
+                    before = set(out.iterdir())
+                    with patch.object(release, "run") as run:
+                        with self.assertRaisesRegex(RuntimeError, "payloads differ"):
+                            release.collect(out, target, base, ext, "objcopy")
+                        run.assert_not_called()
+                        self.assertEqual(set(out.iterdir()), before)
+                        binary.write_bytes(image)
+                        release.collect(out, target, base, ext, "objcopy")
+                        hexfile = out / (target + ".hex")
+                        run.assert_called_once_with("objcopy", "-I", "binary", "-O", "ihex",
+                                                    "--change-addresses", hex(address), binary, hexfile)
+                        hexfile.write_bytes(b"hex")
+                    expected.update({target + "." + ext: raw, target + ".bin": image, target + ".hex": b"hex"})
+                archive = base / release.DESKTOP
+                archive.write_bytes(b"zip")
+                with self.assertRaisesRegex(RuntimeError, "missing"):
+                    release.finish(out, archive)
+                ota = out / "application.rbl"
+                ota.touch()
+                with self.assertRaisesRegex(RuntimeError, "empty"):
+                    release.finish(out, archive)
+                ota.write_bytes(b"ota")
+                extra = out / "stray"
+                extra.touch()
+                with self.assertRaisesRegex(RuntimeError, "stray"):
+                    release.finish(out, archive)
+                extra.unlink()
+                release.finish(out, archive)
+                sums = "".join(f"{hashlib.sha256(expected[n]).hexdigest()}  {n}\n" for n in sorted(expected))
+                self.assertEqual((out / "SHA256SUMS.txt").read_bytes(), sums.encode())
 
-    def test_rebind_failure_does_not_fall_back_to_old_symbols(self):
+    def test_release_main(self):
+        tools = dict(armBin="arm", scons="scons", keil="UV4", qt="qt",
+                     mingw="mingw", ninja="ninja", cmake="cmake")
         with TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
-            source = root / "original.elf"
-            raw, expected = self.fixture("application")
-            source.write_bytes(raw)
-            attach.bind(root, "application", source, expected)
-            with self.assertRaisesRegex(ValueError, "SHA-256"):
-                attach.bind(root, "application", source, "0" * 64)
-            with self.assertRaises(ValueError):
-                attach.check(root, "application")
+            for name in ("README.md", "LICENSE", "build/curl/install/LICENSE-libcurl.txt"):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"data")
+            for suffix in ("", "-bootloader"):
+                src = root / (release.dev.APP + suffix)
+                src.mkdir()
+                (src / "rtconfig.h").write_text("config" + suffix)
 
-    def test_tampered_symbols_even_with_unchanged_flash_bytes(self):
+            def build(*args, **kwargs):
+                if args[0] == "cmake":
+                    if args[1] == "--build":
+                        args[2].mkdir()
+                        (args[2] / "Widetemp.exe").write_bytes(b"exe")
+                    else:
+                        self.assertIn(f"-DCURL_DIR={root / 'build/curl/install/lib/cmake/CURL'}", args)
+                elif args[0] == Path("qt/bin/windeployqt.exe"):
+                    self.assertIn("--compiler-runtime", args)
+                    for name in ("Qt6Core.dll", "Qt6Widgets.dll", "Qt6Network.dll",
+                                 "platforms/qwindows.dll", "libstdc++-6.dll", "Qt6Sql.dll",
+                                 "sqldrivers/qsqlite.dll"):
+                        path = args[-1].parent / name
+                        path.parent.mkdir(exist_ok=True)
+                        path.write_bytes(b"dll")
+                elif args[0] == "scons":
+                    self.assertEqual(kwargs["env"]["RTT_BUILD"], "release")
+                    self.assertEqual(kwargs["env"]["RTT_ROOT"], str(kwargs["cwd"] / "rt-thread"))
+                else:
+                    self.assertEqual(args[1], root / ".github/scripts/package-ota.py")
+                    self.assertEqual(args[2], args[3].parent / "application.bin")
+                    self.assertEqual(args[6], args[3].parents[1] / "bootloader/rtconfig.h")
+                    self.assertEqual(args[6].read_text(), "config-bootloader")
+                    args[3].write_bytes(args[2].read_bytes())
+
+            def rebuild(args, cwd):
+                self.assertEqual(args[:3], ["UV4", "-r", "project.uvprojx"])
+                log = Path(args[args.index("-o") + 1])
+                self.assertEqual(log.parent, cwd)
+                log.write_text("build - 0 Error(s),")
+                return CompletedProcess(args, 0)
+
+            def collect(out, target, source, ext, objcopy):
+                base = out.parent / target
+                self.assertEqual(source, base if ext == "elf" else base / "build/keil/Obj")
+                for suffix in (ext, "hex", "bin"):
+                    (out / f"{target}.{suffix}").write_bytes(out.name.encode())
+
+            with patch.object(release, "ROOT", root), patch.object(release.dev, "prepare_curl"), \
+                    patch.object(release.dev, "find_tools", return_value=tools), \
+                    patch.object(release, "run", side_effect=build), \
+                    patch.object(release, "collect", side_effect=collect), \
+                    patch.object(release.subprocess, "run", side_effect=rebuild) as keil:
+                release.main()
+                self.assertEqual([c.kwargs["cwd"].name for c in keil.call_args_list],
+                                 ["application", "bootloader"])
+            for chain, symbol in (("gcc", "elf"), ("keil", "axf")):
+                out = root / "dist" / chain
+                expected = {f"{target}.{ext}" for target in ("application", "bootloader")
+                            for ext in ("bin", "hex", symbol)}
+                self.assertEqual({p.name for p in out.iterdir()},
+                                 expected | {"SHA256SUMS.txt", "application.rbl", release.DESKTOP})
+                self.assertEqual((out / "application.rbl").read_bytes(), chain.encode())
+                with ZipFile(out / release.DESKTOP) as archive:
+                    self.assertEqual(archive.read("Widetemp.exe"), b"exe")
+                    self.assertIn("LICENSE-libcurl.txt", archive.namelist())
+
+    def test_release_keil_failure(self):
+        tools = dict(armBin="arm", scons="scons", keil="UV4")
+        for status, report in ((2, "app - 0 Error(s),"), (1, "incomplete"), (0, None)):
+            with self.subTest(status=status), TemporaryDirectory() as tmp, patch.object(release, "run"), \
+                    patch.object(release.shutil, "copytree"), patch.object(release, "collect") as collect, \
+                    patch.object(release.subprocess, "run") as uv4:
+                work = Path(tmp)
+                (work / "application").mkdir()
+                if report:
+                    (work / "application/release.log").write_text(report)
+                uv4.return_value.returncode = status
+                with self.assertRaisesRegex(RuntimeError, "Keil application failed"):
+                    release.firmware(work, tools, {})
+                collect.assert_called_once()
+                self.assertEqual(collect.call_args.args[3], "elf")
+
+    def test_release_desktop_missing_dll_without_source_archive(self):
+        with TemporaryDirectory() as tmp, patch.object(release, "ROOT", Path(tmp)), \
+                patch.object(release.dev, "prepare_curl"), patch.object(release, "run"):
+            work = Path(tmp)
+            for name in ("README.md", "LICENSE", "qt/Widetemp.exe", "build/curl/install/LICENSE-libcurl.txt"):
+                path = work / name
+                path.parent.mkdir(exist_ok=True, parents=True)
+                path.write_bytes(b"data")
+            with self.assertRaisesRegex(RuntimeError, "Qt6Core.dll"):
+                release.desktop(work, dict(qt="qt", mingw="mingw", cmake="cmake"), {})
+            self.assertEqual((work / "windows/LICENSE-libcurl.txt").read_bytes(), b"data")
+            self.assertFalse((work / release.DESKTOP).exists())
+
+    def test_redirected_outputs(self):
         with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            source = root / "original.elf"
-            raw, expected = self.fixture("bootloader")
-            source.write_bytes(raw)
-            attach.bind(root, "bootloader", source, expected)
-            elf, _ = attach.locations(root, "bootloader")
-            elf.write_bytes(raw[:-1] + b"X")
-            self.assertEqual(attach.image_digest(elf.read_bytes(), "bootloader"), expected)
-            with self.assertRaises(ValueError):
-                attach.check(root, "bootloader")
+            base = Path(tmp).resolve()
+            with patch.object(Path, "resolve", return_value=base / "outside"):
+                for operation in (probe.prepare_debug, probe.check, attach.select_symbols):
+                    with self.assertRaisesRegex(ValueError, "(?i)redirect"):
+                        operation(base, "application")
+                with self.assertRaisesRegex(RuntimeError, "distribution path"):
+                    release.publish(base, base / "dist")
+            (base / "dist").write_bytes(b"keep")
+            with self.assertRaisesRegex(RuntimeError, "distribution path"):
+                release.publish(base, base / "dist")
+            self.assertEqual((base / "dist").read_bytes(), b"keep")
+
+    def test_verified_debug_and_download(self):
+        for target, (start, _) in attach.SLOTS.items():
+            with TemporaryDirectory() as tmp:
+                base = Path(tmp).resolve()
+                raw, _ = self.fixture(target)
+                image = raw[196:208] + bytes(4) + raw[208:212]
+                (base / "rt-thread.elf").write_bytes(raw)
+                (base / "rtthread.bin").write_bytes(image)
+                folder = base / "build/verify"
+                folder.mkdir(parents=True)
+                for name in ("verified.elf", "flash.bin", "read.gdb"):
+                    (folder / name).write_bytes(b"stale")
+                probe.prepare_debug(base, target)
+                self.assertFalse((folder / "verified.elf").exists() or (folder / "flash.bin").exists())
+                self.assertNotIn(b"stale", (folder / "read.gdb").read_bytes())
+                self.assertIn(f"shell py -3 ../tools/probe.py check {target}",
+                              (folder / "read.gdb").read_text().splitlines())
+                self.assertIn(f"{start:#x} {start+len(image):#x}", (folder / "read.gdb").read_text())
+                flash = folder / "flash.bin"
+                verified = folder / "verified.elf"
+                flash.write_bytes(image)
+                probe.check(base, target)
+                self.assertEqual(verified.read_bytes(), raw)
+                (folder / "input.elf").write_bytes(raw + b"changed")
+                flash.write_bytes(image)
+                with self.assertRaisesRegex(ValueError, "Debug refused"):
+                    probe.check(base, target)
+                self.assertFalse(verified.exists() or flash.exists())
+                (folder / "input.elf").write_bytes(raw)
+                flash.write_bytes(image[:-1] + b"X")
+                with self.assertRaisesRegex(ValueError, "Flash differs"):
+                    probe.check(base, target)
+                self.assertFalse(verified.exists() or flash.exists())
+                def commander(args, cwd, check):
+                    self.assertTrue(check)
+                    self.assertEqual(args[:7], ["JLink.exe", "-Device", "STM32F407ZE",
+                                                "-If", "SWD", "-Speed", "4000"])
+                    self.assertEqual(args[args.index("-ExitOnError")+1], "1")
+                    self.assertEqual((cwd / "image.bin").read_bytes(), image)
+                    self.assertEqual((cwd / "download.jlink").read_text().splitlines(),
+                                     [f"LoadFile image.bin {start:#x}", f"VerifyBin image.bin {start:#x}",
+                                      "r", "g", "exit"])
+                with patch.object(probe.dev, "find_tools", return_value={"jlink": "server.exe"}), \
+                        patch.object(probe.subprocess, "run", side_effect=commander) as run:
+                    probe.download(base, target)
+                    (base / "rtthread.bin").write_bytes(b"wrong")
+                    with self.assertRaises(ValueError):
+                        probe.download(base, target)
+                    run.assert_called_once()
+
+    def test_attach_selects_unique_matching_payload(self):
+        for target in ("application", "bootloader"):
+            with TemporaryDirectory() as tmp:
+                base = Path(tmp).resolve()
+                gcc, _ = self.fixture(target)
+                keil = bytearray(gcc)
+                struct.pack_into("<I", keil, 24, attach.SLOTS[target][0] + 11)
+                keil[204] ^= 1
+                (base / "rt-thread.elf").write_bytes(gcc)
+                axf = base / "rt-thread.axf"
+                axf.write_bytes(keil)
+                binary = base / "rtthread.bin"
+                staged = base / "build/attach/rt-thread.elf"
+                for raw, suffix in ((keil, ".axf"), (gcc, ".elf")):
+                    binary.write_bytes(raw[196:208] + bytes(4) + raw[208:212])
+                    self.assertEqual(attach.select_symbols(base, target).suffix, suffix)
+                    self.assertEqual(staged.read_bytes(), raw)
+                axf.write_bytes(gcc)
+                with self.assertRaisesRegex(ValueError, "Both"):
+                    attach.select_symbols(base, target)
+                self.assertFalse(staged.exists())
+                binary.write_bytes(b"other")
+                with self.assertRaisesRegex(ValueError, "No symbols"):
+                    attach.select_symbols(base, target)
+                struct.pack_into("<I", keil, 24, 0)
+                with self.assertRaisesRegex(ValueError, "outside executable"):
+                    attach.image_digest(keil, target, keil=True)
 
     def test_wrong_slot_ranges_truncation_reset_vector_and_missing_symbols(self):
         raw, _ = self.fixture("application")
@@ -261,16 +495,6 @@ class AttachBinding(unittest.TestCase):
                 attach.image_digest(bad, "application")
         with self.assertRaises(ValueError):
             attach.image_digest(raw[:-4], "application")
-
-    def test_refuse_redirected_or_missing_binding(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            with self.assertRaises(FileNotFoundError):
-                attach.check(root, "application")
-            with patch.object(Path, "is_symlink", return_value=True):
-                with self.assertRaisesRegex(ValueError, "redirected"):
-                    attach.locations(root, "application")
-
 
 if __name__ == "__main__":
     unittest.main()
