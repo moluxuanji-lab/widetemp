@@ -92,6 +92,11 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Test Windows build tasks, junctions and debug guards
+        run: python -W error -m unittest -v tools.test_dev_tasks tools.test_dev_guards
       - uses: jurplel/install-qt-action@v4
         with:
           version: '6.12.0'
@@ -132,8 +137,8 @@ jobs:
           }
 
           # libcurl is static; carry its upstream notice with the desktop zip.
-          $curlNotice = Get-ChildItem -Path "$curlWork/curl-*/COPYING" -File
-          if (@($curlNotice).Count -ne 1) { throw 'Missing libcurl license notice' }
+          $curlNotice = Get-Item -LiteralPath "$curlWork/install/LICENSE-libcurl.txt"
+          if (!$curlNotice.Length) { throw 'Missing libcurl license notice' }
 
           $package = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/widetemp-windows-x64"
           Copy-Item build/desktop/Widetemp.exe -Destination $package.FullName

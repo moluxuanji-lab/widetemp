@@ -26,7 +26,7 @@
 | `KEIL`、`ARMCLANG` | 系统盘下的 `Keil_v5/UV4/UV4.exe`、`Keil_v5/ARM/ARMCLANG/bin/armclang.exe` |
 | `SVD` | 系统盘下的 `Keil_v5/Packs/Keil/STM32F4xx_DFP/3.1.1/CMSIS/SVD/STM32F407.svd` |
 
-本地 curl 构建优先使用 PowerShell 7，缺失时使用 Windows PowerShell。`build/curl/compiler.json` 记录 gcc.exe 路径、文件哈希和依赖脚本哈希。首次升级、记录不匹配、静态库或 CMake 包配置缺失或为空时，deps 在新目录解压、配置、编译和安装，仅复用经 SHA-256 校验的源码包。成功后切换 install 并写入记录。旧安装保留在 `build/curl/previous-new-*`，确认不再需要后可移走。此检查不覆盖单独变更的 cc1、头文件或 CRT。遇到此类更新，请先移走 compiler.json 再运行 deps。
+本地 curl 构建优先使用 PowerShell 7，缺失时使用 Windows PowerShell。`build/curl/compiler.json` 记录 gcc.exe 路径、文件哈希和依赖脚本哈希。首次升级、记录不匹配、静态库、CMake 包配置或许可证文件缺失或为空时，deps 在新目录解压、配置、编译和安装，仅复用经 SHA-256 校验的源码包。成功后切换 install 并写入记录。旧安装保留在 `build/curl/previous-new-*`，确认不再需要后可移走。此检查不覆盖单独变更的 cc1、头文件或 CRT。遇到此类更新，请先移走 compiler.json 再运行 deps。
 
 - **固件 GCC 代码提示**：升级后运行一次 `py -3 tools/dev.py init`。自定义安装时，将 `WIDETEMP_ARM_BIN` 指向完整工具链的 `bin` 目录。应用与 Bootloader 的 C/C++ 配置通过 `.widetemp-tools/armHome/bin` 启动 GCC，以便找到工具链内的 `cc1` 和系统头文件。GDB 继续使用 `armBin`。
 
@@ -48,7 +48,7 @@ VS Code 的单目标任务采用 `<Target> (<Toolchain>): Build / Rebuild / Clea
 
 ### release
 
-在 VS Code 按 `Ctrl+Shift+B` 选择 `release`，或在仓库根目录执行 `py -3 -u tools/release.py`。需要本机安装 Arm GCC、SCons、Keil、Qt MinGW、CMake 和 Ninja。首次准备 curl 时可能需要联网，已有依赖缓存时可离线构建。无需 GitHub、标签或推送。
+在 VS Code 按 `Ctrl+Shift+B` 选择 `release`，或在仓库根目录执行 `py -3 -u tools/release.py`。需要本机安装 Arm GCC、SCons、Keil、Qt MinGW、CMake 和 Ninja。首次准备 curl 时可能需要联网，已有匹配的编译器记录和完整安装缓存（含 `build/curl/install/LICENSE-libcurl.txt`）时可离线构建，无需保留 curl 源码归档。无需 GitHub、标签或推送。
 
 每次均从当前工作区复制固件源码到临时目录，用 GCC 的 `RTT_BUILD=release` 和 Keil 的 `rt-thread` 目标分别全量构建应用和 Bootloader。上位机在独立目录全量构建一次 Release，打包 Qt、MinGW 运行库和 SQLite 插件。构建不会替换当前工程根目录的调试文件。
 

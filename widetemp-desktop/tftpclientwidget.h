@@ -31,10 +31,10 @@ private slots:
     void on_btnStop_2_clicked();
 
 private:
+    const QString m_applicationDirectory;
     Ui::TftpClientWidget *ui;
     TftpClientWorker *m_worker;
     const quint16 m_serverPort;
-    const QString m_applicationDirectory;
 
     QString downloadDir() const;
     int m_logLineNo = 0;

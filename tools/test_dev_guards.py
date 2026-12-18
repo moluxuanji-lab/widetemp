@@ -186,8 +186,8 @@ class Guards(unittest.TestCase):
                     self.dev["main"]()
             run.assert_not_called()
             self.file(project, xml)
-            self.file(obj / "rt-thread.axf")
-            self.file(obj / "rtthread.bin")
+            self.file(obj / "rt-thread.axf", "symbols")
+            self.file(obj / "rtthread.bin", "image")
             def uv4(args, **kwargs):
                 self.file(Path(args[-1]), summary)
                 return subprocess.CompletedProcess(args, 1)
@@ -200,18 +200,94 @@ class Guards(unittest.TestCase):
                 self.dev["main"]()
                 self.assertIn("compiling main.c", str(output.call_args_list))
             self.assertEqual(run.call_args.args[0][1], "-b")
-            self.assertEqual((self.app / "rtthread.bin").read_bytes(), b"keep")
-            self.assertEqual((self.app / "rt-thread.axf").read_bytes(), b"keep")
+            self.assertEqual((self.app / "rtthread.bin").read_bytes(), b"image")
+            self.assertEqual((self.app / "rt-thread.axf").read_bytes(), b"symbols")
             (obj / "rtthread.bin").unlink()
             with self.assertRaisesRegex(SystemExit, "could not be verified"):
                 self.dev["main"]()
-            self.file(obj / "rtthread.bin")
+            self.file(obj / "rtthread.bin", "image")
             with patch("sys.argv", ["dev.py", "app-keil"]), patch("subprocess.check_output", return_value=b""):
                 with self.assertRaisesRegex(SystemExit, "could not be verified"):
                     self.dev["main"]()
                 self.assertEqual(run.call_args.args[0][1], "-r")
                 self.assertFalse((obj / "rt-thread.axf").exists())
                 self.assertFalse((self.app / "rt-thread.axf").exists())
+
+        for prefix, base in (("app", self.app), ("boot", self.boot)):
+            artifact = self.file(base / "build/keil/Obj/main.o")
+            notes = self.file(base / "build/keil/Obj/notes.txt")
+            with patch("sys.argv", ["dev.py", prefix + "-keil-clean"]), patch("subprocess.run") as run, \
+                    patch("subprocess.check_output", return_value=b""):
+                self.file(base / project.name, xml.replace("build/keil/Obj", "../other"))
+                with self.assertRaisesRegex(SystemExit, "redirects"):
+                    self.dev["main"]()
+                self.assertTrue(artifact.exists())
+                self.file(base / project.name, xml)
+                self.dev["main"]()
+                self.assertFalse(artifact.exists())
+                self.assertTrue(notes.exists())
+                run.assert_not_called()
+
+    def test_gcc_bin_after_scons(self):
+        self.dev.update(find_tools=lambda: {"scons": "scons", "armBin": str(self.root / "arm")},
+                        links=lambda _: None)
+        for action, base in (("app", self.app), ("boot", self.boot),
+                             ("app-rebuild", self.app), ("boot-rebuild", self.boot)):
+            for case in ("keil", "missing", "same", "relinked"):
+                binary = base / "rtthread.bin"
+                elf = self.file(base / "rt-thread.elf", "old")
+                (base / "build").mkdir(exist_ok=True)
+                binary.unlink(missing_ok=True)
+                if case != "missing":
+                    self.file(binary, "gcc" if case == "same" else "keil")
+                    self.file(base / "build/keil/Obj/rtthread.bin", binary.read_text())
+                    os.utime(binary, (100, 100))
+
+                def output(args, **kwargs):
+                    return "10.3.1" if kwargs.get("text") else b""
+
+                def compile_target(args, cwd, **kwargs):
+                    self.assertEqual(cwd, base)
+                    self.assertEqual(elf.exists(), not action.endswith("-rebuild"))
+                    self.file(elf, "new")
+                    if case == "relinked":
+                        self.file(binary, "gcc")
+                        os.utime(binary, (200, 200))
+                    return proc
+
+                def objcopy(args, cwd, check):
+                    self.assertEqual(cwd, base)
+                    self.assertTrue(check)
+                    self.assertEqual(args[1:4], ["-O", "binary", "rt-thread.elf"])
+                    self.file(Path(args[-1]), "gcc")
+
+                with self.subTest(action=action, case=case), patch("sys.argv", ["dev.py", action]), \
+                        patch("subprocess.check_output", side_effect=output), patch("builtins.print"), \
+                        patch("subprocess.Popen") as popen, patch("subprocess.run", side_effect=objcopy) as run:
+                    proc = popen.return_value
+                    proc.__enter__.return_value.stdout = []
+                    proc.__enter__.return_value.wait.return_value = 0
+                    popen.side_effect = compile_target
+                    self.dev["main"]()
+                    popen.assert_called_once()
+                    self.assertEqual(run.call_count, int(case != "relinked"))
+                    self.assertEqual(binary.read_bytes(), b"gcc")
+                    if case == "same":
+                        self.assertEqual(binary.stat().st_mtime, 100)
+
+    def test_artifact_publication_guards(self):
+        dest = self.file(self.app / "rtthread.bin")
+        source = self.app / "build/rtthread.bin"
+        publish = self.dev["publish_artifact"]
+        for value in (None, ""):
+            if value is not None:
+                self.file(source, value)
+            with self.assertRaisesRegex(SystemExit, "Missing or empty"):
+                publish(self.app, source)
+        self.file(source, "new")
+        with patch.object(Path, "resolve", return_value=self.root), self.assertRaisesRegex(SystemExit, "redirected"):
+            publish(self.app, source)
+        self.assertEqual(dest.read_bytes(), b"keep")
 
     def test_qt_root(self):
         with patch.dict(os.environ, {"SystemDrive": str(self.root), "WIDETEMP_QT_ROOT": "",
@@ -244,6 +320,7 @@ class Guards(unittest.TestCase):
             stages.add(stage)
             self.assertEqual(args[1:], ["-NoProfile", "-File", str(script), "-WorkDirectory",
                                         str(stage), "-ArchiveDirectory", str(curl), "-CCompiler", str(cc)])
+            self.file(stage / "install/LICENSE-libcurl.txt")
             self.file(stage / "install/lib/cmake/CURL/CURLConfig.cmake")
             self.file(stage / "install/lib/libcurl.a", str(len(stages)))
 
@@ -284,6 +361,12 @@ class Guards(unittest.TestCase):
                 prepare(curl, cc, env)
             self.assertEqual(stamp.read_bytes(), b"")
             self.assertEqual(lib.read_bytes(), b"6")
+            run.side_effect = build
+            prepare(curl, cc, env)
+            (curl / "install/LICENSE-libcurl.txt").unlink()
+            prepare(curl, cc, env)
+            prepare(curl, cc, env)
+            self.assertEqual(lib.read_bytes(), b"9")
             script.unlink()
             with self.assertRaisesRegex(SystemExit, "build-windows-tftp-curl.ps1"):
                 prepare(curl, cc, env)
@@ -293,7 +376,7 @@ class Guards(unittest.TestCase):
         self.file(self.root / ".github/scripts/build-windows-tftp-curl.ps1")
         curl = self.root / "curl"
         resolve = Path.resolve
-        for name in (".", "build", "compiler.json", "install/lib/libcurl.a",
+        for name in (".", "build", "compiler.json", "install/lib/libcurl.a", "install/LICENSE-libcurl.txt",
                      "install/lib/cmake/CURL/CURLConfig.cmake"):
             def redirect(path):
                 return self.root / "outside" if path == curl / name else resolve(path)

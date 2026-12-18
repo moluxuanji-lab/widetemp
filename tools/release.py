@@ -5,7 +5,6 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -38,15 +37,12 @@ def desktop(work, tools, env):
     package.mkdir()
     for path in (build / "Widetemp.exe", ROOT / "README.md", ROOT / "LICENSE"):
         shutil.copyfile(path, package / path.name)
-    # The cached install may outlive the extracted curl sources.
-    with tarfile.open(curl / "curl-8.23.0.tar.xz") as archive:
-        notice = archive.extractfile("curl-8.23.0/COPYING").read()
-        (package / "LICENSE-libcurl.txt").write_bytes(notice)
+    shutil.copyfile(curl / "install/LICENSE-libcurl.txt", package / "LICENSE-libcurl.txt")
     run(Path(tools["qt"]) / "bin/windeployqt.exe", "--release", "--compiler-runtime",
         "--no-translations", "--no-system-dxc-compiler", package / "Widetemp.exe", env=env)
     for name in ("Qt6Core.dll", "Qt6Widgets.dll", "Qt6Network.dll", "platforms/qwindows.dll",
                  "libstdc++-6.dll", "Qt6Sql.dll", "sqldrivers/qsqlite.dll"):
-        if not (package / name).is_file():
+        if not (package / name).is_file() or not (package / name).stat().st_size:
             raise RuntimeError(f"Missing Windows dependency: {name}")
     shutil.make_archive(str(work / Path(DESKTOP).stem), "zip", package)
 
@@ -57,7 +53,7 @@ def firmware(work, tools, env):
         base = work / target
         print(f"Preparing clean {target} sources...", flush=True)
         shutil.copytree(ROOT / (dev.APP + suffix), base, ignore=shutil.ignore_patterns(
-            "build", "__pycache__", ".git", ".sconsign.dblite", "rt-thread.elf",
+            "build", "__pycache__", ".git", ".sconsign.dblite", "*.o", "rt-thread.elf",
             "rt-thread.axf", "rtthread.bin", "rt-thread.map"))
         print(f"GCC Release: {target}", flush=True)
         run(tools["scons"], "-j4", cwd=base, env=dict(os.environ, RTT_BUILD="release",
@@ -95,11 +91,18 @@ def collect(out, target, source, ext, objcopy):
 
 
 def finish(out, archive):
+    symbol = {"gcc": "elf", "keil": "axf"}[out.name]
+    expected = {f"{target}.{ext}" for target in attach.SLOTS for ext in ("bin", "hex", symbol)}
+    expected.update(("application.rbl", DESKTOP))
     shutil.copyfile(archive, out / DESKTOP)
+    actual = {path.name for path in out.iterdir()}
+    if actual != expected:
+        raise RuntimeError(f"{out.name} release: missing {sorted(expected - actual)}, "
+                           f"unexpected {sorted(actual - expected)}")
     sums = []
     for path in sorted(out.iterdir()):
-        if not path.stat().st_size:
-            raise RuntimeError(f"Empty release file: {path}")
+        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+            raise RuntimeError(f"Invalid or empty release file: {path}")
         sums.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n")
     (out / "SHA256SUMS.txt").write_bytes("".join(sums).encode("ascii"))
 

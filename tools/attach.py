@@ -1,10 +1,8 @@
 """Select local symbols matching the firmware BIN. No probe I/O."""
 import argparse
 import hashlib
-import json
 import os
 from pathlib import Path
-import re
 import struct
 import tempfile
 
@@ -67,15 +65,6 @@ def image_digest(elf, target, *, keil=False):
     return digest(image)
 
 
-def locations(root, target):
-    folder = root / ".widetemp-tools" / "attach"
-    elf, record = folder / (target + ".elf"), folder / (target + ".json")
-    for p in (folder.parent, folder, elf, record):
-        if p.is_symlink() or p.resolve() != p.absolute():
-            raise ValueError(f"Refusing redirected Attach path: {p}")
-    return elf, record
-
-
 def replace_file(path, data):
     with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
         staged = Path(tmp) / "new"
@@ -118,39 +107,12 @@ def select_symbols(base, target):
     return path
 
 
-def bind(root, target, source, expected):
-    elf, record = locations(root, target)
-    elf.parent.mkdir(parents=True, exist_ok=True)
-    # A failed rebind must not silently select the previous image on the next F5.
-    replace_file(record, b"{}\n")
-    raw = source.read_bytes()
-    if not re.fullmatch(r"[0-9a-fA-F]{64}", expected) or image_digest(raw, target) != expected.lower():
-        raise ValueError("ELF does not match the verified BIN SHA-256 (not the ZIP or ELF hash)")
-    pin = {"target": target, "elf_sha256": digest(raw), "bin_sha256": expected.lower()}
-    replace_file(elf, raw)
-    replace_file(record, (json.dumps(pin) + "\n").encode("ascii"))
-
-
-def check(root, target):
-    elf, record = locations(root, target)
-    pin = json.loads(record.read_text(encoding="ascii"))
-    raw = elf.read_bytes()
-    if pin != {"target": target, "elf_sha256": digest(raw), "bin_sha256": image_digest(raw, target)}:
-        raise ValueError("Missing or changed Attach binding; do not use stale symbols")
-    return pin
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     auto = commands.add_parser("select", help="Select the unique ELF or AXF matching the project BIN")
     auto.add_argument("target", choices=SLOTS)
-    select = commands.add_parser("bind", help="Record the ELF for the last verified write")
-    select.add_argument("target", choices=SLOTS)
-    select.add_argument("elf", type=Path)
-    select.add_argument("verified_bin_sha256")
-    commands.add_parser("check", help="Validate the local binding only").add_argument("target", choices=SLOTS)
-    pair = commands.add_parser("pair", help="Compare build artifacts offline without binding")
+    pair = commands.add_parser("pair", help="Compare build artifacts offline without connecting to a probe")
     pair.add_argument("target", choices=SLOTS)
     pair.add_argument("elf", type=Path)
     pair.add_argument("binary", type=Path)
@@ -167,16 +129,8 @@ def main():
                 raise ValueError("ELF and BIN payloads differ")
             print(f"{args.target} artifacts OK; ELF SHA-256: {digest(raw)}; BIN SHA-256: {expected}")
             return
-        if args.command == "bind":
-            bind(ROOT, args.target, args.elf, args.verified_bin_sha256)
-        pin = check(ROOT, args.target)
     except (OSError, ValueError, struct.error, RuntimeError) as exc:
-        if args.command in ("pair", "select"):
-            parser.exit(1, f"Artifact comparison failed: {exc}\n")
-        parser.exit(1, f"Attach refused: {exc}\n"
-                       f"Run: py -3 tools/attach.py bind {args.target} <original.elf> <verified_bin_sha256>\n")
-    print(f"{args.target} local Attach binding OK, BIN SHA-256: {pin['bin_sha256']}\n"
-          "Board not queried. Rebind if the target or flashed image changed.")
+        parser.exit(1, f"Artifact comparison failed: {exc}\n")
 
 
 if __name__ == "__main__":

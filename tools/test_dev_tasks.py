@@ -225,7 +225,7 @@ class Contract(unittest.TestCase):
             self.assertTrue({"-noreset", "-nohalt", "-noir"} <= set(c.get("serverArgs", [])))
 
 
-class AttachBinding(unittest.TestCase):
+class FirmwareArtifacts(unittest.TestCase):
     """Tiny ELF fixtures exercise load addresses, not probe or Cortex-Debug behavior."""
 
     @staticmethod
@@ -244,6 +244,93 @@ class AttachBinding(unittest.TestCase):
         raw = header + ph + sh + text + data + bytes(32)
         return raw, hashlib.sha256(text + bytes(4) + data).hexdigest()
 
+    def test_release_payload_and_manifest(self):
+        for chain, ext in (("gcc", "elf"), ("keil", "axf")):
+            with self.subTest(chain=chain), TemporaryDirectory() as tmp:
+                base = Path(tmp).resolve()
+                out = base / chain
+                out.mkdir()
+                expected = {"application.rbl": b"ota", release.DESKTOP: b"zip"}
+                for target, address in (("application", 0x08020000), ("bootloader", 0x08000000)):
+                    raw, _ = self.fixture(target)
+                    image = raw[196:208] + bytes(4) + raw[208:212]
+                    (base / ("rt-thread." + ext)).write_bytes(raw)
+                    binary = base / "rtthread.bin"
+                    binary.write_bytes(b"wrong")
+                    before = set(out.iterdir())
+                    with patch.object(release, "run") as run:
+                        with self.assertRaisesRegex(RuntimeError, "payloads differ"):
+                            release.collect(out, target, base, ext, "objcopy")
+                        run.assert_not_called()
+                        self.assertEqual(set(out.iterdir()), before)
+                        binary.write_bytes(image)
+                        release.collect(out, target, base, ext, "objcopy")
+                        hexfile = out / (target + ".hex")
+                        run.assert_called_once_with("objcopy", "-I", "binary", "-O", "ihex",
+                                                    "--change-addresses", hex(address), binary, hexfile)
+                        hexfile.write_bytes(b"hex")
+                    expected.update({target + "." + ext: raw, target + ".bin": image, target + ".hex": b"hex"})
+                archive = base / release.DESKTOP
+                archive.write_bytes(b"zip")
+                with self.assertRaisesRegex(RuntimeError, "missing"):
+                    release.finish(out, archive)
+                ota = out / "application.rbl"
+                ota.touch()
+                with self.assertRaisesRegex(RuntimeError, "empty"):
+                    release.finish(out, archive)
+                ota.write_bytes(b"ota")
+                extra = out / "stray"
+                extra.touch()
+                with self.assertRaisesRegex(RuntimeError, "stray"):
+                    release.finish(out, archive)
+                extra.unlink()
+                release.finish(out, archive)
+                sums = "".join(f"{hashlib.sha256(expected[n]).hexdigest()}  {n}\n" for n in sorted(expected))
+                self.assertEqual((out / "SHA256SUMS.txt").read_bytes(), sums.encode())
+
+    def test_release_keil_failure(self):
+        tools = dict(armBin="arm", scons="scons", keil="UV4")
+        for status, report in ((2, "app - 0 Error(s),"), (1, "incomplete"), (0, None)):
+            with self.subTest(status=status), TemporaryDirectory() as tmp, patch.object(release, "run"), \
+                    patch.object(release.shutil, "copytree"), patch.object(release, "collect") as collect, \
+                    patch.object(release.subprocess, "run") as uv4:
+                work = Path(tmp)
+                (work / "application").mkdir()
+                if report:
+                    (work / "application/release.log").write_text(report)
+                uv4.return_value.returncode = status
+                with self.assertRaisesRegex(RuntimeError, "Keil application failed"):
+                    release.firmware(work, tools, {})
+                collect.assert_called_once()
+                self.assertEqual(collect.call_args.args[3], "elf")
+
+    def test_release_desktop_missing_dll_without_source_archive(self):
+        with TemporaryDirectory() as tmp, patch.object(release, "ROOT", Path(tmp)), \
+                patch.object(release.dev, "prepare_curl"), patch.object(release, "run"):
+            work = Path(tmp)
+            for name in ("README.md", "LICENSE", "qt/Widetemp.exe", "build/curl/install/LICENSE-libcurl.txt"):
+                path = work / name
+                path.parent.mkdir(exist_ok=True, parents=True)
+                path.write_bytes(b"data")
+            with self.assertRaisesRegex(RuntimeError, "Qt6Core.dll"):
+                release.desktop(work, dict(qt="qt", mingw="mingw", cmake="cmake"), {})
+            self.assertEqual((work / "windows/LICENSE-libcurl.txt").read_bytes(), b"data")
+            self.assertFalse((work / release.DESKTOP).exists())
+
+    def test_redirected_outputs(self):
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            with patch.object(Path, "resolve", return_value=base / "outside"):
+                for operation in (probe.prepare_debug, probe.check, attach.select_symbols):
+                    with self.assertRaisesRegex(ValueError, "(?i)redirect"):
+                        operation(base, "application")
+                with self.assertRaisesRegex(RuntimeError, "distribution path"):
+                    release.publish(base, base / "dist")
+            (base / "dist").write_bytes(b"keep")
+            with self.assertRaisesRegex(RuntimeError, "distribution path"):
+                release.publish(base, base / "dist")
+            self.assertEqual((base / "dist").read_bytes(), b"keep")
+
     def test_verified_debug_and_download(self):
         for target, (start, _) in attach.SLOTS.items():
             with TemporaryDirectory() as tmp:
@@ -252,14 +339,25 @@ class AttachBinding(unittest.TestCase):
                 image = raw[196:208] + bytes(4) + raw[208:212]
                 (base / "rt-thread.elf").write_bytes(raw)
                 (base / "rtthread.bin").write_bytes(image)
-                probe.prepare_debug(base, target)
                 folder = base / "build/verify"
+                folder.mkdir(parents=True)
+                for name in ("verified.elf", "flash.bin", "read.gdb"):
+                    (folder / name).write_bytes(b"stale")
+                probe.prepare_debug(base, target)
+                self.assertFalse((folder / "verified.elf").exists() or (folder / "flash.bin").exists())
+                self.assertNotIn(b"stale", (folder / "read.gdb").read_bytes())
                 self.assertIn(f"{start:#x} {start+len(image):#x}", (folder / "read.gdb").read_text())
                 flash = folder / "flash.bin"
                 verified = folder / "verified.elf"
                 flash.write_bytes(image)
                 probe.check(base, target)
                 self.assertEqual(verified.read_bytes(), raw)
+                (folder / "input.elf").write_bytes(raw + b"changed")
+                flash.write_bytes(image)
+                with self.assertRaisesRegex(ValueError, "Debug refused"):
+                    probe.check(base, target)
+                self.assertFalse(verified.exists() or flash.exists())
+                (folder / "input.elf").write_bytes(raw)
                 flash.write_bytes(image[:-1] + b"X")
                 with self.assertRaisesRegex(ValueError, "Flash differs"):
                     probe.check(base, target)
@@ -307,46 +405,6 @@ class AttachBinding(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "outside executable"):
                     attach.image_digest(keil, target, keil=True)
 
-    def test_bind_preserves_the_original_and_separates_targets(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            source = root / "reused elf.elf"
-            for target in ("application", "bootloader"):
-                raw, expected = self.fixture(target)
-                source.write_bytes(raw)
-                attach.bind(root, target, source, expected.upper())
-            source.write_bytes(b"fresh local build")
-            for target in ("application", "bootloader"):
-                raw, expected = self.fixture(target)
-                pin = attach.check(root, target)
-                self.assertEqual(pin["elf_sha256"], hashlib.sha256(raw).hexdigest())
-                self.assertEqual(pin["bin_sha256"], expected)
-
-    def test_rebind_failure_does_not_fall_back_to_old_symbols(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            source = root / "original.elf"
-            raw, expected = self.fixture("application")
-            source.write_bytes(raw)
-            attach.bind(root, "application", source, expected)
-            with self.assertRaisesRegex(ValueError, "SHA-256"):
-                attach.bind(root, "application", source, "0" * 64)
-            with self.assertRaises(ValueError):
-                attach.check(root, "application")
-
-    def test_tampered_symbols_even_with_unchanged_flash_bytes(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            source = root / "original.elf"
-            raw, expected = self.fixture("bootloader")
-            source.write_bytes(raw)
-            attach.bind(root, "bootloader", source, expected)
-            elf, _ = attach.locations(root, "bootloader")
-            elf.write_bytes(raw[:-1] + b"X")
-            self.assertEqual(attach.image_digest(elf.read_bytes(), "bootloader"), expected)
-            with self.assertRaises(ValueError):
-                attach.check(root, "bootloader")
-
     def test_wrong_slot_ranges_truncation_reset_vector_and_missing_symbols(self):
         raw, _ = self.fixture("application")
         with self.assertRaises(ValueError):
@@ -359,16 +417,6 @@ class AttachBinding(unittest.TestCase):
                 attach.image_digest(bad, "application")
         with self.assertRaises(ValueError):
             attach.image_digest(raw[:-4], "application")
-
-    def test_refuse_redirected_or_missing_binding(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            with self.assertRaises(FileNotFoundError):
-                attach.check(root, "application")
-            with patch.object(Path, "is_symlink", return_value=True):
-                with self.assertRaisesRegex(ValueError, "redirected"):
-                    attach.locations(root, "application")
-
 
 if __name__ == "__main__":
     unittest.main()

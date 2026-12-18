@@ -15,6 +15,8 @@
 #include <QNetworkProxy>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QScopeGuard>
+#include <stdexcept>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextEdit>
@@ -37,6 +39,21 @@ QByteArray take(QUdpSocket &socket, quint16 *port = nullptr)
 class TransferWidgetTest : public QObject {
     Q_OBJECT
 private slots:
+    void invalidTransferDirectories()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, temp.path());
+        QVERIFY_EXCEPTION_THROWN(TftpClientWidget(nullptr, 69, QStringLiteral("relative")),
+                                 std::invalid_argument);
+        QFile occupied(temp.filePath("downloaded_logs"));
+        QVERIFY(occupied.open(QIODevice::WriteOnly));
+        occupied.close();
+        TftpClientWidget widget(nullptr, 69, temp.path());
+        auto *location = widget.findChild<QLabel *>("label_5");
+        QVERIFY(location && location->text().contains(QStringLiteral("无法创建日志目录")));
+    }
+
     void sharedStopIsAvailableInLayout()
     {
         QTemporaryDir temp;
@@ -47,6 +64,12 @@ private slots:
 #if QT_VERSION >= QT_VERSION_CHECK(6, 3, 0)
         QTest::failOnWarning(QRegularExpression(QStringLiteral("Could not parse stylesheet.*btnStop")));
 #endif
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, temp.path());
+        const auto downloads = QDir(QCoreApplication::applicationDirPath()).filePath("downloaded_logs");
+        const bool existed = QFile::exists(downloads);
+        const auto cleanup = qScopeGuard([&] {
+            if (!existed) QDir().rmdir(downloads);
+        });
         TftpClientWidget widget;
         QVERIFY(widget.findChild<QLabel *>("label_5")->text().contains(
             QDir(QCoreApplication::applicationDirPath()).filePath("downloaded_logs")));
@@ -107,8 +130,16 @@ private slots:
         QVERIFY(noUdpPayload(server));
     }
 
+    void uploadAcrossSharedControls_data()
+    {
+        QTest::addColumn<bool>("blockLog");
+        QTest::newRow("writable") << false;
+        QTest::newRow("logs-is-a-file") << true;
+    }
+
     void uploadAcrossSharedControls()
     {
+        QFETCH(bool, blockLog);
         QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
         QTemporaryDir temp;
         QVERIFY(temp.isValid());
@@ -120,6 +151,10 @@ private slots:
         QVERIFY(source.open(QIODevice::WriteOnly));
         QCOMPARE(source.write(QByteArray(512, 'x')), qint64(512));
         source.close();
+        if (blockLog) {
+            QFile occupied(temp.filePath("logs"));
+            QVERIFY(occupied.open(QIODevice::WriteOnly));
+        }
 
         QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,temp.path());
         QVERIFY(WidetempMaintenance::saveAddress(QStringLiteral("127.0.0.1")).isEmpty());
@@ -143,6 +178,8 @@ private slots:
         QVERIFY(server.writeDatagram(QByteArray::fromHex("00040002"), QHostAddress::LocalHost, port) > 0);
         QTRY_VERIFY(!stop->isEnabled());
         QVERIFY(result->text().contains("传输完成"));
+        QCOMPARE(widget.findChild<QTextEdit *>("logText")->toPlainText().contains(
+                     QStringLiteral("无法写入上位机日志")), blockLog);
     }
 
     void persistedTargetControlsTransfersAndKeepsSameNameLogs()

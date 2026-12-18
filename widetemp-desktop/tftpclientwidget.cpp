@@ -21,17 +21,25 @@
 #include <QDialogButtonBox>
 #include <QScrollArea>
 #include <QSizePolicy>
+#include <stdexcept>
 
 static constexpr qint64 MAX_UPLOAD_BYTES   = 1 * 1024 * 1024; // 2MB
 static constexpr qint64 MAX_DOWNLOAD_BYTES = 1 * 1024 * 1024 * 1024; // 1GB
 
+static QString transferDirectory(const QString &directory)
+{
+    const auto path = directory.isEmpty() ? QCoreApplication::applicationDirPath() : directory;
+    if (!QDir::isAbsolutePath(path))
+        throw std::invalid_argument("TFTP application directory must be absolute");
+    return path;
+}
+
 TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QString &applicationDirectory)
     : QWidget(parent)
+    , m_applicationDirectory(transferDirectory(applicationDirectory))
     , ui(new Ui::TftpClientWidget)
     , m_worker(new TftpClientWorker(this))
     , m_serverPort(serverPort)
-    , m_applicationDirectory(QDir::isAbsolutePath(applicationDirectory)
-                                 ? applicationDirectory : QCoreApplication::applicationDirPath())
 {
     ui->setupUi(this);
     auto *outer=new QVBoxLayout(this);
@@ -103,8 +111,11 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
     ui->cmbProgramType->clear();
     ui->cmbProgramType->addItem("出厂程序", "factory");
     ui->cmbProgramType->addItem("应用程序", "download");
-    QDir().mkpath(downloadDir());
-    ui->label_5->setText(tr("0 个文件，保存到目录：%1").arg(downloadDir()));
+    const auto directory = downloadDir();
+    ui->label_5->setTextFormat(Qt::PlainText);
+    ui->label_5->setText(QDir().mkpath(directory)
+        ? tr("0 个文件，保存到目录：%1").arg(directory)
+        : tr("无法创建日志目录：%1").arg(directory));
 
 
 }

@@ -218,7 +218,7 @@ def prepare_curl(curl,compiler,env):
 def _prepare_curl(curl,compiler,env,script):
     stamp=curl/'compiler.json'
     install=curl/'install'
-    files=('lib/cmake/CURL/CURLConfig.cmake','lib/libcurl.a')
+    files=('lib/cmake/CURL/CURLConfig.cmake','lib/libcurl.a','LICENSE-libcurl.txt')
     def installed(prefix):
         return all(p.is_file() and p.stat().st_size for p in (prefix/name for name in files))
     def identity():
