@@ -18,6 +18,7 @@
 static HCD_HandleTypeDef stm32_hhcd_fs;
 static struct rt_completion urb_completion;
 static volatile rt_bool_t connect_status = RT_FALSE;
+static volatile rt_bool_t enumeration_retried = RT_FALSE;
 
 void OTG_FS_IRQHandler(void)
 {
@@ -31,6 +32,7 @@ void HAL_HCD_Connect_Callback(HCD_HandleTypeDef *hhcd)
     uhcd_t hcd = (uhcd_t)hhcd->pData;
     if (!connect_status)
     {
+        enumeration_retried = RT_FALSE;
         connect_status = RT_TRUE;
         LOG_D("usb connected");
         rt_usbh_root_hub_connect_handler(hcd, OTG_FS_PORT, RT_FALSE);
@@ -69,6 +71,14 @@ static void abort_control_pipe(upipe_t pipe)
     HAL_HCD_HC_Init(&stm32_hhcd_fs, channel, pipe->ep.bEndpointAddress,
                     pipe->inst->address, USB_OTG_SPEED_FULL, EP_TYPE_CTRL,
                     pipe->ep.wMaxPacketSize);
+    /* Queue one fresh enumeration per connection, only before SET_ADDRESS.
+     * The hub thread owns teardown and port reset. Never replay storage I/O. */
+    if (connect_status && !enumeration_retried && pipe->inst->address == 0 &&
+        pipe->ep.bEndpointAddress == USB_DIR_IN)
+    {
+        enumeration_retried = RT_TRUE;
+        rt_usbh_root_hub_connect_handler(pipe->inst->hcd, OTG_FS_PORT, RT_FALSE);
+    }
     rt_hw_interrupt_enable(level);
 }
 
@@ -117,7 +127,7 @@ static int drv_pipe_xfer(upipe_t pipe, rt_uint8_t token, void *buffer, int nbyte
 		case 1:
 			if(rt_completion_wait(&urb_completion, timeout) != RT_EOK)
 			{
-				if (control) abort_control_pipe(pipe);
+                if (control) abort_control_pipe(pipe);
                 LOG_D("timeout!");
 				pipe->status = UPIPE_STATUS_ERROR;
 				return -1;
