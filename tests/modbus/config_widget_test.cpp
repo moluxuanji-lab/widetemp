@@ -140,9 +140,10 @@ int main(int argc, char **argv)
     auto *read = view.findChild<QPushButton *>("configReadDevice");
     auto *write = view.findChild<QPushButton *>("configWriteDevice");
     auto *restore = view.findChild<QPushButton *>("configRestoreDevice");
-    auto *choice = view.findChild<QComboBox *>("configPosition");
     auto *status = view.findChild<QLabel *>("configDeviceSnapshot");
-    assert(read && write && restore && choice && status);
+    assert(read && write && restore && status);
+    assert(view.findChild<QComboBox *>("configPosition") == nullptr);
+    assert(view.findChild<QSpinBox *>("configField6") == nullptr);
     const auto done = [&] { return QTest::qWaitFor([&] { return read->isEnabled(); }, 2500); };
     const auto select = [](QMessageBox::StandardButton button) {
         QTimer::singleShot(0, [button] {
@@ -167,16 +168,18 @@ int main(int argc, char **argv)
     assert(done() && write->isEnabled());
     assert(status->text() == QStringLiteral("已读取当前整组配置，尚未验证是否已保存。"));
     auto *smoke = view.findChild<QSpinBox *>("configField0");
+    auto *brightness = view.findChild<QSpinBox *>("configField5");
     assert(smoke && smoke->value() == 300);
+    assert(brightness && brightness->value() == 7);
     smoke->setValue(520);
-    choice->setCurrentIndex(2);
+    brightness->setValue(45);
     wholeAckDelay = 16000;
     write->click();
     assert(QTest::qWaitFor([]{ return fullWrites == 1; }, 2500));
     assert(status->text().contains(QStringLiteral("等待设备确认")));
     assert(!read->isEnabled() && !write->isEnabled() && !restore->isEnabled());
     assert(QTest::qWaitFor([&]{ return read->isEnabled(); }, 21000));
-    assert(fullWrites == 1 && full.node == 'B' && full.smoke == 520);
+    assert(fullWrites == 1 && full.node == 'A' && full.cabinet == 1 && full.smoke == 520 && full.brightness == 45);
     wholeAckDelay = 0;
     assert(status->text().contains(QStringLiteral("整组配置已保存并读回确认")));
     select(QMessageBox::Cancel);
@@ -184,7 +187,7 @@ int main(int argc, char **argv)
     assert(fullWrites == 1);
     select(QMessageBox::Yes);
     restore->click();
-    assert(done() && fullWrites == 2 && full.node == 'A' && full.smoke == 300);
+    assert(done() && fullWrites == 2 && full.node == 'A' && full.cabinet == 1 && full.smoke == 300 && full.brightness == 7);
     dropWholeAck = true;
     write->click();
     assert(done() && fullWrites == 3 && !write->isEnabled() && !restore->isEnabled());

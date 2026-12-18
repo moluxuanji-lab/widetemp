@@ -7,8 +7,8 @@
 #include "modbus_uptime_protocol.h"
 #include "modbus_restart.h"
 
-/* Defined by the existing CCU observer. */
-extern uint32_t ccu_modbus_diagnostic_state(void);
+/* Defined by the Status active object. */
+extern uint32_t status_modbus_diagnostic_state(void);
 
 #include "config.h"
 
@@ -148,10 +148,10 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
             if (reply_length != 0)
                 ++counters->accepted_requests;
         } else {
-            const uint32_t ccu = ccu_modbus_diagnostic_state();
+            const uint32_t diag = status_modbus_diagnostic_state();
             const modbus_diagnostic_snapshot snapshot = {
-                .status = (uint16_t)(ccu >> 16),
-                .faults = (uint16_t)ccu,
+                .status = (uint16_t)(diag >> 16),
+                .faults = (uint16_t)diag,
                 .uptime = uptime_seconds()
             };
             reply_length = maintenance ? config_store_reply(request, length,

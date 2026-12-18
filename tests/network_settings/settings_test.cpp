@@ -30,11 +30,7 @@ void NetworkSettingsTest::defaults()
     auto *cfg = ConfigManager::instance();
     cfg->loadSettings();
 
-    QCOMPARE(cfg->defaultPort(), quint16(7000));
-    QCOMPARE(cfg->timeoutSec(), 12);
     QCOMPARE(cfg->canTimeoutSec(), 3);
-    QCOMPARE(cfg->allowedIPs(), (QStringList{"192.168.62.16", "192.168.62.17", "192.168.62.18",
-                                           "192.168.62.66", "192.168.62.67", "192.168.62.68"}));
     QCOMPARE(cfg->mcuToBmsList().size(), 1);
     QCOMPARE(cfg->mcuToBmsList().first().address, QStringLiteral("192.168.60.100"));
     QCOMPARE(cfg->mcuToBmsList().first().port, quint16(17224));
@@ -42,9 +38,6 @@ void NetworkSettingsTest::defaults()
     QCOMPARE(cfg->canSendTargets().first().address, QStringLiteral("192.168.60.100"));
     QCOMPARE(cfg->canSendTargets().first().port, quint16(4001));
     QVERIFY(cfg->isLittleEndian());
-    QCOMPARE(cfg->fireControl().multicastAddr, QStringLiteral("239.255.60.82"));
-    QCOMPARE(cfg->fireControl().port, quint16(7300));
-    QVERIFY(cfg->fireControl().littleEndian);
 }
 
 void NetworkSettingsTest::persistenceAndInvalidInput()
@@ -56,34 +49,23 @@ void NetworkSettingsTest::persistenceAndInvalidInput()
     cfg->loadSettings();
 
     LocalNetworkSettings changed;
-    changed.udpPort = 19000;
     changed.canRxPort = 19001;
     changed.canTxPort = 19002;
-    changed.timeoutSec = 27;
     changed.canTimeoutSec = 19;
     changed.canRxAddress = QStringLiteral("192.0.2.11");
     changed.canTxAddress = QStringLiteral("192.0.2.12");
-    changed.allowedIPs = {QStringLiteral("192.0.2.8"), QStringLiteral(" 192.0.2.8 "),
-                         QStringLiteral("192.0.2.9")};
     QVERIFY(ConfigManager::saveNetworkSettings(changed).isEmpty());
-    QCOMPARE(cfg->defaultPort(), quint16(7000)); // no hot application
+    QCOMPARE(cfg->mcuToBmsList().first().port, quint16(17224)); // no hot application
     cfg->loadSettings();
 
-    QCOMPARE(cfg->defaultPort(), quint16(19000));
-    QCOMPARE(cfg->timeoutSec(), 27);
     QCOMPARE(cfg->canTimeoutSec(), 19);
     QCOMPARE(cfg->mcuToBmsList().first().address, changed.canRxAddress);
     QCOMPARE(cfg->mcuToBmsList().first().port, quint16(19001));
     QCOMPARE(cfg->canSendTargets().first().address, changed.canTxAddress);
     QCOMPARE(cfg->canSendTargets().first().port, quint16(19002));
-    QCOMPARE(cfg->allowedIPs(), (QStringList{"192.0.2.8", "192.0.2.9"}));
-    QCOMPARE(cfg->fireControl().port, quint16(7300));
 
     auto invalid = changed;
-    invalid.udpPort = invalid.canRxPort;
-    QVERIFY(!ConfigManager::saveNetworkSettings(invalid).isEmpty());
-    invalid = changed;
-    invalid.allowedIPs.clear();
+    invalid.canRxPort = 0;
     QVERIFY(!ConfigManager::saveNetworkSettings(invalid).isEmpty());
     invalid = changed;
     invalid.canTxAddress = QStringLiteral("not-an-address");
@@ -91,7 +73,7 @@ void NetworkSettingsTest::persistenceAndInvalidInput()
     invalid = changed;
     invalid.canTimeoutSec = ConfigManager::maxTimeoutSec + 1;
     QVERIFY(!ConfigManager::saveNetworkSettings(invalid).isEmpty());
-    QCOMPARE(ConfigManager::savedNetworkSettings().udpPort, 19000);
+    QCOMPARE(ConfigManager::savedNetworkSettings().canRxPort, 19001);
     QCOMPARE(ConfigManager::savedNetworkSettings().canTxAddress, changed.canTxAddress);
 }
 
@@ -101,12 +83,12 @@ void NetworkSettingsTest::badStoredData()
     QVERIFY(dir.isValid());
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
     QSettings store(QSettings::IniFormat, QSettings::UserScope, "widetemp", "czxmhxt");
-    store.setValue(QStringLiteral("network/local"), QVariantMap{{QStringLiteral("udpPort"), 19000}});
+    store.setValue(QStringLiteral("network/local"), QVariantMap{{QStringLiteral("canRxPort"), 19000}});
     store.sync();
     QVERIFY(store.status() == QSettings::NoError);
     const auto result = ConfigManager::savedNetworkSettings();
-    QCOMPARE(result.udpPort, 7000);
-    QCOMPARE(result.allowedIPs.size(), 6);
+    QCOMPARE(result.canRxPort, 17224);
+    QCOMPARE(result.canTxPort, 4001);
 }
 
 void NetworkSettingsTest::oneLocalFileSurvivesRestart()
@@ -126,9 +108,9 @@ void NetworkSettingsTest::oneLocalFileSurvivesRestart()
     QCOMPARE(LocalPreferences::themeChoice(), 0);
 
     LocalNetworkSettings input;
-    input.udpPort = 19700;
     input.canRxPort = 19701;
-    input.timeoutSec = 23;
+    input.canTxPort = 19702;
+    input.canTimeoutSec = 23;
     QVERIFY(ConfigManager::saveNetworkSettings(input).isEmpty());
     using namespace WidetempMaintenance;
     QCOMPARE(savedAddress().toString(),QString::fromLatin1(Address));
@@ -191,7 +173,7 @@ void NetworkSettingsTest::failedSaveRetainsPersistedTarget()
     QVERIFY(LocalPreferences::saveThemeChoice(1));
     QCOMPARE(LocalPreferences::saveDetectorDisplayCount(7),7);
     LocalNetworkSettings net;
-    net.udpPort=19041;
+    net.canRxPort=19041;
     QVERIFY(ConfigManager::saveNetworkSettings(net).isEmpty());
     QVERIFY(LocalPreferences::saveValues({{QStringLiteral("test/path/child"),12}}));
     const auto fileName=LocalPreferences::open().fileName();
@@ -208,9 +190,9 @@ void NetworkSettingsTest::failedSaveRetainsPersistedTarget()
     QVERIFY(!LocalPreferences::saveThemeChoice(0));
     QCOMPARE(LocalPreferences::themeChoice(),1);
     QCOMPARE(LocalPreferences::saveDetectorDisplayCount(1),7);
-    net.udpPort=19042;
+    net.canRxPort=19042;
     QVERIFY(!ConfigManager::saveNetworkSettings(net).isEmpty());
-    QCOMPARE(ConfigManager::savedNetworkSettings().udpPort,19041);
+    QCOMPARE(ConfigManager::savedNetworkSettings().canRxPort,19041);
     QVERIFY(!LocalPreferences::saveValues({{QStringLiteral("test/path"),99}}));
     QVERIFY(!LocalPreferences::readValue(QStringLiteral("test/path")).isValid());
     QCOMPARE(LocalPreferences::readValue(QStringLiteral("test/path/child")).toInt(),12);
@@ -246,7 +228,7 @@ int main(int argc, char **argv)
         const auto network = ConfigManager::savedNetworkSettings();
         namespace Style=DetectorReadoutStyle;
         const auto units=Style::saved();
-        return network.udpPort == 19700 && network.canRxPort == 19701 && network.timeoutSec == 23
+        return network.canRxPort == 19701 && network.canTxPort == 19702 && network.canTimeoutSec == 23
                && LocalPreferences::themeChoice() == 1 && LocalPreferences::detectorDisplayCount() == 6
                && WidetempMaintenance::savedAddress().toString()==QStringLiteral("127.0.0.2")
                && Style::label(Style::Temperature,units[Style::Temperature])==QStringLiteral("°C")

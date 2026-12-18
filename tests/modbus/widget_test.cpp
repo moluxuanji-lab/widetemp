@@ -30,7 +30,7 @@ QByteArray reply(const QByteArray &request, quint32 seconds, modbus_uptime_count
     if (!counters)
         counters = &unused;
     const modbus_diagnostic_snapshot snapshot{
-        MODBUS_CCU_SNAPSHOT_VALID | 1u, MODBUS_CCU_SNAPSHOT_VALID | 0x20u, seconds};
+        MODBUS_CCU_SNAPSHOT_VALID | 1u, MODBUS_CCU_SNAPSHOT_VALID | 0x22u, seconds};
     const size_t count = modbus_diagnostic_reply(reinterpret_cast<const uint8_t *>(request.constData()),
                                                  request.size(), &snapshot, counters, bytes);
     modbus_uptime_response_sent(counters, bytes, count);
@@ -575,7 +575,7 @@ private slots:
         auto *status = widget.findChild<QLabel *>("modbusBoardStatus");
         auto *faults = widget.findChild<QLabel *>("modbusBoardFaults");
         QCOMPARE(status->text(), QStringLiteral("一级报警"));
-        QCOMPARE(faults->text(), QStringLiteral("CCU 离线"));
+        QCOMPARE(faults->text(), QStringLiteral("BMS 通信超时"));
         peer->disconnectFromHost();
         QTRY_COMPARE(value->text(), Unavailable);
         QVERIFY(state->text().contains(QStringLiteral("数据失效")));

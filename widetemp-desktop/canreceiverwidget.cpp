@@ -279,7 +279,12 @@ void canreceiverwidget::on_pushButton_startMonitor_clicked()
 {
     if (!m_controller) return;
 
-    m_controller->startCanMonitoring();
+    if (!m_controller->startCanMonitoring()) {
+        m_monitoring = false;
+        StyleHelper::setLabelTextColor(ui->label_status, tr("监听启动失败，请检查端口后重试"), QStringLiteral("red"));
+        StyleHelper::setLabelTextColor(ui->label_CANtoUDP, tr("未监听"), QStringLiteral("gray"));
+        return;
+    }
 
     m_monitoring = true;
     StyleHelper::setLabelTextColor(ui->label_status, tr("已开始监控"), QStringLiteral("green"));
