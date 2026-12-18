@@ -104,6 +104,9 @@ private slots:
 
         QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,temp.path());
         QVERIFY(WidetempMaintenance::saveAddress(QStringLiteral("127.0.0.1")).isEmpty());
+        QFile occupied(temp.filePath("downloaded_logs"));
+        QVERIFY(occupied.open(QIODevice::WriteOnly));
+        occupied.close();
         TftpClientWidget widget(nullptr,server.localPort(),temp.path());
         widget.findChild<QLabel *>("lblFilePath")->setText(source.fileName());
         auto *stop = widget.findChild<QPushButton *>("btnStop");
@@ -120,6 +123,7 @@ private slots:
         QCOMPARE(take(server, &port), QByteArray::fromHex("00030001") + QByteArray(512, 'x'));
 
         stop->click();
+        QVERIFY(widget.findChild<QLabel *>("label_5")->text().contains(QStringLiteral("无法创建日志目录")));
         QVERIFY(!stop->isEnabled());
         QVERIFY(upload->isEnabled());
         QCOMPARE(widget.findChild<QLabel *>("label_result")->text(), QStringLiteral("已取消传输"));

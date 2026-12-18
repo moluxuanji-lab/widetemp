@@ -6,6 +6,8 @@ import runpy
 import struct
 from tempfile import TemporaryDirectory
 import unittest
+from subprocess import CompletedProcess
+from zipfile import ZipFile
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
@@ -72,6 +74,7 @@ class Contract(unittest.TestCase):
             c = desktop["Desktop (Qt): "+profile]
             task = tasks[c["preLaunchTask"]]
             self.assertEqual(c["program"], "${workspaceFolder}/build/"+folder+"/Widetemp.exe")
+            self.assertEqual(c["cwd"], "${workspaceFolder}/build/"+folder)
             self.assertEqual(c["request"], "launch")
             if profile != "Debug":
                 self.assertIs(task["hide"], True)
@@ -288,6 +291,77 @@ class FirmwareArtifacts(unittest.TestCase):
                 sums = "".join(f"{hashlib.sha256(expected[n]).hexdigest()}  {n}\n" for n in sorted(expected))
                 self.assertEqual((out / "SHA256SUMS.txt").read_bytes(), sums.encode())
 
+    def test_release_main(self):
+        tools = dict(armBin="arm", scons="scons", keil="UV4", qt="qt",
+                     mingw="mingw", ninja="ninja", cmake="cmake")
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            for name in ("README.md", "LICENSE", "build/curl/install/LICENSE-libcurl.txt"):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"data")
+            for suffix in ("", "-bootloader"):
+                src = root / (release.dev.APP + suffix)
+                src.mkdir()
+                (src / "rtconfig.h").write_text("config" + suffix)
+
+            def build(*args, **kwargs):
+                if args[0] == "cmake":
+                    if args[1] == "--build":
+                        args[2].mkdir()
+                        (args[2] / "Widetemp.exe").write_bytes(b"exe")
+                    else:
+                        self.assertIn(f"-DCURL_DIR={root / 'build/curl/install/lib/cmake/CURL'}", args)
+                elif args[0] == Path("qt/bin/windeployqt.exe"):
+                    self.assertIn("--compiler-runtime", args)
+                    for name in ("Qt6Core.dll", "Qt6Widgets.dll", "Qt6Network.dll",
+                                 "platforms/qwindows.dll", "libstdc++-6.dll", "Qt6Sql.dll",
+                                 "sqldrivers/qsqlite.dll"):
+                        path = args[-1].parent / name
+                        path.parent.mkdir(exist_ok=True)
+                        path.write_bytes(b"dll")
+                elif args[0] == "scons":
+                    self.assertEqual(kwargs["env"]["RTT_BUILD"], "release")
+                    self.assertEqual(kwargs["env"]["RTT_ROOT"], str(kwargs["cwd"] / "rt-thread"))
+                else:
+                    self.assertEqual(args[1], root / ".github/scripts/package-ota.py")
+                    self.assertEqual(args[2], args[3].parent / "application.bin")
+                    self.assertEqual(args[6], args[3].parents[1] / "bootloader/rtconfig.h")
+                    self.assertEqual(args[6].read_text(), "config-bootloader")
+                    args[3].write_bytes(args[2].read_bytes())
+
+            def rebuild(args, cwd):
+                self.assertEqual(args[:3], ["UV4", "-r", "project.uvprojx"])
+                log = Path(args[args.index("-o") + 1])
+                self.assertEqual(log.parent, cwd)
+                log.write_text("build - 0 Error(s),")
+                return CompletedProcess(args, 0)
+
+            def collect(out, target, source, ext, objcopy):
+                base = out.parent / target
+                self.assertEqual(source, base if ext == "elf" else base / "build/keil/Obj")
+                for suffix in (ext, "hex", "bin"):
+                    (out / f"{target}.{suffix}").write_bytes(out.name.encode())
+
+            with patch.object(release, "ROOT", root), patch.object(release.dev, "prepare_curl"), \
+                    patch.object(release.dev, "find_tools", return_value=tools), \
+                    patch.object(release, "run", side_effect=build), \
+                    patch.object(release, "collect", side_effect=collect), \
+                    patch.object(release.subprocess, "run", side_effect=rebuild) as keil:
+                release.main()
+                self.assertEqual([c.kwargs["cwd"].name for c in keil.call_args_list],
+                                 ["application", "bootloader"])
+            for chain, symbol in (("gcc", "elf"), ("keil", "axf")):
+                out = root / "dist" / chain
+                expected = {f"{target}.{ext}" for target in ("application", "bootloader")
+                            for ext in ("bin", "hex", symbol)}
+                self.assertEqual({p.name for p in out.iterdir()},
+                                 expected | {"SHA256SUMS.txt", "application.rbl", release.DESKTOP})
+                self.assertEqual((out / "application.rbl").read_bytes(), chain.encode())
+                with ZipFile(out / release.DESKTOP) as archive:
+                    self.assertEqual(archive.read("Widetemp.exe"), b"exe")
+                    self.assertIn("LICENSE-libcurl.txt", archive.namelist())
+
     def test_release_keil_failure(self):
         tools = dict(armBin="arm", scons="scons", keil="UV4")
         for status, report in ((2, "app - 0 Error(s),"), (1, "incomplete"), (0, None)):
@@ -346,6 +420,8 @@ class FirmwareArtifacts(unittest.TestCase):
                 probe.prepare_debug(base, target)
                 self.assertFalse((folder / "verified.elf").exists() or (folder / "flash.bin").exists())
                 self.assertNotIn(b"stale", (folder / "read.gdb").read_bytes())
+                self.assertIn(f"shell py -3 ../tools/probe.py check {target}",
+                              (folder / "read.gdb").read_text().splitlines())
                 self.assertIn(f"{start:#x} {start+len(image):#x}", (folder / "read.gdb").read_text())
                 flash = folder / "flash.bin"
                 verified = folder / "verified.elf"
@@ -364,6 +440,8 @@ class FirmwareArtifacts(unittest.TestCase):
                 self.assertFalse(verified.exists() or flash.exists())
                 def commander(args, cwd, check):
                     self.assertTrue(check)
+                    self.assertEqual(args[:7], ["JLink.exe", "-Device", "STM32F407ZE",
+                                                "-If", "SWD", "-Speed", "4000"])
                     self.assertEqual(args[args.index("-ExitOnError")+1], "1")
                     self.assertEqual((cwd / "image.bin").read_bytes(), image)
                     self.assertEqual((cwd / "download.jlink").read_text().splitlines(),

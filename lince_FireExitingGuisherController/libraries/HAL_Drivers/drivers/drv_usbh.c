@@ -53,10 +53,15 @@ void HAL_HCD_Disconnect_Callback(HCD_HandleTypeDef *hhcd)
 
 void HAL_HCD_HC_NotifyURBChange_Callback(HCD_HandleTypeDef *hhcd, uint8_t chnum, HCD_URBStateTypeDef urb_state)
 {
-    /* STM32F4 HAL already reactivates these IN channels on NAK. */
-    if (urb_state == URB_NOTREADY && hhcd->hc[chnum].ep_is_in &&
-        (hhcd->hc[chnum].ep_type == EP_TYPE_CTRL || hhcd->hc[chnum].ep_type == EP_TYPE_BULK))
-        return;
+    /* HAL reactivates these requests itself. Do not resubmit a live channel. */
+    if (urb_state == URB_NOTREADY)
+    {
+        if (hhcd->hc[chnum].state == HC_XACTERR || hhcd->hc[chnum].state == HC_DATATGLERR)
+            return;
+        if (hhcd->hc[chnum].ep_is_in &&
+            (hhcd->hc[chnum].ep_type == EP_TYPE_CTRL || hhcd->hc[chnum].ep_type == EP_TYPE_BULK))
+            return;
+    }
 
     rt_completion_done(&urb_completion);
 }
@@ -75,16 +80,57 @@ static rt_err_t drv_reset_port(rt_uint8_t port)
     return RT_EOK;
 }
 
+/* A timed out IN may still be reactivated by the HAL CHH handler.
+ * Keep SysTick and all non-USB interrupts running while waiting for halt. */
+static void abort_channel(upipe_t pipe)
+{
+    uint32_t USBx_BASE = (uint32_t)stm32_hhcd_fs.Instance;
+    rt_uint8_t ch = pipe->pipe_index;
+    uint32_t enabled = NVIC_GetEnableIRQ(OTG_FS_IRQn);
+    NVIC_DisableIRQ(OTG_FS_IRQn);
+    stm32_hhcd_fs.hc[ch].xfer_buff = RT_NULL;
+    stm32_hhcd_fs.hc[ch].xfer_len = 0;
+    stm32_hhcd_fs.hc[ch].state = HC_IDLE;
+    if (USBx_HC(ch)->HCCHAR & USB_OTG_HCCHAR_CHENA)
+    {
+        rt_tick_t start = rt_tick_get();
+        HAL_HCD_HC_Halt(&stm32_hhcd_fs, ch);
+        while ((USBx_HC(ch)->HCCHAR & USB_OTG_HCCHAR_CHENA) &&
+               rt_tick_get() - start < 2U)
+        {
+            /* HAL_HCD_HC_Halt can return before the hardware stops. */
+        }
+    }
+    if (USBx_HC(ch)->HCCHAR & USB_OTG_HCCHAR_CHENA)
+    {
+        /* Quarantine a stuck channel until the pipe is reopened. */
+        USBx_HC(ch)->HCINTMSK = 0;
+    }
+    else
+    {
+        /* Init clears pending channel interrupts before reuse. */
+        HAL_HCD_HC_Init(&stm32_hhcd_fs, ch, pipe->ep.bEndpointAddress,
+                        pipe->inst->address, USB_OTG_SPEED_FULL,
+                        pipe->ep.bmAttributes, pipe->ep.wMaxPacketSize);
+    }
+    if (enabled) NVIC_EnableIRQ(OTG_FS_IRQn);
+}
+
 static int drv_pipe_xfer(upipe_t pipe, rt_uint8_t token, void *buffer, int nbytes, int timeouts)
 {
-    int timeout = timeouts;
+    rt_tick_t start = rt_tick_get();
+    uint32_t USBx_BASE = (uint32_t)stm32_hhcd_fs.Instance;
 
     while (1)
     {
-        if (!connect_status)
+        rt_tick_t elapsed = rt_tick_get() - start;
+        if (!connect_status || !USBx_HC(pipe->pipe_index)->HCINTMSK ||
+            (timeouts >= 0 && elapsed >= (rt_tick_t)timeouts))
         {
+            pipe->status = UPIPE_STATUS_ERROR;
             return -1;
         }
+        int timeout = timeouts < 0 ? RT_WAITING_FOREVER : timeouts - (int)elapsed;
         rt_completion_init(&urb_completion);
         HAL_HCD_HC_SubmitRequest(&stm32_hhcd_fs,
                                  pipe->pipe_index,
@@ -95,29 +141,13 @@ static int drv_pipe_xfer(upipe_t pipe, rt_uint8_t token, void *buffer, int nbyte
                                  nbytes,
                                  0);
         rt_err_t result = rt_completion_wait(&urb_completion, timeout);
-        rt_thread_mdelay(1);
-        if (result != RT_EOK || HAL_HCD_HC_GetState(&stm32_hhcd_fs, pipe->pipe_index) == HC_NAK)
+        if (result != RT_EOK || !connect_status)
         {
-            if (pipe->ep.bmAttributes == USB_EP_ATTR_INT)
-            {
-                rt_thread_delay((pipe->ep.bInterval * RT_TICK_PER_SECOND / 1000) > 0 ? (pipe->ep.bInterval * RT_TICK_PER_SECOND / 1000) : 1);
-            }
-            HAL_HCD_HC_Halt(&stm32_hhcd_fs, pipe->pipe_index);
-            HAL_HCD_HC_Init(&stm32_hhcd_fs,
-                            pipe->pipe_index,
-                            pipe->ep.bEndpointAddress,
-                            pipe->inst->address,
-                            USB_OTG_SPEED_FULL,
-                            pipe->ep.bmAttributes,
-                            pipe->ep.wMaxPacketSize);
-            if (result != RT_EOK)
-            {
-                pipe->status = UPIPE_STATUS_ERROR;
-                return -1;
-            }
-            continue;
+            abort_channel(pipe);
+            pipe->status = UPIPE_STATUS_ERROR;
+            return -1;
         }
-        else if (HAL_HCD_HC_GetState(&stm32_hhcd_fs, pipe->pipe_index) == HC_STALL)
+        if (HAL_HCD_HC_GetState(&stm32_hhcd_fs, pipe->pipe_index) == HC_STALL)
         {
             LOG_D("stall");
             pipe->status = UPIPE_STATUS_STALL;
@@ -137,7 +167,7 @@ static int drv_pipe_xfer(upipe_t pipe, rt_uint8_t token, void *buffer, int nbyte
             }
             return -1;
         }
-        else if(URB_DONE == HAL_HCD_HC_GetURBState(&stm32_hhcd_fs, pipe->pipe_index))
+        else if (URB_DONE == HAL_HCD_HC_GetURBState(&stm32_hhcd_fs, pipe->pipe_index))
         {
             LOG_D("ok");
             pipe->status = UPIPE_STATUS_OK;
@@ -150,14 +180,22 @@ static int drv_pipe_xfer(upipe_t pipe, rt_uint8_t token, void *buffer, int nbyte
             {
                 return size;
             }
-            else if (pipe->ep.bEndpointAddress & 0x00)
-            {
-                return size;
-            }
             return nbytes;
         }
 
-        continue;
+        /* OUT NAK arrives after halt. Interrupt IN NAK can report URB_IDLE.
+         * Retry both within the same budget, including the polling interval. */
+        rt_tick_t delay = pipe->ep.bmAttributes == USB_EP_ATTR_INT ?
+            rt_tick_from_millisecond(pipe->ep.bInterval) : 1;
+        if (!delay) delay = 1;
+        elapsed = rt_tick_get() - start;
+        if (timeouts >= 0 && (elapsed >= (rt_tick_t)timeouts ||
+                              delay >= (rt_tick_t)timeouts - elapsed))
+        {
+            pipe->status = UPIPE_STATUS_ERROR;
+            return -1;
+        }
+        rt_thread_delay(delay);
     }
 }
 

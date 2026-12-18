@@ -37,6 +37,7 @@ private:
     const quint16 m_serverPort;
 
     QString downloadDir() const;
+    void updateDownloadLocation(qsizetype count = 0);
     int m_logLineNo = 0;
     QStringList m_selectedLogFileNames; //文件名列表
     QHostAddress m_logSelectionTarget;

@@ -84,6 +84,40 @@ class Guards(unittest.TestCase):
             self.dev["links"]({})
         self.assertEqual(outside.read_bytes(), b"keep")
 
+    def test_keil_redirected_directories(self):
+        outside = self.file(self.root / "external/rt-thread.map")
+        obj = self.file(outside.parent / "rt-thread.axf")
+        for name in ("Obj", "List"):
+            link = self.app / "build/keil" / name
+            link.parent.mkdir(parents=True, exist_ok=True)
+            if os.name == "nt":
+                subprocess.run(["powershell.exe", "-NoProfile", "-Command",
+                                "$ErrorActionPreference='Stop'; New-Item -ItemType Junction "
+                                "-Path $env:LINK -Target $env:DEST | Out-Null"],
+                               env=dict(os.environ, LINK=str(link), DEST=str(outside.parent)), check=True)
+            else:
+                link.symlink_to(outside.parent)
+            with self.assertRaisesRegex(SystemExit, "redirected Keil"):
+                self.dev["discard_keil_outputs"](self.app)
+            if os.name == "nt":
+                link.rmdir()
+            else:
+                link.unlink()
+            self.assertEqual(outside.read_bytes(), b"keep")
+            self.assertEqual(obj.read_bytes(), b"keep")
+
+    @unittest.skipIf(os.name == "nt", "Linux CI creates file symlinks")
+    def test_keil_redirected_files(self):
+        outside = self.file(self.root / "external/image")
+        original = self.file(self.app / "build/keil/Obj/rt-thread.axf")
+        for path in (self.app / "rt-thread.axf", original.parent / "other.o"):
+            path.symlink_to(outside)
+            with self.assertRaisesRegex(SystemExit, "redirected"):
+                self.dev["discard_keil_outputs"](self.app)
+            path.unlink()
+            self.assertEqual(original.read_bytes(), b"keep")
+            self.assertEqual(outside.read_bytes(), b"keep")
+
     def test_desktop_clean(self):
         out = self.root / "build/vscode-desktop"
         clean = self.dev["clean_desktop"]

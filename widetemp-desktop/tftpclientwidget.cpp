@@ -111,11 +111,8 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
     ui->cmbProgramType->clear();
     ui->cmbProgramType->addItem("出厂程序", "factory");
     ui->cmbProgramType->addItem("应用程序", "download");
-    const auto directory = downloadDir();
     ui->label_5->setTextFormat(Qt::PlainText);
-    ui->label_5->setText(QDir().mkpath(directory)
-        ? tr("0 个文件，保存到目录：%1").arg(directory)
-        : tr("无法创建日志目录：%1").arg(directory));
+    updateDownloadLocation();
 
 
 }
@@ -252,6 +249,14 @@ void TftpClientWidget::setTransferActive(bool active)
     }
 }
 
+void TftpClientWidget::updateDownloadLocation(qsizetype count)
+{
+    const auto directory = downloadDir();
+    ui->label_5->setText(QDir().mkpath(directory)
+        ? tr("%1 个文件，保存到目录：%2").arg(count).arg(directory)
+        : tr("无法创建日志目录：%1").arg(directory));
+}
+
 void TftpClientWidget::on_btnStop_clicked()
 {
     if (!m_transferActive) return;
@@ -262,7 +267,7 @@ void TftpClientWidget::on_btnStop_clicked()
     m_downloadIndex = 0;
     m_lastKind = UiTransferKind::None;
     m_lastUploadTypeText.clear();
-    ui->label_5->setText(tr("0 个文件，保存到目录：%1").arg(downloadDir()));
+    updateDownloadLocation();
     ui->progressBar->setValue(0);
     setTransferActive(false);
     onLogMessage(tr("已取消传输"));
@@ -281,7 +286,7 @@ void TftpClientWidget::on_btnDownloadSelectedLog_clicked()
         m_selectedLogFileNames.clear();
         m_logSelectionTarget=QHostAddress{};
         m_downloadIndex=0;
-        ui->label_5->setText(tr("0 个文件，保存到目录：%1").arg(downloadDir()));
+        updateDownloadLocation();
         showResultTip(tr("维护目标 IP 已更改，请重新选择新设备的日志文件。"),false);
         return;
     }
@@ -370,15 +375,13 @@ void TftpClientWidget::onTransferFinished(bool ok, const QString &reason)
             QStringList picked = showLogPickDialog(this, allNames);
             if (picked.isEmpty()) {
                 onLogMessage("未选择任何日志文件");
-                ui->label_5->setText(QString("0 个文件，保存到目录：%1").arg(downloadDir()));
+                updateDownloadLocation();
                 return;
             }
 
             m_selectedLogFileNames = picked;
             m_downloadIndex = 0;
-            ui->label_5->setText(QString("%1 个文件，保存到目录：%2")
-                                     .arg(m_selectedLogFileNames.size())
-                                     .arg(downloadDir()));
+            updateDownloadLocation(m_selectedLogFileNames.size());
             onLogMessage(QString("已选择日志：%1").arg(m_selectedLogFileNames.join(", ")));
             showResultTip("索引读取完成，请点击“下载”开始", true);
             return;
