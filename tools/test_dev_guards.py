@@ -228,7 +228,9 @@ class Guards(unittest.TestCase):
                 self.assertTrue(notes.exists())
                 run.assert_not_called()
 
-    def test_gcc_bin_after_scons(self):
+    @patch("datetime.datetime")
+    def test_gcc_bin_after_scons(self, clock):
+        clock.now.return_value.strftime.return_value = "20261218-003250-553283"
         self.dev.update(find_tools=lambda: {"scons": "scons", "armBin": str(self.root / "arm")},
                         links=lambda _: None)
         for action, base in (("app", self.app), ("boot", self.boot),
@@ -274,6 +276,8 @@ class Guards(unittest.TestCase):
                     self.assertEqual(binary.read_bytes(), b"gcc")
                     if case == "same":
                         self.assertEqual(binary.stat().st_mtime, 100)
+
+        self.assertEqual(len(list((self.root / "build/ide-logs").glob("*.log"))), 16)
 
     def test_artifact_publication_guards(self):
         dest = self.file(self.app / "rtthread.bin")

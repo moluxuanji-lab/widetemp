@@ -1,5 +1,5 @@
 """Discover tools (doctor), prepare local aliases (init), and build or clean Qt, GCC and Keil targets."""
-import argparse, datetime, hashlib, json, os, shutil, subprocess, sys, tempfile
+import argparse, datetime, hashlib, json, os, secrets, shutil, subprocess, sys, tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
@@ -251,6 +251,13 @@ def _prepare_curl(curl,compiler,env,script):
         (stage/'install').rename(install)
         stamp.write_bytes(key)
 
+def task_log(name):
+    logs=ROOT/'build/ide-logs'
+    logs.mkdir(parents=True,exist_ok=True)
+    # Windows may report the same timestamp for several calls in one process.
+    stamp=datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+    return logs/f'{name}-{stamp}-{secrets.token_hex(6)}.log'
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('action',choices='doctor init desktop desktop-rebuild desktop-clean deps app boot app-rebuild boot-rebuild app-clean boot-clean app-keil boot-keil app-keil-build boot-keil-build app-keil-clean boot-keil-clean'.split());ap.add_argument('--jobs',type=int,default=4)
     ap.add_argument('--profile',choices=tuple(DESKTOP_PRESETS),default='Debug',
@@ -296,8 +303,7 @@ def main():
             print(f'Clean {base.name}: removed {discard_keil_outputs(base)} generated files from {outputs}')
             return
         need(t,'keil')
-        logs=ROOT/'build/ide-logs';logs.mkdir(parents=True,exist_ok=True)
-        log=logs/(act+'-'+datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')+'.log')
+        log=task_log(act)
         mode='-b' if act.endswith('-build') else '-r'
         if mode=='-r':
             print(f'Rebuild {base.name}: removed {discard_keil_outputs(base)} generated files')
@@ -320,9 +326,7 @@ def main():
         return
     links(t)
     need(t,'scons','armBin')
-    logs=ROOT/'build/ide-logs';logs.mkdir(parents=True,exist_ok=True)
-    stamp=datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
-    log=logs/(act+'-gcc-'+stamp+'-'+str(os.getpid())+'.log')
+    log=task_log(act+'-gcc')
     cmd=[t['scons'],'-j'+str(arg.jobs)]
     env=dict(os.environ,RTT_CC='gcc',RTT_EXEC_PATH=t['armBin'],RTT_BUILD='size-debug',PYTHONUNBUFFERED='1')
     # The project is self-contained. A global Env shell might otherwise select a different RT tree.
