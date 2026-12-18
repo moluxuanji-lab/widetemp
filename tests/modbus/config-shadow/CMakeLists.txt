@@ -15,4 +15,12 @@ if(UNIX)
     target_include_directories(widetemp_config_flashdb_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${app}" "${fdb}/inc")
     target_compile_definitions(widetemp_config_flashdb_test PRIVATE WIDETEMP_CONFIG_STORE_HOST_TEST)
     add_test(NAME widetemp_config_flashdb COMMAND widetemp_config_flashdb_test)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang)$")
+        target_compile_definitions(widetemp_config_flashdb_test PRIVATE WIDETEMP_FLASHDB_FAULT_TEST)
+        target_link_options(widetemp_config_flashdb_test PRIVATE
+            -Wl,--wrap=fdb_kv_get_obj -Wl,--wrap=fdb_kv_set_blob -Wl,--wrap=fdb_blob_read
+            -Wl,--wrap=_fdb_write_status)
+        add_test(NAME widetemp_config_flashdb_faults COMMAND widetemp_config_flashdb_test --faults)
+        add_test(NAME widetemp_config_flashdb_commit COMMAND widetemp_config_flashdb_test --commit)
+    endif()
 endif()
