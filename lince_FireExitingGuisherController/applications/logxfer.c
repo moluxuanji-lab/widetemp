@@ -8,6 +8,7 @@
 
 #include <rtdevice.h>
 #include <dfs.h>
+#include <dfs_fs.h>
 #ifdef DFS_USING_POSIX
 #include <unistd.h>
 #include <fcntl.h>
@@ -73,24 +74,12 @@ static void Status_led_ctr(uint8_t chx, uint16_t onT, uint16_t offT) {
 
 /* ======================== Worker helpers ======================== */
 static ml_bool check_is_mounted(const char *mount_point) {
-    struct statfs sfs_root, sfs_mp;
-    
-    if (rt_device_find(USB_DEV_NAME) == RT_NULL) return RT_FALSE;
-    
-//    if (statfs("/", &sfs_root) != 0) return RT_FALSE;
-//    if (statfs(mount_point, &sfs_mp) != 0) return RT_FALSE;
+    rt_device_t disk = rt_device_find(USB_DEV_NAME);
+    if (disk == RT_NULL) return RT_FALSE;
 
-//    LOG_D("[Check] Root Blks: %d, USB Blks: %d", sfs_root.f_blocks, sfs_mp.f_blocks);
-//    
-//    if (sfs_mp.f_blocks == 0 || sfs_mp.f_bsize == 0) {
-//        LOG_W("[Check] Invalid FS stats (Zero blocks)");
-//        return RT_FALSE;
-//    }
-//    
-//    if (sfs_root.f_blocks < sfs_mp.f_blocks) return RT_TRUE;
-//    if (sfs_root.f_bfree != sfs_mp.f_bfree) return RT_TRUE;
-
-    return RT_TRUE;
+    /* A failed USB mount leaves a normal directory on the root filesystem. */
+    struct dfs_filesystem *fs = dfs_filesystem_lookup(mount_point);
+    return fs != RT_NULL && fs->dev_id == disk;
 }
 
 static int write_all(int fd, const void *buf, rt_size_t len) {
@@ -128,6 +117,11 @@ static int file_copy_worker(LogXfer *me, const char *src, const char *dst, ml_bo
     sfd = open(src, O_RDONLY);
     if (sfd < 0) return -RT_ERROR;
 
+    if (!check_is_mounted(UDISK_MOUNTPOINT)) {
+        close(sfd);
+        me->abort = RT_TRUE;
+        return -RT_EINTR;
+    }
     dfd = open(dst, O_CREAT | O_WRONLY | O_TRUNC, 0666);
     if (dfd < 0) {
         close(sfd);
@@ -293,7 +287,7 @@ static QState logxfer_active(LogXfer *me, QEvt const * const e) {
             if (evt->code != BUTTON_MUIL) {
                 return Q_HANDLED();
             }
-            if (!me->connected) {
+            if (!me->connected || !check_is_mounted(UDISK_MOUNTPOINT)) {
                 LOG_D("USB not connected");
                 return Q_HANDLED();
             }

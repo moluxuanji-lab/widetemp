@@ -11,7 +11,15 @@ Qt 定时推进 libcurl multi，取消时移除传输并关闭句柄。下载临
 - [CURLOPT_CONNECTTIMEOUT_MS](https://curl.se/libcurl/c/CURLOPT_CONNECTTIMEOUT_MS.html)
 - [CURLOPT_TFTP_NO_OPTIONS](https://curl.se/libcurl/c/CURLOPT_TFTP_NO_OPTIONS.html)
 
-从「维护 → 文件传输」使用程序上传和日志下载。TFTP UDP 69 不变，与 Modbus 和设备配置共用「设置 → 维护连接」中的目标。默认目标使用旧 downloaded_logs 目录，其他目标使用自己的 IPv4 子目录。不迁移既有日志，已开始的事务不会换目标。
+从「维护 → 文件传输」使用程序上传和日志下载。TFTP UDP 69 不变，与 Modbus 和设备配置共用「设置 → 维护连接」中的目标。已开始的事务不会换目标。
+
+交付时请将程序放在当前用户可写的目录。以下路径均相对于 `Widetemp.exe` 所在目录，启动时的工作目录不影响保存位置。
+
+- `logs/data.log` 记录上位机的文件传输操作。
+- `downloaded_logs/` 保存默认设备的索引和下载文件，其他设备按 IPv4 地址分子目录保存。
+- `data/history/history-v1.sqlite` 保存上位机本地历史数据。
+
+程序不会自动迁移旧工作目录中的日志。手动导出的文件仍保存在用户选择的位置。
 
 ## Windows 本地构建（PowerShell，Qt 6.12 MinGW）
 

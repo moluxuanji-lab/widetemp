@@ -244,6 +244,16 @@
       "group": "build",
       "problemMatcher": []
     },
+    {
+      "label": "release",
+      "type": "process",
+      "command": "py",
+      "args": ["-3", "-u", "${workspaceFolder}/tools/release.py"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": "build",
+      "detail": "全量构建固件、OTA 和 Windows 上位机，成功后替换 dist/gcc 与 dist/keil",
+      "problemMatcher": []
+    },
       {
         "label": "Desktop (Qt, Release): Build",
         "type": "process",
@@ -302,13 +312,49 @@
         "hide": true
       },
     {
+      "label": "Firmware (J-Link): Download",
+      "type": "process",
+      "command": "py",
+      "args": ["-3", "${workspaceFolder}/tools/probe.py", "download", "application"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "detail": "写入当前 BIN，校验后复位运行，不启动调试器",
+      "problemMatcher": []
+    },
+    {
+      "label": "Firmware (J-Link): Prepare Debug",
+      "type": "process",
+      "command": "py",
+      "args": ["-3", "${workspaceFolder}/tools/probe.py", "debug", "application"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "hide": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "Bootloader (J-Link): Download",
+      "type": "process",
+      "command": "py",
+      "args": ["-3", "${workspaceFolder}/tools/probe.py", "download", "bootloader"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "detail": "写入当前 BIN，校验后复位运行，不启动调试器",
+      "problemMatcher": []
+    },
+    {
+      "label": "Bootloader (J-Link): Prepare Debug",
+      "type": "process",
+      "command": "py",
+      "args": ["-3", "${workspaceFolder}/tools/probe.py", "debug", "bootloader"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "hide": true,
+      "problemMatcher": []
+    },
+    {
       "label": "Firmware (J-Link): Verify Attach",
       "type": "process",
       "command": "py",
       "args": [
         "-3",
         "${workspaceFolder}/tools/attach.py",
-        "check",
+        "select",
         "application"
       ],
       "options": {
@@ -324,7 +370,7 @@
       "args": [
         "-3",
         "${workspaceFolder}/tools/attach.py",
-        "check",
+        "select",
         "bootloader"
       ],
       "options": {
