@@ -54,12 +54,12 @@ private slots:
         QVERIFY(WidetempMaintenance::saveAddress(QStringLiteral("127.0.0.1")).isEmpty());
         TftpClientWidget widget(nullptr, server.localPort(), temp.path());
         auto *location = widget.findChild<QLabel *>("label_5");
-        QVERIFY(location && location->text().contains(QStringLiteral("无法创建日志目录")));
-        widget.findChild<QPushButton *>("btnSelectFile_2")->click();
-        QVERIFY(!widget.findChild<QPushButton *>("btnStop")->isEnabled());
-        QCOMPARE(widget.findChild<QLabel *>("label_result")->text(), location->text());
-        QVERIFY(location->text().contains(occupied.fileName()));
-        QVERIFY(noUdpPayload(server));
+        auto *choose = widget.findChild<QPushButton *>("btnSelectFile_2");
+        QVERIFY(location && choose && choose->isEnabled());
+        const auto path = temp.filePath("downloaded_logs/127.0.0.1");
+        QCOMPARE(location->text(), QStringLiteral("无法创建日志目录：") + path);
+        choose->click();
+        verifyDirectoryError(widget, server, path);
     }
 
     void sharedStopIsAvailableInLayout()
@@ -283,8 +283,56 @@ private slots:
     void retryFailedLog() { exerciseDownload(Download::RetrySecond); }
     void cancelSecondLog() { exerciseDownload(Download::CancelSecond); }
 
+    void directoryLostWhilePicking() { exerciseDownload(Download::BlockDialog); }
+    void retryAfterDirectoryRestored() { exerciseDownload(Download::BlockRetry); }
+    void failedReselectionClearsBatch() { exerciseDownload(Download::BlockReselect); }
+
 private:
-    enum class Download { CancelIndex, Repeat, RetrySecond, CancelSecond };
+    enum class Download { CancelIndex, Repeat, RetrySecond, CancelSecond,
+                          BlockDialog, BlockRetry, BlockReselect };
+
+    static bool blockDirectory(const QString &path)
+    {
+        if (!QDir().rename(path, path + ".bak"))
+            return false;
+        QFile occupied(path);
+        return occupied.open(QIODevice::WriteOnly);
+    }
+
+    static void verifyDirectoryError(TftpClientWidget &widget, QUdpSocket &server,
+                                     const QString &path)
+    {
+        auto *location = widget.findChild<QLabel *>("label_5");
+        auto *result = widget.findChild<QLabel *>("label_result");
+        auto *log = widget.findChild<QTextEdit *>("logText");
+        auto *stop = widget.findChild<QPushButton *>("btnStop");
+        QVERIFY(location && result && log && stop);
+        const auto error = QStringLiteral("无法创建日志目录：") + path;
+        QCOMPARE(location->text(), error);
+        QVERIFY(!result->isHidden());
+        QCOMPARE(result->text(), error);
+        QVERIFY(log->toPlainText().contains(error));
+        QVERIFY(!stop->isEnabled());
+        QTest::qWait(100); // Allow the worker's 20 ms timer to send any unexpected request.
+        QVERIFY(noUdpPayload(server));
+    }
+
+    static void verifyEmptySelection(TftpClientWidget &widget, QUdpSocket &server)
+    {
+        auto *download = widget.findChild<QPushButton *>("btnDownloadSelectedLog");
+        auto *stop = widget.findChild<QPushButton *>("btnStop");
+        auto *result = widget.findChild<QLabel *>("label_result");
+        auto *log = widget.findChild<QTextEdit *>("logText");
+        QVERIFY(download && stop && result && log);
+        QVERIFY(download->isEnabled());
+        const auto previous = result->text();
+        download->click();
+        QTest::qWait(100);
+        QVERIFY(!stop->isEnabled());
+        QCOMPARE(result->text(), previous);
+        QVERIFY(log->toPlainText().contains(QStringLiteral("请先点击")));
+        QVERIFY(noUdpPayload(server));
+    }
 
     void exerciseDownload(Download mode)
     {
@@ -362,6 +410,8 @@ private:
         auto *download = widget.findChild<QPushButton *>("btnDownloadSelectedLog");
         auto *stop = widget.findChild<QPushButton *>("btnStop");
         auto *result = widget.findChild<QLabel *>("label_result");
+        auto *choose = widget.findChild<QPushButton *>("btnSelectFile_2");
+        QVERIFY(download && stop && result && choose);
         const QHostAddress local(QHostAddress::LocalHost);
         // Pick both logs once through the real, modal selection dialog.
         QTimer picker;
@@ -376,6 +426,10 @@ private:
                 return;
             }
             list->selectAll();
+            if (mode == Download::BlockDialog && !blockDirectory(dir.path())) {
+                dialog->reject();
+                QFAIL("Could not block the log directory while the picker was open");
+            }
             dialog->accept();
         });
         picker.start(10);
@@ -384,10 +438,17 @@ private:
         QVERIFY(server.writeDatagram(data + "A.log\nB.log\n", local, port) > 0);
         QTRY_VERIFY(server.hasPendingDatagrams());
         QCOMPARE(take(server), ack);
+        if (mode == Download::BlockDialog) {
+            verifyDirectoryError(widget, server, dir.path());
+            verifyEmptySelection(widget, server);
+            return;
+        }
         QVERIFY(result->text().contains(QStringLiteral("索引读取完成")));
 
         for (int pass = 1; pass <= 2; ++pass) {
+            QVERIFY(download->isEnabled());
             download->click();
+            QVERIFY(result->isHidden());
             for (const QByteArray &name : {QByteArray("A.log"), QByteArray("B.log")}) {
                 const auto request = QByteArray::fromHex("0001") + "log/" + name + QByteArray("\0octet\0", 7);
                 QTRY_VERIFY(server.hasPendingDatagrams());
@@ -407,18 +468,33 @@ private:
                     } else {
                         QVERIFY(transfer.writeDatagram(QByteArray("\0\5\0\1missing\0", 12), local, port) > 0);
                         QTRY_VERIFY(download->isEnabled());
+                        QVERIFY(!result->isHidden());
+                        QVERIFY(!result->text().isEmpty());
                         QVERIFY(!result->text().contains(QStringLiteral("日志下载完成")));
                     }
                     QVERIFY(file.open(QIODevice::ReadOnly));
                     QCOMPARE(file.readAll(), QByteArray("B.log1"));
                     file.close();
-                    download->click();
                     if (mode == Download::CancelSecond) {
-                        QVERIFY(!stop->isEnabled()); // Cancel cleared the selection.
-                        QVERIFY(noUdpPayload(server));
+                        verifyEmptySelection(widget, server);
                         return;
                     }
+                    if (mode == Download::BlockRetry || mode == Download::BlockReselect) {
+                        QVERIFY(blockDirectory(dir.path()));
+                        auto *action = mode == Download::BlockRetry ? download : choose;
+                        QVERIFY(action->isEnabled());
+                        action->click();
+                        verifyDirectoryError(widget, server, dir.path());
+                        QVERIFY(QFile::remove(dir.path()));
+                        QVERIFY(QDir().rename(dir.path() + ".bak", dir.path()));
+                        if (mode == Download::BlockReselect) {
+                            verifyEmptySelection(widget, server);
+                            return;
+                        }
+                    }
                     // A failed batch resumes at B, not A.
+                    QVERIFY(download->isEnabled());
+                    download->click();
                     QTRY_VERIFY(server.hasPendingDatagrams());
                     QCOMPARE(take(server, &port), request);
                 }
@@ -430,7 +506,8 @@ private:
                 QCOMPARE(file.readAll(), content);
             }
             QTRY_VERIFY(download->isEnabled());
-            QVERIFY(result->text().contains(QStringLiteral("日志下载完成，共2个")));
+            QVERIFY(!result->isHidden());
+            QCOMPARE(result->text(), QStringLiteral("日志下载完成，共2个，保存到：") + dir.path());
         }
     }
 };

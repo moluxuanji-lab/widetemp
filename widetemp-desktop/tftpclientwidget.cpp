@@ -386,9 +386,15 @@ void TftpClientWidget::onTransferFinished(bool ok, const QString &reason)
                 return;
             }
 
+            // The directory can become unavailable while the modal picker is open.
+            if (!updateDownloadLocation(picked.size())) {
+                m_logSelectionTarget = QHostAddress{};
+                onLogMessage(ui->label_5->text());
+                showResultTip(ui->label_5->text(), false);
+                return;
+            }
             m_selectedLogFileNames = picked;
             m_downloadIndex = 0;
-            updateDownloadLocation(m_selectedLogFileNames.size());
             onLogMessage(QString("已选择日志：%1").arg(m_selectedLogFileNames.join(", ")));
             showResultTip("索引读取完成，请点击“下载”开始", true);
             return;
