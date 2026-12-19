@@ -20,7 +20,6 @@ public:
 signals:
     void signalUpdateCanUi(const CanProbePacket &pkt, const QString &senderIp,
                            quint8 received, quint8 expired, bool commonConfirmed);
-    void signalCanHeartbeat(quint8 heartbeat, const QString &senderIp);
     void signalCanOnline();
     void signalCanOffline();
 

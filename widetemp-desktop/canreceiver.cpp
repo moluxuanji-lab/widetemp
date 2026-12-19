@@ -111,7 +111,6 @@ void CanReceiver::updateFromPacket(const CanProbePacket &pkt, const QString &sen
     scheduleExpiry(now);
     if (wasOffline)
         emit signalCanOnline();
-    emit signalCanHeartbeat(pkt.heartbeat, senderIp);
     publishSnapshot();
 }
 

@@ -14,16 +14,13 @@ class canreceiverwidget : public QWidget
     Q_OBJECT
 
 public:
-    explicit canreceiverwidget(QWidget *parent = nullptr);
+    explicit canreceiverwidget(MainController &controller, QWidget *parent = nullptr);
     ~canreceiverwidget();
-    void setController(MainController* controller) { m_controller = controller; }
 
 public slots:
     void updateUi(const CanProbePacket& pkt,
                   const QString& senderIp, quint8 received, quint8 expired, bool commonConfirmed);
     void initCanStatusUi();
-    void updateHeartbeat(quint8 hb, const QString& senderIp);
-
 
 private slots:
     void on_pushButton_startMonitor_clicked();
@@ -32,7 +29,7 @@ private slots:
 
 private:
     Ui::canreceiverwidget *ui;
-    MainController* m_controller = nullptr;
+    MainController &m_controller;
     bool m_monitoring = false;//标志是否正在监控
 
 };

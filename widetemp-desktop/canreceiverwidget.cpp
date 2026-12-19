@@ -7,11 +7,16 @@
 #include "ui_canreceiverwidget.h"
 #include "stylehelper.h"
 
-canreceiverwidget::canreceiverwidget(QWidget *parent) :
+canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent) :
     QWidget(parent),
-    ui(new Ui::canreceiverwidget)
+    ui(new Ui::canreceiverwidget),
+    m_controller(controller)
 {
     ui->setupUi(this);
+    connect(controller.m_canReceiver, &CanReceiver::signalUpdateCanUi,
+            this, &canreceiverwidget::updateUi);
+    connect(controller.m_canReceiver, &CanReceiver::signalCanOffline,
+            this, &canreceiverwidget::initCanStatusUi);
     delete ui->gridLayout_5;
     for(auto *old : findChildren<QWidget *>(QString(),Qt::FindDirectChildrenOnly)) old->hide();
     auto *outer=new QVBoxLayout(this);
@@ -181,9 +186,8 @@ void canreceiverwidget::updateUi(const CanProbePacket &pkt,
     StyleHelper::setLabelTextColor(ui->lblSwVersion,
                                    QString::number(pkt.swVersion, 'f', 1),
                                    QString("white"));
-    //StyleHelper::setLabelTextColor(ui->label_lifesignal,
-    //                                QString::number(pkt.heartbeat),
-    //                                QString("white"));
+    StyleHelper::setLabelTextColor(ui->label_lifesignal,
+                                   QString::number(pkt.heartbeat), QStringLiteral("white"));
 
     for (int i = 0; i < 8; ++i) {
         auto lblT = findChild<QLabel*>(QString("lblTemp_%1").arg(i+1));
@@ -286,21 +290,11 @@ void canreceiverwidget::updateUi(const CanProbePacket &pkt,
     }
 }
 
-
-void canreceiverwidget::updateHeartbeat(quint8 hb, const QString& senderIp)
-{
-    StyleHelper::setLabelTextColor(ui->label_lifesignal,
-                                   QString::number(hb),
-                                   QString("white"));
-    StyleHelper::setLabelTextColor(ui->lblSourceIP, senderIp, QString("white"));
-
-}
-
 void canreceiverwidget::on_pushButton_startMonitor_clicked()
 {
-    if (!m_controller || m_monitoring) return;
+    if (m_monitoring) return;
 
-    m_monitoring = m_controller->startCanMonitoring();
+    m_monitoring = m_controller.startCanMonitoring();
     initCanStatusUi();
     if (!m_monitoring) {
         StyleHelper::setLabelTextColor(ui->label_status, tr("监听启动失败，请检查端口后重试"), QStringLiteral("red"));
@@ -313,9 +307,7 @@ void canreceiverwidget::on_pushButton_startMonitor_clicked()
 
 void canreceiverwidget::on_pushButton_stopMonitor_clicked()
 {
-    if (!m_controller) return;
-
-    m_controller->stopCanMonitoring();
+    m_controller.stopCanMonitoring();
 
     m_monitoring = false;
     initCanStatusUi();
