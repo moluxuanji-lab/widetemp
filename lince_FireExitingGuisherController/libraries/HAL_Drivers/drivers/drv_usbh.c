@@ -13,10 +13,12 @@
 #include "board.h"
 
 #define LOG_TAG       "drv.usb.host"
+#define DBG_LVL       DBG_INFO
 #include <drv_log.h>
 
 static HCD_HandleTypeDef stm32_hhcd_fs;
 static struct rt_completion urb_completion;
+static volatile rt_bool_t first_reset;
 static volatile rt_bool_t connect_status = RT_FALSE;
 
 void OTG_FS_IRQHandler(void)
@@ -31,6 +33,7 @@ void HAL_HCD_Connect_Callback(HCD_HandleTypeDef *hhcd)
     uhcd_t hcd = (uhcd_t)hhcd->pData;
     if (!connect_status)
     {
+        first_reset = RT_TRUE;
         connect_status = RT_TRUE;
         LOG_D("usb connected");
         rt_usbh_root_hub_connect_handler(hcd, OTG_FS_PORT, RT_FALSE);
@@ -50,129 +53,149 @@ void HAL_HCD_Disconnect_Callback(HCD_HandleTypeDef *hhcd)
 
 void HAL_HCD_HC_NotifyURBChange_Callback(HCD_HandleTypeDef *hhcd, uint8_t chnum, HCD_URBStateTypeDef urb_state)
 {
+    /* HAL reactivates these requests itself. Do not resubmit a live channel. */
+    if (urb_state == URB_NOTREADY)
+    {
+        if (hhcd->hc[chnum].state == HC_XACTERR || hhcd->hc[chnum].state == HC_DATATGLERR)
+            return;
+        if (hhcd->hc[chnum].ep_is_in &&
+            (hhcd->hc[chnum].ep_type == EP_TYPE_CTRL || hhcd->hc[chnum].ep_type == EP_TYPE_BULK))
+            return;
+    }
+
     rt_completion_done(&urb_completion);
 }
 
 static rt_err_t drv_reset_port(rt_uint8_t port)
 {
     LOG_D("reset port");
+    /* Some disks keep NAKing the first descriptor after a single reset.
+     * Prime the port only on attachment, before the first SETUP. */
+    if (first_reset)
+    {
+        first_reset = RT_FALSE;
+        HAL_HCD_ResetPort(&stm32_hhcd_fs);
+    }
     HAL_HCD_ResetPort(&stm32_hhcd_fs);
     return RT_EOK;
 }
 
+/* A timed out IN may still be reactivated by the HAL CHH handler.
+ * Keep SysTick and all non-USB interrupts running while waiting for halt. */
+static void abort_channel(upipe_t pipe)
+{
+    uint32_t USBx_BASE = (uint32_t)stm32_hhcd_fs.Instance;
+    rt_uint8_t ch = pipe->pipe_index;
+    uint32_t enabled = NVIC_GetEnableIRQ(OTG_FS_IRQn);
+    NVIC_DisableIRQ(OTG_FS_IRQn);
+    stm32_hhcd_fs.hc[ch].xfer_buff = RT_NULL;
+    stm32_hhcd_fs.hc[ch].xfer_len = 0;
+    stm32_hhcd_fs.hc[ch].state = HC_IDLE;
+    if (USBx_HC(ch)->HCCHAR & USB_OTG_HCCHAR_CHENA)
+    {
+        rt_tick_t start = rt_tick_get();
+        HAL_HCD_HC_Halt(&stm32_hhcd_fs, ch);
+        while ((USBx_HC(ch)->HCCHAR & USB_OTG_HCCHAR_CHENA) &&
+               rt_tick_get() - start < 2U)
+        {
+            /* HAL_HCD_HC_Halt can return before the hardware stops. */
+        }
+    }
+    if (USBx_HC(ch)->HCCHAR & USB_OTG_HCCHAR_CHENA)
+    {
+        /* Quarantine a stuck channel until the pipe is reopened. */
+        USBx_HC(ch)->HCINTMSK = 0;
+    }
+    else
+    {
+        /* Init clears pending channel interrupts before reuse. */
+        HAL_HCD_HC_Init(&stm32_hhcd_fs, ch, pipe->ep.bEndpointAddress,
+                        pipe->inst->address, USB_OTG_SPEED_FULL,
+                        pipe->ep.bmAttributes, pipe->ep.wMaxPacketSize);
+    }
+    if (enabled) NVIC_EnableIRQ(OTG_FS_IRQn);
+}
+
 static int drv_pipe_xfer(upipe_t pipe, rt_uint8_t token, void *buffer, int nbytes, int timeouts)
 {
-	int timeout = timeouts;
-    HCD_URBStateTypeDef urbstate;  
-    int status = 0;
-	int count = 0;    
-	uint8_t direction = (pipe->ep.bEndpointAddress & 0x80) >> 7;
-  
-	while (1)
+    rt_tick_t start = rt_tick_get();
+    uint32_t USBx_BASE = (uint32_t)stm32_hhcd_fs.Instance;
+
+    while (1)
     {
-        if (!connect_status)
-		{
-			pipe->status = UPIPE_STATUS_ERROR;
-			return -1;
-		}
-        switch(status)
-		{
-		case 0:
-            rt_completion_init(&urb_completion);
-            HAL_HCD_HC_SubmitRequest(&stm32_hhcd_fs,
-                                     pipe->pipe_index,
-                                     (pipe->ep.bEndpointAddress & 0x80) >> 7,
-                                     pipe->ep.bmAttributes,
-                                     token,
-                                     buffer,
-                                     nbytes,
-                                     0);
-			status = 1;
-		case 1:
-			if(rt_completion_wait(&urb_completion, timeout) != RT_EOK)
-			{
-				LOG_D("timeout!");
-				pipe->status = UPIPE_STATUS_ERROR;
-				return -1;
-			}
-			status = 2;
-		case 2:
-            rt_thread_mdelay(1);
-			urbstate = HAL_HCD_HC_GetURBState(&stm32_hhcd_fs, pipe->pipe_index);    
-			if(URB_DONE == urbstate)//DONE
-			{
-				pipe->status = UPIPE_STATUS_OK;
-				if (pipe->callback != RT_NULL)//中断传输中会用到
-				{
-					pipe->callback(pipe);
-				}                                        
-				if (direction)//IN
-				{
-					return HAL_HCD_HC_GetXferCount(&stm32_hhcd_fs, pipe->pipe_index);
-				}
-				return nbytes;//OUT
-			}                                    
-			else if(URB_IDLE == urbstate)//IDLE
-			{                                            
-				if (pipe->ep.bmAttributes == USB_EP_ATTR_INT)//中断传输中返回的NAK响应在服务程序中不更新URB_STATA，才会返回IDLE
-				{
-					rt_thread_delay((pipe->ep.bInterval * RT_TICK_PER_SECOND / 1000) > 0 ? (pipe->ep.bInterval * RT_TICK_PER_SECOND / 1000) : 1);
-					status = 0;
-					continue;    
-				}
-				status = 1;
-				continue;
-			}
-			else if(URB_NOTREADY == urbstate)//设备返回了NAK
-			{    
-				if (direction == 0) //out
-				{                                        
-					if ( ++count>50000 ) 
-					{                                                        
-						LOG_D("NAK");
-						pipe->status = UPIPE_STATUS_ERROR;
-						return -1;
-					}         
-					status = 0;//重发
-				}
-				else//in
-				{                                                                                          
-					status = 1;//继续等待
-				}                                                                                     
-				continue;                                            
-			}
-			else if(URB_NYET == urbstate)//高速设备上用
-			{
-				LOG_D("NYET");
-				pipe->status = UPIPE_STATUS_ERROR;
-				return -1;
-			}
-			else if(URB_ERROR == urbstate)//发送了out令牌及数据后，在规定规定时间设备没有回应，达到3次，多半是电气故障，如频率不对，线路干扰
-			{                          //发送了IN令牌后，但是设备没有任何回应，则会超时。
-				LOG_D("ERROR");                                         
-				pipe->status = UPIPE_STATUS_ERROR;
-				if (pipe->callback != RT_NULL)
-				{
-					pipe->callback(pipe);
-				}
-				return -1;
-			}
-			else if(URB_STALL == urbstate)//通道关闭，调试过程中很少遇到所以没有完善处理程序
-			{  
-				LOG_D("STALL");
-				pipe->status = UPIPE_STATUS_STALL;
-				if (pipe->callback != RT_NULL)
-				{
-					pipe->callback(pipe);
-				}
-				return -1;
-			}
-			else
-			{
-				LOG_D("ERR state");
-				return -1;                                     
-			}                            
-		}
+        rt_tick_t elapsed = rt_tick_get() - start;
+        if (!connect_status || !USBx_HC(pipe->pipe_index)->HCINTMSK ||
+            (timeouts >= 0 && elapsed >= (rt_tick_t)timeouts))
+        {
+            pipe->status = UPIPE_STATUS_ERROR;
+            return -1;
+        }
+        int timeout = timeouts < 0 ? RT_WAITING_FOREVER : timeouts - (int)elapsed;
+        rt_completion_init(&urb_completion);
+        HAL_HCD_HC_SubmitRequest(&stm32_hhcd_fs,
+                                 pipe->pipe_index,
+                                 (pipe->ep.bEndpointAddress & 0x80) >> 7,
+                                 pipe->ep.bmAttributes,
+                                 token,
+                                 buffer,
+                                 nbytes,
+                                 0);
+        rt_err_t result = rt_completion_wait(&urb_completion, timeout);
+        if (result != RT_EOK || !connect_status)
+        {
+            abort_channel(pipe);
+            pipe->status = UPIPE_STATUS_ERROR;
+            return -1;
+        }
+        if (HAL_HCD_HC_GetState(&stm32_hhcd_fs, pipe->pipe_index) == HC_STALL)
+        {
+            LOG_D("stall");
+            pipe->status = UPIPE_STATUS_STALL;
+            if (pipe->callback != RT_NULL)
+            {
+                pipe->callback(pipe);
+            }
+            return -1;
+        }
+        else if (HAL_HCD_HC_GetURBState(&stm32_hhcd_fs, pipe->pipe_index) == URB_ERROR)
+        {
+            LOG_D("error");
+            pipe->status = UPIPE_STATUS_ERROR;
+            if (pipe->callback != RT_NULL)
+            {
+                pipe->callback(pipe);
+            }
+            return -1;
+        }
+        else if (URB_DONE == HAL_HCD_HC_GetURBState(&stm32_hhcd_fs, pipe->pipe_index))
+        {
+            LOG_D("ok");
+            pipe->status = UPIPE_STATUS_OK;
+            if (pipe->callback != RT_NULL)
+            {
+                pipe->callback(pipe);
+            }
+            size_t size = HAL_HCD_HC_GetXferCount(&stm32_hhcd_fs, pipe->pipe_index);
+            if (pipe->ep.bEndpointAddress & 0x80)
+            {
+                return size;
+            }
+            return nbytes;
+        }
+
+        /* OUT NAK arrives after halt. Interrupt IN NAK can report URB_IDLE.
+         * Retry both within the same budget, including the polling interval. */
+        rt_tick_t delay = pipe->ep.bmAttributes == USB_EP_ATTR_INT ?
+            rt_tick_from_millisecond(pipe->ep.bInterval) : 1;
+        if (!delay) delay = 1;
+        elapsed = rt_tick_get() - start;
+        if (timeouts >= 0 && (elapsed >= (rt_tick_t)timeouts ||
+                              delay >= (rt_tick_t)timeouts - elapsed))
+        {
+            pipe->status = UPIPE_STATUS_ERROR;
+            return -1;
+        }
+        rt_thread_delay(delay);
     }
 }
 
@@ -289,4 +312,5 @@ int stm_usbh_register(void)
 
     return RT_EOK;
 }
-INIT_DEVICE_EXPORT(stm_usbh_register);
+/* Create /usb before enumerating a pre-inserted disk. */
+INIT_APP_EXPORT(stm_usbh_register);

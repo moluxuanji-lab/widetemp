@@ -46,32 +46,17 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
         ${PROJECT_SOURCES}
         maincontroller.h maincontroller.cpp
         networkmanager.h networkmanager.cpp
-        maincontroller.h maincontroller.cpp
         configmanager.h configmanager.cpp
         devicemodel.h
-        dataparser.h dataparser.cpp
-
-
-
-
-
-
-
-        devicehealthmonitor.h devicehealthmonitor.cpp
         stylehelper.h stylehelper.cpp
-
         canparser.h canparser.cpp
         canreceiver.h canreceiver.cpp
-
         cansender.h cansender.cpp
         cansenderwidget.h cansenderwidget.cpp cansenderwidget.ui
         canreceiverwidget.h canreceiverwidget.cpp canreceiverwidget.ui
-        firecontrolsender.h firecontrolsender.cpp
-        firecontrolwidget.h firecontrolwidget.cpp firecontrolwidget.ui
         tftpclientworker.h tftpclientworker.cpp
         tftpclientwidget.h tftpclientwidget.cpp tftpclientwidget.ui
         etherconfigwidget.h etherconfigwidget.cpp etherconfigwidget.ui
-
     )
 # Define target properties for Android with Qt 6 as:
 #    set_property(TARGET Widetemp APPEND PROPERTY QT_ANDROID_PACKAGE_SOURCE_DIR

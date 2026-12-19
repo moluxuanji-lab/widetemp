@@ -3,7 +3,6 @@
 
 #include <QMainWindow>
 #include "maincontroller.h"
-#include "devicemodel.h"
 
 class MainController;
 
@@ -29,22 +28,9 @@ private:
     bool m_contrastCheckQueued = false;
 #endif
 
-private slots:
-    void on_btnStart_clicked();
-    void on_btnStop_clicked();
-    void updateStatus(const QString &msg, bool started);
-
 private:
     Ui::MainWindow *ui;
     MainController *m_controller;
-    QString m_displayedDevice;
-    void updateDeviceStatus(const DeviceStatus &st);
-    void initStatusLabels();
-    int m_heartbeatCounter = 0;
-    int m_totalHeartbeat = 0;
-    QTimer m_heartbeatTimer;
-    void resetDeviceStatusUi();
-
 };
 
 #endif // MAINWINDOW_H

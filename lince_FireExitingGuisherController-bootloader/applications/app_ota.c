@@ -45,7 +45,6 @@ typedef struct cpu_info
 }cpu_t;
 
 static char file_buf[FILE_BUFF_SIZE] = {0};
-static const struct fal_partition * dl_part = RT_NULL;
 static cpu_t cpu_id;
 
 int __cpu_id_init()
@@ -73,13 +72,6 @@ static rt_err_t check_mount(){
     }
     
     return RT_ERROR;
-}
-
-static size_t get_file_size(FILE *f){
-    fseek(f, 0, SEEK_END);
-    size_t ret = ftell(f);
-    rewind(f);
-    return ret;
 }
 
 static rt_bool_t is_rbl_file(const char *filename)
@@ -120,57 +112,80 @@ static rt_err_t find_rbl_file(const char *dir_path, char *out_path, size_t out_s
     return ret;
 }
 
-static rt_err_t fw_load(const char* fw_path){
-    rt_err_t ret = RT_EOK;
-    char* recv_partition = DOWNLOAD_PART;
-    FILE *f = fopen(fw_path, "rd");
-    if(f == NULL){
+static rt_err_t fw_load(const char *fw_path)
+{
+    rt_err_t ret = RT_ERROR;
+    const struct fal_partition *dl_part;
+    long file_size;
+    size_t offset = 0;
+    size_t total_blocks;
+    FILE *f = fopen(fw_path, "rb");
+
+    if (f == NULL)
+    {
         LOG_E("Open file error!");
-        ret = RT_ERROR;
-        goto _exit;
+        return RT_ERROR;
     }
     dev_led_open(LOAD_LED);
-    size_t fw_file_size = get_file_size(f);
-    LOG_I("Firmware size: %d bytes", fw_file_size);
-    if ((dl_part = fal_partition_find(recv_partition)) == RT_NULL)
+
+    if (fseek(f, 0, SEEK_END) != 0)
     {
-        LOG_E("Partition (%s) find error!", recv_partition);
-        ret = RT_ERROR;
+        LOG_E("Cannot seek to end of firmware file");
         goto _exit;
     }
-    if(fw_file_size > dl_part->len){
-        LOG_E("Firmware too large! File(%d) > Partition(%d)", fw_file_size, dl_part->len);
-        ret = RT_ERROR;
-        goto _exit;
-    }
-    if (fal_partition_erase(dl_part, 0, fw_file_size) < 0)
+    file_size = ftell(f);
+    if (file_size <= 0 || fseek(f, 0, SEEK_SET) != 0)
     {
-        LOG_E("Partition (%s) erase error!", dl_part->name);
-        ret = RT_ERROR;
+        LOG_E("Invalid firmware size or cannot rewind file");
         goto _exit;
     }
-    int buff_block_len = fw_file_size / FILE_BUFF_SIZE;
-    int buff_block_count = 0;
-    size_t update_file_cur_size = 0;
-    do{
-        int read_size = fw_file_size > FILE_BUFF_SIZE ? FILE_BUFF_SIZE : fw_file_size;
-        fread(file_buf, 1, read_size, f);
-        if (fal_partition_write(dl_part, update_file_cur_size, (uint8_t*)file_buf, read_size) < 0)
+
+    dl_part = fal_partition_find(DOWNLOAD_PART);
+    if (dl_part == RT_NULL)
+    {
+        LOG_E("Partition (%s) find error!", DOWNLOAD_PART);
+        goto _exit;
+    }
+    if ((size_t)file_size > dl_part->len)
+    {
+        LOG_E("Firmware too large! File(%ld) > Partition(%lu)", file_size, (unsigned long)dl_part->len);
+        goto _exit;
+    }
+
+    LOG_I("Firmware size: %ld bytes", file_size);
+    total_blocks = ((size_t)file_size - 1) / FILE_BUFF_SIZE + 1;
+    while (offset < (size_t)file_size)
+    {
+        size_t remaining = (size_t)file_size - offset;
+        size_t requested = remaining > FILE_BUFF_SIZE ? FILE_BUFF_SIZE : remaining;
+        size_t received = fread(file_buf, 1, requested, f);
+        if (received != requested)
         {
-            LOG_E("Partition (%s) write error!", dl_part->name);
-            ret = RT_ERROR;
+            LOG_E("Firmware read failed at %lu: got %lu of %lu bytes",
+                  (unsigned long)offset, (unsigned long)received, (unsigned long)requested);
             goto _exit;
         }
-        update_file_cur_size += read_size;
-        fw_file_size -= read_size;
-        rt_kprintf("\r[%d/%d] downloading...", buff_block_count, buff_block_len);
-        buff_block_count++;
-    }while(fw_file_size != 0);
+
+        /* Preserve the previous download if the first block cannot be read. */
+        if (offset == 0 && fal_partition_erase(dl_part, 0, (size_t)file_size) < 0)
+        {
+            LOG_E("Partition (%s) erase error!", dl_part->name);
+            goto _exit;
+        }
+        if (fal_partition_write(dl_part, offset, (uint8_t *)file_buf, requested) != (int)requested)
+        {
+            LOG_E("Partition (%s) write error at %lu!", dl_part->name, (unsigned long)offset);
+            goto _exit;
+        }
+        rt_kprintf("\r[%lu/%lu] downloading...", (unsigned long)(offset / FILE_BUFF_SIZE + 1),
+                   (unsigned long)total_blocks);
+        offset += requested;
+    }
     rt_kprintf("\n");
-    
+    ret = RT_EOK;
+
 _exit:
-    if(f != NULL)
-        fclose(f);
+    fclose(f);
     dev_led_close(LOAD_LED);
     return ret;
 }

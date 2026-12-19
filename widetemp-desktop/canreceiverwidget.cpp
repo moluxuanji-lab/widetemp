@@ -299,11 +299,16 @@ void canreceiverwidget::updateHeartbeat(quint8 hb, const QString& senderIp)
 void canreceiverwidget::on_pushButton_startMonitor_clicked()
 {
     if (!m_controller || m_monitoring) return;
+
     m_monitoring = m_controller->startCanMonitoring();
     initCanStatusUi();
-    StyleHelper::setLabelTextColor(ui->label_status,
-                                   m_monitoring ? tr("已开始监控") : tr("监听启动失败"),
-                                   m_monitoring ? QStringLiteral("green") : QStringLiteral("red"));
+    if (!m_monitoring) {
+        StyleHelper::setLabelTextColor(ui->label_status, tr("监听启动失败，请检查端口后重试"), QStringLiteral("red"));
+        StyleHelper::setLabelTextColor(ui->label_CANtoUDP, tr("未监听"), QStringLiteral("gray"));
+        return;
+    }
+
+    StyleHelper::setLabelTextColor(ui->label_status, tr("已开始监控"), QStringLiteral("green"));
 }
 
 void canreceiverwidget::on_pushButton_stopMonitor_clicked()

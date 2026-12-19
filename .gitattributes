@@ -1,0 +1,4 @@
+# Keep the two firmware projects in the LF format written by uVision.
+# Leave vendored examples and other source files untouched.
+/lince_FireExitingGuisherController*/project.uvprojx text eol=lf
+/lince_FireExitingGuisherController*/project.uvoptx  text eol=lf
