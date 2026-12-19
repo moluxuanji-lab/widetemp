@@ -45,6 +45,7 @@ bool NetworkManager::startListeningCan(const QHostAddress& bindAddr, quint16 por
         qDebug() << "[NetworkManager] MCU→BMS监听启动:" << bindAddr.toString() << port;
     } else {
         qWarning() << "[NetworkManager] MCU→BMS监听启动失败:" << m_udpSocketCan->errorString();
+        stopListeningCan();
     }
     return ok;
 }

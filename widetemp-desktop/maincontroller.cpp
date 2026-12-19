@@ -20,7 +20,10 @@ bool MainController::startCanMonitoring()
     if (!cfg->mcuToBmsList().isEmpty())
         canPort = cfg->mcuToBmsList().first().port;
     QHostAddress bindAddr = QHostAddress::Any;
-    bool okCan = m_networkManager->startListeningCan(bindAddr, canPort);
+    const bool wasListening = m_networkManager->isListeningCan();
+    const bool okCan = m_networkManager->startListeningCan(bindAddr, canPort);
+    if (!wasListening || !okCan)
+        m_canReceiver->resetSession();
     emit signalStatusChanged(okCan
                                  ? QString("CAN监听已启动 port=%1").arg(canPort)
                                  : "CAN监听启动失败");
@@ -29,7 +32,8 @@ bool MainController::startCanMonitoring()
 
 void MainController::stopCanMonitoring()
 {
-    m_networkManager->stopListeningCan(); // 只关 CAN socket
+    m_networkManager->stopListeningCan();
+    m_canReceiver->resetSession();
     emit signalStatusChanged("CAN监听已停止");
 }
 
