@@ -314,9 +314,9 @@ class FirmwareArtifacts(unittest.TestCase):
                         self.assertIn(f"-DCURL_DIR={root / 'build/curl/install/lib/cmake/CURL'}", args)
                 elif args[0] == Path("qt/bin/windeployqt.exe"):
                     self.assertIn("--compiler-runtime", args)
-                    for name in ("Qt6Core.dll", "Qt6Widgets.dll", "Qt6Network.dll",
-                                 "platforms/qwindows.dll", "libstdc++-6.dll", "Qt6Sql.dll",
-                                 "sqldrivers/qsqlite.dll"):
+                    for name in ("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll",
+                                 "Qt6Sql.dll", "platforms/qwindows.dll", "sqldrivers/qsqlite.dll",
+                                 "libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll"):
                         path = args[-1].parent / name
                         path.parent.mkdir(exist_ok=True)
                         path.write_bytes(b"dll")

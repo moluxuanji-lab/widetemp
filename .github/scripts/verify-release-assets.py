@@ -36,11 +36,16 @@ REQUIRED_ZIP_ENTRIES = (
     "README.md",
     "LICENSE",
     "LICENSE-libcurl.txt",
+    "Qt6Core.dll",
+    "Qt6Gui.dll",
     "Qt6Widgets.dll",
-    "platforms/qwindows.dll",
-    "libstdc++-6.dll",
+    "Qt6Network.dll",
     "Qt6Sql.dll",
+    "platforms/qwindows.dll",
     "sqldrivers/qsqlite.dll",
+    "libstdc++-6.dll",
+    "libgcc_s_seh-1.dll",
+    "libwinpthread-1.dll",
 )
 
 
