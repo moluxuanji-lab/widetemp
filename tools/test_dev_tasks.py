@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import runpy
 import struct
 from tempfile import TemporaryDirectory
@@ -379,17 +380,38 @@ class FirmwareArtifacts(unittest.TestCase):
                 self.assertEqual(collect.call_args.args[3], "elf")
 
     def test_release_desktop_missing_dll_without_source_archive(self):
-        with TemporaryDirectory() as tmp, patch.object(release, "ROOT", Path(tmp)), \
-                patch.object(release.dev, "prepare_curl"), patch.object(release, "run"):
-            work = Path(tmp)
-            for name in ("README.md", "LICENSE", "qt/Widetemp.exe", "build/curl/install/LICENSE-libcurl.txt"):
-                path = work / name
-                path.parent.mkdir(exist_ok=True, parents=True)
-                path.write_bytes(b"data")
-            with self.assertRaisesRegex(RuntimeError, "Qt6Core.dll"):
-                release.desktop(work, dict(qt="qt", mingw="mingw", cmake="cmake"), {})
-            self.assertEqual((work / "windows/LICENSE-libcurl.txt").read_bytes(), b"data")
-            self.assertFalse((work / release.DESKTOP).exists())
+        required_dlls = (
+            "Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll",
+            "Qt6Sql.dll", "platforms/qwindows.dll", "sqldrivers/qsqlite.dll",
+            "libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll",
+        )
+        for omit in required_dlls:
+            for mode in ("missing", "empty"):
+                with self.subTest(omit=omit, mode=mode), TemporaryDirectory() as tmp, \
+                        patch.object(release, "ROOT", Path(tmp)), \
+                        patch.object(release.dev, "prepare_curl"):
+                    work = Path(tmp)
+                    for name in ("README.md", "LICENSE", "qt/Widetemp.exe",
+                                 "build/curl/install/LICENSE-libcurl.txt"):
+                        path = work / name
+                        path.parent.mkdir(exist_ok=True, parents=True)
+                        path.write_bytes(b"data")
+
+                    def fake_run(*args, _omit=omit, _mode=mode, **kwargs):
+                        if args[0] == Path("qt/bin/windeployqt.exe"):
+                            out_dir = args[-1].parent
+                            for name in required_dlls:
+                                if name == _omit and _mode == "missing":
+                                    continue
+                                dll = out_dir / name
+                                dll.parent.mkdir(exist_ok=True, parents=True)
+                                dll.write_bytes(b"" if name == _omit else b"dll")
+
+                    with patch.object(release, "run", side_effect=fake_run):
+                        with self.assertRaisesRegex(RuntimeError, re.escape(omit)):
+                            release.desktop(work, dict(qt="qt", mingw="mingw", cmake="cmake"), {})
+                    self.assertEqual((work / "windows/LICENSE-libcurl.txt").read_bytes(), b"data")
+                    self.assertFalse((work / release.DESKTOP).exists())
 
     def test_redirected_outputs(self):
         with TemporaryDirectory() as tmp:

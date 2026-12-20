@@ -9,8 +9,8 @@ import re
 import struct
 import sys
 import zipfile
+import zlib
 from pathlib import Path
-from zlib import crc32
 
 RBL_HEADER_FORMAT = "<4sHHI16s24s24sIIII"
 RBL_HEADER_SIZE = 96
@@ -19,6 +19,11 @@ RBL_MAGIC = b"RBL\x00"
 QBOOT_ALGO_CMPRS_QUICKLZ = 0x0200
 QBOOT_ALGO2_VERIFY_CRC = 0x0001
 APP_PARTITION_SIZE = 384 * 1024
+
+SLOTS = {
+    "application": (0x08020000, 0x08080000),
+    "bootloader": (0x08000000, 0x08020000),
+}
 
 REQUIRED_ASSETS = (
     "application.bin",
@@ -50,7 +55,7 @@ REQUIRED_ZIP_ENTRIES = (
 
 
 def crc(data: bytes) -> int:
-    return crc32(data) & 0xFFFFFFFF
+    return zlib.crc32(data) & 0xFFFFFFFF
 
 
 def text(field: bytes) -> str:
@@ -65,6 +70,105 @@ def check_assets(release: Path) -> list:
             problems.append(f"missing release asset: {name}")
         elif path.stat().st_size == 0:
             problems.append(f"empty release asset: {name}")
+    return problems
+
+
+def parse_intel_hex(content: str, name: str, lo: int, hi: int) -> bytes:
+    """Parse Intel HEX records and reconstruct a contiguous image in [lo, hi]."""
+    base = 0
+    saw_eof = False
+    segments = []
+
+    for lineno, raw_line in enumerate(content.splitlines(), 1):
+        line = raw_line.strip()
+        if not line:
+            continue
+        if saw_eof:
+            raise ValueError(f"{name}: record after EOF on line {lineno}")
+        if not line.startswith(":"):
+            raise ValueError(f"{name}: invalid Intel HEX prefix on line {lineno}")
+        body = line[1:]
+        if len(body) < 10 or len(body) % 2 != 0:
+            raise ValueError(f"{name}: invalid Intel HEX length on line {lineno}")
+        try:
+            raw = bytes.fromhex(body)
+        except ValueError as error:
+            raise ValueError(f"{name}: invalid hexadecimal data on line {lineno}: {error}") from error
+        count = raw[0]
+        if len(raw) != count + 5:
+            raise ValueError(f"{name}: byte count mismatch on line {lineno}")
+        if (sum(raw) & 0xFF) != 0:
+            raise ValueError(f"{name}: checksum mismatch on line {lineno}")
+
+        addr = (raw[1] << 8) | raw[2]
+        rtype = raw[3]
+        data = raw[4:-1]
+        if rtype == 0x00:
+            start = base + addr
+            end = start + len(data)
+            if len(data) > 0:
+                if start < lo or end > hi:
+                    raise ValueError(
+                        f"{name}: address 0x{start:08X}..0x{end:08X} outside 0x{lo:08X}..0x{hi:08X} on line {lineno}"
+                    )
+                segments.append((start, data))
+        elif rtype == 0x01:
+            if count != 0 or addr != 0:
+                raise ValueError(f"{name}: malformed EOF record on line {lineno}")
+            saw_eof = True
+        elif rtype == 0x02:
+            if count != 2 or addr != 0:
+                raise ValueError(f"{name}: malformed extended segment address on line {lineno}")
+            base = ((data[0] << 8) | data[1]) << 4
+        elif rtype == 0x04:
+            if count != 2 or addr != 0:
+                raise ValueError(f"{name}: malformed extended linear address on line {lineno}")
+            base = ((data[0] << 8) | data[1]) << 16
+        elif rtype in (0x03, 0x05):
+            if count != 4 or addr != 0:
+                raise ValueError(f"{name}: malformed start address record on line {lineno}")
+        else:
+            raise ValueError(f"{name}: unsupported record type 0x{rtype:02X} on line {lineno}")
+
+    if not saw_eof:
+        raise ValueError(f"{name}: missing EOF record")
+    if not segments:
+        raise ValueError(f"{name}: contains no data records")
+
+    segments.sort(key=lambda item: item[0])
+    if segments[0][0] != lo:
+        raise ValueError(f"{name}: starts at 0x{segments[0][0]:08X}, expected 0x{lo:08X}")
+    image = bytearray()
+    for start, data in segments:
+        gap = start - lo - len(image)
+        if gap < 0:
+            raise ValueError(f"{name}: overlapping data records at 0x{start:08X}")
+        if gap > 0:
+            image.extend(bytes(gap))
+        image.extend(data)
+    return bytes(image)
+
+
+def check_hex(release: Path) -> list:
+    problems = []
+    for target, (lo, hi) in SLOTS.items():
+        hex_name = f"{target}.hex"
+        bin_name = f"{target}.bin"
+        try:
+            content = (release / hex_name).read_bytes().decode("ascii")
+        except (OSError, UnicodeDecodeError) as error:
+            problems.append(f"{hex_name}: cannot read as ASCII Intel HEX: {error}")
+            continue
+        try:
+            reconstructed = parse_intel_hex(content, hex_name, lo, hi)
+        except ValueError as error:
+            problems.append(str(error))
+            continue
+        binary = (release / bin_name).read_bytes()
+        if reconstructed != binary:
+            problems.append(
+                f"{hex_name}: payload ({len(reconstructed)} bytes) does not match {bin_name} ({len(binary)} bytes)"
+            )
     return problems
 
 
@@ -106,18 +210,47 @@ def check_rbl(release: Path, expected_version, product_code) -> list:
     return problems
 
 
+def _is_unsafe_zip_path(norm: str) -> bool:
+    if not norm or "\x00" in norm or norm.startswith("/"):
+        return True
+    parts = norm.split("/")
+    if ":" in parts[0]:
+        return True
+    return any(part == ".." for part in parts)
+
+
 def check_zip(release: Path) -> list:
     path = release / "widetemp-windows-x64.zip"
+    sizes = {}
+    problems = []
     try:
         with zipfile.ZipFile(path) as archive:
-            bad = archive.testzip()
-            if bad is not None:
-                return [f"widetemp-windows-x64.zip entry fails its CRC-32: {bad}"]
-            sizes = {info.filename.replace("\\", "/"): info.file_size for info in archive.infolist()}
-    except zipfile.BadZipFile as error:
+            for info in archive.infolist():
+                norm = info.filename.replace("\\", "/")
+                if _is_unsafe_zip_path(norm):
+                    problems.append(f"widetemp-windows-x64.zip contains unsafe path: {info.filename}")
+                    continue
+                if norm.endswith("/"):
+                    continue
+                if norm in sizes:
+                    problems.append(f"widetemp-windows-x64.zip contains duplicate entry: {norm}")
+                    continue
+                actual = 0
+                with archive.open(info, "r") as stream:
+                    while True:
+                        chunk = stream.read(65536)
+                        if not chunk:
+                            break
+                        actual += len(chunk)
+                if actual != info.file_size:
+                    problems.append(
+                        f"widetemp-windows-x64.zip entry size mismatch for {norm}: {actual} != {info.file_size}"
+                    )
+                    continue
+                sizes[norm] = actual
+    except (zipfile.BadZipFile, zlib.error, RuntimeError, NotImplementedError, OSError) as error:
         return [f"widetemp-windows-x64.zip is not a valid zip file: {error}"]
 
-    problems = []
     for name in REQUIRED_ZIP_ENTRIES:
         if name not in sizes:
             problems.append(f"widetemp-windows-x64.zip is missing {name}")
@@ -149,6 +282,7 @@ def main(argv=None) -> int:
                 product = read_product_code(args.boot_config)
             except (OSError, ValueError) as error:
                 problems.append(str(error))
+        problems += check_hex(args.release_dir)
         problems += check_rbl(args.release_dir, args.expected_version, product)
         problems += check_zip(args.release_dir)
 

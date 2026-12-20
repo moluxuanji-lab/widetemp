@@ -5,12 +5,14 @@ import re
 import struct
 import tempfile
 import unittest
+import warnings
 import zipfile
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from zlib import crc32
 
 ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW_DIR = ROOT / ".github" / "workflows"
 SPEC = importlib.util.spec_from_file_location(
     "verify_release_assets", ROOT / ".github" / "scripts" / "verify-release-assets.py")
 verify = importlib.util.module_from_spec(SPEC)
@@ -18,6 +20,9 @@ SPEC.loader.exec_module(verify)
 
 VERSION = "v1.2.3"
 PRODUCT = "WTEMP01"
+APP_BASE = 0x08020000
+BOOT_BASE = 0x08000000
+APP_MAX_RAW = 384 * 1024 - 96
 
 # Independent expected lists: never generate test fixtures from the verifier's constants.
 EXPECTED_ASSETS = (
@@ -49,45 +54,72 @@ EXPECTED_ZIP_ENTRIES = (
     "LICENSE-libcurl.txt",
 ) + EXPECTED_RUNTIME_DLLS
 
-WORKFLOW_FILES = (
-    "ci-pipeline.yml",
-    "pr-check.yml",
-    "build-release.yml",
-    "mirror-gitee.yml",
-)
 ACTION_REF_RE = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}\s+#\s+v\d\S*$")
 LOCAL_REUSABLE_RE = re.compile(r"^\./\.github/workflows/([\w.-]+\.ya?ml)$")
+IGNORE_ERR_RE = re.compile(r"\|\|\s*(?:true|:)(?:\s|$|;)")
 
 
 def crc(data):
     return crc32(data) & 0xFFFFFFFF
 
 
-def build_rbl(app, version=VERSION, product=PRODUCT, part="app", raw_size=None,
+def _ihex_line(addr, rtype, data):
+    raw = bytes([len(data), (addr >> 8) & 0xFF, addr & 0xFF, rtype]) + data
+    chk = (-sum(raw)) & 0xFF
+    return ":" + (raw + bytes([chk])).hex().upper()
+
+
+def build_hex(data, base_addr, start_addr=None):
+    lines = []
+    upper = None
+    for offset in range(0, len(data), 16):
+        addr = base_addr + offset
+        cur_upper = (addr >> 16) & 0xFFFF
+        if cur_upper != upper:
+            upper = cur_upper
+            lines.append(_ihex_line(0, 0x04, struct.pack(">H", upper)))
+        lines.append(_ihex_line(addr & 0xFFFF, 0x00, data[offset:offset + 16]))
+    if start_addr is not None:
+        lines.append(_ihex_line(0, 0x05, struct.pack(">I", start_addr)))
+    lines.append(_ihex_line(0, 0x01, b""))
+    return ("\n".join(lines) + "\n").encode("ascii")
+
+
+def build_rbl(app, version=VERSION, product=PRODUCT, part="app", magic=b"RBL",
+              algo=0x0200, algo2=0x0001, raw_size=None, raw_crc=None,
               payload=None, corrupt_header=False, corrupt_payload=False):
     payload = bytes(range(64)) if payload is None else payload
     package_crc = crc(payload) ^ (1 if corrupt_payload else 0)
     header = struct.pack(
-        "<4sHHI16s24s24sIIII", b"RBL", 0x0200, 0x0001, 1700000000,
+        "<4sHHI16s24s24sIIII", magic, algo, algo2, 1700000000,
         part.encode("ascii"), version.encode("ascii"), product.encode("ascii"),
-        package_crc, crc(app), len(app) if raw_size is None else raw_size, len(payload))
+        package_crc, crc(app) if raw_crc is None else raw_crc,
+        len(app) if raw_size is None else raw_size, len(payload))
     header_crc = crc(header) ^ (1 if corrupt_header else 0)
     return header + struct.pack("<I", header_crc) + payload
 
 
-def build_zip(path, missing=(), empty=()):
-    with zipfile.ZipFile(path, "w") as archive:
+def build_zip(path, missing=(), empty=(), backslash=False, extra=(), compression=zipfile.ZIP_STORED):
+    with zipfile.ZipFile(path, "w", compression=compression) as archive:
         for name in EXPECTED_ZIP_ENTRIES:
             if name in missing:
                 continue
-            archive.writestr(name, b"" if name in empty else b"content of " + name.encode("ascii"))
+            arcname = name.replace("/", "\\") if backslash else name
+            content = b"" if name in empty else (b"content of " + name.encode("ascii")) * 4
+            archive.writestr(arcname, content)
+        for arcname, content in extra:
+            archive.writestr(arcname, content)
 
 
 def build_release(root, **rbl_options):
     app = bytes(range(256)) * 4
-    for name in EXPECTED_ASSETS:
-        if name not in ("application.rbl", "widetemp-windows-x64.zip"):
-            (root / name).write_bytes(app if name == "application.bin" else b"data " + name.encode("ascii"))
+    boot = bytes(range(255, -1, -1)) * 2
+    (root / "application.bin").write_bytes(app)
+    (root / "application.hex").write_bytes(build_hex(app, APP_BASE, start_addr=APP_BASE + 1))
+    (root / "application.elf").write_bytes(b"data application.elf")
+    (root / "bootloader.bin").write_bytes(boot)
+    (root / "bootloader.hex").write_bytes(build_hex(boot, BOOT_BASE, start_addr=BOOT_BASE + 1))
+    (root / "bootloader.elf").write_bytes(b"data bootloader.elf")
     (root / "application.rbl").write_bytes(build_rbl(app, **rbl_options))
     build_zip(root / "widetemp-windows-x64.zip")
     return app
@@ -101,7 +133,24 @@ def run(root, *extra):
 
 
 def _strip_comment(value):
-    return value.split(" #", 1)[0].strip()
+    text = str(value)
+    in_quote = None
+    for idx, ch in enumerate(text):
+        if ch in ("'", '"'):
+            if in_quote == ch:
+                in_quote = None
+            elif in_quote is None:
+                in_quote = ch
+        elif ch == "#" and in_quote is None and (idx == 0 or text[idx - 1].isspace()):
+            return text[:idx].strip()
+    return text.strip()
+
+
+def _unquote(value):
+    cleaned = _strip_comment(value)
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ("'", '"'):
+        return cleaned[1:-1]
+    return cleaned
 
 
 def _parse_block(lines, start, indent):
@@ -242,39 +291,122 @@ def parse_workflow(text):
     return data
 
 
-def _needs_list(value):
+def _string_list(value):
     if value is None:
         return []
     if isinstance(value, list):
-        return [_strip_comment(str(x)) for x in value]
-    text = str(value).strip()
+        return [_unquote(x) for x in value]
+    text = _strip_comment(value)
     if text.startswith("[") and text.endswith("]"):
-        return [item.strip() for item in text[1:-1].split(",") if item.strip()]
-    return [text]
+        return [_unquote(item) for item in text[1:-1].split(",") if item.strip()]
+    return [_unquote(text)]
+
+
+def _normalize_if(expr):
+    if expr is None:
+        return None
+    cleaned = _strip_comment(expr)
+    wrapped = re.fullmatch(r"\$\{\{\s*(.*?)\s*\}\}", cleaned)
+    return wrapped.group(1).strip() if wrapped else cleaned
 
 
 def _effective_if(expr, allowed_ifs):
-    if expr is None:
+    norm = _normalize_if(expr)
+    if norm is None:
         return True
-    cleaned = _strip_comment(str(expr)).strip()
-    return cleaned in allowed_ifs
+    return norm in allowed_ifs
 
 
-def _find_step(steps, required_tokens, allowed_ifs=(), action_prefix=None):
+def _continues(step):
+    val = step.get("continue-on-error")
+    if val is None:
+        return False
+    return _normalize_if(val).lower() != "false"
+
+
+def _active_commands(script):
+    """Return logical non-comment shell lines with bash backslash continuations joined."""
+    commands = []
+    pending = ""
+    for raw in script.splitlines():
+        stripped = raw.strip()
+        if not pending and (not stripped or stripped.startswith("#")):
+            continue
+        if stripped.endswith("\\") and not stripped.endswith("\\\\"):
+            pending += stripped[:-1].rstrip() + " "
+            continue
+        line = (pending + stripped).strip()
+        pending = ""
+        if line and not line.startswith("#"):
+            commands.append(line)
+    if pending.strip():
+        commands.append(pending.strip())
+    return commands
+
+
+def _has_active_command(cmds, required_tokens, reject_ignore_error=True):
+    for cmd in cmds:
+        if all(token in cmd for token in required_tokens):
+            if reject_ignore_error and IGNORE_ERR_RE.search(cmd):
+                return False
+            return True
+    return False
+
+
+def _has_pwsh_exit_check(cmds, prefix):
+    for idx, cmd in enumerate(cmds):
+        if cmd.startswith(prefix):
+            if IGNORE_ERR_RE.search(cmd):
+                return False
+            if idx + 1 >= len(cmds):
+                return False
+            nxt = cmds[idx + 1]
+            return "$LASTEXITCODE" in nxt and "exit" in nxt
+    return False
+
+
+def _check_permissions(label, perms, allow_contents_write=False):
+    errors = []
+    if perms is None:
+        return errors
+    if isinstance(perms, str):
+        val = _unquote(perms).lower()
+        if val == "write-all":
+            errors.append(f"{label}: forbidden permissions: write-all")
+        elif val != "read-all" and val != "{}":
+            errors.append(f"{label}: unexpected permissions string '{val}'")
+        return errors
+    if not isinstance(perms, dict):
+        errors.append(f"{label}: invalid permissions block")
+        return errors
+    for scope, level in perms.items():
+        lvl = _unquote(level).lower()
+        if lvl == "write":
+            if allow_contents_write and scope == "contents":
+                continue
+            errors.append(f"{label}: forbidden write permission '{scope}: write'")
+        elif lvl not in ("read", "none"):
+            errors.append(f"{label}: unexpected permission '{scope}: {lvl}'")
+    return errors
+
+
+def _find_step(steps, predicate, allowed_ifs=(), action_prefix=None):
     for index, step in enumerate(steps):
         if not isinstance(step, dict):
             continue
+        if _continues(step):
+            continue
+        if not _effective_if(step.get("if"), allowed_ifs):
+            continue
         if action_prefix is not None:
             uses = str(step.get("uses", "")).strip()
-            if uses.startswith(action_prefix) and _effective_if(step.get("if"), allowed_ifs):
+            if uses.startswith(action_prefix):
                 return index, step
             continue
         if "run" not in step:
             continue
-        if not _effective_if(step.get("if"), allowed_ifs):
-            continue
-        body = step["run"]
-        if all(token in body for token in required_tokens):
+        cmds = _active_commands(step["run"])
+        if predicate(cmds):
             return index, step
     return None, None
 
@@ -290,8 +422,14 @@ def validate_workflows(workflows):
     if errors:
         return errors
 
-    # 1. Pin every action reference and verify local reusable workflow targets exist.
+    # 1. Pin every action reference and forbid write-all / unexpected write permissions.
     for name, wf in parsed.items():
+        top_perms = wf.get("permissions")
+        if name in ("pr-check.yml", "build-release.yml", "ci-pipeline.yml"):
+            if not isinstance(top_perms, dict) or _unquote(top_perms.get("contents", "")).lower() != "read":
+                errors.append(f"{name}: top-level permissions must declare contents: read")
+        errors += _check_permissions(name, top_perms, allow_contents_write=False)
+
         jobs = wf.get("jobs") or {}
         if not isinstance(jobs, dict) or not jobs:
             errors.append(f"{name}: missing jobs")
@@ -299,6 +437,8 @@ def validate_workflows(workflows):
         for job_id, job in jobs.items():
             if not isinstance(job, dict):
                 continue
+            allow_write = (name == "build-release.yml" and job_id == "release")
+            errors += _check_permissions(f"{name} job '{job_id}'", job.get("permissions"), allow_contents_write=allow_write)
             if "uses" in job:
                 ref = str(job["uses"]).strip()
                 match = LOCAL_REUSABLE_RE.match(ref)
@@ -314,7 +454,7 @@ def validate_workflows(workflows):
                     if not ACTION_REF_RE.match(ref):
                         errors.append(f"{name} job '{job_id}': unpinned action '{ref}'")
 
-    # 2. Entry workflows, concurrency strategies, and permissions.
+    # 2. Entry workflows, concurrency strategies, and release job.
     pr = parsed.get("pr-check.yml")
     if pr is None:
         errors.append("missing pr-check.yml")
@@ -323,13 +463,13 @@ def validate_workflows(workflows):
         if not isinstance(on_cfg, dict) or set(on_cfg) != {"pull_request"}:
             errors.append("pr-check.yml: must trigger only on pull_request")
         conc = pr.get("concurrency") or {}
-        if _strip_comment(str(conc.get("cancel-in-progress", ""))).lower() != "true":
+        if _unquote(conc.get("cancel-in-progress", "")).lower() != "true":
             errors.append("pr-check.yml: concurrency must set cancel-in-progress: true")
         if "queue" in conc:
             errors.append("pr-check.yml: concurrency must not combine queue with cancel-in-progress: true")
-        if "contents: write" in workflows.get("pr-check.yml", ""):
-            errors.append("pr-check.yml: must remain read-only")
         ci_job = (pr.get("jobs") or {}).get("ci") or {}
+        if ci_job.get("if") is not None:
+            errors.append("pr-check.yml: job 'ci' must not have an if condition")
         if str(ci_job.get("uses", "")).strip() != "./.github/workflows/ci-pipeline.yml":
             errors.append("pr-check.yml: job 'ci' must call ./.github/workflows/ci-pipeline.yml")
         if "timeout-minutes" in ci_job:
@@ -344,33 +484,35 @@ def validate_workflows(workflows):
             errors.append("build-release.yml: must trigger on push and not pull_request")
         else:
             push = on_cfg.get("push") or {}
-            branches = _needs_list(push.get("branches"))
-            tags = _needs_list(push.get("tags"))
+            branches = _string_list(push.get("branches"))
+            tags = _string_list(push.get("tags"))
             if "main" not in branches:
                 errors.append("build-release.yml: push.branches must include main")
-            if not any("v*" in t for t in tags):
-                errors.append("build-release.yml: push.tags must include v*")
+            if "v*" not in tags:
+                errors.append("build-release.yml: push.tags must include exact 'v*'")
         conc = build.get("concurrency") or {}
-        if _strip_comment(str(conc.get("queue", ""))) != "max":
+        if _unquote(conc.get("queue", "")) != "max":
             errors.append("build-release.yml: concurrency must set queue: max")
-        if _strip_comment(str(conc.get("cancel-in-progress", ""))).lower() == "true":
+        if _unquote(conc.get("cancel-in-progress", "")).lower() == "true":
             errors.append("build-release.yml: concurrency must not combine queue: max with cancel-in-progress: true")
         jobs = build.get("jobs") or {}
         ci_job = jobs.get("ci") or {}
+        if ci_job.get("if") is not None:
+            errors.append("build-release.yml: job 'ci' must not have an if condition")
         if str(ci_job.get("uses", "")).strip() != "./.github/workflows/ci-pipeline.yml":
             errors.append("build-release.yml: job 'ci' must call ./.github/workflows/ci-pipeline.yml")
         release = jobs.get("release") or {}
-        if "ci" not in _needs_list(release.get("needs")):
+        if "ci" not in _string_list(release.get("needs")):
             errors.append("build-release.yml: job 'release' must depend on ci")
-        if _strip_comment(str(release.get("if", ""))) != "startsWith(github.ref, 'refs/tags/v')":
+        if _normalize_if(release.get("if")) != "startsWith(github.ref, 'refs/tags/v')":
             errors.append("build-release.yml: job 'release' must guard on v* tag ref")
         if not re.fullmatch(r"\d+", _strip_comment(str(release.get("timeout-minutes", "")))):
             errors.append("build-release.yml: job 'release' must set numeric timeout-minutes")
         rel_perms = release.get("permissions") or {}
-        if _strip_comment(str(rel_perms.get("contents", ""))) != "write":
+        if not isinstance(rel_perms, dict) or _unquote(rel_perms.get("contents", "")).lower() != "write":
             errors.append("build-release.yml: job 'release' must declare contents: write")
-        dl_idx, _ = _find_step(release.get("steps") or [], (), action_prefix="actions/download-artifact@")
-        pub_idx, _ = _find_step(release.get("steps") or [], ("gh release",))
+        dl_idx, _ = _find_step(release.get("steps") or [], lambda _: True, action_prefix="actions/download-artifact@")
+        pub_idx, _ = _find_step(release.get("steps") or [], lambda c: _has_active_command(c, ("gh release",)))
         if dl_idx is None or pub_idx is None or dl_idx >= pub_idx:
             errors.append("build-release.yml: job 'release' must download artifacts before gh release")
 
@@ -382,36 +524,47 @@ def validate_workflows(workflows):
         on_cfg = pipe.get("on")
         if not isinstance(on_cfg, dict) or set(on_cfg) != {"workflow_call"}:
             errors.append("ci-pipeline.yml: must trigger only on workflow_call")
-        if "contents: write" in workflows.get("ci-pipeline.yml", ""):
-            errors.append("ci-pipeline.yml: must remain read-only")
         jobs = pipe.get("jobs") or {}
         for jname in ("firmware", "windows", "verify-release"):
             job = jobs.get(jname)
             if not isinstance(job, dict):
                 errors.append(f"ci-pipeline.yml: missing job '{jname}'")
                 continue
+            if job.get("if") is not None:
+                errors.append(f"ci-pipeline.yml: job '{jname}' must not have an if condition")
             if not re.fullmatch(r"\d+", _strip_comment(str(job.get("timeout-minutes", "")))):
                 errors.append(f"ci-pipeline.yml: job '{jname}' must set numeric timeout-minutes")
 
         # firmware job
         fw = jobs.get("firmware") or {}
         fw_steps = fw.get("steps") or []
-        fw_upload, _ = _find_step(fw_steps, (), action_prefix="actions/upload-artifact@")
+        fw_upload, _ = _find_step(fw_steps, lambda _: True, action_prefix="actions/upload-artifact@")
         if fw_upload is None:
             errors.append("ci-pipeline.yml firmware: missing upload-artifact step")
         fw_allowed = ("matrix.target == 'application'",)
         fw_checks = [
-            ("Python tests", ("tools/test_dev_tasks.py", "tools/test_dev_guards.py", "tools/test_release_assets.py")),
-            ("USB host tests", ("tests/usb-host/run.py",)),
-            ("config storage regressions", ("cmake -S tests/modbus/config-shadow", "cmake --build", "ctest --test-dir build/config-storage-ci")),
-            ("TFTP policy regressions", ("cmake -S tests/tftp-policy", "cmake --build", "ctest --test-dir build/tftp-policy-ci")),
-            ("Modbus counters test", ("tests/modbus/server_counters_test.py",)),
-            ("ELF/BIN pairing", ("tools/attach.py pair",)),
-            ("OTA packaging", (".github/scripts/package-ota.py",)),
+            ("Python tests", (), lambda c: all(
+                _has_active_command(c, (t,)) for t in
+                ("tools/test_dev_tasks.py", "tools/test_dev_guards.py", "tools/test_release_assets.py")
+            )),
+            ("USB host tests", (), lambda c: _has_active_command(c, ("tests/usb-host/run.py",))),
+            ("config storage regressions", (), lambda c: (
+                _has_active_command(c, ("cmake -S tests/modbus/config-shadow",))
+                and _has_active_command(c, ("cmake --build build/config-storage-ci",))
+                and _has_active_command(c, ("ctest --test-dir build/config-storage-ci", "--no-tests=error"))
+            )),
+            ("TFTP policy regressions", (), lambda c: (
+                _has_active_command(c, ("cmake -S tests/tftp-policy",))
+                and _has_active_command(c, ("cmake --build build/tftp-policy-ci",))
+                and _has_active_command(c, ("ctest --test-dir build/tftp-policy-ci", "--no-tests=error"))
+            )),
+            ("Modbus counters test", (), lambda c: _has_active_command(c, ("tests/modbus/server_counters_test.py",))),
+            ("ELF/BIN pairing", ("no_app_filter",), lambda c: _has_active_command(c, ("tools/attach.py pair",))),
+            ("OTA packaging", (), lambda c: _has_active_command(c, (".github/scripts/package-ota.py",))),
         ]
-        for label, tokens in fw_checks:
-            allowed = () if label == "ELF/BIN pairing" else fw_allowed
-            idx, _ = _find_step(fw_steps, tokens, allowed_ifs=allowed)
+        for label, flags, pred in fw_checks:
+            allowed = () if "no_app_filter" in flags else fw_allowed
+            idx, _ = _find_step(fw_steps, pred, allowed_ifs=allowed)
             if idx is None:
                 errors.append(f"ci-pipeline.yml firmware: missing or disabled {label} step")
             elif fw_upload is not None and idx >= fw_upload:
@@ -420,18 +573,37 @@ def validate_workflows(workflows):
         # windows job
         win = jobs.get("windows") or {}
         win_steps = win.get("steps") or []
-        win_upload, _ = _find_step(win_steps, (), action_prefix="actions/upload-artifact@")
+        win_upload, _ = _find_step(win_steps, lambda _: True, action_prefix="actions/upload-artifact@")
         if win_upload is None:
             errors.append("ci-pipeline.yml windows: missing upload-artifact step")
         win_checks = [
-            ("Python tests", ("tools.test_release_assets",)),
-            ("TFTP smoke and DLL checks", ("tests/tftp-download", "ctest --test-dir build/tftp-smoke") + EXPECTED_RUNTIME_DLLS),
-            ("Modbus/restart/network tests", ("-DWIDETEMP_BUILD_MODBUS_TESTS=ON", "-DWIDETEMP_BUILD_RESTART_TESTS=ON", "ctest --test-dir build/modbus-ci")),
-            ("history tests", ("cmake -S tests/history", "cmake --build build/history-ci", "ctest --test-dir build/history-ci")),
-            ("maintenance-ui tests", ("cmake -S tests/maintenance-ui", "cmake --build build/maintenance-ui-ci", "ctest --test-dir build/maintenance-ui-ci")),
+            ("Python tests", lambda c: _has_active_command(c, ("unittest", "tools.test_release_assets"))),
+            ("TFTP smoke and DLL checks", lambda c: (
+                _has_pwsh_exit_check(c, "cmake -S widetemp-desktop -B build/desktop")
+                and _has_pwsh_exit_check(c, "cmake --build build/desktop")
+                and _has_pwsh_exit_check(c, "cmake -S tests/tftp-download -B build/tftp-smoke")
+                and _has_pwsh_exit_check(c, "cmake --build build/tftp-smoke")
+                and _has_active_command(c, ("ctest --test-dir build/tftp-smoke", "--no-tests=error"))
+                and all(dll in "\n".join(c) for dll in EXPECTED_RUNTIME_DLLS)
+            )),
+            ("Modbus/restart/network tests", lambda c: (
+                _has_pwsh_exit_check(c, "cmake -S widetemp-desktop -B build/modbus-ci")
+                and _has_active_command(c, ("-DWIDETEMP_BUILD_MODBUS_TESTS=ON", "-DWIDETEMP_BUILD_RESTART_TESTS=ON"))
+                and _has_active_command(c, ("ctest --test-dir build/modbus-ci", "--no-tests=error"))
+            )),
+            ("history tests", lambda c: (
+                _has_pwsh_exit_check(c, "cmake -S tests/history -B build/history-ci")
+                and _has_pwsh_exit_check(c, "cmake --build build/history-ci")
+                and _has_active_command(c, ("ctest --test-dir build/history-ci", "--no-tests=error"))
+            )),
+            ("maintenance-ui tests", lambda c: (
+                _has_pwsh_exit_check(c, "cmake -S tests/maintenance-ui -B build/maintenance-ui-ci")
+                and _has_pwsh_exit_check(c, "cmake --build build/maintenance-ui-ci")
+                and _has_active_command(c, ("ctest --test-dir build/maintenance-ui-ci", "--no-tests=error"))
+            )),
         ]
-        for label, tokens in win_checks:
-            idx, _ = _find_step(win_steps, tokens)
+        for label, pred in win_checks:
+            idx, _ = _find_step(win_steps, pred)
             if idx is None:
                 errors.append(f"ci-pipeline.yml windows: missing or disabled {label} step")
             elif win_upload is not None and idx >= win_upload:
@@ -439,19 +611,21 @@ def validate_workflows(workflows):
 
         # verify-release job
         vr = jobs.get("verify-release") or {}
-        if vr.get("if") is not None:
-            errors.append("ci-pipeline.yml verify-release: job must not have an if condition")
-        needs = set(_needs_list(vr.get("needs")))
+        needs = set(_string_list(vr.get("needs")))
         if not {"firmware", "windows"} <= needs:
             errors.append("ci-pipeline.yml verify-release: must depend on firmware and windows")
         vr_steps = vr.get("steps") or []
-        vr_dl, _ = _find_step(vr_steps, (), action_prefix="actions/download-artifact@")
+        vr_dl, _ = _find_step(vr_steps, lambda _: True, action_prefix="actions/download-artifact@")
         vr_idx, _ = _find_step(
             vr_steps,
-            (
-                ".github/scripts/verify-release-assets.py",
-                "tools/attach.py pair application",
-                "tools/attach.py pair bootloader",
+            lambda c: (
+                _has_active_command(c, (
+                    ".github/scripts/verify-release-assets.py",
+                    "--expected-version",
+                    "--boot-config lince_FireExitingGuisherController-bootloader/rtconfig.h",
+                ))
+                and _has_active_command(c, ("tools/attach.py pair application",))
+                and _has_active_command(c, ("tools/attach.py pair bootloader",))
             ),
         )
         if vr_dl is None:
@@ -482,18 +656,20 @@ class ReleaseAssets(unittest.TestCase):
 
     def test_missing_or_empty_asset_fails(self):
         for name in EXPECTED_ASSETS:
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+            with self.subTest(mode="missing", name=name), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 build_release(root)
                 (root / name).unlink()
                 code, err = run(root)
                 self.assertEqual(code, 1)
-                self.assertIn(name, err)
-        build_release(self.root)
-        (self.root / "bootloader.hex").write_bytes(b"")
-        code, err = run(self.root)
-        self.assertEqual(code, 1)
-        self.assertIn("empty release asset: bootloader.hex", err)
+                self.assertIn(f"missing release asset: {name}", err)
+            with self.subTest(mode="empty", name=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                build_release(root)
+                (root / name).write_bytes(b"")
+                code, err = run(root)
+                self.assertEqual(code, 1)
+                self.assertIn(f"empty release asset: {name}", err)
 
     def test_missing_or_empty_zip_entry_fails(self):
         for name in EXPECTED_ZIP_ENTRIES:
@@ -514,10 +690,14 @@ class ReleaseAssets(unittest.TestCase):
 
     def test_damaged_rbl_fails(self):
         cases = {
+            "magic": ({"magic": b"BAD\x00"}, "bad magic"),
             "header CRC": ({"corrupt_header": True}, "header CRC-32"),
-            "payload CRC": ({"corrupt_payload": True}, "package CRC-32"),
+            "algo": ({"algo": 0x0100}, "QuickLZ 0x0200"),
+            "algo2": ({"algo2": 0x0002}, "0x0001"),
             "partition": ({"part": "factory"}, "expected 'app'"),
             "raw size": ({"raw_size": 5}, "does not match application.bin"),
+            "raw CRC": ({"raw_crc": 0xDEADBEEF}, "raw CRC-32"),
+            "payload CRC": ({"corrupt_payload": True}, "package CRC-32"),
             "version": ({"version": "v9.9.9"}, "expected 'v1.2.3'"),
             "product": ({"product": "OTHER"}, "product code"),
         }
@@ -531,6 +711,16 @@ class ReleaseAssets(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn(message, err)
 
+    def test_rbl_raw_size_exceeding_partition_fails(self):
+        oversized = bytes(APP_MAX_RAW + 1)
+        build_release(self.root)
+        (self.root / "application.bin").write_bytes(oversized)
+        (self.root / "application.hex").write_bytes(build_hex(oversized, APP_BASE))
+        (self.root / "application.rbl").write_bytes(build_rbl(oversized))
+        code, err = run(self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("does not fit the application partition", err)
+
     def test_truncated_rbl_fails(self):
         build_release(self.root)
         path = self.root / "application.rbl"
@@ -543,6 +733,55 @@ class ReleaseAssets(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("too short", err)
 
+    def test_hex_validation_fails(self):
+        build_release(self.root)
+        valid_app_hex = (self.root / "application.hex").read_text(encoding="ascii")
+        valid_app_bin = (self.root / "application.bin").read_bytes()
+
+        # Checksum mismatch
+        lines = valid_app_hex.splitlines()
+        bad_chk = lines[1][:-1] + ("0" if lines[1][-1] != "0" else "1")
+        (self.root / "application.hex").write_text("\n".join([lines[0], bad_chk] + lines[2:]) + "\n", encoding="ascii")
+        code, err = run(self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("checksum mismatch", err)
+
+        # Missing EOF
+        (self.root / "application.hex").write_text("\n".join(lines[:-1]) + "\n", encoding="ascii")
+        code, err = run(self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("missing EOF", err)
+
+        # Wrong load address (bootloader address inside application.hex)
+        (self.root / "application.hex").write_bytes(build_hex(valid_app_bin, BOOT_BASE))
+        code, err = run(self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("outside 0x08020000", err)
+
+        # Payload mismatch against .bin
+        (self.root / "application.hex").write_bytes(build_hex(bytes([0xAA]) * len(valid_app_bin), APP_BASE))
+        code, err = run(self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("does not match application.bin", err)
+
+        # Non-HEX garbage
+        (self.root / "application.hex").write_text("not intel hex\n", encoding="ascii")
+        code, err = run(self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("invalid Intel HEX prefix", err)
+
+        # Overlapping data records
+        overlap = "\n".join([
+            _ihex_line(0, 0x04, struct.pack(">H", APP_BASE >> 16)),
+            _ihex_line(0, 0x00, b"\x01\x02\x03\x04"),
+            _ihex_line(2, 0x00, b"\x05\x06\x07\x08"),
+            _ihex_line(0, 0x01, b""),
+        ]) + "\n"
+        (self.root / "application.hex").write_text(overlap, encoding="ascii")
+        code, err = run(self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("overlapping data records", err)
+
     def test_bad_boot_config_fails(self):
         build_release(self.root)
         config = self.root / "rtconfig.h"
@@ -551,82 +790,242 @@ class ReleaseAssets(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("QBOOT_PRODUCT_CODE", err)
 
-    def test_bad_desktop_zip_fails(self):
+    def test_zip_edge_cases(self):
         build_release(self.root)
-        (self.root / "widetemp-windows-x64.zip").write_bytes(b"not a zip archive")
+        zpath = self.root / "widetemp-windows-x64.zip"
+
+        # Backslash separators normalize cleanly
+        build_zip(zpath, backslash=True)
+        code, err = run(self.root)
+        self.assertEqual((code, err), (0, ""))
+
+        # Corrupted CRC inside a valid zip container
+        build_zip(zpath, compression=zipfile.ZIP_STORED)
+        data = bytearray(zpath.read_bytes())
+        needle = b"content of Qt6Core.dll"
+        pos = data.find(needle)
+        self.assertGreater(pos, 0)
+        data[pos] ^= 0xFF
+        zpath.write_bytes(data)
         code, err = run(self.root)
         self.assertEqual(code, 1)
-        self.assertIn("not a valid zip", err)
+        self.assertIn("not a valid zip file", err)
+        self.assertNotIn("Traceback", err)
+
+        # Corrupted deflate stream (zlib.error) returns clean error
+        build_zip(zpath, compression=zipfile.ZIP_DEFLATED)
+        with zipfile.ZipFile(zpath) as archive:
+            info = archive.getinfo("Qt6Core.dll")
+            offset = info.header_offset + 30 + len(info.filename.encode("utf-8")) + len(info.extra)
+        data = bytearray(zpath.read_bytes())
+        data[offset] ^= 0xFF
+        zpath.write_bytes(data)
+        code, err = run(self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("not a valid zip file", err)
+        self.assertNotIn("Traceback", err)
+
+        # Duplicate normalized entry (empty before non-empty, and backslash/slash clash)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            build_zip(zpath, extra=[("Qt6Core.dll", b"duplicate")])
+        code, err = run(self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("duplicate entry: Qt6Core.dll", err)
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            build_zip(zpath, extra=[(r"platforms\qwindows.dll", b"duplicate")])
+        code, err = run(self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("duplicate entry: platforms/qwindows.dll", err)
+
+        # Unsafe paths
+        for bad_path in ("../escape.dll", "/abs.dll", "C:/win.dll"):
+            with self.subTest(bad_path=bad_path):
+                build_zip(zpath, extra=[(bad_path, b"bad")])
+                code, err = run(self.root)
+                self.assertEqual(code, 1)
+                self.assertIn("unsafe path", err)
+
+        # Non-zip bytes
+        zpath.write_bytes(b"not a zip archive")
+        code, err = run(self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("not a valid zip file", err)
 
 
 class WorkflowHardening(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.workflows = {
-            name: (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
-            for name in WORKFLOW_FILES
-        }
+        paths = sorted(p for p in WORKFLOW_DIR.iterdir() if p.suffix in (".yml", ".yaml"))
+        cls.workflows = {p.name: p.read_text(encoding="utf-8") for p in paths}
 
     def copy(self):
         return dict(self.workflows)
 
+    def assertRejects(self, mutated, expected_substring):
+        errors = validate_workflows(mutated)
+        self.assertTrue(errors, f"expected error containing {expected_substring!r}")
+        for err in errors:
+            self.assertNotIn("failed to parse workflow", err)
+        self.assertTrue(
+            any(expected_substring in err for err in errors),
+            f"expected {expected_substring!r} in {errors}",
+        )
+
     def test_real_workflows_pass_all_checks(self):
+        self.assertIn("ci-pipeline.yml", self.workflows)
+        self.assertIn("pr-check.yml", self.workflows)
+        self.assertIn("build-release.yml", self.workflows)
+        self.assertIn("mirror-gitee.yml", self.workflows)
         self.assertEqual(validate_workflows(self.workflows), [])
 
-    def test_counterexample_verify_step_disabled(self):
+    def test_equivalent_yaml_syntax_passes(self):
+        mutated = self.copy()
+        mutated["build-release.yml"] = mutated["build-release.yml"].replace(
+            "branches: [main]", "branches: ['main']", 1
+        )
+        mutated["ci-pipeline.yml"] = mutated["ci-pipeline.yml"].replace(
+            "if: matrix.target == 'application'",
+            "if: ${{ matrix.target == 'application' }}",
+            1,
+        )
+        self.assertEqual(validate_workflows(mutated), [])
+
+    def test_counterexample_verify_step_or_job_disabled(self):
         mutated = self.copy()
         mutated["ci-pipeline.yml"] = mutated["ci-pipeline.yml"].replace(
             "      - name: Verify release artifacts before publishing\n",
             "      - name: Verify release artifacts before publishing\n        if: false\n",
             1,
         )
-        self.assertTrue(validate_workflows(mutated))
+        self.assertRejects(mutated, "verify-release: missing or disabled verification step")
 
-        mutated_job = self.copy()
-        mutated_job["ci-pipeline.yml"] = mutated_job["ci-pipeline.yml"].replace(
-            "  verify-release:\n",
-            "  verify-release:\n    if: false\n",
+        for job_anchor, job_name in (("  verify-release:\n", "verify-release"), ("  windows:\n", "windows")):
+            mutated_job = self.copy()
+            mutated_job["ci-pipeline.yml"] = mutated_job["ci-pipeline.yml"].replace(
+                job_anchor, job_anchor + "    if: false\n", 1
+            )
+            self.assertRejects(mutated_job, f"job '{job_name}' must not have an if condition")
+
+    def test_counterexample_verify_args_removed(self):
+        for flag in ('--expected-version "$version"', "--boot-config lince_FireExitingGuisherController-bootloader/rtconfig.h"):
+            mutated = self.copy()
+            self.assertIn(flag, mutated["ci-pipeline.yml"])
+            mutated["ci-pipeline.yml"] = mutated["ci-pipeline.yml"].replace(flag, "", 1)
+            self.assertRejects(mutated, "verify-release: missing or disabled verification step")
+
+    def test_counterexample_attach_pair_removed_commented_or_ignored(self):
+        for mode in ("delete", "comment", "ignore"):
+            mutated = self.copy()
+            target = '          python -W error tools/attach.py pair bootloader "$release/bootloader.elf" "$release/bootloader.bin"\n'
+            self.assertIn(target, mutated["ci-pipeline.yml"])
+            if mode == "delete":
+                rep = ""
+            elif mode == "comment":
+                rep = "          # python -W error tools/attach.py pair bootloader \"$release/bootloader.elf\" \"$release/bootloader.bin\"\n"
+            else:
+                rep = target.rstrip("\n") + " || true\n"
+            mutated["ci-pipeline.yml"] = mutated["ci-pipeline.yml"].replace(target, rep, 1)
+            self.assertRejects(mutated, "verify-release: missing or disabled verification step")
+
+    def test_counterexample_firmware_tests_disabled(self):
+        mutated = self.copy()
+        pattern = r"      - name: Run configuration storage regressions\n.*?(?=      - name: )"
+        replaced, count = re.subn(pattern, "", mutated["ci-pipeline.yml"], count=1, flags=re.S)
+        self.assertEqual(count, 1)
+        mutated["ci-pipeline.yml"] = replaced
+        self.assertRejects(mutated, "missing or disabled config storage regressions step")
+
+        mutated_comment = self.copy()
+        mutated_comment["ci-pipeline.yml"] = mutated_comment["ci-pipeline.yml"].replace(
+            "          python -W error tools/test_dev_tasks.py -v\n",
+            "          # python -W error tools/test_dev_tasks.py -v\n",
             1,
         )
-        self.assertTrue(validate_workflows(mutated_job))
+        self.assertRejects(mutated_comment, "missing or disabled Python tests step")
 
-    def test_counterexample_missing_attach_pair(self):
-        mutated = self.copy()
-        lines = [line for line in mutated["ci-pipeline.yml"].splitlines(True)
-                 if "tools/attach.py pair application" not in line
-                 and "tools/attach.py pair bootloader" not in line]
-        mutated["ci-pipeline.yml"] = "".join(lines)
-        self.assertTrue(validate_workflows(mutated))
+    def test_counterexample_history_continue_or_missing_no_tests(self):
+        mutated_cont = self.copy()
+        mutated_cont["ci-pipeline.yml"] = mutated_cont["ci-pipeline.yml"].replace(
+            "      - name: Run history and SQLite widget tests\n",
+            "      - name: Run history and SQLite widget tests\n        continue-on-error: true\n",
+            1,
+        )
+        self.assertRejects(mutated_cont, "missing or disabled history tests step")
 
-        mutated_one = self.copy()
-        lines = [line for line in mutated_one["ci-pipeline.yml"].splitlines(True)
-                 if "tools/attach.py pair bootloader" not in line]
-        mutated_one["ci-pipeline.yml"] = "".join(lines)
-        self.assertTrue(validate_workflows(mutated_one))
+        mutated_comment = self.copy()
+        mutated_comment["ci-pipeline.yml"] = mutated_comment["ci-pipeline.yml"].replace(
+            "          ctest --test-dir build/history-ci --output-on-failure --no-tests=error\n",
+            "          # ctest --test-dir build/history-ci --output-on-failure --no-tests=error\n",
+            1,
+        )
+        self.assertRejects(mutated_comment, "missing or disabled history tests step")
+
+        mutated_flag = self.copy()
+        mutated_flag["ci-pipeline.yml"] = mutated_flag["ci-pipeline.yml"].replace(
+            "ctest --test-dir build/history-ci --output-on-failure --no-tests=error",
+            "ctest --test-dir build/history-ci --output-on-failure",
+            1,
+        )
+        self.assertRejects(mutated_flag, "missing or disabled history tests step")
 
     def test_counterexample_maintenance_ui_missing_ctest(self):
         mutated = self.copy()
         target = "          ctest --test-dir build/maintenance-ui-ci --output-on-failure --no-tests=error\n"
         self.assertIn(target, mutated["ci-pipeline.yml"])
         mutated["ci-pipeline.yml"] = mutated["ci-pipeline.yml"].replace(target, "", 1)
-        self.assertTrue(validate_workflows(mutated))
+        self.assertRejects(mutated, "missing or disabled maintenance-ui tests step")
 
-    def test_counterexample_missing_config_storage_step(self):
-        mutated = self.copy()
-        pattern = r"      - name: Run configuration storage regressions\n.*?(?=      - name: )"
-        replaced, count = re.subn(pattern, "", mutated["ci-pipeline.yml"], count=1, flags=re.S)
-        self.assertEqual(count, 1)
-        mutated["ci-pipeline.yml"] = replaced
-        self.assertTrue(validate_workflows(mutated))
+    def test_counterexample_windows_package_cmake_exit_or_no_tests(self):
+        mutated_exit = self.copy()
+        target = "          cmake -S tests/tftp-download -B build/tftp-smoke @flags\n          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n"
+        self.assertIn(target, mutated_exit["ci-pipeline.yml"])
+        mutated_exit["ci-pipeline.yml"] = mutated_exit["ci-pipeline.yml"].replace(
+            target, "          cmake -S tests/tftp-download -B build/tftp-smoke @flags\n", 1
+        )
+        self.assertRejects(mutated_exit, "missing or disabled TFTP smoke and DLL checks step")
 
-    def test_counterexample_queue_max_with_cancel_in_progress(self):
-        mutated = self.copy()
-        mutated["build-release.yml"] = mutated["build-release.yml"].replace(
+        mutated_nt = self.copy()
+        mutated_nt["ci-pipeline.yml"] = mutated_nt["ci-pipeline.yml"].replace(
+            "ctest --test-dir build/tftp-smoke -C Release --output-on-failure --no-tests=error",
+            "ctest --test-dir build/tftp-smoke -C Release --output-on-failure",
+            1,
+        )
+        self.assertRejects(mutated_nt, "missing or disabled TFTP smoke and DLL checks step")
+
+    def test_counterexample_permissions_escalation(self):
+        mutated_all = self.copy()
+        mutated_all["ci-pipeline.yml"] = mutated_all["ci-pipeline.yml"].replace(
+            "permissions:\n  contents: read\n",
+            "permissions: write-all\n",
+            1,
+        )
+        self.assertRejects(mutated_all, "write-all")
+
+        mutated_job = self.copy()
+        mutated_job["ci-pipeline.yml"] = mutated_job["ci-pipeline.yml"].replace(
+            "  verify-release:\n    name: Verify release artifacts\n",
+            "  verify-release:\n    name: Verify release artifacts\n    permissions:\n      actions: write\n",
+            1,
+        )
+        self.assertRejects(mutated_job, "actions: write")
+
+    def test_counterexample_concurrency_and_tag_filter(self):
+        mutated_conc = self.copy()
+        mutated_conc["build-release.yml"] = mutated_conc["build-release.yml"].replace(
             "  queue: max\n",
             "  queue: max\n  cancel-in-progress: true\n",
             1,
         )
-        self.assertTrue(validate_workflows(mutated))
+        self.assertRejects(mutated_conc, "must not combine queue: max with cancel-in-progress: true")
+
+        mutated_tag = self.copy()
+        mutated_tag["build-release.yml"] = mutated_tag["build-release.yml"].replace(
+            "tags: ['v*']", "tags: ['v*-rc*']", 1
+        )
+        self.assertRejects(mutated_tag, "exact 'v*'")
 
     def test_counterexample_event_gate_or_late_test(self):
         mutated_gate = self.copy()
@@ -635,7 +1034,7 @@ class WorkflowHardening(unittest.TestCase):
             "      - name: Run history and SQLite widget tests\n        if: github.event_name == 'pull_request'\n",
             1,
         )
-        self.assertTrue(validate_workflows(mutated_gate))
+        self.assertRejects(mutated_gate, "missing or disabled history tests step")
 
         mutated_order = self.copy()
         text = mutated_order["ci-pipeline.yml"]
@@ -651,7 +1050,20 @@ class WorkflowHardening(unittest.TestCase):
         anchor = "      - name: Run maintenance UI widget tests\n"
         self.assertIn(anchor, text)
         mutated_order["ci-pipeline.yml"] = text.replace(anchor, upload + "\n" + anchor, 1)
-        self.assertTrue(validate_workflows(mutated_order))
+        self.assertRejects(mutated_order, "maintenance-ui tests must run before upload-artifact")
+
+    def test_counterexample_extra_unpinned_workflow(self):
+        mutated = self.copy()
+        mutated["extra.yml"] = (
+            "name: Extra\n"
+            "on:\n  workflow_dispatch:\n"
+            "jobs:\n"
+            "  run:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    steps:\n"
+            "      - uses: actions/checkout@v5\n"
+        )
+        self.assertRejects(mutated, "unpinned action 'actions/checkout@v5'")
 
 
 if __name__ == "__main__":
