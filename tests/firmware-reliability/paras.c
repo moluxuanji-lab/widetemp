@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <stdlib.h>
+#include "host.h"
+#include "led.h"
+#include "config_store_flashdb.h"
+
+struct rt_mutex { bool held; };
+typedef struct rt_mutex *rt_mutex_t;
+static struct rt_mutex snapshots;
+static unsigned posts, publications;
+static bool fail_setting_write, skip_read;
+static int take(rt_mutex_t lock, int wait)
+{
+    if (lock->held) {
+        assert(!wait);
+        return -RT_ERROR;
+    }
+    lock->held = true;
+    return RT_EOK;
+}
+
+static fdb_err_t write_blob(fdb_kvdb_t db, const char *key, fdb_blob_t blob)
+{
+    assert(!snapshots.held);
+    if (fail_setting_write && strcmp(key, "kv_blob_setting") == 0)
+        return FDB_WRITE_ERR;
+    return fdb_kv_set_blob(db, key, blob);
+}
+
+#define RT_WAITING_FOREVER (-1)
+/* RT-Thread drops the whole expression when RT_USING_DEBUG is disabled. */
+#define RT_ASSERT(condition) ((void)0)
+#define rt_mutex_init(...) RT_EOK
+#define rt_mutex_take take
+#define rt_mutex_release(lock) ((lock)->held = false)
+#define rt_event_send(evt, flags) (posts |= (flags))
+#define rt_memset memset
+#define rt_memcmp memcmp
+#define rt_memcpy memcpy
+#define rt_strlen strlen
+#define rt_sprintf sprintf
+#define rt_kprintf(...) ((void)0)
+#define QTimeEvt_armX(...) ((void)0)
+#define QF_PUBLISH(...) (++publications)
+#define QACTIVE_POST(...) ((void)0)
+#define PARAS_PART_NAME "."
+#define fdb_kv_set_blob write_blob
+/* Simulate a port reporting success without transferring any bytes. */
+#define fdb_blob_read(db, blob) (skip_read ? (blob)->size : fdb_blob_read(db, blob))
+#include "paras.inc"
+
+static Paras *const me = &paras_inst;
+static int boot(void)
+{
+    if (me->db.parent.init_ok)
+        assert(fdb_kvdb_deinit(&me->db) == FDB_NO_ERR);
+    memset(me, 0, sizeof(*me));
+    bool file = true;
+    uint32_t sector = 4096, size = 16384;
+    fdb_kvdb_control(&me->db, FDB_KVDB_CTRL_SET_SEC_SIZE, &sector);
+    fdb_kvdb_control(&me->db, FDB_KVDB_CTRL_SET_MAX_SIZE, &size);
+    fdb_kvdb_control(&me->db, FDB_KVDB_CTRL_SET_FILE_MODE, &file);
+    posts = publications = 0;
+    int status = db_paras_init();
+    if (!me->db.parent.init_ok) {
+        fputs("FlashDB was not initialized with RT_ASSERT disabled\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+    return status;
+}
+
+static void save(const char *key, const void *data, size_t size)
+{
+    assert(fdb_write_kv_blob(me, key, data, size) == RT_EOK);
+}
+
+static void check_boot(void)
+{
+    fail_setting_write = true;
+    assert(boot() != RT_EOK);
+    assert(strcmp(fdb_kv_get(&me->db, KV_FIRST_NAME), "0") == 0);
+    struct running prior = {.run_time = 700, .fault_time = 13, .reboot_times = 42};
+    save(KV_RUNNING_BLOB_NAME, &prior, sizeof(prior));
+    fail_setting_write = false;
+    assert(boot() == RT_EOK);
+    assert(me->running.run_time == 700 && me->running_ready && legacy_setting_ready);
+    assert(strcmp(fdb_kv_get(&me->db, KV_FIRST_NAME), "1") == 0);
+
+    // Old firmware could publish "complete" before the last record existed.
+    me->setting.node = 'B';
+    save(KV_SETTING_BLOB_NAME, &me->setting, sizeof(me->setting));
+    assert(fdb_kv_del(&me->db, KV_RECORD_BLOB_NAME) == FDB_NO_ERR);
+    assert(boot() == RT_EOK);
+    assert(me->setting.node == 'B' && me->running.reboot_times == 42);
+    assert(boot() == RT_EOK && me->setting.node == 'B');
+
+    skip_read = true;
+    assert(boot() != RT_EOK && !me->running_ready && !legacy_setting_ready);
+    ConfigStore out;
+    assert(paras_production_config_read(&out) == CONFIG_STORE_IO_ERROR);
+    ++me->running.reboot_times;
+    paras_flash_post_running(me);
+    recover_running(me);
+    assert(!wr_running_ready);
+    skip_read = false;
+    recover_running(me);
+    assert(wr_running_ready && wr_running.reboot_times == 43);
+    ++me->running.run_time;
+    paras_flash_post_running(me);
+    paras_flash_post_running(me);
+    assert(me->running_ready && wr_running.run_time == 701 && wr_running.reboot_times == 43);
+    assert(boot() == RT_EOK && me->setting.node == 'B' && me->running.run_time == 700);
+}
+
+static void check_replacement(void)
+{
+    unsigned char bad[sizeof(struct setting) + 1] = {0};
+    for (size_t n = sizeof(bad) - 2; n <= sizeof(bad); n += 2) {
+        save(KV_SETTING_BLOB_NAME, bad, n);
+        assert(boot() != RT_EOK && !legacy_setting_ready && me->running_ready);
+        struct fdb_kv kv;
+        assert(fdb_kv_get_obj(&me->db, KV_SETTING_BLOB_NAME, &kv) && kv.value_len == n);
+    }
+    memset(bad, 0xff, sizeof(bad));
+    save(KV_SETTING_BLOB_NAME, bad, sizeof(struct setting));
+    assert(boot() != RT_EOK && !legacy_setting_ready);
+    struct setting raw;
+    struct fdb_blob blob;
+    assert(fdb_kv_get_blob(&me->db, KV_SETTING_BLOB_NAME,
+                           fdb_blob_make(&blob, &raw, sizeof(raw))) == sizeof(raw));
+    assert(memcmp(&raw, bad, sizeof(raw)) == 0);
+    ParasSetEvt req = {.super = {PARAS_SET_REQ_SIG}, .setting = me->setting};
+    req.setting.node = 'B';
+    for (unsigned flags = 0; flags < 255; ++flags) {
+        req.change_flags = flags;
+        paras_active(me, &req.super);
+        assert(me->setting.node == 'A' && !posts && !publications);
+    }
+    req.change_flags = CFG_CHG_ALL;
+    req.setting.tempAlarm = req.setting.tempWarn;
+    paras_active(me, &req.super);
+    assert(!posts && !publications);
+    req.setting.tempAlarm = FIRE_LEVEL2_THRESH;
+    paras_active(me, &req.super);
+    assert(posts == PFLAG_SETTING && publications == 1 && !setting_baseline_ready());
+    struct setting stale = wr_setting;
+    req.setting.bright = 53;
+    paras_active(me, &req.super);
+    write_legacy_setting(me, &stale);
+    assert(!setting_baseline_ready());
+    skip_read = true;
+    write_legacy_setting(me, &wr_setting);
+    assert(!setting_baseline_ready());
+    skip_read = false;
+    write_legacy_setting(me, &wr_setting);
+    assert(setting_baseline_ready());
+    assert(boot() == RT_EOK && me->setting.node == 'B' && me->setting.bright == 53);
+}
+
+static void check_production(void)
+{
+    ConfigStore next = config_store_default;
+    assert(paras_production_config_write(&next) == CONFIG_STORE_OK);
+    assert(boot() == RT_EOK && setting_source == SETTING_PRODUCTION);
+    write_legacy_setting(me, &me->setting);
+    struct setting saved;
+    assert(fdb_read_kv_blob(me, KV_SETTING_BLOB_NAME, &saved, sizeof(saved)) == RT_EOK);
+    assert(saved.node == 'B' && saved.bright == 53);
+    uint8_t bad[CONFIG_STORE_RECORD_SIZE] = {0};
+    save("cfg_v1_0", bad, sizeof(bad));
+    save("cfg_v1_1", bad, sizeof(bad));
+    assert(boot() == RT_EOK && setting_source == SETTING_RECOVERY);
+    ParasSetEvt req = {.super = {PARAS_SET_REQ_SIG}, .setting = saved, .change_flags = CFG_CHG_ALL};
+    paras_active(me, &req.super);
+    paras_active(me, &(QEvt){PARAS_RESET_SIG});
+    assert(!posts && !publications && me->setting.node == 'A');
+}
+
+int main(void)
+{
+#ifdef _WIN32
+    assert(_set_fmode(_O_BINARY) == 0);
+#endif
+    paras_wlock = &snapshots;
+    check_boot();
+    check_replacement();
+    check_production();
+    assert(!snapshots.held && !production_db_lock.held);
+    assert(fdb_kvdb_deinit(&me->db) == FDB_NO_ERR);
+}

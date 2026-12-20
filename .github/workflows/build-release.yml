@@ -39,6 +39,9 @@ jobs:
       - name: Test USB host, mount and firmware loading failures
         if: matrix.target == 'application'
         run: python -W error tests/usb-host/run.py
+      - name: Test parameter recovery and CAN receive handlers on host
+        if: matrix.target == 'application'
+        run: python -W error tests/firmware-reliability/run.py
       - name: Install firmware build tools
         run: |
           sudo apt-get update

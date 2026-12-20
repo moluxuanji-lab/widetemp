@@ -68,7 +68,7 @@ static Paras paras_inst;
 QActive * const AO_Paras = &paras_inst.super;
 
 static struct fdb_default_kv_node default_kv_set[] = {
-   {KV_FIRST_NAME, "0"},
+   {KV_FIRST_NAME, "0", 1},
 };
 
 /* ========================= fdb helpers ========================= */
@@ -714,7 +714,12 @@ int db_paras_init(void) {
     struct fdb_default_kv defkv;
     defkv.kvs = default_kv_set;
     defkv.num = sizeof(default_kv_set)/sizeof(default_kv_set[0]);
-    RT_ASSERT(fdb_kvdb_init(&me->db, "db_paras", PARAS_PART_NAME, &defkv, RT_NULL) == FDB_NO_ERR);
+    /* RT_ASSERT drops its argument when RT_USING_DEBUG is off. */
+    const fdb_err_t db_status = fdb_kvdb_init(&me->db, "db_paras", PARAS_PART_NAME, &defkv, RT_NULL);
+    if (db_status != FDB_NO_ERR) {
+        LOG_E("FlashDB initialization failed: %d", (int)db_status);
+        RT_ASSERT(db_status == FDB_NO_ERR);
+    }
     
     const rt_err_t legacy_status = paras_load_legacy(me);
     if (legacy_status != RT_EOK)
@@ -729,7 +734,7 @@ int db_paras_init(void) {
           (unsigned)me->setting.smokepre,
           (unsigned)me->setting.tempWarn, (unsigned)me->setting.tempAlarm,
           (unsigned)me->setting.detector_mask, (unsigned)me->setting.bms_mask);
-    
+
     ConfigStore stored;
     bool present = false, both_invalid = false;
     const ConfigStoreResult status = config_store_flashdb_load_state(
