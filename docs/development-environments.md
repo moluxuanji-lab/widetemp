@@ -8,7 +8,7 @@
 - **Qt Creator**：先运行 `py -3 tools/dev.py deps`。打开 `widetemp-desktop/CMakeLists.txt`，选 `mingw-debug` 预设和与 Qt 匹配的 MinGW Desktop kit。构建目标 Widetemp；在 main.cpp 首条可执行语句打断点，然后从菜单“调试 → 开始调试”运行，并核对调用栈文件和行号。
 - **Keil**：分别打开 `lince_FireExitingGuisherController/project.uvprojx` 和 `lince_FireExitingGuisherController-bootloader/project.uvprojx`，目标均为 rt-thread；应用使用 AC6，Boot 使用 AC5。Build/Rebuild 查看输出的错误与警告数；只有隔离且获准的目标才能进入实板调试，进入调试可能复位、下载或暂停目标。硬件页必须记录 probe 和实际源码断点；模拟器不等于实板。
 - **编译与符号**：VS Code 的应用和 Bootloader GCC Build 使用 `size-debug`（-Os + DWARF）。调试中某些变量可能因优化不可见。CI 保留原有 release 优化与产物。Keil 的警告要单独注明。生成物和本机路径不进 Git。
-- **GitHub**：`.github/workflows/build-release.yml` 在 main/PR 编译桌面、应用、Boot；既有版本标签触发真正的 Release 发布。验证时查 Actions 的 commit、三个 job 以及标签的 publish job 和附件。普通 main 上 publish 为 skipped 属于设计，不需为验证发新版本。
+- **GitHub**：PR 由 `.github/workflows/pr-check.yml`（`Pull Request CI`）触发，`main` 推送、`v*` 标签与手动触发由 `.github/workflows/build-release.yml`（`Build and release`）触发，两者共享只读复用工作流 `.github/workflows/ci-pipeline.yml`。共享流水线运行四个 CI job（`Firmware (application)`、`Firmware (bootloader)`、`Windows x64 desktop app`、`Verify release artifacts`）；`v*` 标签在全部通过后追加 `Publish GitHub Release` 发布 job。验证时查 Actions 的 commit、四个 CI job 以及标签的 publish job 和附件。普通 `main` 推送上发布 job 按设计跳过，不需为验证发新版本。
 - **工具发现**。用当前终端的环境变量覆盖下表路径，运行 `py -3 tools/dev.py doctor` 查看结果。空值按未设置处理。具体工具的显式路径优先，失效时向标准错误输出变量名，该工具不再回退。doctor 仍可返回 0，请检查空字段和诊断。更正路径后运行 init，旧别名指向其他安装时先核对并移走对应的本机别名。init 不安装工具。
 
 下表省略变量名前缀 `WIDETEMP_`。系统盘取自 `%SystemDrive%`，未设置时用 C 盘。Q 代表 `QT_ROOT` 指定的搜索根目录，默认在系统盘的 Qt 目录。它同时影响 Qt、MinGW、CMake 和 Ninja。根目录不存在会打印提示，独立指定的工具仍优先，CMake 和 Ninja 仍可从 PATH 发现。
