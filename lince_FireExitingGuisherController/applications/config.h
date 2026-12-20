@@ -295,6 +295,12 @@ typedef uint8_t ml_enum;            /* 枚举类型 */
 #define PARAS_DEF_PRIORITY              9U          /* 线程优先级 */
 #endif
 
+/* Run pflash and Modbus at the same priority. Round-robin scheduling keeps
+ * status reads responsive during FlashDB writes, below the control AOs. */
+#ifndef FLASH_MODBUS_THREAD_PRIORITY
+#define FLASH_MODBUS_THREAD_PRIORITY    25U
+#endif
+
 #ifndef PARAS_DEF_TICK_MS
 #define PARAS_DEF_TICK_MS               60000U      /* 参数维护周期（ms） */
 #endif
