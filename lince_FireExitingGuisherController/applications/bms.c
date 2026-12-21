@@ -29,12 +29,15 @@ Q_DEFINE_THIS_FILE
 #define DBG_TAG     "bms"
 #define DBG_LVL     DBG_INFO
 #include <rtdbg.h>
+#include "can_rx_diag.h"
 
 #define BMS_MASK_BIT                    (1U << 0)
 
 /*==========================================================================*/
 /* 探测器缓存结构 */
 /*==========================================================================*/
+static CanRxDrops bms_drops[CAN_PORT_NUM + 1];
+
 typedef struct {
     uint8_t isFire          : 1;
     uint8_t hasFltTemp      : 1;
@@ -543,8 +546,13 @@ static void BMS_processRx(BMS * const me, CanRxEvt const * const e) {
         return;
     }
 
+    if (e->msg.ide != RT_CAN_EXTID || e->msg.rtr != RT_CAN_DTR || e->msg.len != 8U) {
+        can_rx_reject(bms_drops, e);
+        return;
+    }
+
     const uint8_t * const data = e->msg.data;
-    
+
     /* 校验和 */
     const uint8_t calcSum = bms_codec_checksum(data, 7U);
     if (!bms_codec_verify_frame(data)) {

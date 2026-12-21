@@ -159,6 +159,10 @@ int main(int argc, char **argv)
     assert(!write->isEnabled() && !restore->isEnabled());
     assert(status->text().contains(QStringLiteral("不支持整组配置")));
     fullSupport = true;
+    fullReadResult = CONFIG_STORE_BUSY;
+    read->click();
+    assert(done() && !write->isEnabled() && !restore->isEnabled() && fullWrites == 0);
+    assert(status->text().contains(QStringLiteral("设备忙，请稍后重新读取")));
     fullReadResult = CONFIG_STORE_INVALID;
     read->click();
     assert(done() && !write->isEnabled() && !restore->isEnabled());
@@ -233,4 +237,12 @@ int main(int argc, char **argv)
     assert(peer->readAll().mid(7).toHex()==QByteArray("0301100009"));
     peer->abort();
     assert(fullWrites==5);
+
+    read->click();
+    assert(done() && write->isEnabled());
+    fullReadResult = CONFIG_STORE_BUSY;
+    write->click();
+    assert(done() && fullWrites == 6 && !write->isEnabled() && !restore->isEnabled());
+    assert(status->text().contains(QStringLiteral("读回时设备忙")));
+    assert(status->text().contains(QStringLiteral("勿直接重写")));
 }

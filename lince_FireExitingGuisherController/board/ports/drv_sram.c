@@ -15,6 +15,41 @@
 #ifdef BSP_USING_SRAM
 #include "drv_sram.h"
 
+#ifdef BSP_SRAM_PVD_RESET
+#include <rthw.h>
+
+/* Once VDD has crossed the threshold, even a recovered supply cannot
+ * guarantee that the scheduler's external SRAM state is still valid. */
+void PVD_IRQHandler(void)
+{
+    /* Do not acknowledge and return, log, or enter the RTOS here. */
+    __disable_irq();
+    NVIC_SystemReset();
+}
+
+static void sram_arm_voltage_reset(void)
+{
+    PWR_PVDTypeDef pvd = {0};
+
+    __HAL_RCC_PWR_CLK_ENABLE();
+    HAL_NVIC_DisableIRQ(PVD_IRQn);
+    pvd.PVDLevel = PWR_PVDLEVEL_6;
+    /* PVDO rises when VDD falls. Own EXTI16 before registering the heap. */
+    pvd.Mode = PWR_PVD_MODE_IT_RISING;
+    HAL_PWR_ConfigPVD(&pvd);
+    __HAL_PWR_PVD_EXTI_CLEAR_FLAG();
+    HAL_NVIC_ClearPendingIRQ(PVD_IRQn);
+    HAL_NVIC_SetPriority(PVD_IRQn, 0, 0);
+    HAL_PWR_EnablePVD();
+    rt_hw_us_delay(100);
+    HAL_NVIC_EnableIRQ(PVD_IRQn);
+
+    /* A low level at startup may not produce a new edge. */
+    if (PWR->CSR & PWR_CSR_PVDO)
+        NVIC_SystemReset();
+}
+#endif
+
 //#define DRV_DEBUG
 
 #ifdef RT_USING_MEMHEAP_AS_HEAP
@@ -27,6 +62,10 @@ static int rt_hw_sram_init(void) {
     int result = RT_EOK;
 
     FSMC_NORSRAM_TimingTypeDef Timing = {0};
+
+#ifdef BSP_SRAM_PVD_RESET
+    sram_arm_voltage_reset();
+#endif
 
     /** Perform the SRAM2 memory initialization sequence
     */

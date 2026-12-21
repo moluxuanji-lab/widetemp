@@ -37,6 +37,9 @@ jobs:
       - name: Test USB host, mount and firmware loading failures
         if: matrix.target == 'application'
         run: python -W error tests/usb-host/run.py
+      - name: Test parameter recovery and CAN receive handlers on host
+        if: matrix.target == 'application'
+        run: python -W error tests/firmware-reliability/run.py
       - name: Install firmware build tools
         run: |
           sudo apt-get update
@@ -74,6 +77,18 @@ jobs:
           cp rtthread.bin "$RUNNER_TEMP/firmware/$TARGET.bin"
           cp rt-thread.elf "$RUNNER_TEMP/firmware/$TARGET.elf"
           arm-none-eabi-objcopy -O ihex rt-thread.elf "$RUNNER_TEMP/firmware/$TARGET.hex"
+      - name: Check default PVD vector and build with protection disabled
+        if: matrix.target == 'application'
+        working-directory: ${{ matrix.project }}
+        run: |
+          tr -d '\r' < .config | grep -x 'CONFIG_BSP_SRAM_PVD_RESET=y'
+          python ../tests/firmware-reliability/check_pvd.py
+          # The release artifacts above must always come from the default build.
+          cp rtconfig.h "$RUNNER_TEMP/rtconfig.h"
+          trap 'cp "$RUNNER_TEMP/rtconfig.h" rtconfig.h' EXIT
+          sed -i '/^#define BSP_SRAM_PVD_RESET[[:space:]]*$/d' rtconfig.h
+          scons -j "$(nproc)"
+          python ../tests/firmware-reliability/check_pvd.py --disabled
       - name: Verify ELF and BIN pairing without hardware
         env:
           TARGET: ${{ matrix.target }}

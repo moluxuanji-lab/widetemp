@@ -21,6 +21,25 @@ static const char *const *keys_for_domain(ConfigStoreFlashdbDomain domain)
     return NULL;
 }
 
+/* Called only at boot. An invalid singleton looks like defaults in
+ * load_state, and a failed key lookup alone does not establish absence. */
+bool config_store_flashdb_production_empty(fdb_kvdb_t db)
+{
+    if (!db || !db->parent.init_ok || fdb_kvdb_check(db) != FDB_NO_ERR)
+        return false;
+    struct fdb_kv_iterator it;
+    fdb_kv_iterator_init(db, &it);
+    bool saw_setting = false;
+    while (fdb_kv_iterate(db, &it)) {
+        const char *name = it.curr_kv.name;
+        if (!strcmp(name, production_keys[0]) || !strcmp(name, production_keys[1]))
+            return false;
+        if (!strcmp(name, "kv_blob_setting"))
+            saw_setting = true;
+    }
+    return saw_setting;
+}
+
 static int read_slot(void *context, unsigned slot, uint8_t out[CONFIG_STORE_RECORD_SIZE])
 {
     const FlashdbSlots *slots = context;

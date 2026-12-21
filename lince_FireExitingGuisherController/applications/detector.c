@@ -24,6 +24,7 @@ Q_DEFINE_THIS_FILE
 #define DBG_TAG     "detector"
 #define DBG_LVL     DBG_INFO
 #include <rtdbg.h>
+#include "can_rx_diag.h"
 
 #define DETECTOR_OFFLINE_MS             (DETECTOR_REQ_INTERVAL_MS * DETECTOR_DEF_NUM * 3U)
 
@@ -48,6 +49,8 @@ void Detector_getModbusSnapshot(ModbusDetectorSnapshot *snapshot)
 /**
 * @brief 单个探测器的运行数据
 */
+static CanRxDrops detector_drops[CAN_PORT_NUM + 1];
+
 typedef struct {
    /* 定时器 */
    QTimeEvt tmrL1;                      /* L1 火警确认定时器 */
@@ -415,6 +418,17 @@ static void Detector_processRx(Detector * const me, CanRxEvt const * const e){
        return;
    }
    
+   if (e->msg.ide != RT_CAN_EXTID || e->msg.rtr != RT_CAN_DTR ||
+       e->msg.len < 7U || e->msg.len > 8U) {
+       can_rx_reject(detector_drops, e);
+       return;
+   }
+
+   if (e->port != CAN_PORT_1 && e->port != CAN_PORT_2) {
+       LOG_D("rx unknown port=%d", (int)e->port);
+       return;
+   }
+
    uint8_t detectorId = GET_DETECTOR_ID_FROM_RSP(e->msg.id);
    if(detectorId < 1U || detectorId > DETECTOR_DEF_NUM){
        LOG_D("rx invalid id=%d", (int)detectorId);
@@ -433,10 +447,8 @@ static void Detector_processRx(Detector * const me, CanRxEvt const * const e){
    rt_tick_t now = rt_tick_get();
    if(e->port == CAN_PORT_1){
        d->lastRxTickPort1 = now;
-   } else if(e->port == CAN_PORT_2){
-       d->lastRxTickPort2 = now;
    } else {
-       LOG_D("[%d]rx unknown port=%d", (int)detectorId, (int)e->port);
+       d->lastRxTickPort2 = now;
    }
    
    /* 保存旧值用于变化检测 */
@@ -466,17 +478,12 @@ static void Detector_processRx(Detector * const me, CanRxEvt const * const e){
    d->co           = newCo;
    d->sensorFault = (uint8_t)((data[0] >> 3) & 0x1FU);
 
-   if(e->msg.ide == RT_CAN_EXTID && e->msg.rtr == RT_CAN_DTR &&
-      (e->port == CAN_PORT_1 || e->port == CAN_PORT_2)){
-       const ModbusDetectorReading reading = {
-           newTemp, newSmoke, newCo, d->sensorFault
-       };
-       const ModbusDetectorReading *complete =
-           (e->msg.len >= 7U && e->msg.len <= 8U) ? &reading : RT_NULL;
-       rt_base_t level = rt_hw_interrupt_disable();
-       modbus_detector_note_reply(&modbus_detectors[idx], e->port == CAN_PORT_2, now, complete);
-       rt_hw_interrupt_enable(level);
-   }
+   const ModbusDetectorReading reading = {
+       newTemp, newSmoke, newCo, d->sensorFault
+   };
+   rt_base_t level = rt_hw_interrupt_disable();
+   modbus_detector_note_reply(&modbus_detectors[idx], e->port == CAN_PORT_2, now, &reading);
+   rt_hw_interrupt_enable(level);
    
    /* 收到当前等待的探头回包：结束等待 */
    if(idx == me->pollIndex){
