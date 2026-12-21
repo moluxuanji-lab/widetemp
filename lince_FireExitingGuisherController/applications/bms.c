@@ -20,6 +20,7 @@ Q_DEFINE_THIS_FILE
 #define DBG_TAG     "bms"
 #define DBG_LVL     DBG_INFO
 #include <rtdbg.h>
+#include "can_rx_diag.h"
 
 #define BMS_MASK_BIT                    (1U << 0)
 
@@ -65,6 +66,8 @@ typedef struct __attribute__((packed)) {
 /*==========================================================================*/
 /* 探测器缓存结构 */
 /*==========================================================================*/
+static CanRxDrops bms_drops[CAN_PORT_NUM + 1];
+
 typedef struct {
     uint8_t isFire          : 1;
     uint8_t hasFltTemp      : 1;
@@ -596,7 +599,7 @@ static void BMS_processRx(BMS * const me, CanRxEvt const * const e) {
     }
 
     if (e->msg.ide != RT_CAN_EXTID || e->msg.rtr != RT_CAN_DTR || e->msg.len != 8U) {
-        LOG_D("rx invalid frame type or length");
+        can_rx_reject(bms_drops, e);
         return;
     }
 

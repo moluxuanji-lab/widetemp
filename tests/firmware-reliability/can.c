@@ -46,6 +46,13 @@ static void drain(CanPort port);
 #define process_cfg_mode(...) ((void)0)
 #define process_cfg_filter(...) ((void)0)
 #define process_status_req(...) ((void)0)
+#define RT_TICK_PER_SECOND 1000
+static unsigned warnings;
+#undef LOG_W
+#define LOG_W(...) (++warnings)
+#include "can_rx_diag.h"
+#undef LOG_W
+#define LOG_W(...) ((void)0)
 #include "can.inc"
 
 static void notify(CanPort port)
@@ -136,6 +143,13 @@ static void check_frames(void)
             assert(b.temperature == (valid ? 40 : 0) && publications == (unsigned)valid);
         }
     }
+    assert(warnings == 2);
+    assert(detector_drops[1].type == 48 && detector_drops[1].length == 14);
+    assert(bms_drops[1].type == 48 && bms_drops[1].length == 15);
+    assert(!detector_drops[0].type && !bms_drops[0].length);
+    now += 10 * RT_TICK_PER_SECOND;
+    can_rx_reject(detector_drops, &(CanRxEvt){.port = CAN_PORT_2});
+    assert(warnings == 3 && detector_drops[1].type == 49);
     Detector d = {.isAwaitingAck = 1};
     CanRxEvt e = {.port = CAN_PORT_ALL, .msg = {.id = CAN_ID_DETECTOR_RSP(1), .ide = 1, .len = 8}};
     Detector_processRx(&d, &e);

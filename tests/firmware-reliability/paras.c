@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <stdlib.h>
+#include <setjmp.h>
 #include "host.h"
 #include "led.h"
 #include "config_store_flashdb.h"
@@ -9,6 +10,25 @@ typedef struct rt_mutex *rt_mutex_t;
 static struct rt_mutex snapshots;
 static unsigned posts, publications;
 static bool fail_setting_write, skip_read;
+static unsigned fail_running, attempts;
+static void (*during_failure)(void);
+static jmp_buf idle;
+typedef int32_t rt_int32_t;
+enum { RT_TICK_PER_SECOND = 1000, RT_ETIMEOUT = 20 };
+#define rt_tick_get() 42U
+static int receive(int wait, unsigned *flags)
+{
+    if (posts) {
+        *flags = posts;
+        posts = 0;
+        return RT_EOK;
+    }
+    if (wait < 0)
+        longjmp(idle, 1);
+    assert(wait == RT_TICK_PER_SECOND);
+    return -RT_ETIMEOUT;
+}
+#define rt_event_recv(evt, mask, flags, wait, out) receive(wait, out)
 static int take(rt_mutex_t lock, int wait)
 {
     if (lock->held) {
@@ -22,6 +42,15 @@ static int take(rt_mutex_t lock, int wait)
 static fdb_err_t write_blob(fdb_kvdb_t db, const char *key, fdb_blob_t blob)
 {
     assert(!snapshots.held);
+    if (!strcmp(key, "kv_blob_running")) {
+        ++attempts;
+        if (fail_running) {
+            --fail_running;
+            if (during_failure)
+                during_failure();
+            return FDB_WRITE_ERR;
+        }
+    }
     if (fail_setting_write && strcmp(key, "kv_blob_setting") == 0)
         return FDB_WRITE_ERR;
     return fdb_kv_set_blob(db, key, blob);
@@ -98,6 +127,7 @@ static void check_boot(void)
     assert(boot() != RT_EOK && !me->running_ready && !legacy_setting_ready);
     ConfigStore out;
     assert(paras_production_config_read(&out) == CONFIG_STORE_IO_ERROR);
+    assert(paras_production_config_write(&config_store_default) == CONFIG_STORE_IO_ERROR);
     ++me->running.reboot_times;
     paras_flash_post_running(me);
     recover_running(me);
@@ -157,6 +187,84 @@ static void check_replacement(void)
     assert(boot() == RT_EOK && me->setting.node == 'B' && me->setting.bright == 53);
 }
 
+static void drain_worker(void)
+{
+    if (!setjmp(idle))
+        paras_flash_thread_entry(me);
+}
+
+static void tick_during_write(void)
+{
+    ++me->running.run_time;
+    paras_flash_post_running(me);
+}
+
+static void reset_during_write(void)
+{
+    paras_active(me, &(QEvt){PARAS_RESET_SIG});
+}
+
+static void check_retry(void)
+{
+    assert(boot() == RT_EOK);
+    me->running.run_time = 456;
+    attempts = 0;
+    fail_running = 2;
+    paras_flash_post_running(me);
+    drain_worker();
+    assert(attempts == 2 && wr_running_dirty);
+    fail_running = 1;
+    ++me->running.run_time;
+    paras_flash_post_running(me);
+    drain_worker();
+    assert(attempts == 4 && !wr_running_dirty);
+    assert(boot() == RT_EOK && me->running.run_time == 457);
+    fail_running = 1;
+    during_failure = tick_during_write;
+    paras_flash_post_running(me);
+    drain_worker();
+    assert(!wr_running_dirty && boot() == RT_EOK && me->running.run_time == 458);
+    fail_running = 1;
+    during_failure = reset_during_write;
+    paras_flash_post_running(me);
+    drain_worker();
+    during_failure = NULL;
+    assert(!wr_running_dirty && boot() == RT_EOK && !me->running.run_time);
+}
+
+static void check_maintenance(void)
+{
+    struct setting saved = me->setting, bad;
+    memset(&bad, 0xff, sizeof(bad));
+    save(KV_SETTING_BLOB_NAME, &bad, sizeof(bad));
+    uint8_t corrupt[CONFIG_STORE_RECORD_SIZE] = {0};
+    save("cfg_v1_1", corrupt, sizeof(corrupt));
+    assert(boot() != RT_EOK && !allow_full_replacement);
+    assert(paras_production_config_write(&config_store_default) == CONFIG_STORE_IO_ERROR);
+    assert(fdb_kv_del(&me->db, "cfg_v1_1") == FDB_NO_ERR);
+    save(KV_FIRST_NAME, "0", 1);
+    assert(boot() != RT_EOK && !allow_full_replacement);
+    assert(paras_production_config_write(&config_store_default) == CONFIG_STORE_IO_ERROR);
+    save(KV_FIRST_NAME, "1", 1);
+    assert(boot() != RT_EOK && allow_full_replacement);
+    ConfigStore next = config_store_default, out;
+    assert(paras_production_config_read(&out) == CONFIG_STORE_IO_ERROR);
+    next.brightness = 101;
+    assert(paras_production_config_write(&next) == CONFIG_STORE_INVALID);
+    next.brightness = 8;
+    production_db_lock.held = true;
+    assert(paras_production_config_write(&next) == CONFIG_STORE_BUSY);
+    production_db_lock.held = false;
+    assert(paras_production_config_write(&next) == CONFIG_STORE_OK);
+    assert(!setting_baseline_ready() && !allow_full_replacement);
+    assert(paras_production_config_read(&out) == CONFIG_STORE_OK && out.brightness == 8);
+    assert(boot() != RT_EOK && setting_source == SETTING_PRODUCTION && me->setting.bright == 8);
+    assert(!legacy_setting_ready && setting_baseline_ready());
+    save(KV_SETTING_BLOB_NAME, &saved, sizeof(saved));
+    assert(fdb_kv_del(&me->db, "cfg_v1_0") == FDB_NO_ERR);
+    assert(boot() == RT_EOK);
+}
+
 static void check_production(void)
 {
     ConfigStore next = config_store_default;
@@ -183,7 +291,9 @@ int main(void)
 #endif
     paras_wlock = &snapshots;
     check_boot();
+    check_retry();
     check_replacement();
+    check_maintenance();
     check_production();
     assert(!snapshots.held && !production_db_lock.held);
     assert(fdb_kvdb_deinit(&me->db) == FDB_NO_ERR);

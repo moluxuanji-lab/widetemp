@@ -11,6 +11,8 @@ typedef enum {
 } ConfigStoreFlashdbDomain;
 
 /* The two domains never read or write one another's slots. */
+bool config_store_flashdb_production_empty(fdb_kvdb_t db);
+
 ConfigStoreResult config_store_flashdb_load_state(fdb_kvdb_t db, ConfigStoreFlashdbDomain domain,
                                                   ConfigStore *out, bool *present, bool *both_invalid);
 ConfigStoreResult config_store_flashdb_load_domain(fdb_kvdb_t db, ConfigStoreFlashdbDomain domain,

@@ -222,9 +222,14 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
                     finish(tr("此固件不支持整组配置。"));
                 else if (!writing && bytes.at(8) == 3)
                     finish(tr("设备原有配置缺失或无效。请先核对设备配置，禁止写入。"));
-                else if (writing && bytes.at(8) == 6)
-                    finish(tr("设备忙，请读取后再操作。"));
-                else if (writing && function != 3)
+                else if (bytes.at(8) == 6) {
+                    if (!writing)
+                        finish(tr("设备忙，请稍后重新读取。"));
+                    else if (function == 3)
+                        finish(tr("设备已应答写入，但读回时设备忙。请稍后重新读取，勿直接重写。"));
+                    else
+                        finish(tr("设备忙，请读取后再操作。"));
+                } else if (writing && function != 3)
                     finish(tr("设备拒绝写入或未能确认持久化，请重新读取。"));
                 else
                     fail();

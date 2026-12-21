@@ -27,6 +27,8 @@ Q_DEFINE_THIS_FILE
 static enum { SETTING_LEGACY, SETTING_PRODUCTION, SETTING_RECOVERY } setting_source;
 static struct rt_mutex production_db_lock;
 static bool production_config_ready;
+/* Only a verified empty production domain may replace damaged legacy settings. */
+static bool allow_full_replacement;
 static ConfigStoreCache production_config_cache = { .result = CONFIG_STORE_IO_ERROR };
 
 /* ========================= KV keys ========================= */
@@ -118,7 +120,7 @@ static rt_err_t fdb_read_kv_blob(Paras *me, const char *key, void *buf, size_t l
         if (((const unsigned char *)buf)[i] != 0xFFu)
             return RT_EOK;
     }
-    return -RT_EIO;
+    return -RT_EINVAL; /* all FF, never a usable baseline */
 }
 
 static rt_err_t fdb_write_verified(Paras *me, const char *key, const void *buf,
@@ -152,8 +154,10 @@ ConfigStoreResult paras_production_config_write(const ConfigStore *next)
     if (rt_mutex_take(&production_db_lock, 0) != RT_EOK)
         return CONFIG_STORE_BUSY;
     ConfigStoreResult result = production_config_cache.result;
-    if (result == CONFIG_STORE_OK) {
+    if (result == CONFIG_STORE_OK || allow_full_replacement) {
         result = config_store_flashdb_save_domain(&paras_inst.db, CONFIG_STORE_FLASHDB_PRODUCTION, next);
+        if (result == CONFIG_STORE_OK)
+            allow_full_replacement = false;
         config_store_cache_commit(&production_config_cache, result, next);
     }
     rt_mutex_release(&production_db_lock);
@@ -211,8 +215,8 @@ static void write_legacy_setting(Paras *me, const struct setting *setting)
     /* Only an explicit replacement can reach here without a trusted base.
      * Do not enable partial writes until pflash confirms that snapshot. */
     struct setting check;
-    if (rt_mutex_take(&production_db_lock, 0) != RT_EOK) {
-        LOG_W("setting readback busy; partial updates still blocked");
+    if (rt_mutex_take(&production_db_lock, RT_WAITING_FOREVER) != RT_EOK) {
+        LOG_W("setting readback lock failed; partial updates still blocked");
         return;
     }
     const rt_err_t status = fdb_read_kv_blob(me, KV_SETTING_BLOB_NAME, &check, sizeof(check));
@@ -241,14 +245,20 @@ static void recover_running(Paras *me)
     rt_mutex_take(paras_wlock, RT_WAITING_FOREVER);
     const bool needed = wr_running_dirty && !wr_running_ready;
     rt_mutex_release(paras_wlock);
-    if (!needed || !me->db.parent.init_ok || rt_mutex_take(&production_db_lock, 0) != RT_EOK)
+    if (!needed)
         return;
+    if (!me->db.parent.init_ok || rt_mutex_take(&production_db_lock, 0) != RT_EOK) {
+        LOG_W("running recovery deferred: database unavailable or busy");
+        return;
+    }
 
     struct running prior;
     const rt_err_t status = fdb_read_kv_blob(me, KV_RUNNING_BLOB_NAME, &prior, sizeof(prior));
     rt_mutex_release(&production_db_lock);
-    if (status != RT_EOK)
+    if (status != RT_EOK) {
+        LOG_W("running recovery deferred: read %d", (int)status);
         return; /* Wait for the next ordinary post; no busy retry. */
+    }
 
     rt_mutex_take(paras_wlock, RT_WAITING_FOREVER);
     if (wr_running_dirty && !wr_running_ready) {
@@ -261,50 +271,68 @@ static void recover_running(Paras *me)
     rt_mutex_release(paras_wlock);
 }
 
-static void paras_flash_thread_entry(void *parameter) {
-   Paras *me = (Paras *)parameter;
-   rt_uint32_t recved;
+/* pflash owns the retry deadline. Never cache a failed snapshot for replay:
+ * an intervening reset or tick can supersede it while FlashDB is busy. */
+static bool flush_running(Paras *me, const struct running *snapshot)
+{
+    if (fdb_write_kv_blob(me, KV_RUNNING_BLOB_NAME, snapshot, sizeof(*snapshot)) == RT_EOK)
+        return true;
 
-   while(1) {
-       if (rt_event_recv(paras_evt,
-                        (PFLAG_RECORD|PFLAG_RUNNING|PFLAG_SETTING|PFLAG_RESET_ALL),
-                        RT_EVENT_FLAG_OR|RT_EVENT_FLAG_CLEAR,
-                        RT_WAITING_FOREVER,
-                        &recved) != RT_EOK) {
-           continue;
-       }
+    rt_mutex_take(paras_wlock, RT_WAITING_FOREVER);
+    wr_running_dirty = true;
+    rt_mutex_release(paras_wlock);
+    return false;
+}
 
-       if (recved & PFLAG_RUNNING)
-           recover_running(me);
+static void paras_flash_thread_entry(void *parameter)
+{
+    Paras *me = (Paras *)parameter;
+    bool retry = false;
+    rt_tick_t failed_at = 0;
 
-       rt_mutex_take(paras_wlock, RT_WAITING_FOREVER);
-       struct record  l_record = wr_record;
-       struct running l_running = wr_running;
-       const bool write_running = (recved & (PFLAG_RUNNING | PFLAG_RESET_ALL))
-                                  && wr_running_ready && wr_running_dirty;
-       if (write_running)
-           wr_running_dirty = false; /* A coalesced second wake need not write twice. */
-       struct setting l_setting = wr_setting;
-       rt_mutex_release(paras_wlock);
+    for (;;) {
+        rt_uint32_t recved = 0;
+        rt_int32_t wait = RT_WAITING_FOREVER;
+        if (retry) {
+            const rt_tick_t elapsed = rt_tick_get() - failed_at;
+            wait = elapsed >= RT_TICK_PER_SECOND ? 0 : (rt_int32_t)(RT_TICK_PER_SECOND - elapsed);
+        }
+        const rt_err_t status = rt_event_recv(paras_evt,
+            PFLAG_RECORD | PFLAG_RUNNING | PFLAG_SETTING | PFLAG_RESET_ALL,
+            RT_EVENT_FLAG_OR | RT_EVENT_FLAG_CLEAR, wait, &recved);
+        const bool timed_out = retry && status == -RT_ETIMEOUT;
+        if (timed_out)
+            recved = PFLAG_RUNNING;
+        else if (status != RT_EOK)
+            continue;
 
-        if (recved & PFLAG_RESET_ALL) {
-            fdb_write_kv_blob(me, KV_RECORD_BLOB_NAME,  &l_record,  sizeof(l_record));
-            if (write_running)
-                fdb_write_kv_blob(me, KV_RUNNING_BLOB_NAME, &l_running, sizeof(l_running));
-            write_legacy_setting(me, &l_setting);
-           continue;
-       }
+        if (recved & PFLAG_RUNNING)
+            recover_running(me);
 
-       if (recved & PFLAG_RECORD) {
+        rt_mutex_take(paras_wlock, RT_WAITING_FOREVER);
+        struct record l_record = wr_record;
+        struct running l_running = wr_running;
+        const bool write_running = (recved & (PFLAG_RUNNING | PFLAG_RESET_ALL))
+                                   && wr_running_ready && wr_running_dirty;
+        if (write_running)
+            wr_running_dirty = false;
+        struct setting l_setting = wr_setting;
+        rt_mutex_release(paras_wlock);
+
+        if (recved & (PFLAG_RECORD | PFLAG_RESET_ALL))
             fdb_write_kv_blob(me, KV_RECORD_BLOB_NAME, &l_record, sizeof(l_record));
-       }
-       if (recved & PFLAG_SETTING) {
+        if (write_running) {
+            /* One automatic retry per ordinary post. Persistent errors wait
+             * for the next tick instead of keeping the NOR busy. */
+            retry = !flush_running(me, &l_running) && !timed_out;
+            if (retry)
+                failed_at = rt_tick_get();
+        } else if (timed_out) {
+            retry = false;
+        }
+        if (recved & (PFLAG_SETTING | PFLAG_RESET_ALL))
             write_legacy_setting(me, &l_setting);
-       }
-       if (write_running) {
-            fdb_write_kv_blob(me, KV_RUNNING_BLOB_NAME, &l_running, sizeof(l_running));
-       }
-   }
+    }
 }
 
 static void paras_flash_worker_init(Paras *me) {
@@ -368,6 +396,8 @@ static void paras_flash_post_reset_all(Paras *me) {
    wr_setting = me->setting;
    rt_mutex_release(paras_wlock);
 
+   if (!me->running_ready)
+       LOG_W("reset: unreadable running history preserved");
    rt_event_send(paras_evt, PFLAG_RESET_ALL);
 }
 
@@ -666,6 +696,9 @@ static rt_err_t paras_load_legacy(Paras *me)
     const bool running_ok = running_status == RT_EOK;
     const bool setting_ok = setting_status == RT_EOK;
     legacy_setting_ready = setting_ok;
+    /* Explicit FC16 may stage a new production config, never repair history
+     * or expose defaults through FC03. Short reads and bad CRC stay blocked. */
+    allow_full_replacement = complete && record_ok && running_ok && setting_status == -RT_EINVAL;
 
     if (!record_ok || !running_ok || !setting_ok)
         paras_reset_default(me);
@@ -723,7 +756,7 @@ int db_paras_init(void) {
     
     const rt_err_t legacy_status = paras_load_legacy(me);
     if (legacy_status != RT_EOK)
-        LOG_E("parameter initialization incomplete, using recovered values");
+        LOG_E("parameter initialization incomplete; check defaults and recovered values");
 
     LOG_I("name=%s local=%s", me->record.name, me->record.local);
     LOG_I("reboot=%u rt=%lu ft=%lu",
@@ -762,6 +795,10 @@ int db_paras_init(void) {
         (uint16_t)(me->setting.detector_mask >> 16), (uint16_t)me->setting.detector_mask,
         me->setting.bms_mask, me->setting.cabinet_id, me->setting.bright
     };
+    allow_full_replacement = allow_full_replacement && status == CONFIG_STORE_OK &&
+        !present && !both_invalid && config_store_flashdb_production_empty(&me->db);
+    if (allow_full_replacement)
+        LOG_W("legacy setting invalid; write full maintenance config and reboot");
     const ConfigStoreResult cache_status = status == CONFIG_STORE_OK && !present && !both_invalid && legacy_status != RT_EOK
         ? CONFIG_STORE_IO_ERROR : status;
     config_store_cache_seed(&production_config_cache, cache_status, present, &stored, &active);

@@ -20,6 +20,7 @@ Q_DEFINE_THIS_FILE
 #define DBG_TAG     "detector"
 #define DBG_LVL     DBG_INFO
 #include <rtdbg.h>
+#include "can_rx_diag.h"
 
 #define DETECTOR_OFFLINE_MS             (DETECTOR_REQ_INTERVAL_MS * DETECTOR_DEF_NUM * 3U)
 
@@ -44,6 +45,8 @@ void Detector_getModbusSnapshot(ModbusDetectorSnapshot *snapshot)
 /**
 * @brief 单个探测器的运行数据
 */
+static CanRxDrops detector_drops[CAN_PORT_NUM + 1];
+
 typedef struct {
    /* 定时器 */
    QTimeEvt tmrL1;                      /* L1 火警确认定时器 */
@@ -417,7 +420,7 @@ static void Detector_processRx(Detector * const me, CanRxEvt const * const e){
    
    if (e->msg.ide != RT_CAN_EXTID || e->msg.rtr != RT_CAN_DTR ||
        e->msg.len < 7U || e->msg.len > 8U) {
-       LOG_D("rx invalid frame type or length");
+       can_rx_reject(detector_drops, e);
        return;
    }
 

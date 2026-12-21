@@ -71,6 +71,14 @@ jobs:
           cp rtthread.bin "$RUNNER_TEMP/firmware/$TARGET.bin"
           cp rt-thread.elf "$RUNNER_TEMP/firmware/$TARGET.elf"
           arm-none-eabi-objcopy -O ihex rt-thread.elf "$RUNNER_TEMP/firmware/$TARGET.hex"
+      - name: Build and check optional external SRAM voltage protection
+        if: matrix.target == 'application'
+        working-directory: ${{ matrix.project }}
+        run: |
+          echo >> rtconfig.h
+          echo '#define BSP_SRAM_PVD_RESET' >> rtconfig.h
+          scons -j "$(nproc)"
+          python ../tests/firmware-reliability/check_pvd.py
       - name: Verify ELF and BIN pairing without hardware
         env:
           TARGET: ${{ matrix.target }}

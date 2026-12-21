@@ -4,7 +4,7 @@
 #include <setjmp.h>
 #include <stdbool.h>
 
-enum { PVD_IRQn = 1, PWR_CSR_PVDO = 4, PWR_PVDLEVEL_6 = 6,
+enum { PVD_IRQn = 1, PWR_CSR_PVDO = 4, PWR_PVDLEVEL_6 = 0xC0,
        PWR_PVD_MODE_IT_RISING = 0x10001 };
 typedef struct { unsigned PVDLevel, Mode; } PWR_PVDTypeDef;
 static struct { unsigned CSR; } power;
