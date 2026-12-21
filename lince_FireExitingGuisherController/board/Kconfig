@@ -17,12 +17,12 @@ menu "Onboard Peripheral Drivers"
     config BSP_SRAM_PVD_RESET
         bool "Reset on low VDD before continuing with external SRAM"
         depends on BSP_USING_SRAM && SOC_STM32F407ZE
-        default n
+        default y
         help
             Reserve PVD and EXTI16 for a priority-zero system reset at
             PVD level 6. Even a short voltage dip can restart the board,
-            interrupt writes and re-enter the bootloader. Enable only
-            after validating the supply, reset and output timing.
+            interrupt writes and re-enter the bootloader. Validate
+            supply, reset and output timing before field deployment.
 
 	config BSP_USING_SPI_FLASH
 			bool "Enable SPI FLASH (W25Q01 spi3)"

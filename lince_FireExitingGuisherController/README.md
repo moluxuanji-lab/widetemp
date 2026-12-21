@@ -44,6 +44,12 @@
 
 ## 构建说明
 
+### 外扩 SRAM 低压复位
+
+STM32F407ZE 应用在使用外扩 SRAM 时默认启用 `BSP_SRAM_PVD_RESET`。初始化外存前启用 PVD 级别 6，低压时通过 EXTI16 请求系统复位。短时压降可能中断写入，持续低压可能导致反复进入 Qboot。此选项不修改 Bootloader 或 BOR 选项字节。
+
+做关闭对照时，在应用 `.config` 中显式设为 `# CONFIG_BSP_SRAM_PVD_RESET is not set`，同时删除手工维护的 `rtconfig.h` 中对应的宏定义。重新构建后运行 `python ../tests/firmware-reliability/check_pvd.py --disabled`。默认构建运行同一命令时省略 `--disabled`。详见[台架验证及现场使用限制](../docs/pr25-board-validation.md)。
+
 ### GCC（SCons，与 GitHub Actions CI 一致）
 
 在安装 `arm-none-eabi-gcc` 和 `scons==4.8.1` 的环境下，于本目录执行：
