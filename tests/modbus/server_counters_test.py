@@ -33,7 +33,7 @@ front = r"""
 struct timeval { long tv_sec; long tv_usec; };
 #define MODBUS_IO_TIMEOUT_SECONDS 3
 #define RT_NULL NULL
-#define SOFT_VERSION 100
+#define SW_REVISION 10000U
 #define is_maintenance_socket(fd) true
 #define paras_production_config_read NULL
 #define paras_production_config_write NULL

@@ -1,4 +1,6 @@
 #include <rtthread.h>
+#include <rthw.h>
+#include <ulog.h>
 #include "qpc.h"
 
 static rt_timer_t qpc_tick_timer;
@@ -22,6 +24,22 @@ void QF_onCleanup(void) {
 }
 
 void Q_onAssert(char const * const module, int loc) {
-    rt_assert_handler(module, "", loc);
-    while(1);
+    static volatile rt_bool_t in_assert = RT_FALSE;
+    rt_base_t level = rt_hw_interrupt_disable();
+    rt_bool_t reentered = in_assert;
+    in_assert = RT_TRUE;
+    rt_hw_interrupt_enable(level);
+
+    const char *mod = (module != RT_NULL) ? module : "unknown";
+    if (!reentered && rt_interrupt_get_nest() == 0 && rt_scheduler_is_available()) {
+        ulog_output(LOG_LVL_ASSERT, "qpc", RT_TRUE, "Q_onAssert: %s:%d", mod, loc);
+        ulog_flush();
+    } else {
+        rt_kprintf("[A/qpc] Q_onAssert: %s:%d\n", mod, loc);
+    }
+
+    rt_assert_handler(mod, "", loc);
+    while (1) {
+        /* Hold for IWDG reset per design (do not force immediate reset or close valves). */
+    }
 }

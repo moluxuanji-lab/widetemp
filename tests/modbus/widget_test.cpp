@@ -575,7 +575,7 @@ private slots:
         auto *status = widget.findChild<QLabel *>("modbusBoardStatus");
         auto *faults = widget.findChild<QLabel *>("modbusBoardFaults");
         QCOMPARE(status->text(), QStringLiteral("一级报警"));
-        QCOMPARE(faults->text(), QStringLiteral("BMS 通信超时"));
+        QCOMPARE(faults->text(), QStringLiteral("BMS 通信故障"));
         peer->disconnectFromHost();
         QTRY_COMPARE(value->text(), Unavailable);
         QVERIFY(state->text().contains(QStringLiteral("数据失效")));

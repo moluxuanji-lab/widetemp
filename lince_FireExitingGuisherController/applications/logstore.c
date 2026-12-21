@@ -8,6 +8,7 @@
 
 #include <rtdevice.h>
 #include <board.h>
+#include <ulog.h>
 #include "qpc.h"
 #include "logstore.h"
 #include "config.h"
@@ -20,13 +21,15 @@ Q_DEFINE_THIS_FILE
 #define DBG_LVL     DBG_INFO
 #include <rtdbg.h>
 
+#define LOGSTORE_DATA_TAG "Data"
+
 typedef struct {
     QActive super;
     QTimeEvt store;
     int16_t detector_temp[DETECTOR_DEF_NUM];
     uint16_t detector_smoke[DETECTOR_DEF_NUM];
     int16_t bms_temp;
-    /* 上次存储的数据（用于变化检测） */
+    /* 涓婃瀛樺偍鐨勬暟鎹紙鐢ㄤ簬鍙樺寲妫�娴嬶級 */
     int16_t last_bms_temp;
     int16_t last_detector_temp[DETECTOR_DEF_NUM];
     uint16_t last_detector_smoke[DETECTOR_DEF_NUM];
@@ -185,9 +188,9 @@ static void process_log_store(LogStore *me) {
    *p   = '\0';
 
    LOG_D("csv len=%d", (int)(p - line));
-   LOG_RAW("%s", line);
+   ulog_output(LOG_LVL_INFO, LOGSTORE_DATA_TAG, RT_FALSE, "%s", line);
    
-   /* 更新快照 */
+   /* 鏇存柊蹇収 */
    rt_memcpy(me->last_detector_temp, me->detector_temp, sizeof(me->detector_temp));
    rt_memcpy(me->last_detector_smoke, me->detector_smoke, sizeof(me->detector_smoke));
    me->last_bms_temp = me->bms_temp;

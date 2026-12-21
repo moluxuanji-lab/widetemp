@@ -15,6 +15,10 @@
 #include "signals.h"
 #include "events.h"
 #include "modbus_uptime_protocol.h"
+#include "status_logic.h"
+
+typedef char StatusValidBitMatch[(STATUS_MODBUS_VALID_BIT == MODBUS_CCU_SNAPSHOT_VALID) ? 1 : -1];
+typedef char StatusFireChMatch[(FIRE_CH_NUM == 2) ? 1 : -1];
 
 Q_DEFINE_THIS_FILE
 
@@ -30,14 +34,14 @@ typedef struct {
     uint32_t detector_bus_open_bits;
     uint8_t fire_fault[FIRE_CH_NUM];
     
-    /* ×´Ì¬ */
-    uint8_t bms_offline     : 1;    /* BMS ÀëÏß */
-    uint8_t bms_checksumErr : 1;    /* BMS Ğ£Ñé´íÎó */
-    uint8_t bms_masked      : 1;    /* BMS ±»ÆÁ±Î */
-    uint8_t alarm_l1        : 1;    /* Ò»¼¶»ğ¾¯Ëø´æÎ»£¨ÈË¹¤¸´Î»Ç°±£³Ö£© */
-    uint8_t alarm_l2        : 1;    /* ¶ş¼¶»ğ¾¯Ëø´æÎ»£¨ÈË¹¤¸´Î»Ç°±£³Ö£© */
+    /* çŠ¶æ€ */
+    uint8_t bms_offline     : 1;    /* BMS ç¦»çº¿ */
+    uint8_t bms_checksumErr : 1;    /* BMS æ ¡éªŒé”™è¯¯ */
+    uint8_t bms_masked      : 1;    /* BMS è¢«å±è”½ */
+    uint8_t alarm_l1        : 1;    /* ä¸€çº§ç«è­¦é”å­˜ä½ï¼ˆäººå·¥å¤ä½å‰ä¿æŒï¼‰ */
+    uint8_t alarm_l2        : 1;    /* äºŒçº§ç«è­¦é”å­˜ä½ï¼ˆäººå·¥å¤ä½å‰ä¿æŒï¼‰ */
     uint8_t reserved        : 3;
-    uint8_t valve_on_bits;          /* ¸÷Í¨µÀ·§ÃÅ×´Ì¬Î» */
+    uint8_t valve_on_bits;          /* å„é€šé“é˜€é—¨çŠ¶æ€ä½ */
     uint8_t sys_fault;
 } Status;
 
@@ -45,19 +49,19 @@ static Status Status_inst;
 QActive * const AO_Status = &Status_inst.super;
 
 /*==========================================================================*/
-/* ×´Ì¬ÉùÃ÷ */
+/* çŠ¶æ€å£°æ˜ */
 /*==========================================================================*/
 static QState Status_initial(Status *me, QEvt const * const e);
 static QState Status_active(Status *me, QEvt const * const e);
 
 /*==========================================================================*/
-/* Ë½ÓĞº¯ÊıÉùÃ÷ */
+/* ç§æœ‰å‡½æ•°å£°æ˜ */
 /*==========================================================================*/
 static void Status_led_ctr(uint8_t chx, uint16_t onT, uint16_t offT);
 static void Status_sys_reset(Status *me);
 static void status_update_modbus_snapshot(Status const *me);
 
-/* µ¥×ÖÔ­×ÓµÄ Modbus ÔËĞĞ×´Ì¬/¹ÊÕÏ¿ìÕÕ£¨¹©Î¬»¤¿Ú Modbus ·şÎñ¶ÁÈ¡£© */
+/* å•å­—åŸå­çš„ Modbus è¿è¡ŒçŠ¶æ€/æ•…éšœå¿«ç…§ï¼ˆä¾›ç»´æŠ¤å£ Modbus æœåŠ¡è¯»å–ï¼‰ */
 static volatile uint32_t modbus_diagnostic_state;
 
 uint32_t status_modbus_diagnostic_state(void) {
@@ -65,7 +69,7 @@ uint32_t status_modbus_diagnostic_state(void) {
 }
 
 /*==========================================================================*/
-/* ¹¹Ôìº¯Êı */
+/* æ„é€ å‡½æ•° */
 /*==========================================================================*/
 void Status_ctor(void) {
     Status *me = &Status_inst;
@@ -92,7 +96,7 @@ void Status_start(QPrioSpec const prioSpec,
 }
 
 /*==========================================================================*/
-/* ³õÊ¼×´Ì¬ */
+/* åˆå§‹çŠ¶æ€ */
 /*==========================================================================*/
 static QState Status_initial(Status *me, QEvt const * const e) {
     RT_UNUSED(e);
@@ -102,6 +106,8 @@ static QState Status_initial(Status *me, QEvt const * const e) {
     me->detector_online_bits    = 0;
     me->detector_bus_open_bits  = 0;
     rt_memset(me->fire_fault, 0, sizeof(me->fire_fault));
+    /* æœ‰æ„è®¾è®¡ï¼šä¸Šç”µåœ¨æ”¶åˆ°é¦–å¸§ BMS æŠ¥æ–‡å‰é»˜è®¤ç½®ä¸ºç¦»çº¿ï¼Œä¼šè§¦å‘ä¸€æ¬¡çŸ­æš‚çš„
+     * ä¸Šç”µç³»ç»Ÿæ•…éšœè„‰å†²ï¼Œç”¨äºå¤±æ•ˆå®‰å…¨æç¤ºï¼›å¾…æ”¶åˆ°é¦–å¸§æœ‰æ•ˆæŠ¥æ–‡æˆ–è¢«å±è”½åè‡ªåŠ¨è§£é™¤ã€‚ */
     me->bms_offline             = 1;
     me->bms_checksumErr         = 0;
     me->bms_masked              = 0;
@@ -129,16 +135,27 @@ static QState Status_initial(Status *me, QEvt const * const e) {
     return Q_TRAN(&Status_active);
 }
 
-/* Ì½²âÆ÷¹ÊÕÏ */
-static uint8_t detector_is_fault(DetectorStatusEvt const *evt) {
-    if(evt->masked) return RT_FALSE;
-    if(!evt->online) return RT_TRUE;
-    if(evt->busBroken) return RT_TRUE;
-    if(evt->fault != 0U) return RT_TRUE;
-    return RT_FALSE;
+static void status_build_eval_input(Status const *me, StatusEvalInput *out) {
+    out->detector_fault         = me->detector_fault;
+    out->detector_masked_bits   = me->detector_masked_bits;
+    out->detector_bus_open_bits = me->detector_bus_open_bits;
+    out->fire_fault[0]          = me->fire_fault[0];
+    out->fire_fault[1]          = me->fire_fault[1];
+    out->fire_ch_count          = FIRE_CH_NUM;
+    out->bms_offline            = me->bms_offline;
+    out->bms_checksum_err       = me->bms_checksumErr;
+    out->bms_masked             = me->bms_masked;
+    out->alarm_l1               = me->alarm_l1;
+    out->alarm_l2               = me->alarm_l2;
+    out->valve_on_bits          = me->valve_on_bits;
 }
 
-/* µ¥ÌõÌ½²âÆ÷×´Ì¬µ½´ïÊ±¸üĞÂ bitmask */
+/* æ¢æµ‹å™¨æ•…éšœ */
+static uint8_t detector_is_fault(DetectorStatusEvt const *evt) {
+    return status_logic_detector_is_fault(evt->masked, evt->online, evt->busBroken, evt->fault);
+}
+
+/* å•æ¡æ¢æµ‹å™¨çŠ¶æ€åˆ°è¾¾æ—¶æ›´æ–° bitmask */
 static void status_update_detector(Status *me, DetectorStatusEvt const *evt) {
     uint32_t bit;
 
@@ -159,61 +176,25 @@ static void status_update_detector(Status *me, DetectorStatusEvt const *evt) {
     else me->detector_bus_open_bits &= ~bit;
 }
 
-/* ¼ì²éÊÇ·ñÓĞÈÎÒ»Í¨µÀÃğ»ğ¹ÊÕÏ */
+/* æ£€æŸ¥æ˜¯å¦æœ‰ä»»ä¸€é€šé“ç­ç«æ•…éšœ */
 static uint8_t status_has_fire_fault(Status const *me) {
-    for (uint8_t ch = 0; ch < FIRE_CH_NUM; ch++) {
-        if (me->fire_fault[ch] != 0) return 1U;
-    }
-    return 0U;
+    return status_logic_has_fire_fault(me->fire_fault, FIRE_CH_NUM);
 }
 
-/* ÆÀ¹ÀÏµÍ³×Ü¹ÊÕÏ£º0ÎŞ/1ÓĞ */
+/* è¯„ä¼°ç³»ç»Ÿæ€»æ•…éšœï¼š0æ— /1æœ‰ */
 static uint8_t status_eval_sys_fault(Status const *me) {
-    uint32_t det_eff = me->detector_fault & ~me->detector_masked_bits;
-    
-    /* BMS ¹ÊÕÏ */
-    uint8_t bms_fault = me->bms_offline;
-    uint8_t bms_eff = me->bms_masked ? 0U : bms_fault;
-    
-    /* Ãğ»ğ¹ÊÕÏ */
-    uint8_t fire_eff = status_has_fire_fault(me);
-
-    return (det_eff || fire_eff || bms_eff) ? 1U : 0U;
+    StatusEvalInput in;
+    status_build_eval_input(me, &in);
+    return status_logic_eval_sys_fault(&in);
 }
 
 static void status_update_modbus_snapshot(Status const *me) {
-    uint8_t all_fire_fault = 0;
-    for (uint8_t ch = 0; ch < FIRE_CH_NUM; ch++) {
-        all_fire_fault |= me->fire_fault[ch];
-    }
-
-    const uint16_t valve_on = (me->valve_on_bits != 0U) ? 1U : 0U;
-    const uint16_t bus_open = (me->detector_bus_open_bits != 0U) ? 1U : 0U;
-    const uint16_t fault_pressure =
-        (all_fire_fault & (FAULT_UNCMD_PRS_FB | FAULT_PRS_SENSOR)) ? 1U : 0U;
-    const uint16_t act_err =
-        (all_fire_fault & (FAULT_CMD_NO_ACT | FAULT_ACT_SENSOR | FAULT_PRS_SENSOR)) ? 1U : 0U;
-    const uint16_t fault_fb =
-        (all_fire_fault & (FAULT_UNCMD_ACT_FB | FAULT_ACT_SENSOR)) ? 1U : 0U;
-
-    /* 0x0040 ×´Ì¬Î»£ºbit15=ÓĞĞ§£¬bit0=Ò»¼¶±¨¾¯£¬bit1=¶ş¼¶±¨¾¯£¬bit2=·§ÃÅ¿ªÆô¡£
-     * °´¹úÄÚ¼°Å·ÖŞ¹ì½»·À»ğ¹æ·¶£¬alarm_l1/alarm_l2 Ëø´æÖÁÈË¹¤ÊÖ¶¯¸´Î»¡£ */
-    const uint16_t status = MODBUS_CCU_SNAPSHOT_VALID |
-                            ((uint16_t)me->alarm_l1 << 0) |
-                            ((uint16_t)me->alarm_l2 << 1) |
-                            (valve_on << 2);
-    /* 0x0041 ¹ÊÕÏÎ»£ºbit15=ÓĞĞ§£¬bit0..4=×ÜÏß¿ªÂ·/BMS³¬Ê±/Ñ¹Á¦/¶¯×÷/·´À¡¹ÊÕÏ£»
-     * bit5..8 Ô­Îª 6A/CCU ¹ÊÕÏÎ»£¬ÒÑÒÆ³ı 6A Í¨ĞÅ£¬ºãÎª 0¡£ */
-    const uint16_t faults = MODBUS_CCU_SNAPSHOT_VALID |
-                            (bus_open << 0) |
-                            ((uint16_t)me->bms_offline << 1) |
-                            (fault_pressure << 2) |
-                            (act_err << 3) |
-                            (fault_fb << 4);
-    modbus_diagnostic_state = ((uint32_t)status << 16) | faults;
+    StatusEvalInput in;
+    status_build_eval_input(me, &in);
+    modbus_diagnostic_state = status_logic_pack_modbus_diag(&in);
 }
 
-/* Í³Ò»ÖØËã + È¥ÖØ·¢²¼ */
+/* ç»Ÿä¸€é‡ç®— + å»é‡å‘å¸ƒ */
 static void status_recalc(Status *me) {
     uint8_t now = status_eval_sys_fault(me);
 
@@ -230,14 +211,12 @@ static void status_recalc(Status *me) {
     me->sys_fault = now;
 
     SysFaultEvt *evt = Q_NEW(SysFaultEvt, SYS_FAULT_SIG);
-    if (evt) {
-        evt->fault_code = now;
-        QACTIVE_PUBLISH(&evt->super, &me->super);
-    }
+    evt->fault_code = now;
+    QACTIVE_PUBLISH(&evt->super, &me->super);
 }
 
 /*==========================================================================*/
-/* »î¶¯×´Ì¬ */
+/* æ´»åŠ¨çŠ¶æ€ */
 /*==========================================================================*/
 static QState Status_active(Status *me, QEvt const * const e) {
     switch(e->sig) {
@@ -247,10 +226,8 @@ static QState Status_active(Status *me, QEvt const * const e) {
                 return Q_HANDLED();
             }
             if(AO_Led != RT_NULL && AO_Led->prio != 0){
-                QEvt *evt = Q_NEW(QEvt, LED_CLOSE_SIG);
-                if(evt != RT_NULL){
-                    QACTIVE_POST(AO_Led, evt, AO_Status);
-                }
+                QEvt *ledEvt = Q_NEW(QEvt, LED_CLOSE_SIG);
+                QACTIVE_POST(AO_Led, ledEvt, AO_Status);
             }
             LOG_W("System reset by button");
             rt_thread_mdelay(100);
@@ -285,8 +262,8 @@ static QState Status_active(Status *me, QEvt const * const e) {
             return Q_HANDLED();
         }
 
-        /* °´¹úÄÚ¼°Å·ÖŞ¹ì½»·À»ğ¹æ·¶£¬»ğ¾¯×´Ì¬ÓëÃæ°å»ğ¾¯µÆ±ØĞëËø´æÖÁÈË¹¤ÊÖ¶¯¸´Î»£¬
-         * ²»¶©ÔÄ FIRE_CLEAR_SIG£¬²»ÔÊĞíÒòÏÖ³¡Ì½²âĞÅºÅ»ØÂä×Ô¶¯Ïû³ı»ğ¾¯¡£ */
+        /* æŒ‰å›½å†…åŠæ¬§æ´²è½¨äº¤é˜²ç«è§„èŒƒï¼Œç«è­¦çŠ¶æ€ä¸é¢æ¿ç«è­¦ç¯å¿…é¡»é”å­˜è‡³äººå·¥æ‰‹åŠ¨å¤ä½ï¼Œ
+         * ä¸è®¢é˜… FIRE_CLEAR_SIGï¼Œä¸å…è®¸å› ç°åœºæ¢æµ‹ä¿¡å·å›è½è‡ªåŠ¨æ¶ˆé™¤ç«è­¦ã€‚ */
         case FIRE_LEVEL1_SIG:
             me->alarm_l1 = 1;
             Status_led_ctr(FIRE_LED, 1000, 0);
@@ -308,7 +285,7 @@ static QState Status_active(Status *me, QEvt const * const e) {
     
             if (old_bits == 0 && me->valve_on_bits != 0) {
                 QEvt *sysEvt = Q_NEW(QEvt, SYS_VALVE_ON_SIG);
-                if (sysEvt) QACTIVE_PUBLISH(sysEvt, &me->super);
+                QACTIVE_PUBLISH(sysEvt, &me->super);
             }
             status_update_modbus_snapshot(me);
             return Q_HANDLED();
@@ -321,7 +298,7 @@ static QState Status_active(Status *me, QEvt const * const e) {
             if (me->valve_on_bits == 0) {
                 Status_led_ctr(ACT_LED, 0, 1000);
                 QEvt *sysEvt = Q_NEW(QEvt, SYS_VALVE_OFF_SIG);
-                if (sysEvt) QACTIVE_PUBLISH(sysEvt, &me->super);
+                QACTIVE_PUBLISH(sysEvt, &me->super);
             }
             status_update_modbus_snapshot(me);
             return Q_HANDLED();
@@ -360,12 +337,10 @@ static void Status_led_ctr(uint8_t chx, uint16_t onT, uint16_t offT) {
     }
     
     LedCtrlEvt *evt = Q_NEW(LedCtrlEvt, LED_CTRL_SIG);
-    if (evt != RT_NULL) {
-        evt->chx = chx;
-        evt->onTime_ms = onT;
-        evt->offTime_ms = offT;
-        QACTIVE_POST(AO_Led, &evt->super, AO_Status);
-    }
+    evt->chx = chx;
+    evt->onTime_ms = onT;
+    evt->offTime_ms = offT;
+    QACTIVE_POST(AO_Led, &evt->super, AO_Status);
 }
 
 static void Status_sys_reset(Status *me) {
@@ -373,13 +348,13 @@ static void Status_sys_reset(Status *me) {
     me->alarm_l1 = 0;
     me->alarm_l2 = 0;
     QEvt *evt = Q_NEW(QEvt, SYS_RESET_SIG);
-    if (evt) QACTIVE_PUBLISH(evt, &me->super);
+    QACTIVE_PUBLISH(evt, &me->super);
     Status_led_ctr(FIRE_LED, 0, 1000);
     status_update_modbus_snapshot(me);
 }
 
 /*==========================================================================*/
-/* MSH µ÷ÊÔÃüÁî */
+/* MSH è°ƒè¯•å‘½ä»¤ */
 /*==========================================================================*/
 #define STATUS_USING_MSH
 #if defined(FINSH_USING_MSH) && defined(STATUS_USING_MSH)
@@ -393,9 +368,7 @@ static void status(int argc, char **argv){
             return;
         }
         QEvt *evt = Q_NEW(QEvt, STATUS_RESET_REQ_SIG);
-        if (evt != RT_NULL) {
-            QACTIVE_POST(AO_Status, evt, (void *)0);
-        }
+        QACTIVE_POST(AO_Status, evt, (void *)0);
         return;
     }
 
@@ -404,7 +377,7 @@ static void status(int argc, char **argv){
    
     if (me->sys_fault) {
         uint32_t det_eff = me->detector_fault & ~me->detector_masked_bits;
-        uint8_t bms_eff = me->bms_masked ? 0U : me->bms_offline;
+        uint8_t bms_eff = status_logic_bms_effective_fault(me->bms_offline, me->bms_checksumErr, me->bms_masked);
         uint8_t fire_eff = status_has_fire_fault(me);
         
         rt_kprintf("  Fault Source  : ");

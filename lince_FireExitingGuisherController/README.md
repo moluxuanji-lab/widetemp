@@ -19,13 +19,22 @@
   - `applications/config.h`：集中定义 `TFTP_SERVER_*`、`TFTP_FW_COPY_*` 及 `TFTP_RBL_PRODUCT_CODE` 配置宏。
   - `packages/netutils-latest/tftp/tftp_port.c` 已恢复为最小 `RT_WEAK` 默认实现。
 
+- **可主机测试的纯 C 核心逻辑模块**（`applications/`）：
+  - `applications/fire_alarm_eval.c` / `applications/fire_alarm_eval.h`：探测器与 BMS 温度火警判定、确认与单样本解除逻辑。
+  - `applications/fire_logic.c` / `applications/fire_logic.h`：灭火状态目标选择、气瓶优先级与空瓶防复用、有/无命令故障判定及复检时机逻辑。
+  - `applications/status_logic.c` / `applications/status_logic.h`：系统总故障判定（含 `bms_checksumErr` 与屏蔽）及 Modbus `0x0040`/`0x0041` 快照打包。
+  - `applications/bms_codec.c` / `applications/bms_codec.h`：BMS 帧校验与上传帧位域编码（含 `SW_BASELINE_VER`）。
+
 ### 仍保留在第三方目录的就地改动清单
 
 | 文件路径 | 定制说明 |
 | --- | --- |
-| `rt-thread/components/utilities/ulog/backend/file_be.c` | ulog 双文件后端（`sys` / `data` 分流至 `/log/` 及轮转参数） |
-| `rt-thread/components/utilities/ulog/backend/console_be.c` | ulog 控制台输出过滤定制 |
+| `rt-thread/components/utilities/ulog/backend/file_be.c` | ulog 双文件后端（`sys` / `data` 分流至 `/log/`、轮转参数、专用 `"Data"` 标签过滤及弱符号 `ulog_formater()` 覆盖以输出无头 CSV） |
+| `rt-thread/components/utilities/ulog/backend/console_be.c` | ulog 控制台输出过滤定制（排除专用 `"Data"` 标签，恢复 `LOG_RAW` 控制台输出） |
 | `rt-thread/components/fal/samples/porting/fal_cfg.h` | STM32F407 片内 Flash + W25Q01 外置 Flash 的 FAL 分区表（`bl`、`app`、`paras`、`download`、`factory`、`system`、`filesystem`） |
+| `packages/qpc-latest/ports/rt-thread/qf_port.h` | QP/C 移植层临界区改为开关中断（`rt_hw_interrupt_disable`/`enable`）并补 `NOTE3` 说明 |
+| `packages/qpc-latest/ports/rt-thread/qf_port.c` | `QActive_post_()`/`QActive_postLIFO_()` 中将 `rt_mb_send`/`rt_mb_urgent` 移入临界区消除 `nFree`/`refCtr` 竞态，满队列分支使用 `Q_ERROR_CRIT_(510)` |
+| `packages/qpc-latest/ports/rt-thread/qf_hooks.c` | `Q_onAssert()` 增加防重入保护并将断言位置写入日志（线程上下文经 ulog 落盘，中断/锁调度上下文仅 `rt_kprintf`），保留死循环等待看门狗复位 |
 
 ### 工程根目录手工维护配置
 

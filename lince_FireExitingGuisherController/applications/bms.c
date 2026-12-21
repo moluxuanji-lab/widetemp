@@ -14,6 +14,15 @@
 #include "config.h"
 #include "signals.h"
 #include "events.h"
+#include "fire_alarm_eval.h"
+#include "bms_codec.h"
+
+#if SW_BASELINE_VER > 255U
+#error "SW_BASELINE_VER exceeds BMS 1-byte swVer width"
+#endif
+
+typedef char BmsAlarmEnumMatch[
+    (FIRE_ALARM_NORM == ALARM_NORM && FIRE_ALARM_L1 == ALARM_L1 && FIRE_ALARM_L2 == ALARM_L2) ? 1 : -1];
 
 Q_DEFINE_THIS_FILE
 
@@ -22,45 +31,6 @@ Q_DEFINE_THIS_FILE
 #include <rtdbg.h>
 
 #define BMS_MASK_BIT                    (1U << 0)
-
-/*==========================================================================*/
-/* CAN 协议数据结构 */
-/*==========================================================================*/
-typedef struct __attribute__((packed)) {
-    uint8_t detectorId;                 // 探测器编号
-    
-    // 字节1
-    uint8_t reserved1       : 1;        // 保留
-    uint8_t anyFltSmoke     : 1;        // 任一探测器烟雾传感器故障
-    uint8_t anyFltCo        : 1;        // 任一探测器CO传感器故障
-    uint8_t anyFltTemp      : 1;        // 任一探测器温度传感器故障
-    uint8_t isDvOn          : 1;        // 分流阀启动 (0=未启动, 1=启动)
-    uint8_t extLeak         : 1;        // 灭火剂泄漏 (0=正常, 1=泄漏)
-    uint8_t fire            : 2;        // 系统报警状态 (0=正常, 1=火警)
-    
-    // 字节2
-    uint8_t reserved2       : 2;        // 保留
-    uint8_t isValveOn       : 1;        // 电磁阀启动 (0=未启动, 1=启动)
-    uint8_t reserved3       : 2;        // 保留
-    uint8_t anyDetOffline   : 1;        // 任一探测器离线
-    uint8_t fireLevel       : 2;        // 火警等级 (0=正常, 1=一级降温, 2=二级灭火)
-    
-    // 字节3-6
-    uint8_t tempVal;                    // 温度值 (0-255, 实际=-40+val, 单位℃)
-    uint8_t coVal;                      // CO浓度 (0-255, 实际=val*10, 单位ppm)
-    uint8_t swVer;                      // 软件版本 (0-255, 实际=val*0.1)
-    uint8_t heartbeat;                  // 心跳计数 (0-255, 自动递增)
-    
-    // 字节7
-    uint8_t bmsOffline      : 1;        // BMS离线 (0=正常, 1=离线)
-    uint8_t fltSmoke        : 1;        // 烟雾传感器故障 (0=正常, 1=故障)
-    uint8_t fltCo           : 1;        // CO传感器故障 (0=正常, 1=故障)
-    uint8_t fltTemp         : 1;        // 温度传感器故障 (0=正常, 1=故障)
-    uint8_t detOffline      : 1;        // 探测器离线 (0=正常, 1=离线)
-    uint8_t detFire         : 1;        // 探测器火警
-    uint8_t reserved4       : 2;        // 保留
-} BMS_CanFrame;
-
 
 /*==========================================================================*/
 /* 探测器缓存结构 */
@@ -146,7 +116,6 @@ static QState BMS_active(BMS * const me, QEvt const * const e);
 /* CAN 通信 */
 /*==========================================================================*/
 static void BMS_registerCan(BMS * const me);
-static inline uint8_t BMS_calcChecksum(const uint8_t *data, uint8_t len);
 static void BMS_processPollTx(BMS * const me);
 static inline void BMS_parseTemp(BMS * const me, const uint8_t * const data);
 static inline void BMS_parseTime(BMS * const me, const uint8_t * const data);
@@ -328,29 +297,33 @@ static QState BMS_active(BMS * const me, QEvt const * const e) {
             BMS_publishStatusIfChanged(me);
             return Q_HANDLED();
         
-        case BMS_L1_SIG:
+        case BMS_L1_SIG: {
             /* 只有当 L1 条件仍然满足时才确认 */
-            if(me->pendingL1){
-                me->pendingL1 = 0U;
-                if(me->alarmLevel < ALARM_L1){
-                    me->alarmLevel = ALARM_L1;
-                    LOG_W("L1 FIRE(temp:%d)!", (int)me->temperature);
-                    BMS_publishStatusIfChanged(me);
-                }
+            FireAlarmState alarm = { me->alarmLevel, me->pendingL1, me->pendingL2 };
+            bool confirmed = fire_alarm_confirm_l1(&alarm);
+            me->alarmLevel = alarm.alarm_level;
+            me->pendingL1  = alarm.pending_l1;
+            me->pendingL2  = alarm.pending_l2;
+            if (confirmed) {
+                LOG_W("L1 FIRE(temp:%d)!", (int)me->temperature);
+                BMS_publishStatusIfChanged(me);
             }
             return Q_HANDLED();
-        
-        case BMS_L2_SIG:
+        }
+
+        case BMS_L2_SIG: {
             /* 只有当 L2 条件仍然满足时才确认 */
-            if(me->pendingL2){
-                me->pendingL2 = 0U;
-                if(me->alarmLevel < ALARM_L2){
-                    me->alarmLevel = ALARM_L2;
-                    LOG_W("L2 FIRE(temp:%d)!", (int)me->temperature);
-                    BMS_publishStatusIfChanged(me);
-                }
+            FireAlarmState alarm = { me->alarmLevel, me->pendingL1, me->pendingL2 };
+            bool confirmed = fire_alarm_confirm_l2(&alarm);
+            me->alarmLevel = alarm.alarm_level;
+            me->pendingL1  = alarm.pending_l1;
+            me->pendingL2  = alarm.pending_l2;
+            if (confirmed) {
+                LOG_W("L2 FIRE(temp:%d)!", (int)me->temperature);
+                BMS_publishStatusIfChanged(me);
             }
             return Q_HANDLED();
+        }
         
         case BMS_RSP_SIG:
             BMS_processRx(me, Q_EVT_CAST(CanRxEvt));
@@ -427,30 +400,15 @@ static void BMS_registerCan(BMS * const me) {
     }
     
     CanRegEvt * const evt = Q_NEW(CanRegEvt, CAN_REG_SIG);
-    if(evt != RT_NULL){
-        evt->act  = AO_BMS;
-        evt->sig  = BMS_RSP_SIG;
-        evt->id   = BMS_CAN_ID_TEMP;
-        evt->mask = BMS_CAN_ID_TIME;
-        evt->mode = CAN_MATCH_EXACT;
-        evt->port = CAN_PORT_2;
-        QACTIVE_POST(AO_Canbus, &evt->super, &me->super);
-    }
-    
-    LOG_D("CAN filter registered");
-}
+    evt->act  = AO_BMS;
+    evt->sig  = BMS_RSP_SIG;
+    evt->id   = BMS_CAN_ID_TEMP;
+    evt->mask = BMS_CAN_ID_TIME;
+    evt->mode = CAN_MATCH_EXACT;
+    evt->port = CAN_PORT_2;
+    QACTIVE_POST(AO_Canbus, &evt->super, &me->super);
 
-/*==========================================================================*/
-/* 校验和计算 */
-/*==========================================================================*/
-static uint8_t BMS_calcChecksum(const uint8_t *data, uint8_t len) {
-    uint8_t sum = 0U;
-    
-    while(len-- > 0U){
-        sum += *data++;
-    }
-    
-    return sum;
+    LOG_D("CAN filter registered");
 }
 
 /*==========================================================================*/
@@ -463,12 +421,8 @@ static void BMS_processPollTx(BMS * const me) {
         LOG_E("Canbus not ready");
         return;
     }
-    
+
     CanTxEvt * const txEvt = Q_NEW(CanTxEvt, CAN_TX_SIG);
-    if (txEvt == RT_NULL) {
-        LOG_W("TX event alloc failed");
-        return;
-    }
 
     /* 构建 CAN 帧头 */
     txEvt->port        = CAN_PORT_2;
@@ -479,38 +433,36 @@ static void BMS_processPollTx(BMS * const me) {
 
     /* 构建数据帧 */
     uint8_t idx = me->txDetectorIndex;
-    BMS_CanFrame frame = {0};
-    
-    /* 系统数据 */
-    frame.detectorId        = idx + 1U;
-    frame.anyFltSmoke       = me->txAnyFltSmoke && me->isInit;
-    frame.anyFltCo          = me->txAnyFltCo && me->isInit;
-    frame.anyFltTemp        = me->txAnyFltTemp && me->isInit;
-    frame.isDvOn            = RT_FALSE;
-    frame.extLeak           = me->txExtLeak && me->isInit;
-    frame.fire              = me->txFireLevel!=ALARM_NORM;
-    frame.isValveOn         = me->txIsValveOn;
-    frame.anyDetOffline     = me->txAnyDetOffline && me->isInit;
-    frame.fireLevel         = me->txFireLevel;
-    frame.swVer             = (uint8_t)(SOFT_VERSION / 1000U);
-    frame.heartbeat         = me->txHeartbeat++;
-    frame.bmsOffline        = RT_FALSE;
-    /* 单个探测器数据 */
-    frame.coVal         = me->detCache[idx].coVal;
-    frame.tempVal       = me->detCache[idx].temperature;
-    frame.fltSmoke      = me->detCache[idx].hasFltSmoke && me->isInit;
-    frame.fltCo         = me->detCache[idx].hasFltCo && me->isInit;
-    frame.fltTemp       = me->detCache[idx].hasFltTemp && me->isInit;
-    frame.detOffline    = me->detCache[idx].hasFltComm && me->isInit;
-    frame.detFire       = me->detCache[idx].isFire;
-    
-    rt_memcpy(txEvt->msg.data, &frame, 8U);
-    
+    BmsUploadInput in = {
+        .detector_id     = (uint8_t)(idx + 1U),
+        .is_init         = me->isInit,
+        .any_flt_smoke   = me->txAnyFltSmoke,
+        .any_flt_co      = me->txAnyFltCo,
+        .any_flt_temp    = me->txAnyFltTemp,
+        .is_dv_on        = RT_FALSE,
+        .ext_leak        = me->txExtLeak,
+        .is_valve_on     = me->txIsValveOn,
+        .any_det_offline = me->txAnyDetOffline,
+        .fire_level      = me->txFireLevel,
+        .sw_baseline_ver = SW_BASELINE_VER,
+        .heartbeat       = me->txHeartbeat++,
+        .bms_offline     = RT_FALSE,
+        .temp_val        = me->detCache[idx].temperature,
+        .co_val          = me->detCache[idx].coVal,
+        .flt_smoke       = me->detCache[idx].hasFltSmoke,
+        .flt_co          = me->detCache[idx].hasFltCo,
+        .flt_temp        = me->detCache[idx].hasFltTemp,
+        .det_offline     = me->detCache[idx].hasFltComm,
+        .det_fire        = me->detCache[idx].isFire
+    };
+
+    bms_codec_pack_upload(&in, txEvt->msg.data);
+
     /* 轮询上传下一个探测器数据 */
     me->txDetectorIndex = (me->txDetectorIndex + 1U) % DETECTOR_DEF_NUM;
-   
+
     QACTIVE_POST(AO_Canbus, &txEvt->super, AO_BMS);
-    
+
     LOG_D("TX detector=%d", (int)(idx + 1U));
 }
 
@@ -541,13 +493,11 @@ static inline void BMS_parseTemp(BMS * const me, const uint8_t * const data) {
     
     // 发布事件
     BmsDataEvt * const evt = Q_NEW(BmsDataEvt, BMS_DATA_SIG);
-    if (evt != RT_NULL) {
-        evt->vendor_id   = vendor_id;
-        evt->software    = software;
-        evt->temperature = temperature;
-        evt->cabinet_id  = cabinet_id;
-        QACTIVE_PUBLISH(&evt->super, &me->super);
-    }
+    evt->vendor_id   = vendor_id;
+    evt->software    = software;
+    evt->temperature = temperature;
+    evt->cabinet_id  = cabinet_id;
+    QACTIVE_PUBLISH(&evt->super, &me->super);
     
     BMS_evaluateFireCondition(me);
 }
@@ -577,10 +527,8 @@ static inline void BMS_parseTime(BMS * const me, const uint8_t * const data) {
           (unsigned)me->unixTime);
     
     BmsTimeEvt * const evt = Q_NEW(BmsTimeEvt, BMS_TIME_SIG);
-    if (evt != RT_NULL) {
-        evt->unixTime = me->unixTime;
-        QACTIVE_PUBLISH(&evt->super, &me->super);
-    }
+    evt->unixTime = me->unixTime;
+    QACTIVE_PUBLISH(&evt->super, &me->super);
 }
 
 static void BMS_processRx(BMS * const me, CanRxEvt const * const e) {
@@ -598,8 +546,8 @@ static void BMS_processRx(BMS * const me, CanRxEvt const * const e) {
     const uint8_t * const data = e->msg.data;
     
     /* 校验和 */
-    const uint8_t calcSum = BMS_calcChecksum(data, 7U);
-    if (data[7] != calcSum) {
+    const uint8_t calcSum = bms_codec_checksum(data, 7U);
+    if (!bms_codec_verify_frame(data)) {
         if (!me->hasChecksumErr) {
             me->hasChecksumErr = RT_TRUE;
             LOG_E("checksum err:rx=0x%02X calc=0x%02X", data[7], calcSum);
@@ -787,73 +735,55 @@ static void BMS_publishStatusIfChanged(BMS * const me) {
     me->lastPublishedStatus = packed;
 
     BmsStatusEvt * const evt = Q_NEW(BmsStatusEvt, BMS_STATUS_SIG);
-    if (evt != RT_NULL) {
-        evt->online      = me->isOnline;
-        evt->masked      = me->isMasked;
-        evt->alarmLevel  = me->alarmLevel;
-        evt->checksumErr = me->hasChecksumErr;
-        QACTIVE_PUBLISH(&evt->super, &me->super);
-    }
+    evt->online      = me->isOnline;
+    evt->masked      = me->isMasked;
+    evt->alarmLevel  = me->alarmLevel;
+    evt->checksumErr = me->hasChecksumErr;
+    QACTIVE_PUBLISH(&evt->super, &me->super);
 }
 
 /*==========================================================================*/
 /* 火警条件评估 - 实时模式（自动降级） */
 /*==========================================================================*/
 static void BMS_evaluateFireCondition(BMS * const me) {
-    if(me->isMasked || !me->isOnline) return;
-    
+    bool enabled = (!me->isMasked && me->isOnline);
     int16_t tempWarn  = BMS_getTempWarn(me);
     int16_t tempAlarm = BMS_getTempAlarm(me);
-    
-    uint8_t oldLevel = me->alarmLevel;
-    
+
+    FireAlarmState alarm = { me->alarmLevel, me->pendingL1, me->pendingL2 };
+    FireAlarmEvalResult res = fire_alarm_eval_sample(&alarm, enabled, me->temperature, tempWarn, tempAlarm);
+    me->alarmLevel = alarm.alarm_level;
+    me->pendingL1  = alarm.pending_l1;
+    me->pendingL2  = alarm.pending_l2;
+
+    if (!enabled) return;
+
     /* ========== L2 评估 ========== */
-    if (me->temperature >= tempAlarm) {
-        /* 温度达到 L2 阈值 */
-        if (!me->pendingL2 && me->alarmLevel < ALARM_L2) {
-            /* 启动 L2 确认定时器 */
-            me->pendingL2 = 1U;
-            QTimeEvt_armX(&me->tmrL2, FIRE_LEVEL2_TIME, 0U);
-            LOG_I("L2 pending set(temp=%d>=%d)", (int)me->temperature, (int)tempAlarm);
-        }
-    } else {
-        /* 温度低于 L2 阈值 */
-        if (me->pendingL2) {
-            me->pendingL2 = 0U;
-            QTimeEvt_disarm(&me->tmrL2);
-            LOG_I("L2 pending clr(temp=%d<%d)", (int)me->temperature, (int)tempAlarm);
-        }
-        /* 自动降级：清除已确认的 L2 */
-        if (me->alarmLevel == ALARM_L2) {
-            me->alarmLevel = ALARM_L1;
-            LOG_I("L2 clr(temp=%d<%d)", (int)me->temperature, (int)tempAlarm);
-        }
+    if (res.arm_l2) {
+        QTimeEvt_armX(&me->tmrL2, FIRE_LEVEL2_TIME, 0U);
+        LOG_I("L2 pending set(temp=%d>=%d)", (int)me->temperature, (int)tempAlarm);
+    } else if (res.disarm_l2) {
+        QTimeEvt_disarm(&me->tmrL2);
+        LOG_I("L2 pending clr(temp=%d<%d)", (int)me->temperature, (int)tempAlarm);
     }
-    
+    if (res.prev_level == ALARM_L2 && res.new_level < ALARM_L2) {
+        LOG_I("L2 clr(temp=%d<%d)", (int)me->temperature, (int)tempAlarm);
+    }
+
     /* ========== L1 评估 ========== */
-    if (me->temperature >= tempWarn) {
-        /* 温度达到 L1 阈值 */
-        if (!me->pendingL1 && me->alarmLevel < ALARM_L1) {
-            /* 启动 L1 确认定时器 */
-            me->pendingL1 = 1U;
-            QTimeEvt_armX(&me->tmrL1, FIRE_LEVEL1_TIME, 0U);
-            LOG_I("L1 pending set(temp=%d>=%d)", (int)me->temperature, (int)tempWarn);
-        }
-    } else {
-        /* 温度低于 L1 阈值 */
-        if (me->pendingL1) {
-            me->pendingL1 = 0U;
-            QTimeEvt_disarm(&me->tmrL1);
-            LOG_I("L1 pending clr(temp=%d<%d)", (int)me->temperature, (int)tempWarn);
-        }
-        /* 自动降级：清除已确认的 L1 */
-        if (me->alarmLevel == ALARM_L1) {
-            me->alarmLevel = ALARM_NORM;
-            LOG_I("L1 clr(temp=%d<%d)", (int)me->temperature, (int)tempWarn);
-        }
+    if (res.arm_l1) {
+        QTimeEvt_armX(&me->tmrL1, FIRE_LEVEL1_TIME, 0U);
+        LOG_I("L1 pending set(temp=%d>=%d)", (int)me->temperature, (int)tempWarn);
+    } else if (res.disarm_l1) {
+        QTimeEvt_disarm(&me->tmrL1);
+        LOG_I("L1 pending clr(temp=%d<%d)", (int)me->temperature, (int)tempWarn);
     }
+    if (res.prev_level >= ALARM_L1 && res.new_level == ALARM_NORM) {
+        LOG_I("L1 clr(temp=%d<%d)", (int)me->temperature, (int)tempWarn);
+    }
+
     /* 等级变化时强制发布 */
-    if (me->alarmLevel != oldLevel) {
+    if (res.level_changed) {
         me->lastPublishedStatus = 0xFFFFFFFFU;
     }
 }
@@ -957,7 +887,7 @@ static void bms(int argc, char **argv) {
        }
    }
    else {
-       rt_kprintf("bms [mask | set <0|1|2>]\n");
+       rt_kprintf("bms [set <0|1|2>]\n");
    }
 }
 MSH_CMD_EXPORT(bms, BMS debug);

@@ -14,6 +14,10 @@
 #include "config.h"
 #include "signals.h"
 #include "events.h"
+#include "fire_alarm_eval.h"
+
+typedef char DetectorAlarmEnumMatch[
+    (FIRE_ALARM_NORM == ALARM_NORM && FIRE_ALARM_L1 == ALARM_L1 && FIRE_ALARM_L2 == ALARM_L2) ? 1 : -1];
 
 Q_DEFINE_THIS_FILE
 
@@ -42,90 +46,90 @@ void Detector_getModbusSnapshot(ModbusDetectorSnapshot *snapshot)
 }
 
 /**
-* @brief µ¥¸öÌ½²âÆ÷µÄÔËĞĞÊı¾İ
+* @brief å•ä¸ªæ¢æµ‹å™¨çš„è¿è¡Œæ•°æ®
 */
 typedef struct {
-   /* ¶¨Ê±Æ÷ */
-   QTimeEvt tmrL1;                      /* L1 »ğ¾¯È·ÈÏ¶¨Ê±Æ÷ */
-   QTimeEvt tmrL2;                      /* L2 »ğ¾¯È·ÈÏ¶¨Ê±Æ÷ */
+   /* å®šæ—¶å™¨ */
+   QTimeEvt tmrL1;                      /* L1 ç«è­¦ç¡®è®¤å®šæ—¶å™¨ */
+   QTimeEvt tmrL2;                      /* L2 ç«è­¦ç¡®è®¤å®šæ—¶å™¨ */
    
-   /* Í¨ĞÅÊ±¼ä´Á */
-   rt_tick_t lastRxTickPort1;           /* Port1 ÉÏ´ÎÊÕ°üÊ±¼ä (0=´ÓÎ´ÊÕµ½) */
-   rt_tick_t lastRxTickPort2;           /* Port2 ÉÏ´ÎÊÕ°üÊ±¼ä (0=´ÓÎ´ÊÕµ½) */
+   /* é€šä¿¡æ—¶é—´æˆ³ */
+   rt_tick_t lastRxTickPort1;           /* Port1 ä¸Šæ¬¡æ”¶åŒ…æ—¶é—´ (0=ä»æœªæ”¶åˆ°) */
+   rt_tick_t lastRxTickPort2;           /* Port2 ä¸Šæ¬¡æ”¶åŒ…æ—¶é—´ (0=ä»æœªæ”¶åˆ°) */
    
-   /* ×´Ì¬¿ìÕÕ (ÓÃÓÚÈ¥ÖØ·¢²¼) */
+   /* çŠ¶æ€å¿«ç…§ (ç”¨äºå»é‡å‘å¸ƒ) */
    uint32_t lastPublishedStatus;
    
-   /* ´«¸ĞÆ÷Êı¾İ */
-   int16_t  temperature;                /* ÎÂ¶È (¡æ) */
-   uint16_t smoke;                      /* ÑÌÎíÖµ£¨mg/m3£© */
-   uint16_t co;                         /* CO£¨PPM£© */
-   uint8_t  sensorFault        : 5;     /* Ì½Í·ÉÏ±¨µÄ´«¸ĞÆ÷¹ÊÕÏ×Ö½Ú */
+   /* ä¼ æ„Ÿå™¨æ•°æ® */
+   int16_t  temperature;                /* æ¸©åº¦ (â„ƒ) */
+   uint16_t smoke;                      /* çƒŸé›¾å€¼ï¼ˆmg/m3ï¼‰ */
+   uint16_t co;                         /* COï¼ˆPPMï¼‰ */
+   uint8_t  sensorFault        : 5;     /* æ¢å¤´ä¸ŠæŠ¥çš„ä¼ æ„Ÿå™¨æ•…éšœå­—èŠ‚ */
    
-   /* ×´Ì¬±êÖ¾ */
-   uint8_t  isBusBroken        : 1;     /* ×ÜÏß¿ªÂ· */
-   uint8_t  res                : 2;     /* ±£Áô */
+   /* çŠ¶æ€æ ‡å¿— */
+   uint8_t  isBusBroken        : 1;     /* æ€»çº¿å¼€è·¯ */
+   uint8_t  res                : 2;     /* ä¿ç•™ */
    
-   uint8_t isOnline            : 1;     /* ÔÚÏß×´Ì¬ (ÈÎÒ»¶Ë¿ÚÓĞĞ§¼´ÔÚÏß) */
-   uint8_t isMasked            : 1;     /* ÆÁ±Î×´Ì¬ */
+   uint8_t isOnline            : 1;     /* åœ¨çº¿çŠ¶æ€ (ä»»ä¸€ç«¯å£æœ‰æ•ˆå³åœ¨çº¿) */
+   uint8_t isMasked            : 1;     /* å±è”½çŠ¶æ€ */
    
-   /* ±¨¾¯×´Ì¬ - ÊµÊ±Ä£Ê½ */
-   uint8_t alarmLevel          : 2;     /* µ±Ç°È·ÈÏµÄ±¨¾¯µÈ¼¶ (AlarmLevel) */
-   uint8_t pendingL1           : 1;     /* L1 Ìõ¼şÂú×ã£¬µÈ´ıÈ·ÈÏ */
-   uint8_t pendingL2           : 1;     /* L2 Ìõ¼şÂú×ã£¬µÈ´ıÈ·ÈÏ */
+   /* æŠ¥è­¦çŠ¶æ€ - å®æ—¶æ¨¡å¼ */
+   uint8_t alarmLevel          : 2;     /* å½“å‰ç¡®è®¤çš„æŠ¥è­¦ç­‰çº§ (AlarmLevel) */
+   uint8_t pendingL1           : 1;     /* L1 æ¡ä»¶æ»¡è¶³ï¼Œç­‰å¾…ç¡®è®¤ */
+   uint8_t pendingL2           : 1;     /* L2 æ¡ä»¶æ»¡è¶³ï¼Œç­‰å¾…ç¡®è®¤ */
    
-   uint8_t nextTxPort          : 1;     /* ÏÂ´Î·¢ËÍ¶Ë¿Ú (0=Port1, 1=Port2) */
-   uint8_t reserved            : 1;     /* ±£Áô */
+   uint8_t nextTxPort          : 1;     /* ä¸‹æ¬¡å‘é€ç«¯å£ (0=Port1, 1=Port2) */
+   uint8_t reserved            : 1;     /* ä¿ç•™ */
 } Detector_Data;
 
 /**
-* @brief Detector AO Ö÷½á¹¹Ìå
+* @brief Detector AO ä¸»ç»“æ„ä½“
 */
 typedef struct {
    QActive super;
    
-   QTimeEvt tmrPoll;                   /* ÖÜÆÚÂÖÑ¯¶¨Ê±Æ÷ */
-   QTimeEvt tmrCheck;                  /* ÖÜÆÚ×´Ì¬¼ì²é¶¨Ê±Æ÷ */
+   QTimeEvt tmrPoll;                   /* å‘¨æœŸè½®è¯¢å®šæ—¶å™¨ */
+   QTimeEvt tmrCheck;                  /* å‘¨æœŸçŠ¶æ€æ£€æŸ¥å®šæ—¶å™¨ */
    
-   /* Ì½²âÆ÷Êı¾İÊı×é */
+   /* æ¢æµ‹å™¨æ•°æ®æ•°ç»„ */
    Detector_Data detectors[DETECTOR_DEF_NUM];
    
-   /* ÂÖÑ¯×´Ì¬ */
-   uint8_t  pollIndex;                 /* µ±Ç°ÂÖÑ¯Ë÷Òı */
-   uint8_t  isAwaitingAck   : 1;       /* ÊÇ·ñµÈ´ı»Ø°ü */
-   uint8_t  hasRetried      : 1;       /* ÊÇ·ñÒÑÖØ·¢¹ı */
+   /* è½®è¯¢çŠ¶æ€ */
+   uint8_t  pollIndex;                 /* å½“å‰è½®è¯¢ç´¢å¼• */
+   uint8_t  isAwaitingAck   : 1;       /* æ˜¯å¦ç­‰å¾…å›åŒ… */
+   uint8_t  hasRetried      : 1;       /* æ˜¯å¦å·²é‡å‘è¿‡ */
    
-   /* ÅäÖÃ */
-   uint8_t isSettingValid   : 1;       /* ÅäÖÃÊÇ·ñÓĞĞ§ */
+   /* é…ç½® */
+   uint8_t isSettingValid   : 1;       /* é…ç½®æ˜¯å¦æœ‰æ•ˆ */
    uint8_t  reservedBits    : 5;
-   struct setting currentSetting;      /* µ±Ç°ÅäÖÃ */
+   struct setting currentSetting;      /* å½“å‰é…ç½® */
 } Detector;
 
 static Detector Detector_inst;
 QActive * const AO_Detector = &Detector_inst.super;
 
 /*==========================================================================*/
-/* ×´Ì¬º¯Êı */
+/* çŠ¶æ€å‡½æ•° */
 /*==========================================================================*/
 static QState Detector_initial(Detector * const me, QEvt const * const e);
 static QState Detector_active(Detector * const me, QEvt const * const e);
 
 /*==========================================================================*/
-/* CAN Í¨ĞÅ */
+/* CAN é€šä¿¡ */
 /*==========================================================================*/
 static void Detector_registerCan(Detector * const me);
 static void Detector_processPollTx(Detector * const me);
 static void Detector_processRx(Detector * const me, CanRxEvt const * const e);
 
 /*==========================================================================*/
-/* ãĞÖµ»ñÈ¡ */
+/* é˜ˆå€¼è·å– */
 /*==========================================================================*/
 static int16_t Detector_getTempWarn(Detector const * const me);
 static int16_t Detector_getTempAlarm(Detector const * const me);
 static uint16_t Detector_getSmokePre(Detector const * const me);
 
 /*==========================================================================*/
-/* ×´Ì¬¹ÜÀí */
+/* çŠ¶æ€ç®¡ç† */
 /*==========================================================================*/
 static void Detector_processReset(Detector * const me, uint8_t id);
 static void Detector_processCheck(Detector * const me);
@@ -133,7 +137,7 @@ static uint8_t Detector_shouldBeMasked(Detector * const me, uint8_t idx);
 static void Detector_processMask(Detector * const me, uint8_t idx);
 
 /*==========================================================================*/
-/* ×´Ì¬·¢²¼ */
+/* çŠ¶æ€å‘å¸ƒ */
 /*==========================================================================*/
 static uint8_t Detector_calcPortOkMask(Detector_Data const * const d, rt_tick_t now);
 static uint32_t Detector_packStatus(uint8_t masked, uint8_t online, uint8_t level, 
@@ -141,19 +145,19 @@ static uint32_t Detector_packStatus(uint8_t masked, uint8_t online, uint8_t leve
 static void Detector_publishStatusIfChanged(Detector * const me, uint8_t idx);
 
 /*==========================================================================*/
-/* »ğ¾¯ÆÀ¹À */
+/* ç«è­¦è¯„ä¼° */
 /*==========================================================================*/
 static void Detector_evaluateFireCondition(Detector * const me, uint8_t idx);
 
 /*==========================================================================*/
-/* AO ¹¹ÔìÓëÆô¶¯ */
+/* AO æ„é€ ä¸å¯åŠ¨ */
 /*==========================================================================*/
 void Detector_ctor(void){
    Detector * const me = &Detector_inst;
    
    QActive_ctor(&me->super, Q_STATE_CAST(&Detector_initial));
    
-   /* Ã¿¸öÌ½Í·µÄ L1/L2 ¶¨Ê±Æ÷ (Ê¹ÓÃÆ«ÒÆ sig Çø·Ö) */
+   /* æ¯ä¸ªæ¢å¤´çš„ L1/L2 å®šæ—¶å™¨ (ä½¿ç”¨åç§» sig åŒºåˆ†) */
    for(uint8_t i = 0U; i < DETECTOR_DEF_NUM; ++i){
        QTimeEvt_ctorX(&me->detectors[i].tmrL1, &me->super, 
                       (enum_t)(DETECTOR_L1_SIG + i), 0U);
@@ -161,7 +165,7 @@ void Detector_ctor(void){
                       (enum_t)(DETECTOR_L2_SIG + i), 0U);
    }
    
-   /* ÖÜÆÚ¶¨Ê±Æ÷ */
+   /* å‘¨æœŸå®šæ—¶å™¨ */
    QTimeEvt_ctorX(&me->tmrPoll,  &me->super, DETECTOR_REQ_SIG, 0U);
    QTimeEvt_ctorX(&me->tmrCheck, &me->super, DETECTOR_CHK_SIG, 0U);
 }
@@ -187,24 +191,24 @@ void Detector_start(QPrioSpec const prioSpec,
 }
 
 /*==========================================================================*/
-/* ×´Ì¬º¯Êı */
+/* çŠ¶æ€å‡½æ•° */
 /*==========================================================================*/
 static QState Detector_initial(Detector * const me, QEvt const * const e){
    RT_UNUSED(e);
    
-   /* ÂÖÑ¯×´Ì¬³õÊ¼»¯ */
+   /* è½®è¯¢çŠ¶æ€åˆå§‹åŒ– */
    me->pollIndex      = 0U;
    me->isAwaitingAck  = RT_FALSE;
    me->hasRetried     = RT_FALSE;
    me->isSettingValid = RT_FALSE;
    
-   /* Ì½²âÆ÷Êı¾İ³õÊ¼»¯ */
+   /* æ¢æµ‹å™¨æ•°æ®åˆå§‹åŒ– */
    for(uint8_t i = 0U; i < DETECTOR_DEF_NUM; ++i){
        Detector_Data * const d = &me->detectors[i];
        
        d->lastRxTickPort1     = 0U;
        d->lastRxTickPort2     = 0U;
-       d->lastPublishedStatus = 0xFFFFFFFFU;  /* Ç¿ÖÆÊ×´Î·¢²¼ */
+       d->lastPublishedStatus = 0xFFFFFFFFU;  /* å¼ºåˆ¶é¦–æ¬¡å‘å¸ƒ */
        
        d->temperature      = 0;
        d->smoke            = 0U;
@@ -264,7 +268,7 @@ static QState Detector_active(Detector * const me, QEvt const * const e){
        }
        
        case SYS_RESET_SIG:
-           Detector_processReset(me, 0); // 0:¸´Î»ËùÓĞÌ½²âÆ÷
+           Detector_processReset(me, 0); // 0:å¤ä½æ‰€æœ‰æ¢æµ‹å™¨
            return Q_HANDLED();
        
        case DETECTOR_REQ_SIG:
@@ -280,37 +284,39 @@ static QState Detector_active(Detector * const me, QEvt const * const e){
            return Q_HANDLED();
 
        default:
-           /* L1 È·ÈÏ³¬Ê±ĞÅºÅ´¦Àí */
+           /* L1 ç¡®è®¤è¶…æ—¶ä¿¡å·å¤„ç† */
            if(e->sig >= DETECTOR_L1_SIG && 
               e->sig < (enum_t)(DETECTOR_L1_SIG + DETECTOR_DEF_NUM)){
                uint8_t idx = (uint8_t)(e->sig - DETECTOR_L1_SIG);
                Detector_Data * const d = &me->detectors[idx];
                
-               /* Ö»ÓĞµ± L1 Ìõ¼şÈÔÈ»Âú×ãÊ±²ÅÈ·ÈÏ */
-               if(d->pendingL1){
-                   d->pendingL1 = 0U;
-                   if(d->alarmLevel < ALARM_L1){
-                       d->alarmLevel = ALARM_L1;
-                       LOG_W("[%d]L1 FIRE(temp:%d)!", (int)(idx + 1), d->temperature);
-                       Detector_publishStatusIfChanged(me, idx);
-                   }
+               /* åªæœ‰å½“ L1 æ¡ä»¶ä»ç„¶æ»¡è¶³æ—¶æ‰ç¡®è®¤ */
+               FireAlarmState alarm = { d->alarmLevel, d->pendingL1, d->pendingL2 };
+               bool confirmed = fire_alarm_confirm_l1(&alarm);
+               d->alarmLevel = alarm.alarm_level;
+               d->pendingL1  = alarm.pending_l1;
+               d->pendingL2  = alarm.pending_l2;
+               if (confirmed) {
+                   LOG_W("[%d]L1 FIRE(temp:%d)!", (int)(idx + 1), d->temperature);
+                   Detector_publishStatusIfChanged(me, idx);
                }
                return Q_HANDLED();
            }
-           /* L2 È·ÈÏ³¬Ê±ĞÅºÅ´¦Àí */
+           /* L2 ç¡®è®¤è¶…æ—¶ä¿¡å·å¤„ç† */
            else if(e->sig >= DETECTOR_L2_SIG && 
                    e->sig < (enum_t)(DETECTOR_L2_SIG + DETECTOR_DEF_NUM)){
                uint8_t idx = (uint8_t)(e->sig - DETECTOR_L2_SIG);
                Detector_Data * const d = &me->detectors[idx];
                
-               /* Ö»ÓĞµ± L2 Ìõ¼şÈÔÈ»Âú×ãÊ±²ÅÈ·ÈÏ */
-               if(d->pendingL2){
-                   d->pendingL2 = 0U;
-                   if(d->alarmLevel < ALARM_L2){
-                       d->alarmLevel = ALARM_L2;
-                       LOG_W("[%d]L2 FIRE(temp:%d)!", (int)(idx + 1), d->temperature);
-                       Detector_publishStatusIfChanged(me, idx);
-                   }
+               /* åªæœ‰å½“ L2 æ¡ä»¶ä»ç„¶æ»¡è¶³æ—¶æ‰ç¡®è®¤ */
+               FireAlarmState alarm = { d->alarmLevel, d->pendingL1, d->pendingL2 };
+               bool confirmed = fire_alarm_confirm_l2(&alarm);
+               d->alarmLevel = alarm.alarm_level;
+               d->pendingL1  = alarm.pending_l1;
+               d->pendingL2  = alarm.pending_l2;
+               if (confirmed) {
+                   LOG_W("[%d]L2 FIRE(temp:%d)!", (int)(idx + 1), d->temperature);
+                   Detector_publishStatusIfChanged(me, idx);
                }
                return Q_HANDLED();
            }
@@ -319,7 +325,7 @@ static QState Detector_active(Detector * const me, QEvt const * const e){
 }
 
 /*==========================================================================*/
-/* CAN Í¨ĞÅ */
+/* CAN é€šä¿¡ */
 /*==========================================================================*/
 static void Detector_registerCan(Detector * const me){
    if(AO_Canbus == RT_NULL || AO_Canbus->prio == 0U){
@@ -328,15 +334,13 @@ static void Detector_registerCan(Detector * const me){
    }
    
    CanRegEvt * const evt = Q_NEW(CanRegEvt, CAN_REG_SIG);
-   if(evt != RT_NULL){
-       evt->act  = AO_Detector;
-       evt->sig  = DETECTOR_RSP_SIG;
-       evt->id   = CAN_ID_DETECTOR_RSP(1);
-       evt->mask = CAN_ID_DETECTOR_RSP(DETECTOR_DEF_NUM);
-       evt->mode = CAN_MATCH_RANGE;
-       evt->port = CAN_PORT_ALL;
-       QACTIVE_POST(AO_Canbus, &evt->super, &me->super);
-   }
+   evt->act  = AO_Detector;
+   evt->sig  = DETECTOR_RSP_SIG;
+   evt->id   = CAN_ID_DETECTOR_RSP(1);
+   evt->mask = CAN_ID_DETECTOR_RSP(DETECTOR_DEF_NUM);
+   evt->mode = CAN_MATCH_RANGE;
+   evt->port = CAN_PORT_ALL;
+   QACTIVE_POST(AO_Canbus, &evt->super, &me->super);
    
    LOG_D("can reg done");
 }
@@ -346,29 +350,29 @@ static void Detector_processPollTx(Detector * const me){
    uint8_t isRetry = RT_FALSE;
    
    if(!me->isAwaitingAck || me->detectors[idx].isMasked){
-       /* ÎŞµÈ´ı »ò µ±Ç°Ì½Í·±»ÆÁ±Î£ºÍÆ½øµ½ÏÂÒ»¸ö */
+       /* æ— ç­‰å¾… æˆ– å½“å‰æ¢å¤´è¢«å±è”½ï¼šæ¨è¿›åˆ°ä¸‹ä¸€ä¸ª */
        idx = (uint8_t)((idx + 1U) % DETECTOR_DEF_NUM);
        me->isAwaitingAck = RT_FALSE;
        me->hasRetried    = RT_FALSE;
    } else if(!me->hasRetried){
-       /* µÚÒ»´Î³¬Ê±£ºÖØ·¢£¨·­×ª¶Ë¿Ú£© */
+       /* ç¬¬ä¸€æ¬¡è¶…æ—¶ï¼šé‡å‘ï¼ˆç¿»è½¬ç«¯å£ï¼‰ */
        me->hasRetried = RT_TRUE;
        isRetry = RT_TRUE;
    } else {
-       /* µÚ¶ş´Î³¬Ê±£º·ÅÆú£¬ÍÆ½ø */
+       /* ç¬¬äºŒæ¬¡è¶…æ—¶ï¼šæ”¾å¼ƒï¼Œæ¨è¿› */
        LOG_D("[%d]timeout", (int)(idx + 1));
        idx = (uint8_t)((idx + 1U) % DETECTOR_DEF_NUM);
        me->isAwaitingAck = RT_FALSE;
        me->hasRetried    = RT_FALSE;
    }
    
-   /* === Ìø¹ıÆÁ±ÎÌ½Í· === */
+   /* === è·³è¿‡å±è”½æ¢å¤´ === */
    for(uint8_t i = 0U; i < DETECTOR_DEF_NUM; ++i){
        if(!me->detectors[idx].isMasked) break;
        idx = (uint8_t)((idx + 1U) % DETECTOR_DEF_NUM);
    }
    
-   /* È«²¿ÆÁ±Î */
+   /* å…¨éƒ¨å±è”½ */
    if(me->detectors[idx].isMasked){
        LOG_D("all masked");
        return;
@@ -376,19 +380,15 @@ static void Detector_processPollTx(Detector * const me){
    
    me->pollIndex = idx;
    
-   /* ·¢ËÍ CAN ÇëÇó */
+   /* å‘é€ CAN è¯·æ±‚ */
    if(AO_Canbus == RT_NULL || AO_Canbus->prio == 0U){
        LOG_E("canbus not ready");
        return;
    }
    CanTxEvt * const tx = Q_NEW(CanTxEvt, CAN_TX_SIG);
-   if(tx == RT_NULL){
-       LOG_W("tx alloc fail");
-       return;
-   }
    Detector_Data * const d = &me->detectors[idx];
    if(isRetry){
-       /* ÖØ·¢Ê±·­×ª¶Ë¿Ú (ÀûÓÃÈßÓàÁ´Â·) */
+       /* é‡å‘æ—¶ç¿»è½¬ç«¯å£ (åˆ©ç”¨å†—ä½™é“¾è·¯) */
        d->nextTxPort = (uint8_t)!d->nextTxPort;
        LOG_D("[%d] retry on port%d", (int)(idx + 1), d->nextTxPort ? 2 : 1);
    }
@@ -429,7 +429,7 @@ static void Detector_processRx(Detector * const me, CanRxEvt const * const e){
        return;
    }
    
-   /* ¸üĞÂ¶Ë¿ÚÊ±¼ä´Á */
+   /* æ›´æ–°ç«¯å£æ—¶é—´æˆ³ */
    rt_tick_t now = rt_tick_get();
    if(e->port == CAN_PORT_1){
        d->lastRxTickPort1 = now;
@@ -439,13 +439,13 @@ static void Detector_processRx(Detector * const me, CanRxEvt const * const e){
        LOG_D("[%d]rx unknown port=%d", (int)detectorId, (int)e->port);
    }
    
-   /* ±£´æ¾ÉÖµÓÃÓÚ±ä»¯¼ì²â */
+   /* ä¿å­˜æ—§å€¼ç”¨äºå˜åŒ–æ£€æµ‹ */
    int16_t  oldTemp  = d->temperature;
    uint16_t oldSmoke = d->smoke;
    uint16_t oldCo    = d->co;
    uint8_t oldSensorFault = d->sensorFault;
    
-   /* ½âÎöĞ­ÒéÊı¾İ */
+   /* è§£æåè®®æ•°æ® */
    const uint8_t *data = (const uint8_t *)e->msg.data;
    
    uint16_t rawTemp    = (uint16_t)(((uint16_t)data[3] << 3) | ((uint16_t)data[4] >> 5));
@@ -478,7 +478,7 @@ static void Detector_processRx(Detector * const me, CanRxEvt const * const e){
        rt_hw_interrupt_enable(level);
    }
    
-   /* ÊÕµ½µ±Ç°µÈ´ıµÄÌ½Í·»Ø°ü£º½áÊøµÈ´ı */
+   /* æ”¶åˆ°å½“å‰ç­‰å¾…çš„æ¢å¤´å›åŒ…ï¼šç»“æŸç­‰å¾… */
    if(idx == me->pollIndex){
        me->isAwaitingAck = RT_FALSE;
        me->hasRetried    = RT_FALSE;
@@ -492,19 +492,17 @@ static void Detector_processRx(Detector * const me, CanRxEvt const * const e){
      (unsigned)newCo,
      (unsigned)d->sensorFault);
    
-   /* Êı¾İ±ä»¯Ê±·¢²¼Êı¾İÊÂ¼ş */
+   /* æ•°æ®å˜åŒ–æ—¶å‘å¸ƒæ•°æ®äº‹ä»¶ */
    if((newTemp != oldTemp) || (newSmoke != oldSmoke) || (newCo != oldCo)){
        DetectorDataEvt * const evt = Q_NEW(DetectorDataEvt, DETECTOR_DATA_SIG);
-       if(evt != RT_NULL){
-           evt->id          = detectorId;
-           evt->temperature = newTemp;
-           evt->smoke       = newSmoke;
-           evt->co          = newCo;
-           QACTIVE_PUBLISH(&evt->super, &me->super);
-       }
+       evt->id          = detectorId;
+       evt->temperature = newTemp;
+       evt->smoke       = newSmoke;
+       evt->co          = newCo;
+       QACTIVE_PUBLISH(&evt->super, &me->super);
    }
    
-   // Ì½²âÆ÷ÄÚµÄ´«¸ĞÆ÷×Ô¼ì×´Ì¬±ä»¯
+   // æ¢æµ‹å™¨å†…çš„ä¼ æ„Ÿå™¨è‡ªæ£€çŠ¶æ€å˜åŒ–
    if(oldSensorFault != d->sensorFault){
        if(d->sensorFault){
            LOG_W("[%d]sensor fault: 0x%02X", (int)(idx + 1), (unsigned)d->sensorFault);
@@ -513,13 +511,13 @@ static void Detector_processRx(Detector * const me, CanRxEvt const * const e){
        }
    }
    
-   /* ÏÈÆÀ¹À»ğ¾¯Ìõ¼ş£¬ÔÙ·¢²¼×´Ì¬ */
+   /* å…ˆè¯„ä¼°ç«è­¦æ¡ä»¶ï¼Œå†å‘å¸ƒçŠ¶æ€ */
    Detector_evaluateFireCondition(me, idx);
    Detector_publishStatusIfChanged(me, idx);
 }
 
 /*==========================================================================*/
-/* ãĞÖµ»ñÈ¡ */
+/* é˜ˆå€¼è·å– */
 /*==========================================================================*/
 static int16_t Detector_getTempWarn(Detector const * const me){
    if(me->isSettingValid){
@@ -543,21 +541,21 @@ static uint16_t Detector_getSmokePre(Detector const * const me){
 }
 
 /*==========================================================================*/
-/* ×´Ì¬¹ÜÀí */
+/* çŠ¶æ€ç®¡ç† */
 /*==========================================================================*/
 static void Detector_resetOne(Detector * const me, uint8_t idx){
    Detector_Data * const d = &me->detectors[idx];
    
-   /* Í£Ö¹¶¨Ê±Æ÷ */
+   /* åœæ­¢å®šæ—¶å™¨ */
    QTimeEvt_disarm(&d->tmrL1);
    QTimeEvt_disarm(&d->tmrL2);
    
-   /* Çå³ı±¨¾¯×´Ì¬ */
+   /* æ¸…é™¤æŠ¥è­¦çŠ¶æ€ */
    d->alarmLevel = ALARM_NORM;
    d->pendingL1  = 0U;
    d->pendingL2  = 0U;
    
-   /* Çå³ıÊı¾İ */
+   /* æ¸…é™¤æ•°æ® */
    d->temperature  = 0;
    d->smoke        = 0U;
    d->co           = 0U;
@@ -569,7 +567,7 @@ static void Detector_resetOne(Detector * const me, uint8_t idx){
        rt_hw_interrupt_enable(level);
    }
    
-   /* Ç¿ÖÆÏÂ´Î·¢²¼ */
+   /* å¼ºåˆ¶ä¸‹æ¬¡å‘å¸ƒ */
    d->lastPublishedStatus = 0xFFFFFFFFU;
    Detector_publishStatusIfChanged(me, idx);
    
@@ -619,7 +617,7 @@ static uint8_t Detector_shouldBeMasked(Detector * const me, uint8_t idx){
    uint8_t newMasked = (uint8_t)((me->currentSetting.detector_mask >> idx) & 1U);
    
    if(newMasked){
-       /* »ğ¾¯È·ÈÏÊ±±£³ÖÔ­×´Ì¬£¬·ñÔòÔÊĞíÆÁ±Î */
+       /* ç«è­¦ç¡®è®¤æ—¶ä¿æŒåŸçŠ¶æ€ï¼Œå¦åˆ™å…è®¸å±è”½ */
        if(d->alarmLevel >= ALARM_L1){
            return d->isMasked;
        }
@@ -636,7 +634,7 @@ static void Detector_processMask(Detector * const me, uint8_t idx){
    if(shouldMask != d->isMasked){
        if(shouldMask){
            LOG_W("[%d] masked", (int)(idx + 1));
-           /* ÆÁ±ÎÊ±Í£Ö¹¶¨Ê±Æ÷²¢Çå³ı pending */
+           /* å±è”½æ—¶åœæ­¢å®šæ—¶å™¨å¹¶æ¸…é™¤ pending */
            QTimeEvt_disarm(&d->tmrL1);
            QTimeEvt_disarm(&d->tmrL2);
            d->pendingL1 = 0U;
@@ -655,10 +653,10 @@ static void Detector_processMask(Detector * const me, uint8_t idx){
 }
 
 /*==========================================================================*/
-/* ×´Ì¬·¢²¼ */
+/* çŠ¶æ€å‘å¸ƒ */
 /*==========================================================================*/
 /**
-* @brief ¼ÆËã¶Ë¿ÚÓĞĞ§ÑÚÂë
+* @brief è®¡ç®—ç«¯å£æœ‰æ•ˆæ©ç 
 * @return bit0=Port1 OK, bit1=Port2 OK
 */
 static uint8_t Detector_calcPortOkMask(Detector_Data const * const d, rt_tick_t now){
@@ -673,7 +671,7 @@ static uint8_t Detector_calcPortOkMask(Detector_Data const * const d, rt_tick_t 
 }
 
 /**
-* @brief ´ò°ü×´Ì¬Îª32Î»¿ìÕÕ (ÓÃÓÚÈ¥ÖØ·¢²¼)
+* @brief æ‰“åŒ…çŠ¶æ€ä¸º32ä½å¿«ç…§ (ç”¨äºå»é‡å‘å¸ƒ)
 * 
 * bit layout:
 *   [0]     masked
@@ -695,7 +693,7 @@ static uint32_t Detector_packStatus(uint8_t masked, uint8_t online, uint8_t leve
 }
 
 /**
-* @brief ×´Ì¬±ä»¯Ê±·¢²¼ÊÂ¼ş
+* @brief çŠ¶æ€å˜åŒ–æ—¶å‘å¸ƒäº‹ä»¶
 */
 static void Detector_publishStatusIfChanged(Detector * const me, uint8_t idx){
    Detector_Data * const d = &me->detectors[idx];
@@ -705,7 +703,7 @@ static void Detector_publishStatusIfChanged(Detector * const me, uint8_t idx){
    uint8_t online    = (portOkMask != 0U) ? RT_TRUE : RT_FALSE;
    uint8_t busBroken = (portOkMask == 1U || portOkMask == 2U) ? RT_TRUE : RT_FALSE;
 
-   /* ÔÚÏß/¶ÏÂ·ÅĞ¶¨ */
+   /* åœ¨çº¿/æ–­è·¯åˆ¤å®š */
    if(online != d->isOnline){
        if(online){
            if(busBroken){
@@ -715,7 +713,7 @@ static void Detector_publishStatusIfChanged(Detector * const me, uint8_t idx){
            }
        } else {
            LOG_W("[%d]offline", (int)(idx + 1));
-           /* ÀëÏßÊ±Í£Ö¹¶¨Ê±Æ÷²¢Çå³ı pending£¬µ«±£ÁôÒÑÈ·ÈÏµÄ±¨¾¯µÈ¼¶ */
+           /* ç¦»çº¿æ—¶åœæ­¢å®šæ—¶å™¨å¹¶æ¸…é™¤ pendingï¼Œä½†ä¿ç•™å·²ç¡®è®¤çš„æŠ¥è­¦ç­‰çº§ */
            QTimeEvt_disarm(&d->tmrL1);
            QTimeEvt_disarm(&d->tmrL2);
            d->pendingL1 = 0U;
@@ -737,96 +735,76 @@ static void Detector_publishStatusIfChanged(Detector * const me, uint8_t idx){
    if(packed == d->lastPublishedStatus) return;
    d->lastPublishedStatus = packed;
    
-   /* ·¢²¼×´Ì¬ÊÂ¼ş */
+   /* å‘å¸ƒçŠ¶æ€äº‹ä»¶ */
    DetectorStatusEvt * const evt = Q_NEW(DetectorStatusEvt, DETECTOR_STATUS_SIG);
-   if(evt != RT_NULL){
-       evt->id         = (uint8_t)(idx + 1U);
-       evt->online     = d->isOnline;
-       evt->masked     = d->isMasked;
-       evt->busBroken  = d->isBusBroken;
-       evt->fault      = d->sensorFault;
-       evt->alarmLevel = d->alarmLevel;
-       QACTIVE_PUBLISH(&evt->super, &me->super);
-   }
+   evt->id         = (uint8_t)(idx + 1U);
+   evt->online     = d->isOnline;
+   evt->masked     = d->isMasked;
+   evt->busBroken  = d->isBusBroken;
+   evt->fault      = d->sensorFault;
+   evt->alarmLevel = d->alarmLevel;
+   QACTIVE_PUBLISH(&evt->super, &me->super);
 }
 
 /*==========================================================================*/
-/* »ğ¾¯ÆÀ¹À - ÊµÊ±Ä£Ê½£¨×Ô¶¯½µ¼¶£© */
+/* ç«è­¦è¯„ä¼° - å®æ—¶æ¨¡å¼ï¼ˆè‡ªåŠ¨é™çº§ï¼‰ */
 /*==========================================================================*/
 
 /**
-* @brief ÆÀ¹À»ğ¾¯Ìõ¼ş
+* @brief è¯„ä¼°ç«è­¦æ¡ä»¶
 * 
-* ÊµÊ±Ä£Ê½£¨×Ô¶¯½µ¼¶£©£º
-* - ÎÂ¶È´ïµ½ãĞÖµ ¡ú Æô¶¯È·ÈÏ¶¨Ê±Æ÷ ¡ú ³¬Ê±ºóÈ·ÈÏ±¨¾¯
-* - ÎÂ¶ÈµÍÓÚãĞÖµ ¡ú È¡Ïû pending£¬²¢Çå³ıÒÑÈ·ÈÏµÄ±¨¾¯µÈ¼¶
+* å®æ—¶æ¨¡å¼ï¼ˆè‡ªåŠ¨é™çº§ï¼‰ï¼š
+* - æ¸©åº¦è¾¾åˆ°é˜ˆå€¼ â†’ å¯åŠ¨ç¡®è®¤å®šæ—¶å™¨ â†’ è¶…æ—¶åç¡®è®¤æŠ¥è­¦
+* - æ¸©åº¦ä½äºé˜ˆå€¼ â†’ å–æ¶ˆ pendingï¼Œå¹¶æ¸…é™¤å·²ç¡®è®¤çš„æŠ¥è­¦ç­‰çº§
 */
 static void Detector_evaluateFireCondition(Detector * const me, uint8_t idx){
     if(idx >= DETECTOR_DEF_NUM) return;
-   
+
     Detector_Data * const d = &me->detectors[idx];
-   
-    /* ÆÁ±Î»òÀëÏßÊ±²»ÆÀ¹À */
-    if(d->isMasked || !d->isOnline) return;
-   
+    bool enabled = (!d->isMasked && d->isOnline);
     int16_t tempWarn  = Detector_getTempWarn(me);
     int16_t tempAlarm = Detector_getTempAlarm(me);
-   
-    uint8_t oldLevel = d->alarmLevel;
-   
-    /* ========== L2 ÆÀ¹À ========== */
-    if(d->temperature >= tempAlarm){
-        /* ÎÂ¶È´ïµ½ L2 ãĞÖµ */
-        if(!d->pendingL2 && d->alarmLevel < ALARM_L2){
-            /* Æô¶¯ L2 È·ÈÏ¶¨Ê±Æ÷ */
-            d->pendingL2 = 1U;
-            QTimeEvt_armX(&d->tmrL2, FIRE_LEVEL2_TIME, 0U);
-            LOG_I("[%d]L2 pending set(temp=%d>=%d)", (int)(idx + 1), (int)d->temperature, (int)tempAlarm);
-        }
-    } else {
-        /* ÎÂ¶ÈµÍÓÚ L2 ãĞÖµ */
-        if(d->pendingL2){
-            d->pendingL2 = 0U;
-            QTimeEvt_disarm(&d->tmrL2);
-            LOG_I("[%d]L2 pending clr(temp=%d<%d)", (int)(idx + 1), (int)d->temperature, (int)tempAlarm);
-        }
-        /* ×Ô¶¯½µ¼¶£ºÇå³ıÒÑÈ·ÈÏµÄ L2 */
-        if(d->alarmLevel == ALARM_L2){
-            d->alarmLevel = ALARM_L1;  /* ½µµ½ L1£¬ÏÂÃæ»á¼ÌĞøÅĞ¶ÏÊÇ·ñ½µµ½ NORM */
-            LOG_I("[%d]L2->L1(temp=%d<%d)", (int)(idx + 1), (int)d->temperature, (int)tempAlarm);
-        }
+
+    FireAlarmState alarm = { d->alarmLevel, d->pendingL1, d->pendingL2 };
+    FireAlarmEvalResult res = fire_alarm_eval_sample(&alarm, enabled, d->temperature, tempWarn, tempAlarm);
+    d->alarmLevel = alarm.alarm_level;
+    d->pendingL1  = alarm.pending_l1;
+    d->pendingL2  = alarm.pending_l2;
+
+    if (!enabled) return;
+
+    /* ========== L2 è¯„ä¼° ========== */
+    if (res.arm_l2) {
+        QTimeEvt_armX(&d->tmrL2, FIRE_LEVEL2_TIME, 0U);
+        LOG_I("[%d]L2 pending set(temp=%d>=%d)", (int)(idx + 1), (int)d->temperature, (int)tempAlarm);
+    } else if (res.disarm_l2) {
+        QTimeEvt_disarm(&d->tmrL2);
+        LOG_I("[%d]L2 pending clr(temp=%d<%d)", (int)(idx + 1), (int)d->temperature, (int)tempAlarm);
     }
-   
-    /* ========== L1 ÆÀ¹À ========== */
-    if(d->temperature >= tempWarn){
-        /* ÎÂ¶È´ïµ½ L1 ãĞÖµ */
-        if(!d->pendingL1 && d->alarmLevel < ALARM_L1){
-            /* Æô¶¯ L1 È·ÈÏ¶¨Ê±Æ÷ */
-            d->pendingL1 = 1U;
-            QTimeEvt_armX(&d->tmrL1, FIRE_LEVEL1_TIME, 0U);
-            LOG_I("[%d]L1 pending set(temp=%d>=%d)", (int)(idx + 1), (int)d->temperature, (int)tempWarn);
-        }
-    } else {
-        /* ÎÂ¶ÈµÍÓÚ L1 ãĞÖµ */
-        if(d->pendingL1){
-            d->pendingL1 = 0U;
-            QTimeEvt_disarm(&d->tmrL1);
-            LOG_I("[%d]L1 pending clr(temp=%d<%d)", (int)(idx + 1), (int)d->temperature, (int)tempWarn);
-        }
-        /* ×Ô¶¯½µ¼¶£ºÇå³ıÒÑÈ·ÈÏµÄ L1 */
-        if(d->alarmLevel == ALARM_L1){
-            d->alarmLevel = ALARM_NORM;
-            LOG_I("[%d]L1->NORM(temp=%d<%d)", (int)(idx + 1), (int)d->temperature, (int)tempWarn);
-        }
+    if (res.prev_level == ALARM_L2 && res.new_level < ALARM_L2) {
+        LOG_I("[%d]L2->L1(temp=%d<%d)", (int)(idx + 1), (int)d->temperature, (int)tempAlarm);
     }
-    /* ========== µÈ¼¶±ä»¯Ê±Ç¿ÖÆ·¢²¼ ========== */
-    if(d->alarmLevel != oldLevel){
+
+    /* ========== L1 è¯„ä¼° ========== */
+    if (res.arm_l1) {
+        QTimeEvt_armX(&d->tmrL1, FIRE_LEVEL1_TIME, 0U);
+        LOG_I("[%d]L1 pending set(temp=%d>=%d)", (int)(idx + 1), (int)d->temperature, (int)tempWarn);
+    } else if (res.disarm_l1) {
+        QTimeEvt_disarm(&d->tmrL1);
+        LOG_I("[%d]L1 pending clr(temp=%d<%d)", (int)(idx + 1), (int)d->temperature, (int)tempWarn);
+    }
+    if (res.prev_level >= ALARM_L1 && res.new_level == ALARM_NORM) {
+        LOG_I("[%d]L1->NORM(temp=%d<%d)", (int)(idx + 1), (int)d->temperature, (int)tempWarn);
+    }
+
+    /* ========== ç­‰çº§å˜åŒ–æ—¶å¼ºåˆ¶å‘å¸ƒ ========== */
+    if (res.level_changed) {
         d->lastPublishedStatus = 0xFFFFFFFFU;
     }
 }
 
 /*==========================================================================*/
-/* MSH µ÷ÊÔÃüÁî */
+/* MSH è°ƒè¯•å‘½ä»¤ */
 /*==========================================================================*/
 #define DETECTOR_USING_MSH
 #if defined(FINSH_USING_MSH) && defined(DETECTOR_USING_MSH)
@@ -901,60 +879,6 @@ static void Detector_cmdStatus(void) {
     }
 }
 
-static void Detector_cmdMask(int argc, char **argv){
-   if(argc < 3){
-       rt_kprintf("Usage:det mask <id>  (1-%d)\n", DETECTOR_DEF_NUM);
-       return;
-   }
-   
-   Detector * const me = &Detector_inst;
-   uint8_t id = (uint8_t)atoi(argv[2]);
-   
-   if(id < 1 || id > DETECTOR_DEF_NUM){
-       rt_kprintf("Err:id %d invalid\n", id);
-       return;
-   }
-   if(!me->isSettingValid){
-       rt_kprintf("Err:config not ready\n");
-       return;
-   }
-   if(AO_Paras == RT_NULL || AO_Paras->prio == 0U){
-       rt_kprintf("Err:Paras not ready\n");
-       return;
-   }
-   
-   uint8_t idx = (uint8_t)(id - 1);
-   Detector_Data * const d = &me->detectors[idx];
-   uint8_t curMasked = (uint8_t)((me->currentSetting.detector_mask >> idx) & 1U);
-   uint8_t wantMasked = (uint8_t)!curMasked;
-   
-   if(wantMasked && (d->alarmLevel >= ALARM_L1)){
-       rt_kprintf("Err:alarm active, cannot mask\n");
-       return;
-   }
-   
-   if (!Paras_check_legacy_edit())
-       return;
-   ParasSetEvt * const evt = Q_NEW(ParasSetEvt, PARAS_SET_REQ_SIG);
-   if(evt == RT_NULL){
-       rt_kprintf("Err:OOM\n");
-       return;
-   }
-   
-   evt->setting = me->currentSetting;
-   uint32_t bit = (1U << idx);
-   if(wantMasked){
-       evt->setting.detector_mask |= bit;
-   } else {
-       evt->setting.detector_mask &= ~bit;
-   }
-   evt->change_flags = CFG_CHG_DET_MASK;
-   evt->reply_to = RT_NULL;
-   
-   QACTIVE_POST(AO_Paras, &evt->super, RT_NULL);
-   rt_kprintf("[%d] mask->%s (pending)\n", id, wantMasked ? "ON" : "OFF");
-}
-
 static void Detector_cmdSet(int argc, char **argv){
    if(argc < 3){
        rt_kprintf("Usage:det set <id|all> <0|1|2>  (0=reset, 1=L1, 2=L2)\n");
@@ -1002,7 +926,7 @@ static void Detector_cmdSet(int argc, char **argv){
        return;
    }
    
-   /* ¼ì²éÆÁ±Î×´Ì¬ */
+   /* æ£€æŸ¥å±è”½çŠ¶æ€ */
    if(d->isMasked){
        rt_kprintf("Err:[%d] is masked\n", id);
        return;
@@ -1045,7 +969,6 @@ static void Detector_cmdHelp(void){
    rt_kprintf("\n");
    rt_kprintf("Detector Commands:\n");
    rt_kprintf("  det                        - show status\n");
-   rt_kprintf("  det mask <id>              - toggle mask\n");
    rt_kprintf("  det set <id|all> <0|1|2>   - 0=reset 1=L1 2=L2\n");
    rt_kprintf("  det help                   - this help\n");
    rt_kprintf("\n");
@@ -1063,10 +986,7 @@ static void det(int argc, char **argv){
    
    const char *cmd = argv[1];
    
-   if(rt_strcmp(cmd, "mask") == 0){
-       Detector_cmdMask(argc, argv);
-   }
-   else if(rt_strcmp(cmd, "set") == 0){
+   if(rt_strcmp(cmd, "set") == 0){
        Detector_cmdSet(argc, argv);
    }
    else if(rt_strcmp(cmd, "help") == 0 || rt_strcmp(cmd, "?") == 0){

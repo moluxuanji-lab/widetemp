@@ -121,14 +121,6 @@ ConfigStoreResult paras_production_config_write(const ConfigStore *next)
     return result;
 }
 
-bool Paras_check_legacy_edit(void)
-{
-    if (setting_source != SETTING_RECOVERY)
-        return true;
-    rt_kprintf("Rejected: both configs invalid at boot; write full config via maintenance and reboot.\n");
-    return false;
-}
-
 static rt_err_t write_legacy_setting(Paras *me, const struct setting *setting)
 {
     /* Never write a production overlay or recovery defaults to the old key. */
@@ -345,12 +337,10 @@ static uint16_t paras_apply_setting(Paras *me, const struct setting *new_cfg, ui
 
 static void paras_pub_setting_change(Paras *me, uint16_t change_flags) {
     ParasSettingEvt *evt = Q_NEW(ParasSettingEvt, PARAS_SETTING_SIG);
-    if (evt != RT_NULL) {
-        evt->setting = me->setting;
-        evt->change_flags = change_flags;
-        QF_PUBLISH(&evt->super, &me->super);
-        LOG_D("Config published, changes=0x%04X", change_flags);
-    }
+    evt->setting = me->setting;
+    evt->change_flags = change_flags;
+    QF_PUBLISH(&evt->super, &me->super);
+    LOG_D("Config published, changes=0x%04X", change_flags);
 }
 
 /* ========================= default reset/load ========================= */
@@ -439,11 +429,9 @@ static QState paras_active(Paras *me, QEvt const * const e) {
             
             if (evt->reply_to != RT_NULL && evt->reply_to->prio != 0) {
                 ParasSetRspEvt *rsp = Q_NEW(ParasSetRspEvt, PARAS_SET_RSP_SIG);
-                if (rsp != RT_NULL) {
-                    rsp->success = (applied != CFG_CHG_NONE);
-                    rsp->applied_flags = applied;
-                    QACTIVE_POST(evt->reply_to, &rsp->super, &me->super);
-                }
+                rsp->success = (applied != CFG_CHG_NONE);
+                rsp->applied_flags = applied;
+                QACTIVE_POST(evt->reply_to, &rsp->super, &me->super);
             }
             
             return Q_HANDLED();
@@ -605,88 +593,21 @@ static void paras_cmd_status(Paras *me) {
               (unsigned)me->setting.bms_mask);
 }
 
-static void paras_cmd_set(Paras *me, int argc, char **argv) {
-    if (argc < 4) {
-        rt_kprintf("Usage: paras set <key> <val>\n"
-                   "  smoke warn alarm dmask bmask bright cabinet node\n");
-        return;
-    }
-    
-    if (AO_Paras == RT_NULL || AO_Paras->prio == 0) {
-        rt_kprintf("AO not ready\n");
-        return;
-    }
-    
-    if (!Paras_check_legacy_edit())
-        return;
-    ParasSetEvt *evt = Q_NEW(ParasSetEvt, PARAS_SET_REQ_SIG);
-    if (evt == RT_NULL) return;
-    
-    evt->setting = me->setting;
-    evt->change_flags = 0;
-    evt->reply_to = RT_NULL;
-    
-    const char *key = argv[2];
-    uint32_t val = strtoul(argv[3], RT_NULL, 0);
-    
-    if      (rt_strcmp(key, "smoke") == 0)   { evt->setting.smokepre = (uint16_t)val; evt->change_flags = CFG_CHG_SMOKE_PRE; }
-    else if (rt_strcmp(key, "warn") == 0)    { evt->setting.tempWarn = (uint8_t)val;  evt->change_flags = CFG_CHG_TEMP_WARN; }
-    else if (rt_strcmp(key, "alarm") == 0)   { evt->setting.tempAlarm = (uint8_t)val; evt->change_flags = CFG_CHG_TEMP_ALARM; }
-    else if (rt_strcmp(key, "dmask") == 0)   { evt->setting.detector_mask = val;      evt->change_flags = CFG_CHG_DET_MASK; }
-    else if (rt_strcmp(key, "bmask") == 0)   { evt->setting.bms_mask = val;           evt->change_flags = CFG_CHG_BMS_MASK; }
-    else if (rt_strcmp(key, "bright") == 0)  { evt->setting.bright = (uint8_t)val;    evt->change_flags = CFG_CHG_BRIGHT; }
-    else if (rt_strcmp(key, "cabinet") == 0) { evt->setting.cabinet_id = (uint8_t)val; evt->change_flags = CFG_CHG_CAB_NO; }
-    else if (rt_strcmp(key, "node") == 0) {
-        char ch = argv[3][0];
-        if (ch >= 'a' && ch <= 'z') ch -= 32;
-        if (ch == 'A' || ch == 'B') {
-            evt->setting.node = (uint8_t)ch;
-            evt->change_flags = CFG_CHG_NODE;
-        } else {
-            rt_kprintf("node: A or B\n");
-            QF_gc(&evt->super);
-            return;
-        }
-    }
-    else {
-        rt_kprintf("Unknown: %s\n", key);
-        QF_gc(&evt->super);
-        return;
-    }
-    
-    QACTIVE_POST(AO_Paras, &evt->super, RT_NULL);
-    rt_kprintf("Posted %s=%s (apply/save not confirmed)\n", key, argv[3]);
-}
-
 static void paras(int argc, char **argv) {
     Paras *me = &paras_inst;
-    
+
     if (argc < 2) {
         paras_cmd_status(me);
         return;
     }
-    
+
     const char *cmd = argv[1];
-    
-    if (rt_strcmp(cmd, "set") == 0) {
-        paras_cmd_set(me, argc, argv);
-    }
-    else if (rt_strcmp(cmd, "reset") == 0) {
-        if (AO_Paras && AO_Paras->prio && Paras_check_legacy_edit()) {
-            QEvt *evt = Q_NEW(QEvt, PARAS_RESET_SIG);
-            if (evt) {
-                QACTIVE_POST(AO_Paras, evt, RT_NULL);
-                rt_kprintf("Reset posted (apply/save not confirmed)\n");
-            }
-        }
-    }
-    else if (rt_strcmp(cmd, "help") == 0 || rt_strcmp(cmd, "?") == 0) {
-        rt_kprintf("paras               - status\n"
-                   "paras set <k> <v>   - modify\n"
-                   "paras reset         - factory reset\n");
+
+    if (rt_strcmp(cmd, "help") == 0 || rt_strcmp(cmd, "?") == 0) {
+        rt_kprintf("paras               - status (read-only; configure via maintenance Modbus)\n");
     }
     else {
-        rt_kprintf("Unknown: %s\n", cmd);
+        rt_kprintf("Unknown: %s (paras help)\n", cmd);
     }
 }
 MSH_CMD_EXPORT(paras, Paras <help>);

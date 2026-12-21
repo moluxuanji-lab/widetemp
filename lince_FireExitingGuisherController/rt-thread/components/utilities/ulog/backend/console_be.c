@@ -27,20 +27,17 @@ void ulog_console_backend_output(struct ulog_backend *backend, rt_uint32_t level
 }
 
 /**
-  * @brief  控制台后端滤波器设置.
+  * @brief  鎺у埗鍙板悗绔护娉㈠櫒璁剧疆.
   * @param  None.
   * @retval The filter will be call before output. It will return TRUE when the filter condition is math.
   * @note   None.
 */
-static rt_bool_t control_log_file_backend_filter(struct ulog_backend *backend, rt_uint32_t level, const char *tag, rt_bool_t is_raw, 
+static rt_bool_t control_log_file_backend_filter(struct ulog_backend *backend, rt_uint32_t level, const char *tag, rt_bool_t is_raw,
                                       const char *log, rt_size_t len)
 {
-    if(is_raw) return RT_FALSE;
-    
-    if(rt_strncmp(tag,"Data", 4) == 0)//排除带有"Data"标签输出
-      return RT_FALSE;
-    else
-      return RT_TRUE;
+    if (!is_raw && tag != RT_NULL && rt_strcmp(tag, "Data") == 0)//鎺掗櫎涓撶敤 "Data" 鏍囩杈撳嚭
+        return RT_FALSE;
+    return RT_TRUE;
 }
 
 int ulog_console_backend_init(void)
