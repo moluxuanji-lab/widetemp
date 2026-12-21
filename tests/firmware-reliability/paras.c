@@ -71,7 +71,8 @@ static fdb_err_t write_blob(fdb_kvdb_t db, const char *key, fdb_blob_t blob)
 #define rt_kprintf(...) ((void)0)
 #define QTimeEvt_armX(...) ((void)0)
 #define QF_PUBLISH(...) (++publications)
-#define QACTIVE_POST(...) ((void)0)
+static void dispatch_live(QActive *ao, QEvt const *e);
+#define QACTIVE_POST(ao, e, sender) dispatch_live(ao, e)
 #define PARAS_PART_NAME "."
 #define fdb_kv_set_blob write_blob
 /* Simulate a port reporting success without transferring any bytes. */
@@ -79,6 +80,13 @@ static fdb_err_t write_blob(fdb_kvdb_t db, const char *key, fdb_blob_t blob)
 #include "paras.inc"
 
 static Paras *const me = &paras_inst;
+static void dispatch_live(QActive *ao, QEvt const *e)
+{
+    assert(ao == AO_Paras && e->sig == PARAS_SET_REQ_SIG);
+    assert(!production_db_lock.held);
+    paras_active(me, e);
+}
+
 static int boot(void)
 {
     if (me->db.parent.init_ok)
@@ -252,11 +260,13 @@ static void check_maintenance(void)
     next.brightness = 101;
     assert(paras_production_config_write(&next) == CONFIG_STORE_INVALID);
     next.brightness = 8;
+    me->super.prio = 1;
     production_db_lock.held = true;
     assert(paras_production_config_write(&next) == CONFIG_STORE_BUSY);
     production_db_lock.held = false;
     assert(paras_production_config_write(&next) == CONFIG_STORE_OK);
-    assert(!setting_baseline_ready() && !allow_full_replacement);
+    assert(!legacy_setting_ready && setting_baseline_ready() && !allow_full_replacement);
+    assert(me->setting.bright == 8 && publications == 1 && posts == 0);
     assert(paras_production_config_read(&out) == CONFIG_STORE_OK && out.brightness == 8);
     assert(boot() != RT_EOK && setting_source == SETTING_PRODUCTION && me->setting.bright == 8);
     assert(!legacy_setting_ready && setting_baseline_ready());

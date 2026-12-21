@@ -12,8 +12,8 @@ extern uint32_t status_modbus_diagnostic_state(void);
 
 #include "config.h"
 
-#if SOFT_VERSION > UINT16_MAX
-#error "SOFT_VERSION exceeds Modbus version register width"
+#if SW_REVISION > UINT16_MAX
+#error "SW_REVISION exceeds Modbus version register width"
 #endif
 
 #include <lwip/netif.h>
@@ -159,7 +159,7 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
             if (reply_length != 0)
                 ++counters->accepted_requests;
             else
-                reply_length = modbus_status_versioned_reply(request, length, &snapshot, SOFT_VERSION,
+                reply_length = modbus_status_versioned_reply(request, length, &snapshot, SW_REVISION,
                                     boot_version_valid ? &boot_version : RT_NULL, counters, response);
         }
         if (reply_length == 0 || !send_exact(fd, response, reply_length))

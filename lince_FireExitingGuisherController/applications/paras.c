@@ -23,7 +23,8 @@ Q_DEFINE_THIS_FILE
 #define DBG_LVL     DBG_INFO
 #include <rtdbg.h>
 #include "config_store_flashdb.h"
-/* The active source is fixed at boot, even after staging a full replacement. */
+/* Startup selects SETTING_LEGACY, SETTING_PRODUCTION, or SETTING_RECOVERY;
+ * a successful maintenance write switches to SETTING_PRODUCTION for live apply. */
 static enum { SETTING_LEGACY, SETTING_PRODUCTION, SETTING_RECOVERY } setting_source;
 static struct rt_mutex production_db_lock;
 static bool production_config_ready;
@@ -147,8 +148,35 @@ ConfigStoreResult paras_production_config_read(ConfigStore *out)
     return result;
 }
 
+static void setting_from_config_store(struct setting *dst, const ConfigStore *src)
+{
+    dst->node          = (uint8_t)src->node;
+    dst->smokepre      = src->smoke;
+    dst->tempWarn      = (uint8_t)src->warn;
+    dst->tempAlarm     = (uint8_t)src->alarm;
+    dst->detector_mask = ((uint32_t)src->mask_hi << 16) | (uint32_t)src->mask_lo;
+    dst->bms_mask      = (uint8_t)src->bms_mask;
+    dst->cabinet_id    = (uint8_t)src->cabinet;
+    dst->bright        = (uint8_t)src->brightness;
+}
+
+static void config_store_from_setting(ConfigStore *dst, const struct setting *src)
+{
+    dst->node       = src->node;
+    dst->smoke      = src->smokepre;
+    dst->warn       = src->tempWarn;
+    dst->alarm      = src->tempAlarm;
+    dst->mask_hi    = (uint16_t)(src->detector_mask >> 16);
+    dst->mask_lo    = (uint16_t)src->detector_mask;
+    dst->bms_mask   = src->bms_mask;
+    dst->cabinet    = src->cabinet_id;
+    dst->brightness = src->bright;
+}
+
 ConfigStoreResult paras_production_config_write(const ConfigStore *next)
 {
+    if (next == RT_NULL || !config_store_valid(next))
+        return CONFIG_STORE_INVALID;
     if (!production_config_ready)
         return CONFIG_STORE_IO_ERROR;
     if (rt_mutex_take(&production_db_lock, 0) != RT_EOK)
@@ -156,20 +184,25 @@ ConfigStoreResult paras_production_config_write(const ConfigStore *next)
     ConfigStoreResult result = production_config_cache.result;
     if (result == CONFIG_STORE_OK || allow_full_replacement) {
         result = config_store_flashdb_save_domain(&paras_inst.db, CONFIG_STORE_FLASHDB_PRODUCTION, next);
-        if (result == CONFIG_STORE_OK)
-            allow_full_replacement = false;
         config_store_cache_commit(&production_config_cache, result, next);
+        if (result == CONFIG_STORE_OK) {
+            allow_full_replacement = false;
+            setting_source = SETTING_PRODUCTION;
+        }
     }
     rt_mutex_release(&production_db_lock);
+    if (result == CONFIG_STORE_OK) {
+        if (AO_Paras != RT_NULL && AO_Paras->prio != 0U) {
+            ParasSetEvt *evt = Q_NEW(ParasSetEvt, PARAS_SET_REQ_SIG);
+            setting_from_config_store(&evt->setting, next);
+            evt->change_flags = CFG_CHG_NONE;
+            evt->reply_to     = RT_NULL;
+            QACTIVE_POST(AO_Paras, &evt->super, RT_NULL);
+        } else {
+            LOG_W("production config saved; live apply deferred until reboot");
+        }
+    }
     return result;
-}
-
-bool Paras_check_legacy_edit(void)
-{
-    if (setting_source != SETTING_RECOVERY)
-        return true;
-    rt_kprintf("Rejected: both configs invalid at boot; write full config via maintenance and reboot.\n");
-    return false;
 }
 
 /* ========================= flash worker (merge/overwrite) ========================= */
@@ -501,12 +534,10 @@ static uint16_t paras_apply_setting(struct setting *target, const struct setting
 
 static void paras_pub_setting_change(Paras *me, uint16_t change_flags) {
     ParasSettingEvt *evt = Q_NEW(ParasSettingEvt, PARAS_SETTING_SIG);
-    if (evt != RT_NULL) {
-        evt->setting = me->setting;
-        evt->change_flags = change_flags;
-        QF_PUBLISH(&evt->super, &me->super);
-        LOG_D("Config published, changes=0x%04X", change_flags);
-    }
+    evt->setting = me->setting;
+    evt->change_flags = change_flags;
+    QF_PUBLISH(&evt->super, &me->super);
+    LOG_D("Config published, changes=0x%04X", change_flags);
 }
 
 /* ========================= default reset/load ========================= */
@@ -565,6 +596,8 @@ static QState paras_active(Paras *me, QEvt const * const e) {
             QTimeEvt_armX(&me->tick_tmr, PARAS_DEF_TICK_MS, PARAS_DEF_TICK_MS);
             return Q_HANDLED();
 
+        /* Legacy `paras reset` MSH trigger was removed in #46; no current runtime
+         * producer exists. Retained as a reserved factory-reset event handler. */
         case PARAS_RESET_SIG:
             if (setting_source == SETTING_RECOVERY)
                 return Q_HANDLED();
@@ -573,6 +606,7 @@ static QState paras_active(Paras *me, QEvt const * const e) {
             paras_pub_setting_change(me, CFG_CHG_ALL);
             return Q_HANDLED();
 
+        /* Posted by paras_production_config_write() so maintenance updates apply live. */
         case PARAS_SET_REQ_SIG: {
             ParasSetEvt const *evt = Q_EVT_CAST(ParasSetEvt);
             uint16_t request_flags = evt->change_flags;
@@ -604,17 +638,18 @@ static QState paras_active(Paras *me, QEvt const * const e) {
             }
             
             if (applied != CFG_CHG_NONE) {
-                paras_flash_post_setting(me);
+                /* paras_production_config_write() switches to SETTING_PRODUCTION before posting,
+                 * so production configs skip legacy Flash writes; keep guard for legacy safety. */
+                if (setting_source == SETTING_LEGACY)
+                    paras_flash_post_setting(me);
                 paras_pub_setting_change(me, applied);
             }
             
             if (evt->reply_to != RT_NULL && evt->reply_to->prio != 0) {
                 ParasSetRspEvt *rsp = Q_NEW(ParasSetRspEvt, PARAS_SET_RSP_SIG);
-                if (rsp != RT_NULL) {
-                    rsp->success = (applied != CFG_CHG_NONE);
-                    rsp->applied_flags = applied;
-                    QACTIVE_POST(evt->reply_to, &rsp->super, &me->super);
-                }
+                rsp->success = (applied != CFG_CHG_NONE);
+                rsp->applied_flags = applied;
+                QACTIVE_POST(evt->reply_to, &rsp->super, &me->super);
             }
             
             return Q_HANDLED();
@@ -775,14 +810,7 @@ int db_paras_init(void) {
     setting_source = SETTING_LEGACY;
     if (status == CONFIG_STORE_OK && (present || both_invalid)) {
         setting_source = both_invalid ? SETTING_RECOVERY : SETTING_PRODUCTION;
-        me->setting.node = (uint8_t)stored.node;
-        me->setting.smokepre = stored.smoke;
-        me->setting.tempWarn = (uint8_t)stored.warn;
-        me->setting.tempAlarm = (uint8_t)stored.alarm;
-        me->setting.detector_mask = stored.mask_lo;
-        me->setting.bms_mask = (uint8_t)stored.bms_mask;
-        me->setting.cabinet_id = (uint8_t)stored.cabinet;
-        me->setting.bright = (uint8_t)stored.brightness;
+        setting_from_config_store(&me->setting, &stored);
         if (both_invalid)
             LOG_W("both saved production configurations are invalid; using built-in defaults");
         else
@@ -790,15 +818,12 @@ int db_paras_init(void) {
     } else if (status != CONFIG_STORE_OK) {
         LOG_W("production configuration unavailable: %d", (int)status);
     }
-    const ConfigStore active = {
-        me->setting.node, me->setting.smokepre, me->setting.tempWarn, me->setting.tempAlarm,
-        (uint16_t)(me->setting.detector_mask >> 16), (uint16_t)me->setting.detector_mask,
-        me->setting.bms_mask, me->setting.cabinet_id, me->setting.bright
-    };
+    ConfigStore active;
+    config_store_from_setting(&active, &me->setting);
     allow_full_replacement = allow_full_replacement && status == CONFIG_STORE_OK &&
         !present && !both_invalid && config_store_flashdb_production_empty(&me->db);
     if (allow_full_replacement)
-        LOG_W("legacy setting invalid; write full maintenance config and reboot");
+        LOG_W("legacy setting invalid; write full maintenance config");
     const ConfigStoreResult cache_status = status == CONFIG_STORE_OK && !present && !both_invalid && legacy_status != RT_EOK
         ? CONFIG_STORE_IO_ERROR : status;
     config_store_cache_seed(&production_config_cache, cache_status, present, &stored, &active);
@@ -861,88 +886,21 @@ static void paras_cmd_status(Paras *me) {
               (unsigned)me->setting.bms_mask);
 }
 
-static void paras_cmd_set(Paras *me, int argc, char **argv) {
-    if (argc < 4) {
-        rt_kprintf("Usage: paras set <key> <val>\n"
-                   "  smoke warn alarm dmask bmask bright cabinet node\n");
-        return;
-    }
-    
-    if (AO_Paras == RT_NULL || AO_Paras->prio == 0) {
-        rt_kprintf("AO not ready\n");
-        return;
-    }
-    
-    if (!Paras_check_legacy_edit())
-        return;
-    ParasSetEvt *evt = Q_NEW(ParasSetEvt, PARAS_SET_REQ_SIG);
-    if (evt == RT_NULL) return;
-    
-    evt->setting = me->setting;
-    evt->change_flags = 0;
-    evt->reply_to = RT_NULL;
-    
-    const char *key = argv[2];
-    uint32_t val = strtoul(argv[3], RT_NULL, 0);
-    
-    if      (rt_strcmp(key, "smoke") == 0)   { evt->setting.smokepre = (uint16_t)val; evt->change_flags = CFG_CHG_SMOKE_PRE; }
-    else if (rt_strcmp(key, "warn") == 0)    { evt->setting.tempWarn = (uint8_t)val;  evt->change_flags = CFG_CHG_TEMP_WARN; }
-    else if (rt_strcmp(key, "alarm") == 0)   { evt->setting.tempAlarm = (uint8_t)val; evt->change_flags = CFG_CHG_TEMP_ALARM; }
-    else if (rt_strcmp(key, "dmask") == 0)   { evt->setting.detector_mask = val;      evt->change_flags = CFG_CHG_DET_MASK; }
-    else if (rt_strcmp(key, "bmask") == 0)   { evt->setting.bms_mask = val;           evt->change_flags = CFG_CHG_BMS_MASK; }
-    else if (rt_strcmp(key, "bright") == 0)  { evt->setting.bright = (uint8_t)val;    evt->change_flags = CFG_CHG_BRIGHT; }
-    else if (rt_strcmp(key, "cabinet") == 0) { evt->setting.cabinet_id = (uint8_t)val; evt->change_flags = CFG_CHG_CAB_NO; }
-    else if (rt_strcmp(key, "node") == 0) {
-        char ch = argv[3][0];
-        if (ch >= 'a' && ch <= 'z') ch -= 32;
-        if (ch == 'A' || ch == 'B') {
-            evt->setting.node = (uint8_t)ch;
-            evt->change_flags = CFG_CHG_NODE;
-        } else {
-            rt_kprintf("node: A or B\n");
-            QF_gc(&evt->super);
-            return;
-        }
-    }
-    else {
-        rt_kprintf("Unknown: %s\n", key);
-        QF_gc(&evt->super);
-        return;
-    }
-    
-    QACTIVE_POST(AO_Paras, &evt->super, RT_NULL);
-    rt_kprintf("Request posted: %s=%s (apply/save not confirmed)\n", key, argv[3]);
-}
-
 static void paras(int argc, char **argv) {
     Paras *me = &paras_inst;
-    
+
     if (argc < 2) {
         paras_cmd_status(me);
         return;
     }
-    
+
     const char *cmd = argv[1];
-    
-    if (rt_strcmp(cmd, "set") == 0) {
-        paras_cmd_set(me, argc, argv);
-    }
-    else if (rt_strcmp(cmd, "reset") == 0) {
-        if (AO_Paras && AO_Paras->prio && Paras_check_legacy_edit()) {
-            QEvt *evt = Q_NEW(QEvt, PARAS_RESET_SIG);
-            if (evt) {
-                QACTIVE_POST(AO_Paras, evt, RT_NULL);
-                rt_kprintf("Reset posted (apply/save not confirmed)\n");
-            }
-        }
-    }
-    else if (rt_strcmp(cmd, "help") == 0 || rt_strcmp(cmd, "?") == 0) {
-        rt_kprintf("paras               - status\n"
-                   "paras set <k> <v>   - modify\n"
-                   "paras reset         - factory reset\n");
+
+    if (rt_strcmp(cmd, "help") == 0 || rt_strcmp(cmd, "?") == 0) {
+        rt_kprintf("paras               - status (read-only; configure via maintenance Modbus)\n");
     }
     else {
-        rt_kprintf("Unknown: %s\n", cmd);
+        rt_kprintf("Unknown: %s (paras help)\n", cmd);
     }
 }
 MSH_CMD_EXPORT(paras, Paras <help>);

@@ -234,19 +234,17 @@ static void process_recv(Canbus *me, CanPort port) {
             if (!is_entry_matched(entry, rx_id, port)) continue;
             
             CanRxEvt *evt = Q_NEW(CanRxEvt, entry->sig);
-            if (evt != RT_NULL) {
-                evt->msg = rxmsg;
-                evt->port = port;
-                if (entry->act != RT_NULL && entry->act->prio != 0) {
-                    QACTIVE_POST(entry->act, &evt->super, &me->super);
+            evt->msg = rxmsg;
+            evt->port = port;
+            if (entry->act != RT_NULL && entry->act->prio != 0) {
+                QACTIVE_POST(entry->act, &evt->super, &me->super);
+            } else {
+                if (!published) {
+                    published = RT_TRUE;
+                    QACTIVE_PUBLISH(&evt->super, &me->super);
                 } else {
-                    if (!published) {
-                        published = RT_TRUE;
-                        QACTIVE_PUBLISH(&evt->super, &me->super);
-                    } else {
-                        /* 已经 PUBLISH 过，释放重复的事件 */
-                        QF_gc(&evt->super);
-                    }
+                    /* 已经 PUBLISH 过，释放重复的事件 */
+                    QF_gc(&evt->super);
                 }
             }
         }
@@ -366,7 +364,6 @@ static void post_one_status_rsp(Canbus *me,
                                 rt_uint8_t last_flag)
 {
     CanStatusRspEvt *rsp = Q_NEW(CanStatusRspEvt, CAN_STATUS_RSP_SIG);
-    if (rsp == RT_NULL) return;
 
     rsp->port   = port;
     rsp->last   = last_flag;
@@ -426,11 +423,9 @@ static void process_cfg_baud(Canbus *me, CanCfgBaudReqEvt const * const e){
 
     if (e->reply_to != RT_NULL && e->reply_to->prio != 0) {
         CanCfgBaudRspEvt *rsp = Q_NEW(CanCfgBaudRspEvt, CAN_CFG_BAUD_RSP_SIG);
-        if(rsp != RT_NULL){
-            rsp->port = e->port;
-            rsp->result = res;
-            QACTIVE_POST(e->reply_to, &rsp->super, &me->super);
-        }
+        rsp->port = e->port;
+        rsp->result = res;
+        QACTIVE_POST(e->reply_to, &rsp->super, &me->super);
     }
 }
 
@@ -454,11 +449,9 @@ static void process_cfg_mode(Canbus *me, CanCfgModeReqEvt const * const e){
 
     if (e->reply_to != RT_NULL && e->reply_to->prio != 0) {
         CanCfgModeRspEvt *rsp = Q_NEW(CanCfgModeRspEvt, CAN_CFG_MODE_RSP_SIG);
-        if (rsp != RT_NULL) {
-            rsp->port = e->port;
-            rsp->result = res;
-            QACTIVE_POST(e->reply_to, &rsp->super, &me->super);
-        }
+        rsp->port = e->port;
+        rsp->result = res;
+        QACTIVE_POST(e->reply_to, &rsp->super, &me->super);
     }
 }
 
@@ -511,11 +504,9 @@ reply:
     /* 回复 */
     if (e->reply_to != RT_NULL) {
         CanCfgFilterRspEvt *rsp = Q_NEW(CanCfgFilterRspEvt, CAN_CFG_FILTER_RSP_SIG);
-        if (rsp != RT_NULL) {
-            rsp->port = e->port;
-            rsp->result = success;
-            QACTIVE_POST(e->reply_to, &rsp->super, &me->super);
-        }
+        rsp->port = e->port;
+        rsp->result = success;
+        QACTIVE_POST(e->reply_to, &rsp->super, &me->super);
     }
 }
 
@@ -723,11 +714,7 @@ static void Canbus_cmdSend(int argc, char **argv) {
    rt_uint32_t id = strtoul(argv[3], RT_NULL, 0);
    
    CanTxEvt *evt = Q_NEW(CanTxEvt, CAN_TX_SIG);
-   if (evt == RT_NULL) {
-       rt_kprintf("Error: OOM\n");
-       return;
-   }
-   
+
    rt_memset(&evt->msg, 0, sizeof(evt->msg));
    evt->port = port;
    evt->msg.id = id;

@@ -60,8 +60,6 @@ if __name__ == "__main__":
         + section("detector.c", "static void Detector_processRx(Detector * const me, CanRxEvt const * const e){",
                   "\n/*====")
         + section("bms.c", "static CanRxDrops bms_drops", "static BMS BMS_inst")
-        + section("bms.c", "static uint8_t BMS_calcChecksum(const uint8_t *data, uint8_t len) {",
-                  "\n/*====")
         + section("bms.c", "static inline void BMS_parseTemp(BMS * const me, const uint8_t * const data) {",
                   "\n/*===="),
-        [APP / "modbus_detector_telemetry.c"])
+        [APP / "modbus_detector_telemetry.c", APP / "bms_codec.c"])

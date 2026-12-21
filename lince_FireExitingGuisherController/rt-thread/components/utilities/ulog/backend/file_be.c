@@ -9,6 +9,7 @@
  * 2021-12-20     armink       add multi-instance version
  */
 
+#include <stdarg.h>
 #include <rtthread.h>
 #include <dfs_file.h>
 #include <unistd.h>
@@ -23,22 +24,23 @@
 #endif
 
 /*
-* ºó¶Ë×¢²á±í
+* åŽç«¯æ³¨å†Œè¡¨
 */
 struct _log_file
 {
-    const char *name;                 //ÎÄ¼þÃû
+    const char *name;                 //æ–‡ä»¶å
     ulog_backend_t backend;            
     struct ulog_file_be *file_be;
-    const char *dir_path;             //±£´æÂ·¾¶
-    rt_size_t max_num;                //±£´æ×î´óÎÄ¼þÊýÁ¿
-    rt_size_t max_size;               //±£´æ×î´óÎÄ¼þ´óÐ¡
-    rt_size_t buf_size;               //ÎÄ¼þ±£´æ»º´æ´óÐ¡
+    const char *dir_path;             //ä¿å­˜è·¯å¾„
+    rt_size_t max_num;                //ä¿å­˜æœ€å¤§æ–‡ä»¶æ•°é‡
+    rt_size_t max_size;               //ä¿å­˜æœ€å¤§æ–‡ä»¶å¤§å°
+    rt_size_t buf_size;               //æ–‡ä»¶ä¿å­˜ç¼“å­˜å¤§å°
+    rt_bool_t support_color;          //é€ä¼ æ— é¢œè‰²å¤´çš„æ•°æ®æ—¥å¿—ï¼Œé¿å… ulog å‰¥ç¦»å­—èŠ‚
 };
 
 #define ROOT_PATH "/log/"
-#define FILE_SIZE 1024 * 1024           //ÉèÖÃµ¥¸öÎÄ¼þ´óÐ¡
-#define BUFF_SIZE 1024                  //Éè±¸»º´æÇø´óÐ¡
+#define FILE_SIZE 1024 * 1024           //è®¾ç½®å•ä¸ªæ–‡ä»¶å¤§å°
+#define BUFF_SIZE 1024                  //è®¾å¤‡ç¼“å­˜åŒºå¤§å°
 
 static struct ulog_backend sys_log_backend;
 static struct ulog_file_be sys_log_file;
@@ -47,8 +49,9 @@ static struct ulog_file_be data_log_file;
 
 static struct _log_file table[] =
 {
-    {"sys"    ,&sys_log_backend,&sys_log_file,ROOT_PATH,24,512*1024,512},
-    {"data"   ,&data_log_backend,&data_log_file,ROOT_PATH,96,FILE_SIZE,BUFF_SIZE},
+    {"sys"    ,&sys_log_backend,&sys_log_file,ROOT_PATH,24,512*1024,512,RT_FALSE},
+    /* "data" only receives colorless CSV lines formatted by ulog_formater() below. */
+    {"data"   ,&data_log_backend,&data_log_file,ROOT_PATH,96,FILE_SIZE,BUFF_SIZE,RT_TRUE},
 };
 
 /* rotate the log file xxx_n-1.log => xxx_n.log, and xxx.log => xxx_0.log */
@@ -192,9 +195,9 @@ static void ulog_file_backend_output_with_buf(struct ulog_backend *backend, rt_u
     }
 }
 
-/* initialize the ulog file backend */
-int ulog_file_backend_init(struct ulog_file_be *be, const char *name, const char *dir_path, rt_size_t max_num,
-        rt_size_t max_size, rt_size_t buf_size)
+/* initialize the ulog file backend with explicit color passthrough flag */
+static int ulog_file_backend_init_ex(struct ulog_file_be *be, const char *name, const char *dir_path, rt_size_t max_num,
+        rt_size_t max_size, rt_size_t buf_size, rt_bool_t support_color)
 {
     be->file_buf = rt_calloc(1, buf_size);
     if (!be->file_buf)
@@ -215,9 +218,16 @@ int ulog_file_backend_init(struct ulog_file_be *be, const char *name, const char
 
     be->parent.output = ulog_file_backend_output_with_buf;
     be->parent.flush = ulog_file_backend_flush_with_buf;
-    ulog_backend_register((ulog_backend_t) be, name, RT_FALSE);
+    ulog_backend_register((ulog_backend_t) be, name, support_color);
 
     return 0;
+}
+
+/* initialize the ulog file backend */
+int ulog_file_backend_init(struct ulog_file_be *be, const char *name, const char *dir_path, rt_size_t max_num,
+        rt_size_t max_size, rt_size_t buf_size)
+{
+    return ulog_file_backend_init_ex(be, name, dir_path, max_num, max_size, buf_size, RT_FALSE);
 }
 
 /* uninitialize the ulog file backend */
@@ -252,38 +262,94 @@ void ulog_file_backend_disable(struct ulog_file_be *be)
     be->enable = RT_FALSE;
 }
 
+extern rt_size_t ulog_head_formater(char *log_buf, rt_uint32_t level, const char *tag);
+extern rt_size_t ulog_tail_formater(char *log_buf, rt_size_t log_len, rt_bool_t newline, rt_uint32_t level);
+
 /**
-  * @brief  ÏµÍ³ÈÕÖ¾ÎÄ¼þºó¶ËÂË²¨Æ÷ÉèÖÃ.
-  * @param  None.
-  * @retval The filter will be call before output. It will return TRUE when the filter condition is math.
-  * @note   None.
-*/
-static rt_bool_t sys_log_file_backend_filter(struct ulog_backend *backend, rt_uint32_t level, const char *tag, rt_bool_t is_raw, 
-                                      const char *log, rt_size_t len)
+ * Override weak ulog_formater() so the dedicated "Data" tag writes plain CSV
+ * records without ulog-added CSI color codes, timestamp, level, or tag header prefixes.
+ */
+rt_size_t ulog_formater(char *log_buf, rt_uint32_t level, const char *tag, rt_bool_t newline,
+        const char *format, va_list args)
 {
-    if(is_raw) return RT_FALSE;
-    
-    if (rt_strncmp(tag,"Data", 4) == 0)//ÅÅ³ý´øÓÐ"Data"±êÇ©Êä³ö
-      return RT_FALSE;
+    rt_size_t log_len;
+    int fmt_result;
+
+    RT_ASSERT(log_buf);
+    RT_ASSERT(format);
+
+    if (tag != RT_NULL && rt_strcmp(tag, "Data") == 0)
+    {
+        rt_size_t newline_len = newline ? rt_strlen(ULOG_NEWLINE_SIGN) : 0U;
+        rt_size_t max_content_len = (ULOG_LINE_BUF_SIZE > newline_len + 1U)
+                                  ? (ULOG_LINE_BUF_SIZE - newline_len - 1U)
+                                  : 0U;
+
+        fmt_result = rt_vsnprintf(log_buf, max_content_len + 1U, format, args);
+        if ((fmt_result > -1) && ((rt_size_t)fmt_result <= max_content_len))
+        {
+            log_len = (rt_size_t)fmt_result;
+        }
+        else if (fmt_result > -1)
+        {
+            log_len = max_content_len;
+        }
+        else
+        {
+            log_len = 0U;
+        }
+
+        if (newline && newline_len > 0U && (log_len + newline_len < ULOG_LINE_BUF_SIZE))
+        {
+            rt_memcpy(log_buf + log_len, ULOG_NEWLINE_SIGN, newline_len);
+            log_len += newline_len;
+        }
+        log_buf[log_len] = '\0';
+        return log_len;
+    }
+
+    log_len = ulog_head_formater(log_buf, level, tag);
+    fmt_result = rt_vsnprintf(log_buf + log_len, ULOG_LINE_BUF_SIZE - log_len, format, args);
+    if ((fmt_result > -1) && (log_len + (rt_size_t)fmt_result <= ULOG_LINE_BUF_SIZE))
+    {
+        log_len += (rt_size_t)fmt_result;
+    }
     else
-      return RT_TRUE;
+    {
+        log_len = ULOG_LINE_BUF_SIZE;
+    }
+    return ulog_tail_formater(log_buf, log_len, newline, level);
 }
 
 /**
-  * @brief  Êý¾Ý¼ÇÂ¼ÎÄ¼þºó¶ËÂË²¨Æ÷ÉèÖÃ.
+  * @brief  ç³»ç»Ÿæ—¥å¿—æ–‡ä»¶åŽç«¯æ»¤æ³¢å™¨è®¾ç½®.
   * @param  None.
   * @retval The filter will be call before output. It will return TRUE when the filter condition is math.
   * @note   None.
 */
-static rt_bool_t data_log_file_backend_filter(struct ulog_backend *backend, rt_uint32_t level, const char *tag, rt_bool_t is_raw, 
+static rt_bool_t sys_log_file_backend_filter(struct ulog_backend *backend, rt_uint32_t level, const char *tag, rt_bool_t is_raw,
                                       const char *log, rt_size_t len)
 {
-    if(is_raw) return RT_TRUE;
-    
-    if (rt_strncmp(tag,"Data", 4) == 0)//´øÓÐ"Data"±êÇ©Êä³ö
-      return RT_TRUE;
+    if (is_raw) return RT_FALSE;
+
+    if (tag != RT_NULL && rt_strcmp(tag, "Data") == 0)//æŽ’é™¤ä¸“ç”¨ "Data" æ ‡ç­¾è¾“å‡º
+        return RT_FALSE;
     else
-      return RT_FALSE;
+        return RT_TRUE;
+}
+
+/**
+  * @brief  æ•°æ®è®°å½•æ–‡ä»¶åŽç«¯æ»¤æ³¢å™¨è®¾ç½®.
+  * @param  None.
+  * @retval The filter will be call before output. It will return TRUE when the filter condition is math.
+  * @note   None.
+*/
+static rt_bool_t data_log_file_backend_filter(struct ulog_backend *backend, rt_uint32_t level, const char *tag, rt_bool_t is_raw,
+                                      const char *log, rt_size_t len)
+{
+    if (is_raw || tag == RT_NULL) return RT_FALSE;
+
+    return (rt_strcmp(tag, "Data") == 0) ? RT_TRUE : RT_FALSE;
 }
 
 int ulog_log_backend_init(void)
@@ -291,23 +357,24 @@ int ulog_log_backend_init(void)
     int idx;
     int num = sizeof(table)/sizeof(table[0]);
     ulog_init();
-    
-    struct ulog_file_be *file_be = {0,};
-    //¹ýÂË¹æÔò
+
+    struct ulog_file_be *file_be = RT_NULL;
+    //è¿‡æ»¤è§„åˆ™
     ulog_backend_filter_t filter[] = {sys_log_file_backend_filter,data_log_file_backend_filter};
     for(idx = 0; idx < num; idx++){
         file_be = table[idx].file_be;
         file_be->parent = *table[idx].backend;
-        ulog_file_backend_init( file_be, 
-                                table[idx].name,
-                                table[idx].dir_path,
-                                table[idx].max_num,
-                                table[idx].max_size,
-                                table[idx].buf_size);
-        ulog_file_backend_enable(file_be); //±ØÐëÊ¹ÄÜ²ÅÄÜÓÐÐ§
+        ulog_file_backend_init_ex(file_be,
+                                  table[idx].name,
+                                  table[idx].dir_path,
+                                  table[idx].max_num,
+                                  table[idx].max_size,
+                                  table[idx].buf_size,
+                                  table[idx].support_color);
+        ulog_file_backend_enable(file_be); //å¿…é¡»ä½¿èƒ½æ‰èƒ½æœ‰æ•ˆ
         ulog_backend_set_filter(&file_be->parent,filter[idx]);
     }
-    
+
     return 0;
 }
 INIT_APP_EXPORT(ulog_log_backend_init);

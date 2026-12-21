@@ -57,6 +57,12 @@ jobs:
           cmake -S tests/tftp-policy -B build/tftp-policy-ci -DCMAKE_BUILD_TYPE=Release
           cmake --build build/tftp-policy-ci --parallel
           ctest --test-dir build/tftp-policy-ci --output-on-failure --no-tests=error
+      - name: Run firmware core unit tests
+        if: matrix.target == 'application'
+        run: |
+          cmake -S tests/firmware-core -B build/firmware-core-ci -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/firmware-core-ci --parallel
+          ctest --test-dir build/firmware-core-ci --output-on-failure --no-tests=error
       - name: Check Modbus diagnostic counters in memory
         if: matrix.target == 'application'
         run: python3 tests/modbus/server_counters_test.py

@@ -2,6 +2,7 @@
 #include "host.h"
 #include "canbus.h"
 #include "bms.h"
+#include "bms_codec.h"
 #include "detector.h"
 #include "modbus_detector_telemetry.h"
 #include <time.h>
@@ -53,6 +54,8 @@ static unsigned warnings;
 #include "can_rx_diag.h"
 #undef LOG_W
 #define LOG_W(...) ((void)0)
+#undef LOG_E
+#define LOG_E(...) ((void)sizeof(printf(__VA_ARGS__)))
 #include "can.inc"
 
 static void notify(CanPort port)

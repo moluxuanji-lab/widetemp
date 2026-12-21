@@ -21,14 +21,14 @@ Q_DEFINE_THIS_FILE
 #include <rtdbg.h>
 
 enum{
-    ACT1,                       /* ¸ÖÆ¿1¶¯×÷·´À¡ */
-    PRESSURE1,                  /* ¸ÖÆ¿1µÍÑ¹·´À¡ */
-    ACT2,                       /* ¸ÖÆ¿2¶¯×÷·´À¡ */
-    PRESSURE2,                  /* ¸ÖÆ¿2µÍÑ¹·´À¡ */
+    ACT1,                       /* é’¢ç“¶1åŠ¨ä½œåé¦ˆ */
+    PRESSURE1,                  /* é’¢ç“¶1ä½å‹åé¦ˆ */
+    ACT2,                       /* é’¢ç“¶2åŠ¨ä½œåé¦ˆ */
+    PRESSURE2,                  /* é’¢ç“¶2ä½å‹åé¦ˆ */
     
     BUTTON_START,
-    BUTTON_1 = BUTTON_START,    /* °´Å¥1 */
-    BUTTON_NUM,                 /* °´Å¥×ÜÊı */
+    BUTTON_1 = BUTTON_START,    /* æŒ‰é’®1 */
+    BUTTON_NUM,                 /* æŒ‰é’®æ€»æ•° */
     
     CHAN_MAX = BUTTON_NUM
 };
@@ -95,20 +95,20 @@ typedef struct{
     QTimeEvt scan_tmr;
     Chan chans[CHAN_MAX];
     Button btns[BUTTON_COUNT];
-    uint8_t last_fb_state;  // ÉÏ´Î·´À¡×´Ì¬£¨4bit×éºÏ£©
+    uint8_t last_fb_state;  // ä¸Šæ¬¡åé¦ˆçŠ¶æ€ï¼ˆ4bitç»„åˆï¼‰
 } Input;
 
 static Input Input_inst;
 QActive * const AO_Input = &Input_inst.super;
 
 /*==========================================================================*/
-/* ×´Ì¬ÉùÃ÷ */
+/* çŠ¶æ€å£°æ˜ */
 /*==========================================================================*/
 static QState Input_initial(Input *me, QEvt const * const e);
 static QState Input_active(Input *me, QEvt const * const e);
 
 /*==========================================================================*/
-/* Ë½ÓĞº¯ÊıÉùÃ÷ */
+/* ç§æœ‰å‡½æ•°å£°æ˜ */
 /*==========================================================================*/
 static void scan_chans(Input *me);
 static void scan_btns(Input *me);
@@ -123,13 +123,13 @@ static const Button_info btn_info_table[BUTTON_COUNT] = {
 static const Chan_pincfg chan_cfg_table[CHAN_MAX] = {
     [ACT1]      = {GET_PIN(E,4),   PIN_MODE_INPUT, RT_FALSE, 50},
     [PRESSURE1] = {GET_PIN(F,7),   PIN_MODE_INPUT, RT_FALSE, 50},
-    [ACT2]      = {GET_PIN(E,3),   PIN_MODE_INPUT, RT_FALSE, 10},
+    [ACT2]      = {GET_PIN(E,3),   PIN_MODE_INPUT, RT_FALSE, 50},
     [PRESSURE2] = {GET_PIN(F,6),   PIN_MODE_INPUT, RT_FALSE, 50},
     [BUTTON_1]  = {GET_PIN(F,10),  PIN_MODE_INPUT, RT_FALSE, 0 },
 };
 
 /*==========================================================================*/
-/* ¹¹Ôìº¯Êı */
+/* æ„é€ å‡½æ•° */
 /*==========================================================================*/
 void Input_ctor(void){
     Input *me = &Input_inst;
@@ -158,7 +158,7 @@ void Input_start(QPrioSpec const prioSpec,
 }
 
 /*==========================================================================*/
-/* ³õÊ¼×´Ì¬ */
+/* åˆå§‹çŠ¶æ€ */
 /*==========================================================================*/
 static QState Input_initial(Input *me, QEvt const * const e){
     RT_UNUSED(e);
@@ -177,7 +177,7 @@ static QState Input_initial(Input *me, QEvt const * const e){
 }
 
 /*==========================================================================*/
-/* »î¶¯×´Ì¬ - Ñ­»·É¨Ãè */
+/* æ´»åŠ¨çŠ¶æ€ - å¾ªç¯æ‰«æ */
 /*==========================================================================*/
 static QState Input_active(Input *me, QEvt const * const e){
     QState status;
@@ -236,14 +236,12 @@ static void publish_chan_event(Input *me){
         }
         
         FeedbackEvt *evt = Q_NEW(FeedbackEvt, FB_STATE_SIG);
-        if(evt != RT_NULL){
-            evt->valveFb[FIRE_CH1]   = act1;
-            evt->cylLowPrs[FIRE_CH1] = prs1;
-            evt->valveFb[FIRE_CH2]   = act2;
-            evt->cylLowPrs[FIRE_CH2] = prs2;
-            me->last_fb_state = state;
-            QACTIVE_PUBLISH(&evt->super, &me->super);
-        }
+        evt->valveFb[FIRE_CH1]   = act1;
+        evt->cylLowPrs[FIRE_CH1] = prs1;
+        evt->valveFb[FIRE_CH2]   = act2;
+        evt->cylLowPrs[FIRE_CH2] = prs2;
+        me->last_fb_state = state;
+        QACTIVE_PUBLISH(&evt->super, &me->super);
     }
 }
 
@@ -253,17 +251,15 @@ static void publish_btn_event(Input *me, rt_uint16_t btn_code){
     if(btn_code == LONG_CODE_NAME(btn1) ||
        btn_code == DOWN_CODES_NAME(btn1)[4]){
         BtnEvt *evt = Q_NEW(BtnEvt, BTN_CODE_SIG);
-        if(evt != RT_NULL){
-            evt->code = BUTTON_NULL;
-            if(btn_code == LONG_CODE_NAME(btn1)){
-                evt->code = BUTTON_LONG;
-                LOG_I("btn:LONG");
-            } else if(btn_code == DOWN_CODES_NAME(btn1)[4]){
-                evt->code = BUTTON_MUIL;
-                LOG_I("btn:5-CLICK");
-            }
-            QACTIVE_PUBLISH(&evt->super, &me->super);
+        evt->code = BUTTON_NULL;
+        if(btn_code == LONG_CODE_NAME(btn1)){
+            evt->code = BUTTON_LONG;
+            LOG_I("btn:LONG");
+        } else if(btn_code == DOWN_CODES_NAME(btn1)[4]){
+            evt->code = BUTTON_MUIL;
+            LOG_I("btn:5-CLICK");
         }
+        QACTIVE_PUBLISH(&evt->super, &me->super);
     }
 }
 
@@ -493,7 +489,7 @@ static rt_uint8_t chan_read(Input *me, rt_uint8_t inx){
 }
 
 /*==========================================================================*/
-/* MSH µ÷ÊÔÃüÁî */
+/* MSH è°ƒè¯•å‘½ä»¤ */
 /*==========================================================================*/
 #define INPUT_USING_MSH
 #if defined(FINSH_USING_MSH) && defined(INPUT_USING_MSH)
@@ -505,7 +501,7 @@ static void input(int argc, char **argv) {
     Input *me = &Input_inst;
     
     if (argc >= 2) {
-        /* btn - Ä£Äâ°´Å¥ÊÂ¼ş */
+        /* btn - æ¨¡æ‹ŸæŒ‰é’®äº‹ä»¶ */
         if (rt_strcmp(argv[1], "btn") == 0) {
             if (argc < 3) {
                 rt_kprintf("Usage: input btn <long|1-5>\n");
@@ -539,7 +535,7 @@ static void input(int argc, char **argv) {
         return;
     }
     
-    /* Ä¬ÈÏ£ºÏÔÊ¾×´Ì¬ */
+    /* é»˜è®¤ï¼šæ˜¾ç¤ºçŠ¶æ€ */
     rt_kprintf("\n[Input] Channels\n");
     rt_kprintf(" CH  Name  Raw  Logic  Filter\n");
     rt_kprintf(" --  ----  ---  -----  ------\n");
