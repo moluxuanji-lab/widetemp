@@ -32,7 +32,8 @@ uint8_t status_logic_has_fire_fault(const uint8_t *fire_fault, uint8_t ch_count)
     if (fire_fault == NULL) {
         return 0U;
     }
-    for (uint8_t ch = 0U; ch < ch_count; ch++) {
+    uint8_t count = (ch_count > STATUS_LOGIC_FIRE_CH_MAX) ? STATUS_LOGIC_FIRE_CH_MAX : ch_count;
+    for (uint8_t ch = 0U; ch < count; ch++) {
         if (fire_fault[ch] != 0U) {
             return 1U;
         }
@@ -60,7 +61,10 @@ uint32_t status_logic_pack_modbus_diag(const StatusEvalInput *in)
     }
 
     uint8_t all_fire_fault = 0U;
-    for (uint8_t ch = 0U; ch < in->fire_ch_count; ch++) {
+    uint8_t count = (in->fire_ch_count > STATUS_LOGIC_FIRE_CH_MAX)
+                  ? STATUS_LOGIC_FIRE_CH_MAX
+                  : in->fire_ch_count;
+    for (uint8_t ch = 0U; ch < count; ch++) {
         all_fire_fault |= in->fire_fault[ch];
     }
 
@@ -76,12 +80,23 @@ uint32_t status_logic_pack_modbus_diag(const StatusEvalInput *in)
     const uint16_t fault_fb =
         (all_fire_fault & (FIRE_FAULT_UNCMD_ACT_FB | FIRE_FAULT_ACT_SENSOR)) ? 1U : 0U;
 
+    /* 0x0040 status bitmap:
+     *   bit 0:  alarm_l1
+     *   bit 1:  alarm_l2
+     *   bit 2:  valve_on
+     *   bit 15: valid (STATUS_MODBUS_VALID_BIT) */
     const uint16_t status = (uint16_t)(STATUS_MODBUS_VALID_BIT |
                                        (((uint16_t)(in->alarm_l1 ? 1U : 0U)) << 0) |
                                        (((uint16_t)(in->alarm_l2 ? 1U : 0U)) << 1) |
                                        (valve_on << 2));
-    /* 0x0041 bit 1 reflects BMS fault (offline or checksum error, suppressed when masked).
-     * Bits 5..8 are retired (former 6A/CCU bits) and remain 0. */
+    /* 0x0041 faults bitmap:
+     *   bit 0:    bus_open (raw detector bus-open status, not suppressed by mask)
+     *   bit 1:    bms_fault (offline or checksum error, suppressed when masked)
+     *   bit 2:    fault_pressure (uncmd pressure or pressure sensor fault)
+     *   bit 3:    act_err (commanded no-act, act sensor, or pressure sensor fault)
+     *   bit 4:    fault_fb (uncmd action feedback or act sensor fault)
+     *   bits 5..8: retired (former 6A/CCU bits), always 0
+     *   bit 15:   valid (STATUS_MODBUS_VALID_BIT) */
     const uint16_t faults = (uint16_t)(STATUS_MODBUS_VALID_BIT |
                                        (bus_open << 0) |
                                        (bms_fault << 1) |

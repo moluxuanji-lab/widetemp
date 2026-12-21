@@ -20,7 +20,7 @@ uint8_t fire_logic_combine_alarm(uint8_t bms_level,
 
 FireCylPriority fire_logic_cyl_priority(const FireChannelState *ch)
 {
-    if (ch->state >= FIRE_CYL_STATE_PRS_FAULT) {
+    if (ch == NULL || ch->state >= FIRE_CYL_STATE_PRS_FAULT) {
         return FIRE_CYL_PRIORITY_UNAVAILABLE;
     }
     if (ch->state == FIRE_CYL_STATE_ACTION_FAULT) {
@@ -31,6 +31,9 @@ FireCylPriority fire_logic_cyl_priority(const FireChannelState *ch)
 
 uint8_t fire_logic_cyl_available(const FireChannelState *ch)
 {
+    if (ch == NULL) {
+        return 0U;
+    }
     return (ch->state < FIRE_CYL_STATE_PRS_FAULT) ? 1U : 0U;
 }
 
@@ -38,6 +41,9 @@ int8_t fire_logic_select_one_cyl(const FireChannelState *chs, uint8_t count)
 {
     int8_t fault_cyl = -1;
 
+    if (chs == NULL || count == 0U) {
+        return -1;
+    }
     for (uint8_t i = 0U; i < count; i++) {
         if (chs[i].valveCmd) {
             continue;
@@ -61,6 +67,9 @@ uint8_t fire_logic_select_two_cyl(const FireChannelState *chs,
     uint8_t selected_count = 0U;
     uint8_t selected[2] = {0U, 0U};
 
+    if (chs == NULL || count == 0U) {
+        return 0U;
+    }
     for (uint8_t i = 0U; i < count && selected_count < 2U; i++) {
         if (!chs[i].valveCmd && fire_logic_cyl_priority(&chs[i]) == FIRE_CYL_PRIORITY_NORMAL) {
             selected[selected_count++] = i;
@@ -85,6 +94,9 @@ uint8_t fire_logic_select_two_cyl(const FireChannelState *chs,
 uint8_t fire_logic_count_available_cyl(const FireChannelState *chs, uint8_t count)
 {
     uint8_t avail = 0U;
+    if (chs == NULL || count == 0U) {
+        return 0U;
+    }
     for (uint8_t i = 0U; i < count; i++) {
         if (!chs[i].valveCmd && fire_logic_cyl_available(&chs[i])) {
             avail++;
@@ -96,6 +108,9 @@ uint8_t fire_logic_count_available_cyl(const FireChannelState *chs, uint8_t coun
 uint8_t fire_logic_count_active_cyl(const FireChannelState *chs, uint8_t count)
 {
     uint8_t active = 0U;
+    if (chs == NULL || count == 0U) {
+        return 0U;
+    }
     for (uint8_t i = 0U; i < count; i++) {
         if (chs[i].valveCmd) {
             active++;
@@ -346,16 +361,24 @@ FireRecheckType fire_logic_eval_recheck_type(const FireChannelState *chs,
     return fire_logic_eval_recheck_detail(chs, count, NULL, NULL);
 }
 
+static void reset_action_fields(FireChannelState *ch)
+{
+    ch->valveCmd = 0U;
+    ch->sprayTimer = 0U;
+    ch->cmdFbTimer = 0U;
+    ch->fb10sChecked = 0U;
+    ch->fb10sLowPrsOk = 0U;
+    ch->fb10sFbOk = 0U;
+    ch->hadFaultBeforeAction = 0U;
+}
+
 void fire_logic_soft_reset_channels(FireChannelState *chs, uint8_t count)
 {
+    if (chs == NULL || count == 0U) {
+        return;
+    }
     for (uint8_t i = 0U; i < count; i++) {
-        chs[i].valveCmd = 0U;
-        chs[i].sprayTimer = 0U;
-        chs[i].cmdFbTimer = 0U;
-        chs[i].fb10sChecked = 0U;
-        chs[i].fb10sLowPrsOk = 0U;
-        chs[i].fb10sFbOk = 0U;
-        chs[i].hadFaultBeforeAction = 0U;
+        reset_action_fields(&chs[i]);
         chs[i].uncmdActTimer = 0U;
         chs[i].uncmdPrsTimer = 0U;
     }
@@ -363,14 +386,11 @@ void fire_logic_soft_reset_channels(FireChannelState *chs, uint8_t count)
 
 void fire_logic_reset_for_new_action(FireChannelState *chs, uint8_t count)
 {
+    if (chs == NULL || count == 0U) {
+        return;
+    }
     for (uint8_t i = 0U; i < count; i++) {
-        chs[i].valveCmd = 0U;
-        chs[i].sprayTimer = 0U;
-        chs[i].cmdFbTimer = 0U;
-        chs[i].fb10sChecked = 0U;
-        chs[i].fb10sLowPrsOk = 0U;
-        chs[i].fb10sFbOk = 0U;
-        chs[i].hadFaultBeforeAction = 0U;
+        reset_action_fields(&chs[i]);
     }
 }
 

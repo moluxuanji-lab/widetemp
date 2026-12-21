@@ -79,6 +79,8 @@ uint8_t fire_logic_combine_alarm(uint8_t bms_level,
                                  const uint8_t *det_levels,
                                  uint8_t det_count);
 
+/* Defensive contract: all helpers accept NULL pointers or count == 0 safely,
+ * returning UNAVAILABLE / 0 / -1 / NORMAL / false or performing a no-op. */
 FireCylPriority fire_logic_cyl_priority(const FireChannelState *ch);
 uint8_t fire_logic_cyl_available(const FireChannelState *ch);
 int8_t fire_logic_select_one_cyl(const FireChannelState *chs, uint8_t count);

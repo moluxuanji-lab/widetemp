@@ -188,6 +188,8 @@ static void process_log_store(LogStore *me) {
    *p   = '\0';
 
    LOG_D("csv len=%d", (int)(p - line));
+   /* newline must stay RT_FALSE because `line` already ends with "\r\n".
+    * Routed via ulog_output("Data"); keep runtime ulog filters from suppressing INFO/"Data". */
    ulog_output(LOG_LVL_INFO, LOGSTORE_DATA_TAG, RT_FALSE, "%s", line);
    
    /* 更新快照 */

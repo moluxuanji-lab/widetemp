@@ -987,6 +987,7 @@ static RecheckType fire_evaluateRecheckType(Fire * const me) {
                LOG_I("Recheck:CH%d no low pressure in 10s", triggerCh);
                break;
            default:
+               LOG_W("Recheck:CH%d triggered (reason=%d)", triggerCh, (int)reason);
                break;
        }
    }

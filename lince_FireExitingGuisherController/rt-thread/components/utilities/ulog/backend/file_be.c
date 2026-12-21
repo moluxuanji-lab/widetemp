@@ -267,7 +267,7 @@ extern rt_size_t ulog_tail_formater(char *log_buf, rt_size_t log_len, rt_bool_t 
 
 /**
  * Override weak ulog_formater() so the dedicated "Data" tag writes plain CSV
- * records without CSI color codes, timestamp, level, or tag header prefixes.
+ * records without ulog-added CSI color codes, timestamp, level, or tag header prefixes.
  */
 rt_size_t ulog_formater(char *log_buf, rt_uint32_t level, const char *tag, rt_bool_t newline,
         const char *format, va_list args)

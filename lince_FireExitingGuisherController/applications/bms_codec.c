@@ -46,11 +46,12 @@ void bms_codec_pack_upload(const BmsUploadInput *in, uint8_t out[8])
     const uint8_t any_flt_temp    = (in->any_flt_temp && init) ? 1U : 0U;
     const uint8_t is_dv_on        = in->is_dv_on ? 1U : 0U;
     const uint8_t ext_leak        = (in->ext_leak && init) ? 1U : 0U;
-    const uint8_t fire            = (in->fire_level != 0U) ? 1U : 0U;
+    /* Clamp fire_level to protocol range [0..2] before deriving the alarm flag. */
+    const uint8_t fire_level      = (in->fire_level <= 2U) ? in->fire_level : 2U;
+    const uint8_t fire            = (fire_level != 0U) ? 1U : 0U;
 
     const uint8_t is_valve_on     = in->is_valve_on ? 1U : 0U;
     const uint8_t any_det_offline = (in->any_det_offline && init) ? 1U : 0U;
-    const uint8_t fire_level      = (uint8_t)(in->fire_level & 0x03U);
 
     const uint8_t bms_offline     = in->bms_offline ? 1U : 0U;
     const uint8_t flt_smoke       = (in->flt_smoke && init) ? 1U : 0U;
@@ -59,6 +60,17 @@ void bms_codec_pack_upload(const BmsUploadInput *in, uint8_t out[8])
     const uint8_t det_offline     = (in->det_offline && init) ? 1U : 0U;
     const uint8_t det_fire        = in->det_fire ? 1U : 0U;
 
+    /* BMS CAN upload frame layout (8 bytes, 0x18FF301D):
+     *   byte 0: detector_id
+     *   byte 1: bit1=anyFltSmoke, bit2=anyFltCo, bit3=anyFltTemp,
+     *           bit4=isDvOn, bit5=extLeak, bit6=fire (0=normal, 1=alarm)
+     *   byte 2: bit2=isValveOn, bit5=anyDetOffline, bits6..7=fireLevel (0/1/2)
+     *   byte 3: tempVal (0..255, actual = val - 40 C)
+     *   byte 4: coVal   (0..255, actual = val * 10 ppm)
+     *   byte 5: swVer   (0..255, actual = val * 0.1)
+     *   byte 6: heartbeat (0..255, rolling counter)
+     *   byte 7: bit0=bmsOffline, bit1=fltSmoke, bit2=fltCo,
+     *           bit3=fltTemp, bit4=detOffline, bit5=detFire */
     out[0] = in->detector_id;
     out[1] = (uint8_t)((any_flt_smoke << 1) |
                        (any_flt_co << 2) |

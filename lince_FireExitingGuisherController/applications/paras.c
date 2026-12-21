@@ -23,7 +23,8 @@ Q_DEFINE_THIS_FILE
 #define DBG_LVL     DBG_INFO
 #include <rtdbg.h>
 #include "config_store_flashdb.h"
-/* Switches to SETTING_PRODUCTION after a successful maintenance write so updates apply live. */
+/* Startup selects SETTING_LEGACY, SETTING_PRODUCTION, or SETTING_RECOVERY;
+ * a successful maintenance write switches to SETTING_PRODUCTION for live apply. */
 static enum { SETTING_LEGACY, SETTING_PRODUCTION, SETTING_RECOVERY } setting_source;
 static struct rt_mutex production_db_lock;
 static bool production_config_ready;
@@ -106,8 +107,35 @@ ConfigStoreResult paras_production_config_read(ConfigStore *out)
     return result;
 }
 
+static void setting_from_config_store(struct setting *dst, const ConfigStore *src)
+{
+    dst->node          = (uint8_t)src->node;
+    dst->smokepre      = src->smoke;
+    dst->tempWarn      = (uint8_t)src->warn;
+    dst->tempAlarm     = (uint8_t)src->alarm;
+    dst->detector_mask = ((uint32_t)src->mask_hi << 16) | (uint32_t)src->mask_lo;
+    dst->bms_mask      = (uint8_t)src->bms_mask;
+    dst->cabinet_id    = (uint8_t)src->cabinet;
+    dst->bright        = (uint8_t)src->brightness;
+}
+
+static void config_store_from_setting(ConfigStore *dst, const struct setting *src)
+{
+    dst->node       = src->node;
+    dst->smoke      = src->smokepre;
+    dst->warn       = src->tempWarn;
+    dst->alarm      = src->tempAlarm;
+    dst->mask_hi    = (uint16_t)(src->detector_mask >> 16);
+    dst->mask_lo    = (uint16_t)src->detector_mask;
+    dst->bms_mask   = src->bms_mask;
+    dst->cabinet    = src->cabinet_id;
+    dst->brightness = src->bright;
+}
+
 ConfigStoreResult paras_production_config_write(const ConfigStore *next)
 {
+    if (next == RT_NULL || !config_store_valid(next))
+        return CONFIG_STORE_INVALID;
     if (!production_config_ready)
         return CONFIG_STORE_IO_ERROR;
     if (rt_mutex_take(&production_db_lock, 0) != RT_EOK)
@@ -120,19 +148,16 @@ ConfigStoreResult paras_production_config_write(const ConfigStore *next)
             setting_source = SETTING_PRODUCTION;
     }
     rt_mutex_release(&production_db_lock);
-    if (result == CONFIG_STORE_OK && AO_Paras != RT_NULL && AO_Paras->prio != 0U) {
-        ParasSetEvt *evt = Q_NEW(ParasSetEvt, PARAS_SET_REQ_SIG);
-        evt->setting.node          = (uint8_t)next->node;
-        evt->setting.smokepre      = next->smoke;
-        evt->setting.tempWarn      = (uint8_t)next->warn;
-        evt->setting.tempAlarm     = (uint8_t)next->alarm;
-        evt->setting.detector_mask = ((uint32_t)next->mask_hi << 16) | (uint32_t)next->mask_lo;
-        evt->setting.bms_mask      = (uint8_t)next->bms_mask;
-        evt->setting.cabinet_id    = (uint8_t)next->cabinet;
-        evt->setting.bright        = (uint8_t)next->brightness;
-        evt->change_flags          = CFG_CHG_NONE;
-        evt->reply_to              = RT_NULL;
-        QACTIVE_POST(AO_Paras, &evt->super, RT_NULL);
+    if (result == CONFIG_STORE_OK) {
+        if (AO_Paras != RT_NULL && AO_Paras->prio != 0U) {
+            ParasSetEvt *evt = Q_NEW(ParasSetEvt, PARAS_SET_REQ_SIG);
+            setting_from_config_store(&evt->setting, next);
+            evt->change_flags = CFG_CHG_NONE;
+            evt->reply_to     = RT_NULL;
+            QACTIVE_POST(AO_Paras, &evt->super, RT_NULL);
+        } else {
+            LOG_W("production config saved; live apply deferred until reboot");
+        }
     }
     return result;
 }
@@ -415,10 +440,8 @@ static QState paras_active(Paras *me, QEvt const * const e) {
             QTimeEvt_armX(&me->tick_tmr, PARAS_DEF_TICK_MS, PARAS_DEF_TICK_MS);
             return Q_HANDLED();
 
-        /* Legacy `paras reset` MSH trigger was removed in #46 (config writes unified on Modbus);
-         * keep this handler as the internal factory-reset event hook.
-         * PARAS_SET_REQ_SIG is actively posted by paras_production_config_write().
-         */
+        /* Legacy `paras reset` MSH trigger was removed in #46; no current runtime
+         * producer exists. Retained as a reserved factory-reset event handler. */
         case PARAS_RESET_SIG:
             if (setting_source == SETTING_RECOVERY)
                 return Q_HANDLED();
@@ -427,6 +450,7 @@ static QState paras_active(Paras *me, QEvt const * const e) {
             paras_pub_setting_change(me, CFG_CHG_ALL);
             return Q_HANDLED();
 
+        /* Posted by paras_production_config_write() so maintenance updates apply live. */
         case PARAS_SET_REQ_SIG: {
             ParasSetEvt const *evt = Q_EVT_CAST(ParasSetEvt);
             uint16_t request_flags = evt->change_flags;
@@ -443,7 +467,8 @@ static QState paras_active(Paras *me, QEvt const * const e) {
                 : paras_apply_setting(me, &evt->setting, request_flags);
             
             if (applied != CFG_CHG_NONE) {
-                /* Production config is already persisted by paras_production_config_write(). */
+                /* paras_production_config_write() switches to SETTING_PRODUCTION before posting,
+                 * so production configs skip legacy Flash writes; keep guard for legacy safety. */
                 if (setting_source == SETTING_LEGACY)
                     paras_flash_post_setting(me);
                 paras_pub_setting_change(me, applied);
@@ -545,14 +570,7 @@ int db_paras_init(void) {
     setting_source = SETTING_LEGACY;
     if (status == CONFIG_STORE_OK && (present || both_invalid)) {
         setting_source = both_invalid ? SETTING_RECOVERY : SETTING_PRODUCTION;
-        me->setting.node = (uint8_t)stored.node;
-        me->setting.smokepre = stored.smoke;
-        me->setting.tempWarn = (uint8_t)stored.warn;
-        me->setting.tempAlarm = (uint8_t)stored.alarm;
-        me->setting.detector_mask = stored.mask_lo;
-        me->setting.bms_mask = (uint8_t)stored.bms_mask;
-        me->setting.cabinet_id = (uint8_t)stored.cabinet;
-        me->setting.bright = (uint8_t)stored.brightness;
+        setting_from_config_store(&me->setting, &stored);
         if (both_invalid)
             LOG_W("both saved production configurations are invalid; using built-in defaults");
         else
@@ -560,11 +578,8 @@ int db_paras_init(void) {
     } else if (status != CONFIG_STORE_OK) {
         LOG_W("production configuration unavailable: %d", (int)status);
     }
-    const ConfigStore active = {
-        me->setting.node, me->setting.smokepre, me->setting.tempWarn, me->setting.tempAlarm,
-        (uint16_t)(me->setting.detector_mask >> 16), (uint16_t)me->setting.detector_mask,
-        me->setting.bms_mask, me->setting.cabinet_id, me->setting.bright
-    };
+    ConfigStore active;
+    config_store_from_setting(&active, &me->setting);
     config_store_cache_seed(&production_config_cache, status, present, &stored, &active);
     production_config_ready = true;
     wr_record   = me->record;

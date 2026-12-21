@@ -85,6 +85,31 @@ static void test_fire_alarm_eval(void)
     s.pending_l2 = 1U;
     fire_alarm_reset(&s);
     CHECK(s.alarm_level == FIRE_ALARM_NORM && !s.pending_l1 && !s.pending_l2);
+
+    /* L2 pending cancel (disarm_l2) and repeated sample while already at L2 */
+    s.alarm_level = FIRE_ALARM_L1;
+    r = fire_alarm_eval_sample(&s, true, 85, 60, 80);
+    CHECK(r.arm_l2 && s.pending_l2);
+    r = fire_alarm_eval_sample(&s, true, 70, 60, 80);
+    CHECK(r.disarm_l2 && !s.pending_l2 && s.alarm_level == FIRE_ALARM_L1);
+
+    s.alarm_level = FIRE_ALARM_L2;
+    r = fire_alarm_eval_sample(&s, true, 90, 60, 80);
+    CHECK(!r.arm_l1 && !r.arm_l2 && !s.pending_l2 && !r.level_changed);
+
+    /* Disabled sample preserves existing pending flags */
+    s.alarm_level = FIRE_ALARM_NORM;
+    s.pending_l1 = 1U;
+    r = fire_alarm_eval_sample(&s, false, 20, 60, 80);
+    CHECK(!r.disarm_l1 && s.pending_l1 && !r.level_changed);
+
+    /* NULL state safety */
+    r = fire_alarm_eval_sample(NULL, true, 100, 60, 80);
+    CHECK(!r.arm_l1 && !r.arm_l2 && !r.level_changed);
+    CHECK(!fire_alarm_confirm_l1(NULL));
+    CHECK(!fire_alarm_confirm_l2(NULL));
+    fire_alarm_clear_pending(NULL);
+    fire_alarm_reset(NULL);
 }
 
 static void test_fire_logic(void)
@@ -118,8 +143,34 @@ static void test_fire_logic(void)
     CHECK(fire_logic_select_one_cyl(chs, 2) == -1);
     CHECK(fire_logic_select_two_cyl(chs, 2, &i0, &i1) == 0);
 
+    /* Active (valveCmd=1) NORMAL cylinder must be excluded from selection/availability (#8) */
+    fire_logic_hard_reset_channels(chs, 2);
+    chs[0].valveCmd = 1U;
+    CHECK(fire_logic_count_available_cyl(chs, 2) == 1);
+    CHECK(fire_logic_count_active_cyl(chs, 2) == 1);
+    CHECK(fire_logic_select_one_cyl(chs, 2) == 1);
+    i0 = 99;
+    i1 = 99;
+    CHECK(fire_logic_select_two_cyl(chs, 2, &i0, &i1) == 1 && i0 == 1);
+    chs[1].valveCmd = 1U;
+    CHECK(fire_logic_count_available_cyl(chs, 2) == 0);
+    CHECK(fire_logic_count_active_cyl(chs, 2) == 2);
+    CHECK(fire_logic_select_one_cyl(chs, 2) == -1);
+    CHECK(fire_logic_select_two_cyl(chs, 2, &i0, &i1) == 0);
+
+    /* L1 activation positive path (#1) and NORMAL idle control */
+    fire_logic_hard_reset_channels(chs, 2);
+    bool pub_only = true;
+    CHECK(fire_logic_next_from_idle(FIRE_ALARM_NORM, chs, 2, &pub_only) == FIRE_MODE_IDLE && !pub_only);
+    CHECK(fire_logic_next_from_idle(FIRE_ALARM_L1, chs, 2, &pub_only) == FIRE_MODE_L1_ACT && !pub_only);
+    CHECK(fire_logic_recheck_decision(FIRE_MODE_L1_RECHECK, FIRE_ALARM_L1, chs, 2) == FIRE_MODE_L1_ACT);
+    CHECK(fire_logic_recheck_decision(FIRE_MODE_L2_RECHECK, FIRE_ALARM_L1, chs, 2) == FIRE_MODE_L2_ACT);
+    CHECK(fire_logic_recheck_decision(FIRE_MODE_L1_RECHECK, FIRE_ALARM_NORM, chs, 2) == FIRE_MODE_IDLE);
+
     /* Zero available cylinders stay in idle / return to idle without deadlock */
-    bool pub_only = false;
+    chs[0].state = FIRE_CYL_STATE_PRS_FAULT;
+    chs[1].state = FIRE_CYL_STATE_EMPTY;
+    pub_only = false;
     CHECK(fire_logic_next_from_idle(FIRE_ALARM_L1, chs, 2, &pub_only) == FIRE_MODE_IDLE && pub_only);
     CHECK(fire_logic_next_from_idle(FIRE_ALARM_L2, chs, 2, &pub_only) == FIRE_MODE_IDLE && pub_only);
     CHECK(fire_logic_upgrade_to_l2(chs, 2, &pub_only) == FIRE_MODE_IDLE && pub_only);
@@ -145,14 +196,32 @@ static void test_fire_logic(void)
     CHECK(chs[0].fault == FIRE_FAULT_NONE);
     CHECK(chs[0].state == FIRE_CYL_STATE_EMPTY);
 
-    /* Non-empty uncommanded pressure fault takes 3 seconds and recovers */
+    /* Non-empty uncommanded action fault transitions to ACTION_FAULT and restores (#9) */
+    chs[0].state = FIRE_CYL_STATE_NORMAL;
+    chs[0].fault = FIRE_FAULT_NONE;
+    chs[0].valveFb = 1U;
+    CHECK(fire_logic_check_uncmd_fault_1s(&chs[0], &old_fault, &old_state));
+    CHECK(chs[0].fault == FIRE_FAULT_UNCMD_ACT_FB);
+    CHECK(chs[0].state == FIRE_CYL_STATE_ACTION_FAULT);
+    chs[0].valveFb = 0U;
+    CHECK(fire_logic_check_uncmd_fault_1s(&chs[0], &old_fault, &old_state));
+    CHECK(chs[0].fault == FIRE_FAULT_NONE);
+    CHECK(chs[0].state == FIRE_CYL_STATE_NORMAL);
+
+    /* Non-empty uncommanded pressure fault takes 3 seconds, overrides ACTION_FAULT, and recovers */
+    chs[1].valveFb = 1U;
     chs[1].cylLowPrs = 1U;
-    CHECK(!fire_logic_check_uncmd_fault_1s(&chs[1], &old_fault, &old_state));
+    CHECK(fire_logic_check_uncmd_fault_1s(&chs[1], &old_fault, &old_state));
+    CHECK(chs[1].state == FIRE_CYL_STATE_ACTION_FAULT);
     CHECK(!fire_logic_check_uncmd_fault_1s(&chs[1], &old_fault, &old_state));
     CHECK(fire_logic_check_uncmd_fault_1s(&chs[1], &old_fault, &old_state));
-    CHECK(chs[1].fault == FIRE_FAULT_UNCMD_PRS_FB);
+    CHECK(chs[1].fault == (FIRE_FAULT_UNCMD_ACT_FB | FIRE_FAULT_UNCMD_PRS_FB));
     CHECK(chs[1].state == FIRE_CYL_STATE_PRS_FAULT);
     chs[1].cylLowPrs = 0U;
+    CHECK(fire_logic_check_uncmd_fault_1s(&chs[1], &old_fault, &old_state));
+    CHECK(chs[1].fault == FIRE_FAULT_UNCMD_ACT_FB);
+    CHECK(chs[1].state == FIRE_CYL_STATE_ACTION_FAULT);
+    chs[1].valveFb = 0U;
     CHECK(fire_logic_check_uncmd_fault_1s(&chs[1], &old_fault, &old_state));
     CHECK(chs[1].fault == FIRE_FAULT_NONE);
     CHECK(chs[1].state == FIRE_CYL_STATE_NORMAL);
@@ -245,21 +314,62 @@ static void test_fire_logic(void)
         CHECK(fire_logic_eval_recheck_detail(chs, 2, NULL, NULL) == FIRE_RECHECK_IMMEDIATE);
     }
 
-    /* Soft reset preserves physical state and latched commanded faults; hard reset clears all */
+    /* Full-field verification for reset_for_new_action vs soft_reset vs hard_reset (#10) */
     fire_logic_hard_reset_channels(chs, 2);
     chs[0].state = FIRE_CYL_STATE_EMPTY;
     chs[0].fault = FIRE_FAULT_CMD_NO_ACT;
     chs[0].valveCmd = 1U;
     chs[0].sprayTimer = 15U;
-    fire_logic_soft_reset_channels(chs, 2);
-    CHECK(chs[0].valveCmd == 0U && chs[0].sprayTimer == 0U);
+    chs[0].cmdFbTimer = 7U;
+    chs[0].fb10sChecked = 1U;
+    chs[0].fb10sLowPrsOk = 1U;
+    chs[0].fb10sFbOk = 1U;
+    chs[0].hadFaultBeforeAction = 1U;
+    chs[0].uncmdActTimer = 1U;
+    chs[0].uncmdPrsTimer = 2U;
+
+    /* reset_for_new_action clears 7 action fields, preserves uncmd timers + state + fault */
+    fire_logic_reset_for_new_action(chs, 2);
+    CHECK(chs[0].valveCmd == 0U && chs[0].sprayTimer == 0U && chs[0].cmdFbTimer == 0U);
+    CHECK(chs[0].fb10sChecked == 0U && chs[0].fb10sLowPrsOk == 0U && chs[0].fb10sFbOk == 0U);
+    CHECK(chs[0].hadFaultBeforeAction == 0U);
+    CHECK(chs[0].uncmdActTimer == 1U && chs[0].uncmdPrsTimer == 2U);
     CHECK(chs[0].state == FIRE_CYL_STATE_EMPTY && chs[0].fault == FIRE_FAULT_CMD_NO_ACT);
 
-    fire_logic_reset_for_new_action(chs, 2);
+    /* soft_reset clears 7 action fields AND uncmd timers, preserves state + fault */
+    chs[0].valveCmd = 1U;
+    chs[0].sprayTimer = 15U;
+    chs[0].cmdFbTimer = 7U;
+    chs[0].fb10sChecked = 1U;
+    chs[0].fb10sLowPrsOk = 1U;
+    chs[0].fb10sFbOk = 1U;
+    chs[0].hadFaultBeforeAction = 1U;
+    fire_logic_soft_reset_channels(chs, 2);
+    CHECK(chs[0].valveCmd == 0U && chs[0].sprayTimer == 0U && chs[0].cmdFbTimer == 0U);
+    CHECK(chs[0].fb10sChecked == 0U && chs[0].fb10sLowPrsOk == 0U && chs[0].fb10sFbOk == 0U);
+    CHECK(chs[0].hadFaultBeforeAction == 0U);
+    CHECK(chs[0].uncmdActTimer == 0U && chs[0].uncmdPrsTimer == 0U);
     CHECK(chs[0].state == FIRE_CYL_STATE_EMPTY && chs[0].fault == FIRE_FAULT_CMD_NO_ACT);
 
     fire_logic_hard_reset_channels(chs, 2);
     CHECK(chs[0].state == FIRE_CYL_STATE_NORMAL && chs[0].fault == FIRE_FAULT_NONE);
+
+    /* Unified NULL / zero-count defensive contract (S9) */
+    CHECK(fire_logic_combine_alarm(FIRE_ALARM_L1, NULL, 8U) == FIRE_ALARM_L1);
+    CHECK(fire_logic_cyl_priority(NULL) == FIRE_CYL_PRIORITY_UNAVAILABLE);
+    CHECK(fire_logic_cyl_available(NULL) == 0U);
+    CHECK(fire_logic_select_one_cyl(NULL, 2U) == -1);
+    CHECK(fire_logic_select_one_cyl(chs, 0U) == -1);
+    CHECK(fire_logic_select_two_cyl(NULL, 2U, &i0, &i1) == 0U);
+    CHECK(fire_logic_select_two_cyl(chs, 0U, &i0, &i1) == 0U);
+    CHECK(fire_logic_count_available_cyl(NULL, 2U) == 0U);
+    CHECK(fire_logic_count_active_cyl(NULL, 2U) == 0U);
+    CHECK(!fire_logic_check_cmd_fault_1s(NULL, NULL));
+    CHECK(!fire_logic_check_uncmd_fault_1s(NULL, NULL, NULL));
+    CHECK(!fire_logic_l1_10s_needs_backup(NULL));
+    fire_logic_soft_reset_channels(NULL, 2U);
+    fire_logic_reset_for_new_action(NULL, 2U);
+    fire_logic_hard_reset_channels(NULL, 2U);
 }
 
 static void test_status_logic(void)
@@ -322,6 +432,55 @@ static void test_status_logic(void)
     CHECK(status == (STATUS_MODBUS_VALID_BIT | 0x0007U));
     CHECK(faults == (STATUS_MODBUS_VALID_BIT | 0x001DU));
     CHECK((faults & 0x01E0U) == 0U);
+
+    /* eval_sys_fault with fire_fault alone (#11), NULL safety, and fire_ch_count clamping (S15) */
+    CHECK(status_logic_eval_sys_fault(NULL) == 0U);
+    CHECK(status_logic_pack_modbus_diag(NULL) == 0U);
+    CHECK(status_logic_has_fire_fault(NULL, 2U) == 0U);
+
+    memset(&in, 0, sizeof(in));
+    in.fire_ch_count = 2U;
+    in.fire_fault[1] = FIRE_FAULT_ACT_SENSOR;
+    CHECK(status_logic_has_fire_fault(in.fire_fault, 2U) == 1U);
+    CHECK(status_logic_eval_sys_fault(&in) == 1U);
+    in.fire_fault[1] = 0U;
+    CHECK(status_logic_eval_sys_fault(&in) == 0U);
+
+    /* Out-of-range fire_ch_count safely clamps to STATUS_LOGIC_FIRE_CH_MAX */
+    in.fire_ch_count = 10U;
+    CHECK(status_logic_has_fire_fault(in.fire_fault, 10U) == 0U);
+    CHECK(status_logic_eval_sys_fault(&in) == 0U);
+    CHECK((uint16_t)status_logic_pack_modbus_diag(&in) == STATUS_MODBUS_VALID_BIT);
+
+    /* Isolated single-bit checks for 0x0040 and 0x0041 */
+    memset(&in, 0, sizeof(in));
+    in.fire_ch_count = 2U;
+    in.alarm_l1 = 1U;
+    CHECK((uint16_t)(status_logic_pack_modbus_diag(&in) >> 16) == (STATUS_MODBUS_VALID_BIT | (1U << 0)));
+    in.alarm_l1 = 0U;
+    in.alarm_l2 = 1U;
+    CHECK((uint16_t)(status_logic_pack_modbus_diag(&in) >> 16) == (STATUS_MODBUS_VALID_BIT | (1U << 1)));
+    in.alarm_l2 = 0U;
+    in.valve_on_bits = 1U;
+    CHECK((uint16_t)(status_logic_pack_modbus_diag(&in) >> 16) == (STATUS_MODBUS_VALID_BIT | (1U << 2)));
+    in.valve_on_bits = 0U;
+
+    /* Masked bus-broken detector keeps 0x0041 bit 0 set while sys_fault stays 0 */
+    in.detector_bus_open_bits = 0x01U;
+    in.detector_masked_bits = 0x01U;
+    in.detector_fault = 0x01U;
+    CHECK(status_logic_eval_sys_fault(&in) == 0U);
+    CHECK((uint16_t)status_logic_pack_modbus_diag(&in) == (STATUS_MODBUS_VALID_BIT | (1U << 0)));
+    in.detector_bus_open_bits = 0U;
+    in.detector_masked_bits = 0U;
+    in.detector_fault = 0U;
+
+    in.fire_fault[0] = FIRE_FAULT_UNCMD_PRS_FB;
+    CHECK((uint16_t)status_logic_pack_modbus_diag(&in) == (STATUS_MODBUS_VALID_BIT | (1U << 2)));
+    in.fire_fault[0] = FIRE_FAULT_CMD_NO_ACT;
+    CHECK((uint16_t)status_logic_pack_modbus_diag(&in) == (STATUS_MODBUS_VALID_BIT | (1U << 3)));
+    in.fire_fault[0] = FIRE_FAULT_UNCMD_ACT_FB;
+    CHECK((uint16_t)status_logic_pack_modbus_diag(&in) == (STATUS_MODBUS_VALID_BIT | (1U << 4)));
 }
 
 static void test_bms_codec_and_versions(void)
@@ -386,6 +545,45 @@ static void test_bms_codec_and_versions(void)
     CHECK(bms_codec_verify_frame(rx));
     rx[7] ^= 0x01U;
     CHECK(!bms_codec_verify_frame(rx));
+
+    /* NULL safety & sw_ver bounds */
+    CHECK(bms_codec_checksum(NULL, 7U) == 0U);
+    CHECK(!bms_codec_verify_frame(NULL));
+    CHECK(bms_codec_encode_sw_ver(0U) == 0U);
+    CHECK(bms_codec_encode_sw_ver(255U) == 255U);
+    CHECK(bms_codec_encode_sw_ver(256U) == 255U);
+    memset(frame, 0xAA, sizeof(frame));
+    bms_codec_pack_upload(NULL, frame);
+    for (size_t i = 0; i < 8; i++) {
+        CHECK(frame[i] == 0U);
+    }
+    bms_codec_pack_upload(&in, NULL);
+
+    /* fire_level clamping (S5): values > 2 clamp to 2 with fire flag set */
+    memset(&in, 0, sizeof(in));
+    in.fire_level = 3U;
+    bms_codec_pack_upload(&in, frame);
+    CHECK((frame[1] & (1U << 6)) != 0U && (frame[2] >> 6) == 2U);
+    in.fire_level = 4U;
+    bms_codec_pack_upload(&in, frame);
+    CHECK((frame[1] & (1U << 6)) != 0U && (frame[2] >> 6) == 2U);
+
+    /* Isolated single-bit walk for upload frame bytes 1, 2, and 7 */
+    memset(&in, 0, sizeof(in));
+    in.is_init = 1U;
+    in.any_flt_smoke = 1U; bms_codec_pack_upload(&in, frame); CHECK(frame[1] == (1U << 1)); in.any_flt_smoke = 0U;
+    in.any_flt_co    = 1U; bms_codec_pack_upload(&in, frame); CHECK(frame[1] == (1U << 2)); in.any_flt_co    = 0U;
+    in.any_flt_temp  = 1U; bms_codec_pack_upload(&in, frame); CHECK(frame[1] == (1U << 3)); in.any_flt_temp  = 0U;
+    in.is_dv_on      = 1U; bms_codec_pack_upload(&in, frame); CHECK(frame[1] == (1U << 4)); in.is_dv_on      = 0U;
+    in.ext_leak      = 1U; bms_codec_pack_upload(&in, frame); CHECK(frame[1] == (1U << 5)); in.ext_leak      = 0U;
+    in.is_valve_on     = 1U; bms_codec_pack_upload(&in, frame); CHECK(frame[2] == (1U << 2)); in.is_valve_on     = 0U;
+    in.any_det_offline = 1U; bms_codec_pack_upload(&in, frame); CHECK(frame[2] == (1U << 5)); in.any_det_offline = 0U;
+    in.bms_offline = 1U; bms_codec_pack_upload(&in, frame); CHECK(frame[7] == (1U << 0)); in.bms_offline = 0U;
+    in.flt_smoke   = 1U; bms_codec_pack_upload(&in, frame); CHECK(frame[7] == (1U << 1)); in.flt_smoke   = 0U;
+    in.flt_co      = 1U; bms_codec_pack_upload(&in, frame); CHECK(frame[7] == (1U << 2)); in.flt_co      = 0U;
+    in.flt_temp    = 1U; bms_codec_pack_upload(&in, frame); CHECK(frame[7] == (1U << 3)); in.flt_temp    = 0U;
+    in.det_offline = 1U; bms_codec_pack_upload(&in, frame); CHECK(frame[7] == (1U << 4)); in.det_offline = 0U;
+    in.det_fire    = 1U; bms_codec_pack_upload(&in, frame); CHECK(frame[7] == (1U << 5)); in.det_fire    = 0U;
 }
 
 int main(void)

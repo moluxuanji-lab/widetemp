@@ -31,11 +31,14 @@ void Q_onAssert(char const * const module, int loc) {
     rt_hw_interrupt_enable(level);
 
     const char *mod = (module != RT_NULL) ? module : "unknown";
+    /* Always emit assertion location over rt_kprintf first so diagnostics survive
+     * even if ulog's async ring-block buffer is full or busy. */
+    rt_kprintf("[A/qpc] Q_onAssert: %s:%d\n", mod, loc);
+    /* Only touch ulog/DFS in non-reentered thread context with scheduler available;
+     * ISR, scheduler-locked, or reentered assertions must never take ulog/FS locks. */
     if (!reentered && rt_interrupt_get_nest() == 0 && rt_scheduler_is_available()) {
         ulog_output(LOG_LVL_ASSERT, "qpc", RT_TRUE, "Q_onAssert: %s:%d", mod, loc);
         ulog_flush();
-    } else {
-        rt_kprintf("[A/qpc] Q_onAssert: %s:%d\n", mod, loc);
     }
 
     /* Lock scheduler in thread context so syswatch (prio 0) cannot keep feeding
