@@ -415,6 +415,10 @@ static QState paras_active(Paras *me, QEvt const * const e) {
             QTimeEvt_armX(&me->tick_tmr, PARAS_DEF_TICK_MS, PARAS_DEF_TICK_MS);
             return Q_HANDLED();
 
+        /* Legacy `paras reset` MSH trigger was removed in #46 (config writes unified on Modbus);
+         * keep this handler as the internal factory-reset event hook.
+         * PARAS_SET_REQ_SIG is actively posted by paras_production_config_write().
+         */
         case PARAS_RESET_SIG:
             if (setting_source == SETTING_RECOVERY)
                 return Q_HANDLED();

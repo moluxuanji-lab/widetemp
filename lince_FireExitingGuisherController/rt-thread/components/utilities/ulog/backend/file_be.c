@@ -280,18 +280,29 @@ rt_size_t ulog_formater(char *log_buf, rt_uint32_t level, const char *tag, rt_bo
 
     if (tag != RT_NULL && rt_strcmp(tag, "Data") == 0)
     {
-        fmt_result = rt_vsnprintf(log_buf, ULOG_LINE_BUF_SIZE, format, args);
-        if ((fmt_result > -1) && ((rt_size_t)fmt_result < ULOG_LINE_BUF_SIZE))
+        rt_size_t newline_len = newline ? rt_strlen(ULOG_NEWLINE_SIGN) : 0U;
+        rt_size_t max_content_len = (ULOG_LINE_BUF_SIZE > newline_len + 1U)
+                                  ? (ULOG_LINE_BUF_SIZE - newline_len - 1U)
+                                  : 0U;
+
+        fmt_result = rt_vsnprintf(log_buf, max_content_len + 1U, format, args);
+        if ((fmt_result > -1) && ((rt_size_t)fmt_result <= max_content_len))
         {
             log_len = (rt_size_t)fmt_result;
         }
-        else if (fmt_result >= ULOG_LINE_BUF_SIZE)
+        else if (fmt_result > -1)
         {
-            log_len = ULOG_LINE_BUF_SIZE - 1U;
+            log_len = max_content_len;
         }
         else
         {
             log_len = 0U;
+        }
+
+        if (newline && newline_len > 0U && (log_len + newline_len < ULOG_LINE_BUF_SIZE))
+        {
+            rt_memcpy(log_buf + log_len, ULOG_NEWLINE_SIGN, newline_len);
+            log_len += newline_len;
         }
         log_buf[log_len] = '\0';
         return log_len;

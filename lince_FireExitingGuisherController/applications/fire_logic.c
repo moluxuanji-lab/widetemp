@@ -290,18 +290,60 @@ bool fire_logic_l1_10s_needs_backup(const FireChannelState *ch)
     return (!ch->fb10sLowPrsOk || !ch->fb10sFbOk);
 }
 
-FireRecheckType fire_logic_eval_recheck_type(const FireChannelState *chs,
-                                             uint8_t count)
+FireRecheckType fire_logic_eval_recheck_detail(const FireChannelState *chs,
+                                               uint8_t count,
+                                               uint8_t *trigger_ch,
+                                               FireRecheckReason *reason)
 {
+    if (trigger_ch != NULL) {
+        *trigger_ch = 0U;
+    }
+    if (reason != NULL) {
+        *reason = FIRE_RECHECK_REASON_NONE;
+    }
+    if (chs == NULL) {
+        return FIRE_RECHECK_NORMAL;
+    }
+
     for (uint8_t i = 0U; i < count; i++) {
         if (chs[i].state != FIRE_CYL_STATE_EMPTY) {
             continue;
         }
-        if (chs[i].hadFaultBeforeAction || !chs[i].fb10sFbOk || !chs[i].fb10sLowPrsOk) {
+        if (chs[i].hadFaultBeforeAction) {
+            if (trigger_ch != NULL) {
+                *trigger_ch = i;
+            }
+            if (reason != NULL) {
+                *reason = FIRE_RECHECK_REASON_FAULT_BEFORE_ACTION;
+            }
+            return FIRE_RECHECK_IMMEDIATE;
+        }
+        if (!chs[i].fb10sFbOk) {
+            if (trigger_ch != NULL) {
+                *trigger_ch = i;
+            }
+            if (reason != NULL) {
+                *reason = FIRE_RECHECK_REASON_FB_ABNORMAL_10S;
+            }
+            return FIRE_RECHECK_IMMEDIATE;
+        }
+        if (!chs[i].fb10sLowPrsOk) {
+            if (trigger_ch != NULL) {
+                *trigger_ch = i;
+            }
+            if (reason != NULL) {
+                *reason = FIRE_RECHECK_REASON_NO_LOW_PRS_10S;
+            }
             return FIRE_RECHECK_IMMEDIATE;
         }
     }
     return FIRE_RECHECK_NORMAL;
+}
+
+FireRecheckType fire_logic_eval_recheck_type(const FireChannelState *chs,
+                                             uint8_t count)
+{
+    return fire_logic_eval_recheck_detail(chs, count, NULL, NULL);
 }
 
 void fire_logic_soft_reset_channels(FireChannelState *chs, uint8_t count)

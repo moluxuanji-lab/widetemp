@@ -29,10 +29,10 @@
 
 | 文件路径 | 定制说明 |
 | --- | --- |
-| `rt-thread/components/utilities/ulog/backend/file_be.c` | ulog 双文件后端（`sys` / `data` 分流至 `/log/`、轮转参数、专用 `"Data"` 标签过滤及弱符号 `ulog_formater()` 覆盖以输出无头 CSV） |
+| `rt-thread/components/utilities/ulog/backend/file_be.c` | ulog 双文件后端（`sys` / `data` 分流至 `/log/`、轮转参数、专用 `"Data"` 标签过滤及弱符号 `ulog_formater()` 覆盖以输出无头 CSV，并按 `newline` 参数安全追加换行避免双换行） |
 | `rt-thread/components/utilities/ulog/backend/console_be.c` | ulog 控制台输出过滤定制（排除专用 `"Data"` 标签，恢复 `LOG_RAW` 控制台输出） |
 | `rt-thread/components/fal/samples/porting/fal_cfg.h` | STM32F407 片内 Flash + W25Q01 外置 Flash 的 FAL 分区表（`bl`、`app`、`paras`、`download`、`factory`、`system`、`filesystem`） |
-| `packages/qpc-latest/ports/rt-thread/qf_port.h` | QP/C 移植层临界区改为开关中断（`rt_hw_interrupt_disable`/`enable`）并补 `NOTE3` 说明 |
+| `packages/qpc-latest/ports/rt-thread/qf_port.h` | QP/C 移植层临界区改为开关中断（`rt_hw_interrupt_disable`/`enable`），补 `NOTE3` 说明，并添加 `#ifdef Q_NASSERT` 编译期 `#error` 守卫 |
 | `packages/qpc-latest/ports/rt-thread/qf_port.c` | `QActive_post_()`/`QActive_postLIFO_()` 中将 `rt_mb_send`/`rt_mb_urgent` 移入临界区消除 `nFree`/`refCtr` 竞态，满队列分支使用 `Q_ERROR_CRIT_(510)` |
 | `packages/qpc-latest/ports/rt-thread/qf_hooks.c` | `Q_onAssert()` 增加防重入保护并将断言位置写入日志（线程上下文经 ulog 落盘，中断/锁调度上下文仅 `rt_kprintf`），落盘后锁调度再进入断言死循环以确保看门狗按预期复位 |
 

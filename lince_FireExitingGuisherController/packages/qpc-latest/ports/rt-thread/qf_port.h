@@ -32,6 +32,10 @@
 #ifndef QF_PORT_H
 #define QF_PORT_H
 
+#ifdef Q_NASSERT
+#error "Q_NASSERT must not be defined: application Q_NEW() call sites rely on QP assertions."
+#endif
+
 #include <rtthread.h>   /* RT-Thread API */
 #include <rthw.h>       /* rt_hw_interrupt_disable/enable */
 

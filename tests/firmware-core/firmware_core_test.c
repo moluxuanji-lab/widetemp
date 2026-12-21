@@ -187,6 +187,64 @@ static void test_fire_logic(void)
         CHECK(fire_logic_eval_recheck_type(chs, 2) == matrix[i].expected_recheck);
     }
 
+    /* Detailed recheck evaluation: reasons, precedence, channel order, NULL safety */
+    {
+        uint8_t trig_ch = 0xFFU;
+        FireRecheckReason reason = FIRE_RECHECK_REASON_NO_LOW_PRS_10S;
+
+        /* NULL chs pointer safety */
+        CHECK(fire_logic_eval_recheck_detail(NULL, 2, &trig_ch, &reason) == FIRE_RECHECK_NORMAL);
+        CHECK(trig_ch == 0U && reason == FIRE_RECHECK_REASON_NONE);
+
+        /* No EMPTY channel -> NORMAL even if hadFaultBeforeAction=1 */
+        fire_logic_hard_reset_channels(chs, 2);
+        chs[0].hadFaultBeforeAction = 1U;
+        CHECK(fire_logic_eval_recheck_detail(chs, 2, &trig_ch, &reason) == FIRE_RECHECK_NORMAL);
+        CHECK(trig_ch == 0U && reason == FIRE_RECHECK_REASON_NONE);
+
+        /* Clean EMPTY channel -> NORMAL */
+        chs[0].hadFaultBeforeAction = 0U;
+        chs[0].state = FIRE_CYL_STATE_EMPTY;
+        chs[0].fb10sFbOk = 1U;
+        chs[0].fb10sLowPrsOk = 1U;
+        CHECK(fire_logic_eval_recheck_detail(chs, 2, &trig_ch, &reason) == FIRE_RECHECK_NORMAL);
+        CHECK(trig_ch == 0U && reason == FIRE_RECHECK_REASON_NONE);
+
+        /* Non-EMPTY ch[0] with fault ignored while EMPTY ch[1] triggers */
+        fire_logic_hard_reset_channels(chs, 2);
+        chs[0].hadFaultBeforeAction = 1U;
+        chs[1].state = FIRE_CYL_STATE_EMPTY;
+        chs[1].fb10sFbOk = 1U;
+        chs[1].fb10sLowPrsOk = 0U;
+        CHECK(fire_logic_eval_recheck_detail(chs, 2, &trig_ch, &reason) == FIRE_RECHECK_IMMEDIATE);
+        CHECK(trig_ch == 1U && reason == FIRE_RECHECK_REASON_NO_LOW_PRS_10S);
+
+        /* Individual reasons & precedence on ch[1] */
+        chs[1].fb10sFbOk = 0U;
+        chs[1].fb10sLowPrsOk = 1U;
+        CHECK(fire_logic_eval_recheck_detail(chs, 2, &trig_ch, &reason) == FIRE_RECHECK_IMMEDIATE);
+        CHECK(trig_ch == 1U && reason == FIRE_RECHECK_REASON_FB_ABNORMAL_10S);
+
+        chs[1].fb10sLowPrsOk = 0U;
+        CHECK(fire_logic_eval_recheck_detail(chs, 2, &trig_ch, &reason) == FIRE_RECHECK_IMMEDIATE);
+        CHECK(trig_ch == 1U && reason == FIRE_RECHECK_REASON_FB_ABNORMAL_10S);
+
+        chs[1].hadFaultBeforeAction = 1U;
+        CHECK(fire_logic_eval_recheck_detail(chs, 2, &trig_ch, &reason) == FIRE_RECHECK_IMMEDIATE);
+        CHECK(trig_ch == 1U && reason == FIRE_RECHECK_REASON_FAULT_BEFORE_ACTION);
+
+        /* Channel order: ch[0] checked before ch[1] */
+        chs[0].state = FIRE_CYL_STATE_EMPTY;
+        chs[0].hadFaultBeforeAction = 0U;
+        chs[0].fb10sFbOk = 1U;
+        chs[0].fb10sLowPrsOk = 0U;
+        CHECK(fire_logic_eval_recheck_detail(chs, 2, &trig_ch, &reason) == FIRE_RECHECK_IMMEDIATE);
+        CHECK(trig_ch == 0U && reason == FIRE_RECHECK_REASON_NO_LOW_PRS_10S);
+
+        /* NULL output pointers safety */
+        CHECK(fire_logic_eval_recheck_detail(chs, 2, NULL, NULL) == FIRE_RECHECK_IMMEDIATE);
+    }
+
     /* Soft reset preserves physical state and latched commanded faults; hard reset clears all */
     fire_logic_hard_reset_channels(chs, 2);
     chs[0].state = FIRE_CYL_STATE_EMPTY;

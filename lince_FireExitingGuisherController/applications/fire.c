@@ -971,7 +971,26 @@ static void fire_checkUncmdFault(Fire * const me, uint8_t idx) {
 * @brief 评估复检时机
 */
 static RecheckType fire_evaluateRecheckType(Fire * const me) {
-   return fire_logic_eval_recheck_type(me->ch, FIRE_CH_NUM);
+   uint8_t triggerCh = 0U;
+   FireRecheckReason reason = FIRE_RECHECK_REASON_NONE;
+   RecheckType type = fire_logic_eval_recheck_detail(me->ch, FIRE_CH_NUM,
+                                                     &triggerCh, &reason);
+   if (type == RECHECK_IMMEDIATE) {
+       switch (reason) {
+           case FIRE_RECHECK_REASON_FAULT_BEFORE_ACTION:
+               LOG_I("Recheck:CH%d had fault before action", triggerCh);
+               break;
+           case FIRE_RECHECK_REASON_FB_ABNORMAL_10S:
+               LOG_I("Recheck:CH%d feedback abnormal in 10s", triggerCh);
+               break;
+           case FIRE_RECHECK_REASON_NO_LOW_PRS_10S:
+               LOG_I("Recheck:CH%d no low pressure in 10s", triggerCh);
+               break;
+           default:
+               break;
+       }
+   }
+   return type;
 }
 
 /**

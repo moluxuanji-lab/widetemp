@@ -42,6 +42,13 @@ typedef enum {
 } FireRecheckType;
 
 typedef enum {
+    FIRE_RECHECK_REASON_NONE = 0U,
+    FIRE_RECHECK_REASON_FAULT_BEFORE_ACTION = 1U,
+    FIRE_RECHECK_REASON_FB_ABNORMAL_10S = 2U,
+    FIRE_RECHECK_REASON_NO_LOW_PRS_10S = 3U
+} FireRecheckReason;
+
+typedef enum {
     FIRE_MODE_IDLE = 0,
     FIRE_MODE_L1_ACT,
     FIRE_MODE_L1_RECHECK,
@@ -105,6 +112,11 @@ bool fire_logic_check_uncmd_fault_1s(FireChannelState *ch,
                                      uint8_t *old_state_out);
 
 bool fire_logic_l1_10s_needs_backup(const FireChannelState *ch);
+
+FireRecheckType fire_logic_eval_recheck_detail(const FireChannelState *chs,
+                                               uint8_t count,
+                                               uint8_t *trigger_ch,
+                                               FireRecheckReason *reason);
 
 FireRecheckType fire_logic_eval_recheck_type(const FireChannelState *chs,
                                              uint8_t count);
