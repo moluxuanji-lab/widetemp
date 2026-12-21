@@ -574,6 +574,11 @@ def validate_workflows(workflows):
                 and _has_active_command(c, ("cmake --build build/tftp-policy-ci",))
                 and _has_active_command(c, ("ctest --test-dir build/tftp-policy-ci", "--no-tests=error"))
             )),
+            ("firmware core unit tests", (), lambda c: (
+                _has_active_command(c, ("cmake -S tests/firmware-core",))
+                and _has_active_command(c, ("cmake --build build/firmware-core-ci",))
+                and _has_active_command(c, ("ctest --test-dir build/firmware-core-ci", "--no-tests=error"))
+            )),
             ("Modbus counters test", (), lambda c: _has_active_command(c, ("tests/modbus/server_counters_test.py",))),
             ("firmware size bounds", ("no_app_filter",), lambda c: (
                 _has_active_command(c, ("384 * 1024 - 96",))
@@ -999,6 +1004,22 @@ class WorkflowHardening(unittest.TestCase):
             1,
         )
         self.assertRejects(mutated_comment, "missing or disabled Python tests step")
+
+    def test_counterexample_firmware_core_tests_disabled(self):
+        mutated = self.copy()
+        pattern = r"      - name: Run firmware core unit tests\n.*?(?=      - name: )"
+        replaced, count = re.subn(pattern, "", mutated["ci-pipeline.yml"], count=1, flags=re.S)
+        self.assertEqual(count, 1)
+        mutated["ci-pipeline.yml"] = replaced
+        self.assertRejects(mutated, "missing or disabled firmware core unit tests step")
+
+        mutated_flag = self.copy()
+        mutated_flag["ci-pipeline.yml"] = mutated_flag["ci-pipeline.yml"].replace(
+            "ctest --test-dir build/firmware-core-ci --output-on-failure --no-tests=error",
+            "ctest --test-dir build/firmware-core-ci --output-on-failure",
+            1,
+        )
+        self.assertRejects(mutated_flag, "missing or disabled firmware core unit tests step")
 
     def test_counterexample_history_continue_or_missing_no_tests(self):
         mutated_cont = self.copy()

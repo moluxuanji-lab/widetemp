@@ -540,7 +540,7 @@ void ModbusUptimeWidget::receiveRead()
                 ? summary(status, {tr("一级报警"), tr("二级报警"), tr("阀门开启")}, tr("未报告报警或开阀"))
                 : tr("未知（尚无快照）"));
             m_boardFaults->setText(faults & SnapshotValid
-                ? summary(faults, {tr("总线开路"), tr("BMS 通信超时"), tr("压力故障"), tr("动作故障"),
+                ? summary(faults, {tr("总线开路"), tr("BMS 通信故障"), tr("压力故障"), tr("动作故障"),
                                   tr("反馈故障")}, tr("未报告故障"))
                 : tr("未知（尚无快照）"));
         }
