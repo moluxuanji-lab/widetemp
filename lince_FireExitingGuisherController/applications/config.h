@@ -16,8 +16,10 @@
 typedef uint8_t ml_bool;            /* 布尔类型 */
 typedef uint8_t ml_enum;            /* 枚举类型 */
 
-/* 软件版本号：格式 VVMMPP（V=主版本, M=次版本, P=补丁）*/
-#define SOFT_VERSION                    100U
+/* 客户冻结/业务交互基线版本（BMS 协议：0-255，实际版本 = val * 0.1；10U 表示 1.0）*/
+#define SW_BASELINE_VER                 10U
+/* 内部迭代版本（上位机维护寄存器 0x0005，uint16_t 范围 0..65535）*/
+#define SW_REVISION                     10000U
 
 /* ======================== INPUT 输入模块配置 ======================== */
 #ifndef INPUT_DEF_QUEUE_SIZE
@@ -181,43 +183,6 @@ typedef uint8_t ml_enum;            /* 枚举类型 */
 
 #ifndef FIRE_LEVEL2_TIME
 #define FIRE_LEVEL2_TIME                10000U      /* L2 火警确认时间（ms）*/
-#endif
-
-#ifndef FIRE_LEVEL1_ACTION_TIME
-#define FIRE_LEVEL1_ACTION_TIME         30000U      /* L1 动作超时时间（ms）*/
-#endif
-
-#ifndef FIRE_LEVEL2_ACTION_TIME
-#define FIRE_LEVEL2_ACTION_TIME         60000U      /* L2 动作超时时间（ms）*/
-#endif
-
-#ifndef FIRE_LEVEL1_RETRY
-#define FIRE_LEVEL1_RETRY               30U         /* L1 动作重试次数 */
-#endif
-
-#ifndef FIRE_LEVEL2_RETRY
-#define FIRE_LEVEL2_RETRY               180U        /* L2 动作重试次数 */
-#endif
-
-#ifndef FIRE_FEEDBACK_TIME
-#define FIRE_FEEDBACK_TIME              3000U       /* 阀门反馈超时时间（ms）*/
-#endif
-
-#ifndef FIRE_RETRY_TIME
-#define FIRE_RETRY_TIME                 1000U       /* 重试间隔时间（ms）*/
-#endif
-
-/* --- 火警动作目标配置 --- */
-#ifndef FIRE_DELAY_TIME
-#define FIRE_DELAY_TIME                 0           /* 火警延时（ms），0=无延时 */
-#endif
-
-#ifndef FIRE_L1_TARGET_LEVEL
-#define FIRE_L1_TARGET_LEVEL            LEVEL_LOW   /* L1 目标液位 */
-#endif
-
-#ifndef FIRE_L2_TARGET_LEVEL
-#define FIRE_L2_TARGET_LEVEL            LEVEL_EMPTY /* L2 目标液位 */
 #endif
 
 /* ======================== STATUS 状态管理模块配置 ======================== */
