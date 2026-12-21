@@ -23,7 +23,7 @@ Q_DEFINE_THIS_FILE
 #define DBG_LVL     DBG_INFO
 #include <rtdbg.h>
 #include "config_store_flashdb.h"
-/* The active source is fixed at boot, even after staging a full replacement. */
+/* Switches to SETTING_PRODUCTION after a successful maintenance write so updates apply live. */
 static enum { SETTING_LEGACY, SETTING_PRODUCTION, SETTING_RECOVERY } setting_source;
 static struct rt_mutex production_db_lock;
 static bool production_config_ready;
@@ -116,8 +116,24 @@ ConfigStoreResult paras_production_config_write(const ConfigStore *next)
     if (result == CONFIG_STORE_OK) {
         result = config_store_flashdb_save_domain(&paras_inst.db, CONFIG_STORE_FLASHDB_PRODUCTION, next);
         config_store_cache_commit(&production_config_cache, result, next);
+        if (result == CONFIG_STORE_OK)
+            setting_source = SETTING_PRODUCTION;
     }
     rt_mutex_release(&production_db_lock);
+    if (result == CONFIG_STORE_OK && AO_Paras != RT_NULL && AO_Paras->prio != 0U) {
+        ParasSetEvt *evt = Q_NEW(ParasSetEvt, PARAS_SET_REQ_SIG);
+        evt->setting.node          = (uint8_t)next->node;
+        evt->setting.smokepre      = next->smoke;
+        evt->setting.tempWarn      = (uint8_t)next->warn;
+        evt->setting.tempAlarm     = (uint8_t)next->alarm;
+        evt->setting.detector_mask = ((uint32_t)next->mask_hi << 16) | (uint32_t)next->mask_lo;
+        evt->setting.bms_mask      = (uint8_t)next->bms_mask;
+        evt->setting.cabinet_id    = (uint8_t)next->cabinet;
+        evt->setting.bright        = (uint8_t)next->brightness;
+        evt->change_flags          = CFG_CHG_NONE;
+        evt->reply_to              = RT_NULL;
+        QACTIVE_POST(AO_Paras, &evt->super, RT_NULL);
+    }
     return result;
 }
 
@@ -423,7 +439,9 @@ static QState paras_active(Paras *me, QEvt const * const e) {
                 : paras_apply_setting(me, &evt->setting, request_flags);
             
             if (applied != CFG_CHG_NONE) {
-                paras_flash_post_setting(me);
+                /* Production config is already persisted by paras_production_config_write(). */
+                if (setting_source == SETTING_LEGACY)
+                    paras_flash_post_setting(me);
                 paras_pub_setting_change(me, applied);
             }
             
