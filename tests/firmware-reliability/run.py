@@ -1,4 +1,4 @@
-"""Run the application handlers on a host, with no device or network access."""
+"""Run the firmware handlers on a host, with no device or network access."""
 import os
 from pathlib import Path
 import subprocess
@@ -33,6 +33,7 @@ def run(name, source, dependencies):
 
 
 if __name__ == "__main__":
+    run("pvd", section("../board/ports/drv_sram.c", "void PVD_IRQHandler(", "\n#endif"), [])
     run("paras",
         section("paras.c", "static enum { SETTING_LEGACY", "static rt_thread_t paras_flash_th")
         + section("paras.c", "static rt_mutex_t paras_wlock", "static void paras_flash_thread_entry")
