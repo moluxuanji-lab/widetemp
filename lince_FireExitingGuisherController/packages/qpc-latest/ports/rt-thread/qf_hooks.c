@@ -38,7 +38,13 @@ void Q_onAssert(char const * const module, int loc) {
         rt_kprintf("[A/qpc] Q_onAssert: %s:%d\n", mod, loc);
     }
 
+    /* Lock scheduler in thread context so syswatch (prio 0) cannot keep feeding
+     * IWDG while rt_assert_handler() spins; IWDG then resets the board in ~5s. */
+    if (rt_interrupt_get_nest() == 0) {
+        rt_enter_critical();
+    }
     rt_assert_handler(mod, "", loc);
+    rt_hw_interrupt_disable();
     while (1) {
         /* Hold for IWDG reset per design (do not force immediate reset or close valves). */
     }
