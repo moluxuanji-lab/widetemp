@@ -6,7 +6,7 @@
 /* Program Entry, set to mark it as "used" and avoid gc */
 MEMORY
 {
-    ROM (rx) : ORIGIN = 0x08020000, LENGTH = 384k /* FAL app partition */
+    ROM (rx) : ORIGIN = 0x08020000, LENGTH = 0x5FFA0 /* 384 KiB FAL app partition minus 96-byte QBoot tail fw_info */
     RAM (rw) : ORIGIN = 0x20000000, LENGTH =  128k /* 128K sram */
 }
 ENTRY(Reset_Handler)

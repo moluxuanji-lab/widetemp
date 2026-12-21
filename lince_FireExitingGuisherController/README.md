@@ -26,6 +26,7 @@
 | `rt-thread/components/utilities/ulog/backend/file_be.c` | ulog 双文件后端（`sys` / `data` 分流至 `/log/` 及轮转参数） |
 | `rt-thread/components/utilities/ulog/backend/console_be.c` | ulog 控制台输出过滤定制 |
 | `rt-thread/components/fal/samples/porting/fal_cfg.h` | STM32F407 片内 Flash + W25Q01 外置 Flash 的 FAL 分区表（`bl`、`app`、`paras`、`download`、`factory`、`system`、`filesystem`） |
+| `rt-thread/components/fal/samples/porting/fal_flash_sfud_port.c` | `init()`/`read()`/`write()`/`erase()` 在 SFUD 设备缺失或未初始化以及 `sfud_read()` 失败时返回 `-1`，避免 `assert()` 死循环；保留 `rt_hw_app_vector_reconfig()` 重定向中断向量表 |
 
 ### 工程根目录手工维护配置
 

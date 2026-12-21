@@ -11,12 +11,18 @@
 
 ## 定制改动清单
 
+### 已迁移至 `applications/` 的定制代码
+
+- `applications/boot_ota_policy.c` / `applications/boot_ota_policy.h`：Bootloader 端纯 C11 OTA 策略与校验模块（IEEE CRC-32、QuickLZ 无加密 RBL 头校验、`part_name == "app"` 与 `raw_size <= app_part->len - 96` 边界校验、`align8(file_size) + 4` 擦除长度计算、`download` 分区释放前审计、`.rbl` 确定性文件名选择与 `.done` 路径格式化），支持主机端单元测试。
+- `applications/app_ota.c`：外置 NOR (`W25Q01`) 不可用时跳过 OTA 并直接调用 `qbt_jump_to_app()`；USB 挂载同时兼容 `ud0-0` 与 `udisk0` 并校验挂载点设备归属（含启动重试）；擦写 `download` 前完成完整 RBL 头 + 载荷 CRC-32 校验；擦除长度覆盖 QBoot 释放标记；成功后重命名为 `.done` 防止重复刷写；退出前审计 `download` 分区头部并擦除越界或非 `app` 目标镜像。
+
 ### 第三方目录就地改动清单
 
 | 文件路径 | 定制说明 |
 | --- | --- |
 | `packages/qboot-latest/src/qboot.c` | 保留 `widetemp_boot_version` 锚点供应用读取实际 Bootloader 版本 |
 | `rt-thread/components/fal/samples/porting/fal_cfg.h` | STM32F407 片内 Flash + W25Q01 外置 Flash 的 FAL 分区表（须与应用工程完全一致） |
+| `rt-thread/components/fal/samples/porting/fal_flash_sfud_port.c` | `init()`/`read()`/`write()`/`erase()` 在 SFUD 设备缺失或未初始化以及 `sfud_read()` 失败时返回 `-1`，避免 `assert()` 死循环 |
 
 ### 工程根目录手工维护配置
 

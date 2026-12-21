@@ -1,7 +1,9 @@
 """Check the release asset verifier and the workflow hardening rules offline."""
 import importlib.util
 import io
+import os
 import re
+import shutil
 import struct
 import tempfile
 import unittest
@@ -18,11 +20,18 @@ SPEC = importlib.util.spec_from_file_location(
 verify = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(verify)
 
+PKG_SPEC = importlib.util.spec_from_file_location(
+    "package_ota", ROOT / ".github" / "scripts" / "package-ota.py")
+package_ota = importlib.util.module_from_spec(PKG_SPEC)
+PKG_SPEC.loader.exec_module(package_ota)
+
 VERSION = "v1.2.3"
 PRODUCT = "WTEMP01"
 APP_BASE = 0x08020000
 BOOT_BASE = 0x08000000
 APP_MAX_RAW = 384 * 1024 - 96
+BOOT_MAX_RAW = 128 * 1024
+VECTOR_TABLE_MIN = 0x188
 
 # Independent expected lists: never generate test fixtures from the verifier's constants.
 EXPECTED_ASSETS = (
@@ -111,14 +120,21 @@ def build_zip(path, missing=(), empty=(), backslash=False, extra=(), compression
             archive.writestr(arcname, content)
 
 
+def build_image(base_addr, size=1024, sp=0x20020000, reset=None, seed=0):
+    if reset is None:
+        reset = base_addr + VECTOR_TABLE_MIN + 0x11
+    body = bytes(((i + seed) & 0xFF) for i in range(size))
+    return struct.pack("<II", sp, reset) + body[8:]
+
+
 def build_release(root, **rbl_options):
-    app = bytes(range(256)) * 4
-    boot = bytes(range(255, -1, -1)) * 2
+    app = build_image(APP_BASE, size=1024, seed=0)
+    boot = build_image(BOOT_BASE, size=512, seed=255)
     (root / "application.bin").write_bytes(app)
-    (root / "application.hex").write_bytes(build_hex(app, APP_BASE, start_addr=APP_BASE + 1))
+    (root / "application.hex").write_bytes(build_hex(app, APP_BASE, start_addr=APP_BASE + VECTOR_TABLE_MIN + 0x11))
     (root / "application.elf").write_bytes(b"data application.elf")
     (root / "bootloader.bin").write_bytes(boot)
-    (root / "bootloader.hex").write_bytes(build_hex(boot, BOOT_BASE, start_addr=BOOT_BASE + 1))
+    (root / "bootloader.hex").write_bytes(build_hex(boot, BOOT_BASE, start_addr=BOOT_BASE + VECTOR_TABLE_MIN + 0x11))
     (root / "bootloader.elf").write_bytes(b"data bootloader.elf")
     (root / "application.rbl").write_bytes(build_rbl(app, **rbl_options))
     build_zip(root / "widetemp-windows-x64.zip")
@@ -559,6 +575,10 @@ def validate_workflows(workflows):
                 and _has_active_command(c, ("ctest --test-dir build/tftp-policy-ci", "--no-tests=error"))
             )),
             ("Modbus counters test", (), lambda c: _has_active_command(c, ("tests/modbus/server_counters_test.py",))),
+            ("firmware size bounds", ("no_app_filter",), lambda c: (
+                _has_active_command(c, ("384 * 1024 - 96",))
+                and _has_active_command(c, ("128 * 1024",))
+            )),
             ("ELF/BIN pairing", ("no_app_filter",), lambda c: _has_active_command(c, ("tools/attach.py pair",))),
             ("OTA packaging", (), lambda c: _has_active_command(c, (".github/scripts/package-ota.py",))),
         ]
@@ -712,7 +732,7 @@ class ReleaseAssets(unittest.TestCase):
                 self.assertIn(message, err)
 
     def test_rbl_raw_size_exceeding_partition_fails(self):
-        oversized = bytes(APP_MAX_RAW + 1)
+        oversized = build_image(APP_BASE, size=APP_MAX_RAW + 1)
         build_release(self.root)
         (self.root / "application.bin").write_bytes(oversized)
         (self.root / "application.hex").write_bytes(build_hex(oversized, APP_BASE))
@@ -720,6 +740,40 @@ class ReleaseAssets(unittest.TestCase):
         code, err = run(self.root)
         self.assertEqual(code, 1)
         self.assertIn("does not fit the application partition", err)
+        self.assertIn("exceeds partition limit", err)
+
+    def test_bootloader_size_and_vector_table_bounds_fail(self):
+        oversized_boot = build_image(BOOT_BASE, size=BOOT_MAX_RAW + 1)
+        build_release(self.root)
+        (self.root / "bootloader.bin").write_bytes(oversized_boot)
+        (self.root / "bootloader.hex").write_bytes(build_hex(oversized_boot, BOOT_BASE))
+        code, err = run(self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("bootloader.bin size", err)
+
+        cases = (
+            ("application", APP_BASE, build_image(APP_BASE, size=VECTOR_TABLE_MIN - 4), "too short"),
+            ("application", APP_BASE, build_image(APP_BASE, sp=0x20000000), "stack pointer"),
+            ("application", APP_BASE, build_image(APP_BASE, sp=0x20020004), "stack pointer"),
+            ("application", APP_BASE, build_image(APP_BASE, sp=0x20010001), "stack pointer"),
+            ("application", APP_BASE, build_image(APP_BASE, reset=APP_BASE + VECTOR_TABLE_MIN + 0x10), "Reset_Handler"),
+            ("application", APP_BASE, build_image(APP_BASE, reset=BOOT_BASE + VECTOR_TABLE_MIN + 0x11), "Reset_Handler"),
+            ("application", APP_BASE, build_image(APP_BASE, reset=APP_BASE + 1025), "Reset_Handler"),
+            ("bootloader", BOOT_BASE, build_image(BOOT_BASE, reset=APP_BASE + VECTOR_TABLE_MIN + 0x11), "Reset_Handler"),
+        )
+        for target, base, bad_img, expected in cases:
+            with self.subTest(target=target, expected=expected), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                app = build_release(root)
+                (root / f"{target}.bin").write_bytes(bad_img)
+                (root / f"{target}.hex").write_bytes(build_hex(bad_img, base))
+                if target == "application":
+                    (root / "application.rbl").write_bytes(build_rbl(bad_img))
+                else:
+                    (root / "application.rbl").write_bytes(build_rbl(app))
+                code, err = run(root)
+                self.assertEqual(code, 1)
+                self.assertIn(expected, err)
 
     def test_truncated_rbl_fails(self):
         build_release(self.root)
@@ -1052,6 +1106,13 @@ class WorkflowHardening(unittest.TestCase):
         mutated_order["ci-pipeline.yml"] = text.replace(anchor, upload + "\n" + anchor, 1)
         self.assertRejects(mutated_order, "maintenance-ui tests must run before upload-artifact")
 
+    def test_counterexample_firmware_size_bounds_removed(self):
+        mutated = self.copy()
+        target = "            max_size=$((384 * 1024 - 96))\n"
+        self.assertIn(target, mutated["ci-pipeline.yml"])
+        mutated["ci-pipeline.yml"] = mutated["ci-pipeline.yml"].replace(target, "            max_size=$((384 * 1024))\n", 1)
+        self.assertRejects(mutated, "missing or disabled firmware size bounds step")
+
     def test_counterexample_extra_unpinned_workflow(self):
         mutated = self.copy()
         mutated["extra.yml"] = (
@@ -1064,6 +1125,53 @@ class WorkflowHardening(unittest.TestCase):
             "      - uses: actions/checkout@v5\n"
         )
         self.assertRejects(mutated, "unpinned action 'actions/checkout@v5'")
+
+
+class PackageOta(unittest.TestCase):
+    def test_validate_application_firmware(self):
+        package_ota.validate_application_firmware(build_image(APP_BASE, size=APP_MAX_RAW))
+        bad_cases = (
+            (b"", "must be 1.."),
+            (build_image(APP_BASE, size=APP_MAX_RAW + 1), "96-byte QBoot tail fw_info"),
+            (build_image(APP_BASE, size=VECTOR_TABLE_MIN - 1), "too short"),
+            (build_image(APP_BASE, sp=0x00000000), "stack pointer"),
+            (build_image(APP_BASE, sp=0x20000000), "stack pointer"),
+            (build_image(APP_BASE, sp=0x20020004), "stack pointer"),
+            (build_image(APP_BASE, sp=0x20010002), "stack pointer"),
+            (build_image(APP_BASE, reset=APP_BASE + VECTOR_TABLE_MIN + 0x10), "Reset_Handler"),
+            (build_image(APP_BASE, reset=BOOT_BASE + VECTOR_TABLE_MIN + 0x11), "Reset_Handler"),
+            (build_image(APP_BASE, reset=APP_BASE + 0x11), "Reset_Handler"),
+            (build_image(APP_BASE, size=1024, reset=APP_BASE + 1025), "Reset_Handler"),
+        )
+        for image, message in bad_cases:
+            with self.subTest(size=len(image), message=message):
+                with self.assertRaises(ValueError) as ctx:
+                    package_ota.validate_application_firmware(image)
+                self.assertIn(message, str(ctx.exception))
+
+    def test_package_roundtrip_passes_verifier(self):
+        has_cc = any(shutil.which(c) for c in (os.environ.get("CC") or "", "gcc", "cc") if c)
+        if not has_cc and not (ROOT / ".widetemp-tools" / "mingw" / "gcc.exe").is_file():
+            self.skipTest("no host C compiler available for QuickLZ round-trip test")
+        boot_cfg = ROOT / "lince_FireExitingGuisherController-bootloader" / "rtconfig.h"
+        product = verify.read_product_code(boot_cfg)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = build_image(APP_BASE, size=4096, seed=7)
+            boot = build_image(BOOT_BASE, size=512, seed=9)
+            (root / "application.bin").write_bytes(app)
+            (root / "application.hex").write_bytes(build_hex(app, APP_BASE))
+            (root / "application.elf").write_bytes(b"data application.elf")
+            (root / "bootloader.bin").write_bytes(boot)
+            (root / "bootloader.hex").write_bytes(build_hex(boot, BOOT_BASE))
+            (root / "bootloader.elf").write_bytes(b"data bootloader.elf")
+            build_zip(root / "widetemp-windows-x64.zip")
+            rbl_path = root / "application.rbl"
+            package_ota.main([str(root / "application.bin"), str(rbl_path), VERSION, "1700000000", str(boot_cfg)])
+            cfg = root / "rtconfig.h"
+            cfg.write_text(f'#define QBOOT_PRODUCT_CODE "{product}"\n', encoding="utf-8")
+            code, err = run(root, "--expected-version", VERSION, "--boot-config", str(cfg))
+            self.assertEqual((code, err), (0, ""))
 
 
 if __name__ == "__main__":
