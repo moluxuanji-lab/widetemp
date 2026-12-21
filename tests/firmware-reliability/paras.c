@@ -67,6 +67,8 @@ static fdb_err_t write_blob(fdb_kvdb_t db, const char *key, fdb_blob_t blob)
 #define rt_memcmp memcmp
 #define rt_memcpy memcpy
 #define rt_strlen strlen
+#define rt_strcmp strcmp
+#define QEVT_INITIALIZER(sig) {sig}
 #define rt_sprintf sprintf
 #define rt_kprintf(...) ((void)0)
 #define QTimeEvt_armX(...) ((void)0)
@@ -82,8 +84,8 @@ static void dispatch_live(QActive *ao, QEvt const *e);
 static Paras *const me = &paras_inst;
 static void dispatch_live(QActive *ao, QEvt const *e)
 {
-    assert(ao == AO_Paras && e->sig == PARAS_SET_REQ_SIG);
-    assert(!production_db_lock.held);
+    assert(ao == AO_Paras && (e->sig == PARAS_SET_REQ_SIG || e->sig == PARAS_RESET_SIG));
+    assert(production_db_lock.held);
     paras_active(me, e);
 }
 
@@ -261,7 +263,9 @@ static void check_maintenance(void)
     assert(paras_production_config_write(&next) == CONFIG_STORE_INVALID);
     next.brightness = 8;
     me->super.prio = 1;
+    assert(shell_update(false, "bright", "8") == CONFIG_STORE_IO_ERROR);
     production_db_lock.held = true;
+    assert(shell_update(false, "bright", "8") == CONFIG_STORE_BUSY);
     assert(paras_production_config_write(&next) == CONFIG_STORE_BUSY);
     production_db_lock.held = false;
     assert(paras_production_config_write(&next) == CONFIG_STORE_OK);
@@ -270,6 +274,22 @@ static void check_maintenance(void)
     assert(paras_production_config_read(&out) == CONFIG_STORE_OK && out.brightness == 8);
     assert(boot() != RT_EOK && setting_source == SETTING_PRODUCTION && me->setting.bright == 8);
     assert(!legacy_setting_ready && setting_baseline_ready());
+    me->super.prio = 1;
+    assert(shell_update(false, "bright", "65543") == CONFIG_STORE_INVALID);
+    assert(shell_update(false, "bright", "-1") == CONFIG_STORE_INVALID);
+    assert(shell_update(false, "warn", "120") == CONFIG_STORE_INVALID);
+    assert(shell_update(false, "node", "BA") == CONFIG_STORE_INVALID);
+    assert(shell_update(false, "dmask", "0x1f") == CONFIG_STORE_OK);
+    assert(shell_update(false, "node", "b") == CONFIG_STORE_OK);
+    assert(paras_production_config_read(&out) == CONFIG_STORE_OK);
+    assert(out.brightness == 8 && out.mask_lo == 31 && out.node == 'B');
+    assert(boot() != RT_EOK && me->setting.node == 'B' && me->setting.detector_mask == 31);
+    me->super.prio = 1;
+    assert(shell_update(true, NULL, NULL) == CONFIG_STORE_OK);
+    assert(posts == PFLAG_RESET_ALL && me->setting.node == 'A' && me->setting.bright == 7);
+    drain_worker();
+    assert(boot() != RT_EOK && me->setting.bright == 7 && !me->setting.detector_mask);
+    assert(fdb_kv_del(&me->db, "cfg_v1_1") == FDB_NO_ERR);
     save(KV_SETTING_BLOB_NAME, &saved, sizeof(saved));
     assert(fdb_kv_del(&me->db, "cfg_v1_0") == FDB_NO_ERR);
     assert(boot() == RT_EOK);

@@ -173,35 +173,46 @@ static void config_store_from_setting(ConfigStore *dst, const struct setting *sr
     dst->brightness = src->bright;
 }
 
+/* Both writers serialize persistence, cache publication and event order.
+ * The AO never performs database I/O on its 1 KiB stack. */
+static ConfigStoreResult save_config_locked(const ConfigStore *next, bool reset)
+{
+    if (!config_store_valid(next))
+        return CONFIG_STORE_INVALID;
+    if (production_config_cache.result != CONFIG_STORE_OK && !allow_full_replacement)
+        return production_config_cache.result;
+
+    const ConfigStoreResult result = config_store_flashdb_save_domain(
+        &paras_inst.db, CONFIG_STORE_FLASHDB_PRODUCTION, next);
+    if (result != CONFIG_STORE_OK)
+        return result;
+    config_store_cache_commit(&production_config_cache, result, next);
+    allow_full_replacement = false;
+    setting_source = SETTING_PRODUCTION;
+
+    if (!AO_Paras->prio) {
+        LOG_W("production config saved; live apply deferred until reboot");
+    } else if (reset) {
+        static QEvt const reset_event = QEVT_INITIALIZER(PARAS_RESET_SIG);
+        QACTIVE_POST(AO_Paras, &reset_event, RT_NULL);
+    } else {
+        ParasSetEvt *evt = Q_NEW(ParasSetEvt, PARAS_SET_REQ_SIG);
+        setting_from_config_store(&evt->setting, next);
+        evt->change_flags = CFG_CHG_NONE;
+        evt->reply_to = RT_NULL;
+        QACTIVE_POST(AO_Paras, &evt->super, RT_NULL);
+    }
+    return CONFIG_STORE_OK;
+}
+
 ConfigStoreResult paras_production_config_write(const ConfigStore *next)
 {
-    if (next == RT_NULL || !config_store_valid(next))
-        return CONFIG_STORE_INVALID;
     if (!production_config_ready)
         return CONFIG_STORE_IO_ERROR;
     if (rt_mutex_take(&production_db_lock, 0) != RT_EOK)
         return CONFIG_STORE_BUSY;
-    ConfigStoreResult result = production_config_cache.result;
-    if (result == CONFIG_STORE_OK || allow_full_replacement) {
-        result = config_store_flashdb_save_domain(&paras_inst.db, CONFIG_STORE_FLASHDB_PRODUCTION, next);
-        config_store_cache_commit(&production_config_cache, result, next);
-        if (result == CONFIG_STORE_OK) {
-            allow_full_replacement = false;
-            setting_source = SETTING_PRODUCTION;
-        }
-    }
+    const ConfigStoreResult result = save_config_locked(next, false);
     rt_mutex_release(&production_db_lock);
-    if (result == CONFIG_STORE_OK) {
-        if (AO_Paras != RT_NULL && AO_Paras->prio != 0U) {
-            ParasSetEvt *evt = Q_NEW(ParasSetEvt, PARAS_SET_REQ_SIG);
-            setting_from_config_store(&evt->setting, next);
-            evt->change_flags = CFG_CHG_NONE;
-            evt->reply_to     = RT_NULL;
-            QACTIVE_POST(AO_Paras, &evt->super, RT_NULL);
-        } else {
-            LOG_W("production config saved; live apply deferred until reboot");
-        }
-    }
     return result;
 }
 
@@ -553,15 +564,8 @@ static void paras_reset_default(Paras *me) {
     me->running.fault_time      = 0;
     me->running.reboot_times    = 0;
 
-    me->setting.smokepre        = FIRE_SMOKE_THRESH;
-    me->setting.tempWarn        = FIRE_LEVEL1_THRESH;
-    me->setting.tempAlarm       = FIRE_LEVEL2_THRESH;
-    me->setting.detector_mask   = 0;
-    me->setting.bms_mask        = 0;
-    me->setting.cabinet_id      = 1;
-    me->setting.bright          = LED_BRIGHT_DEFAULT;
-    me->setting.node            = 'A';
-    
+    setting_from_config_store(&me->setting, &config_store_default);
+
     me->fault                   = 0;
 
     LOG_I("reset to default");
@@ -596,8 +600,6 @@ static QState paras_active(Paras *me, QEvt const * const e) {
             QTimeEvt_armX(&me->tick_tmr, PARAS_DEF_TICK_MS, PARAS_DEF_TICK_MS);
             return Q_HANDLED();
 
-        /* Legacy `paras reset` MSH trigger was removed in #46; no current runtime
-         * producer exists. Retained as a reserved factory-reset event handler. */
         case PARAS_RESET_SIG:
             if (setting_source == SETTING_RECOVERY)
                 return Q_HANDLED();
@@ -886,6 +888,80 @@ static void paras_cmd_status(Paras *me) {
               (unsigned)me->setting.bms_mask);
 }
 
+/* Accept decimal and 0x-prefixed values. Reject overflow before narrowing. */
+static bool parse_setting_word(const char *text, uint16_t *out)
+{
+    unsigned base = 10, value = 0;
+    if (text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
+        base = 16;
+        text += 2;
+    }
+    if (!*text)
+        return false;
+    for (; *text; ++text) {
+        unsigned digit;
+        if (*text >= '0' && *text <= '9')
+            digit = *text - '0';
+        else if (*text >= 'A' && *text <= 'F')
+            digit = *text - 'A' + 10;
+        else if (*text >= 'a' && *text <= 'f')
+            digit = *text - 'a' + 10;
+        else
+            return false;
+        if (digit >= base || value > (UINT16_MAX - digit) / base)
+            return false;
+        value = value * base + digit;
+    }
+    *out = (uint16_t)value;
+    return true;
+}
+
+static bool edit_setting(ConfigStore *cfg, const char *key, const char *text)
+{
+    if (!rt_strcmp(key, "node")) {
+        if (!*text || text[1])
+            return false;
+        cfg->node = *text == 'a' ? 'A' : *text == 'b' ? 'B' : (uint8_t)*text;
+        return cfg->node == 'A' || cfg->node == 'B';
+    }
+    uint16_t value;
+    if (!parse_setting_word(text, &value))
+        return false;
+    if (!rt_strcmp(key, "smoke"))        cfg->smoke = value;
+    else if (!rt_strcmp(key, "warn"))    cfg->warn = value;
+    else if (!rt_strcmp(key, "alarm"))   cfg->alarm = value;
+    else if (!rt_strcmp(key, "dmask"))   cfg->mask_lo = value;
+    else if (!rt_strcmp(key, "bmask"))   cfg->bms_mask = value;
+    else if (!rt_strcmp(key, "bright"))  cfg->brightness = value;
+    else if (!rt_strcmp(key, "cabinet")) cfg->cabinet = value;
+    else return false;
+    return true;
+}
+
+static ConfigStoreResult shell_update(bool reset, const char *key, const char *text)
+{
+    if (!production_config_ready || !AO_Paras->prio)
+        return CONFIG_STORE_IO_ERROR;
+    if (rt_mutex_take(&production_db_lock, 0) != RT_EOK)
+        return CONFIG_STORE_BUSY;
+
+    /* Read-modify-write under the same lock as FC16. Do not derive a
+     * partial change from defaults or an AO event still in flight. */
+    ConfigStore next = config_store_default;
+    ConfigStoreResult result = CONFIG_STORE_OK;
+    if (setting_source == SETTING_RECOVERY)
+        result = CONFIG_STORE_IO_ERROR;
+    else if (!reset) {
+        result = config_store_cache_read(&production_config_cache, &next);
+        if (result == CONFIG_STORE_OK && !edit_setting(&next, key, text))
+            result = CONFIG_STORE_INVALID;
+    }
+    if (result == CONFIG_STORE_OK)
+        result = save_config_locked(&next, reset);
+    rt_mutex_release(&production_db_lock);
+    return result;
+}
+
 static void paras(int argc, char **argv) {
     Paras *me = &paras_inst;
 
@@ -896,8 +972,24 @@ static void paras(int argc, char **argv) {
 
     const char *cmd = argv[1];
 
-    if (rt_strcmp(cmd, "help") == 0 || rt_strcmp(cmd, "?") == 0) {
-        rt_kprintf("paras               - status (read-only; configure via maintenance Modbus)\n");
+    const bool reset = !rt_strcmp(cmd, "reset");
+    if ((reset && argc == 2) || (!rt_strcmp(cmd, "set") && argc == 4)) {
+        const ConfigStoreResult result = reset ? shell_update(true, RT_NULL, RT_NULL)
+                                               : shell_update(false, argv[2], argv[3]);
+        if (result == CONFIG_STORE_OK)
+            rt_kprintf(reset ? "Defaults saved; record and history reset posted.\n"
+                             : "Configuration saved; live update posted.\n");
+        else if (result == CONFIG_STORE_BUSY)
+            rt_kprintf("Database busy; retry later.\n");
+        else if (result == CONFIG_STORE_INVALID)
+            rt_kprintf("Invalid key, value or parameter combination.\n");
+        else
+            rt_kprintf("No trusted config or save failed; check maintenance readback.\n");
+    } else if (!rt_strcmp(cmd, "help") || !rt_strcmp(cmd, "?") ||
+               !rt_strcmp(cmd, "set") || reset) {
+        rt_kprintf("paras                 - status\n");
+        rt_kprintf("paras set <key> <val> - smoke warn alarm dmask bmask bright cabinet node\n");
+        rt_kprintf("paras reset           - factory defaults, reset record and running history\n");
     }
     else {
         rt_kprintf("Unknown: %s (paras help)\n", cmd);
