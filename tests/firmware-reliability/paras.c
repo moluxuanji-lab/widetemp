@@ -8,7 +8,7 @@
 struct rt_mutex { bool held; };
 typedef struct rt_mutex *rt_mutex_t;
 static struct rt_mutex snapshots;
-static unsigned posts, publications;
+static unsigned posts, publications, live_requests;
 static bool fail_setting_write, skip_read;
 static unsigned fail_running, attempts;
 static void (*during_failure)(void);
@@ -86,6 +86,7 @@ static void dispatch_live(QActive *ao, QEvt const *e)
 {
     assert(ao == AO_Paras && (e->sig == PARAS_SET_REQ_SIG || e->sig == PARAS_RESET_SIG));
     assert(production_db_lock.held);
+    ++live_requests;
     paras_active(me, e);
 }
 
@@ -99,7 +100,7 @@ static int boot(void)
     fdb_kvdb_control(&me->db, FDB_KVDB_CTRL_SET_SEC_SIZE, &sector);
     fdb_kvdb_control(&me->db, FDB_KVDB_CTRL_SET_MAX_SIZE, &size);
     fdb_kvdb_control(&me->db, FDB_KVDB_CTRL_SET_FILE_MODE, &file);
-    posts = publications = 0;
+    posts = publications = live_requests = 0;
     int status = db_paras_init();
     if (!me->db.parent.init_ok) {
         fputs("FlashDB was not initialized with RT_ASSERT disabled\n", stderr);
@@ -314,6 +315,31 @@ static void check_production(void)
     assert(!posts && !publications && me->setting.node == 'A');
 }
 
+/* Start in recovery with both slots damaged, as left by check_production.
+ * Model an uncertain first save whose committed record becomes visible later. */
+static void check_delayed_confirmation(void)
+{
+    ConfigStore next = config_store_default, out;
+    next.brightness = 8;
+    me->super.prio = 1;
+    me->running.run_time = 456;
+    assert(setting_source == SETTING_RECOVERY && !production_config_cache.persisted);
+    config_store_cache_commit(&production_config_cache, CONFIG_STORE_IO_ERROR, &next);
+    production_config_cache.verify_mask = 1;
+    assert(paras_production_config_read(&out) == CONFIG_STORE_IO_ERROR);
+    assert(paras_production_config_write(&next) == CONFIG_STORE_IO_ERROR);
+    assert(!live_requests && !posts && !publications && setting_source == SETTING_RECOVERY);
+
+    assert(config_store_flashdb_save_domain(&me->db, CONFIG_STORE_FLASHDB_PRODUCTION, &next)
+           == CONFIG_STORE_OK);
+    assert(paras_production_config_read(&out) == CONFIG_STORE_OK && out.brightness == 8);
+    assert(setting_source == SETTING_PRODUCTION && me->setting.bright == 8);
+    assert(paras_production_config_read(&out) == CONFIG_STORE_OK && out.brightness == 8);
+    assert(live_requests == 1 && publications == 1 && !posts && me->running.run_time == 456);
+    assert(shell_update(false, "bright", "9") == CONFIG_STORE_OK);
+    assert(boot() == RT_EOK && me->setting.bright == 9);
+}
+
 int main(void)
 {
 #ifdef _WIN32
@@ -325,6 +351,7 @@ int main(void)
     check_replacement();
     check_maintenance();
     check_production();
+    check_delayed_confirmation();
     assert(!snapshots.held && !production_db_lock.held);
     assert(fdb_kvdb_deinit(&me->db) == FDB_NO_ERR);
 }

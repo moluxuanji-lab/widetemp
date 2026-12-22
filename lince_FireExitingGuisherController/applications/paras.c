@@ -137,18 +137,6 @@ static rt_err_t fdb_write_verified(Paras *me, const char *key, const void *buf,
 }
 
 
-ConfigStoreResult paras_production_config_read(ConfigStore *out)
-{
-    if (!production_config_ready)
-        return CONFIG_STORE_IO_ERROR;
-    if (rt_mutex_take(&production_db_lock, 0) != RT_EOK)
-        return CONFIG_STORE_BUSY;
-    const ConfigStoreResult result = config_store_flashdb_read_production(
-        &paras_inst.db, &production_config_cache, out);
-    rt_mutex_release(&production_db_lock);
-    return result;
-}
-
 static void setting_from_config_store(struct setting *dst, const ConfigStore *src)
 {
     dst->node          = (uint8_t)src->node;
@@ -172,6 +160,41 @@ static void config_store_from_setting(ConfigStore *dst, const struct setting *sr
     dst->bms_mask   = src->bms_mask;
     dst->cabinet    = src->cabinet_id;
     dst->brightness = src->bright;
+}
+
+static void publish_config_locked(const ConfigStore *next, bool reset)
+{
+    setting_source = SETTING_PRODUCTION;
+
+    if (!AO_Paras->prio) {
+        LOG_W("production config saved; live apply deferred until reboot");
+    } else if (reset) {
+        static QEvt const reset_event = QEVT_INITIALIZER(PARAS_RESET_SIG);
+        QACTIVE_POST(AO_Paras, &reset_event, RT_NULL);
+    } else {
+        ParasSetEvt *evt = Q_NEW(ParasSetEvt, PARAS_SET_REQ_SIG);
+        setting_from_config_store(&evt->setting, next);
+        evt->change_flags = CFG_CHG_NONE;
+        evt->reply_to = RT_NULL;
+        QACTIVE_POST(AO_Paras, &evt->super, RT_NULL);
+    }
+}
+
+ConfigStoreResult paras_production_config_read(ConfigStore *out)
+{
+    if (!production_config_ready)
+        return CONFIG_STORE_IO_ERROR;
+    if (rt_mutex_take(&production_db_lock, 0) != RT_EOK)
+        return CONFIG_STORE_BUSY;
+    const bool pending = production_config_cache.verify_pending;
+    const ConfigStoreResult result = config_store_flashdb_read_production(
+        &paras_inst.db, &production_config_cache, out);
+    /* A late confirmation applies the settings once. Never replay a
+     * maintenance reset of records and running statistics from FC03. */
+    if (pending && result == CONFIG_STORE_OK)
+        publish_config_locked(out, false);
+    rt_mutex_release(&production_db_lock);
+    return result;
 }
 
 /* Both writers serialize persistence, cache publication and event order.
@@ -199,20 +222,7 @@ static ConfigStoreResult save_config_locked(const ConfigStore *next, bool reset)
     }
     if (result != CONFIG_STORE_OK)
         return result;
-    setting_source = SETTING_PRODUCTION;
-
-    if (!AO_Paras->prio) {
-        LOG_W("production config saved; live apply deferred until reboot");
-    } else if (reset) {
-        static QEvt const reset_event = QEVT_INITIALIZER(PARAS_RESET_SIG);
-        QACTIVE_POST(AO_Paras, &reset_event, RT_NULL);
-    } else {
-        ParasSetEvt *evt = Q_NEW(ParasSetEvt, PARAS_SET_REQ_SIG);
-        setting_from_config_store(&evt->setting, next);
-        evt->change_flags = CFG_CHG_NONE;
-        evt->reply_to = RT_NULL;
-        QACTIVE_POST(AO_Paras, &evt->super, RT_NULL);
-    }
+    publish_config_locked(next, reset);
     return CONFIG_STORE_OK;
 }
 

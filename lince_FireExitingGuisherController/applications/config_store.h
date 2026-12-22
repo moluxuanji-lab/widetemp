@@ -43,6 +43,7 @@ ConfigStoreResult config_store_load_state(const ConfigStoreSlots *, ConfigStore 
 ConfigStoreResult config_store_load_present(const ConfigStoreSlots *, ConfigStore *, bool *);
 typedef struct {
     ConfigStore value;
+    ConfigStore pending_value; /* Complete FC16 payload while verification is pending. */
     ConfigStoreResult result;
     bool verify_pending; /* An unconfirmed write, not a failed boot-time load. */
     uint8_t verify_mask; /* Target of a write that may have reached storage. */
@@ -52,6 +53,8 @@ typedef struct {
 ConfigStoreResult config_store_save_guarded(const ConfigStoreSlots *, const ConfigStore *next,
                                             ConfigStoreCache *cache);
 bool config_store_record_generation(const uint8_t record[CONFIG_STORE_RECORD_SIZE], uint32_t *generation);
+bool config_store_record_matches(const uint8_t record[CONFIG_STORE_RECORD_SIZE],
+                                 uint32_t generation, const ConfigStore *expected);
 void config_store_cache_seed(ConfigStoreCache *, ConfigStoreResult, bool,
                              const ConfigStore *stored, const ConfigStore *fallback);
 ConfigStoreResult config_store_cache_read(const ConfigStoreCache *, ConfigStore *);

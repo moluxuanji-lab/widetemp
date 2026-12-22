@@ -42,11 +42,6 @@ typedef struct {
     uint8_t verify_mask;
 } FlashdbSlots;
 
-typedef struct {
-    FlashdbSlots slots;
-    const ConfigStoreCache *cache;
-} PendingRead;
-
 static const char *const *keys_for_domain(ConfigStoreFlashdbDomain domain)
 {
     switch (domain) {
@@ -93,11 +88,22 @@ static int read_slot(void *context, unsigned slot, uint8_t out[CONFIG_STORE_RECO
         memset(out, 0, CONFIG_STORE_RECORD_SIZE);
         return 1; /* An existing record with the wrong size cannot validate. */
     }
-    /* fdb_kv_get_blob ignores read errors in this vendored release. Using
-     * fdb_blob_read guarantees that a failed read cannot authorize success. */
-    fdb_blob_make(&blob, out, CONFIG_STORE_RECORD_SIZE);
+    /* As for legacy settings, the port can report a full transfer without
+     * touching the buffer. Distinguish that from a damaged record, which
+     * would otherwise permit fallback or replacement on the next write. */
+    uint8_t check[CONFIG_STORE_RECORD_SIZE];
+    memset(out, 0xa5, sizeof(check));
+    memset(check, 0x5a, sizeof(check));
+    fdb_blob_make(&blob, out, sizeof(check));
     fdb_kv_to_blob(&kv, &blob);
-    return fdb_blob_read((fdb_db_t)slots->db, &blob) == CONFIG_STORE_RECORD_SIZE ? 1 : -1;
+    if (fdb_blob_read((fdb_db_t)slots->db, &blob) != sizeof(check))
+        return -1;
+    fdb_blob_make(&blob, check, sizeof(check));
+    fdb_kv_to_blob(&kv, &blob);
+    if (fdb_blob_read((fdb_db_t)slots->db, &blob) != sizeof(check) ||
+        memcmp(out, check, sizeof(check)) != 0)
+        return -1;
+    return 1;
 }
 
 static bool write_slot(void *context, unsigned slot, const uint8_t data[CONFIG_STORE_RECORD_SIZE])
@@ -148,32 +154,6 @@ ConfigStoreResult config_store_flashdb_save_domain(fdb_kvdb_t db, ConfigStoreFla
     return config_store_save(&slots, next);
 }
 
-static int read_pending_slot(void *context, unsigned slot, uint8_t out[CONFIG_STORE_RECORD_SIZE])
-{
-    PendingRead *pending = context;
-    const ConfigStoreCache *cache = pending->cache;
-    const int result = read_slot(&pending->slots, slot, out);
-    const bool target = (cache->verify_mask & (1u << slot)) != 0;
-    /* Require both the attempted target and any previously confirmed slot.
-     * A visible target may still contain its OLD, CRC-valid generation if
-     * the write failed before commit. It must not displace the newer slot. */
-    if (cache->verify_mask && (target || cache->persisted)) {
-        if (result == 0)
-            return -1;
-        const uint32_t expected = target ? cache->next_generation : cache->next_generation - 1u;
-        if (result == 1) {
-            uint32_t generation;
-            /* Do not let a failed record checksum turn a pending write into
-             * a confirmed fallback. Normal boot selection remains separate. */
-            if (!config_store_record_generation(out, &generation))
-                return -1;
-            if (generation != expected)
-                return target ? 0 : -1;
-        }
-    }
-    return result;
-}
-
 ConfigStoreResult config_store_flashdb_read_production(fdb_kvdb_t db, ConfigStoreCache *cache,
                                                        ConfigStore *out)
 {
@@ -182,17 +162,29 @@ ConfigStoreResult config_store_flashdb_read_production(fdb_kvdb_t db, ConfigStor
     if (cache->verify_pending) {
         if (!db || !db->parent.init_ok)
             return CONFIG_STORE_IO_ERROR;
-        PendingRead context = { { db, production_keys, 0 }, cache };
-        const ConfigStoreSlots slots = { &context, read_pending_slot, NULL };
-        ConfigStore stored;
-        bool present = false;
-        const ConfigStoreResult result = config_store_load_present(&slots, &stored, &present);
-        if (result != CONFIG_STORE_OK)
-            return result;
-        /* Boot defaults are not evidence that a pending write was persisted. */
-        if (!present)
-            return CONFIG_STORE_INVALID;
-        config_store_cache_commit(cache, CONFIG_STORE_OK, &stored);
+        /* Boot can choose a surviving slot. A live write may only be
+         * confirmed by its exact record, never by an older valid fallback. */
+        if (cache->verify_mask != 1 && cache->verify_mask != 2)
+            return CONFIG_STORE_IO_ERROR;
+        const unsigned target = cache->verify_mask == 1 ? 0 : 1;
+        FlashdbSlots slots = { db, production_keys, 0 };
+        uint8_t record[CONFIG_STORE_RECORD_SIZE];
+        if (read_slot(&slots, target, record) != 1 ||
+            !config_store_record_matches(record, cache->next_generation, &cache->pending_value))
+            return CONFIG_STORE_IO_ERROR;
+        const int prior = read_slot(&slots, 1u - target, record);
+        if (cache->persisted) {
+            if (prior != 1 ||
+                !config_store_record_matches(record, cache->next_generation - 1u, &cache->value))
+                return CONFIG_STORE_IO_ERROR;
+        } else {
+            /* First save: a newly visible valid peer contradicts the empty
+             * snapshot that authorized generation zero. */
+            uint32_t generation;
+            if (prior < 0 || (prior == 1 && config_store_record_generation(record, &generation)))
+                return CONFIG_STORE_IO_ERROR;
+        }
+        config_store_cache_commit(cache, CONFIG_STORE_OK, &cache->pending_value);
     }
     return config_store_cache_read(cache, out);
 }

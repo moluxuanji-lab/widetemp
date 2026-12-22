@@ -162,6 +162,17 @@ bool config_store_record_generation(const uint8_t record[CONFIG_STORE_RECORD_SIZ
     return true;
 }
 
+bool config_store_record_matches(const uint8_t record[CONFIG_STORE_RECORD_SIZE],
+                                 uint32_t generation, const ConfigStore *expected)
+{
+    uint32_t actual;
+    if (!expected || !config_store_record_generation(record, &actual) || actual != generation)
+        return false;
+    uint8_t words[2 * CONFIG_STORE_FIELDS];
+    encode_words(words, expected);
+    return memcmp(record + 6, words, sizeof(words)) == 0;
+}
+
 ConfigStoreResult config_store_save_guarded(const ConfigStoreSlots *slots, const ConfigStore *next,
                                             ConfigStoreCache *cache)
 {
@@ -267,7 +278,9 @@ void config_store_cache_commit(ConfigStoreCache *cache, ConfigStoreResult result
     if (result == CONFIG_STORE_IO_ERROR) {
         /* The write may already be durable even if its verification read failed. */
         cache->result = CONFIG_STORE_IO_ERROR;
-        cache->verify_pending = true;
+        cache->verify_pending = config_store_valid(value);
+        if (cache->verify_pending)
+            cache->pending_value = *value;
         cache->verify_mask = 0;
     } else if (result == CONFIG_STORE_OK && config_store_valid(value)) {
         cache->value = *value;
