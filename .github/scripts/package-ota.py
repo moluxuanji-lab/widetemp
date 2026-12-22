@@ -13,16 +13,7 @@ _SCRIPT_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
-from ota_image import (  # noqa: E402
-    APP_BASE_ADDR,
-    APP_MAX_RAW_SIZE,
-    APP_PARTITION_SIZE,
-    RBL_HEADER_SIZE,
-    STM32F407_SRAM_END,
-    STM32F407_SRAM_START,
-    STM32F407_VECTOR_TABLE_MIN_SIZE,
-    validate_application_firmware,
-)
+from ota_image import validate_application_firmware  # noqa: E402
 
 QBOOT_ALGO_CMPRS_QUICKLZ = 0x0200
 QBOOT_ALGO2_VERIFY_CRC = 0x0001

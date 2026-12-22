@@ -32,7 +32,7 @@
 | `rt-thread/components/utilities/ulog/backend/file_be.c` | ulog 双文件后端（`sys` / `data` 分流至 `/log/`、轮转参数、专用 `"Data"` 标签过滤及弱符号 `ulog_formater()` 覆盖以输出无头 CSV，并按 `newline` 参数安全追加换行避免双换行） |
 | `rt-thread/components/utilities/ulog/backend/console_be.c` | ulog 控制台输出过滤定制（排除专用 `"Data"` 标签，恢复 `LOG_RAW` 控制台输出） |
 | `rt-thread/components/fal/samples/porting/fal_cfg.h` | STM32F407 片内 Flash + W25Q01 外置 Flash 的 FAL 分区表（`bl`、`app`、`paras`、`download`、`factory`、`system`、`filesystem`） |
-| `rt-thread/components/fal/samples/porting/fal_flash_sfud_port.c` | `init()`/`read()`/`write()`/`erase()` 在 SFUD 设备缺失或未初始化以及 `sfud_read()` 失败时返回 `-1`，避免 `assert()` 死循环；保留 `rt_hw_app_vector_reconfig()` 重定向中断向量表 |
+| `rt-thread/components/fal/samples/porting/fal_flash_sfud_port.c` | `init()` 检查 `sfud_dev == NULL \|\| !sfud_dev->init_ok` 并返回 `-1`；`read()`/`write()`/`erase()` 在设备缺失/未初始化以及 `sfud_read()`/`sfud_write()`/`sfud_erase()` 返回非 `SFUD_SUCCESS` 时返回 `-1`，避免 `assert()` 死循环；保留 `rt_hw_app_vector_reconfig()` 重定向中断向量表 |
 | `packages/qpc-latest/ports/rt-thread/qf_port.h` | QP/C 移植层临界区改为开关中断（`rt_hw_interrupt_disable`/`enable`），补 `NOTE3` 说明，并添加 `#ifdef Q_NASSERT` 编译期 `#error` 守卫 |
 | `packages/qpc-latest/ports/rt-thread/qf_port.c` | `QActive_post_()`/`QActive_postLIFO_()` 中将 `rt_mb_send`/`rt_mb_urgent` 移入临界区消除 `nFree`/`refCtr` 竞态，满队列分支使用 `Q_ERROR_CRIT_(510)` |
 | `packages/qpc-latest/ports/rt-thread/qf_hooks.c` | `Q_onAssert()` 增加防重入保护，无条件先经 `rt_kprintf` 输出断言位置，非重入且线程调度可用上下文再经 ulog 落盘，落盘后锁调度再进入断言死循环以确保看门狗按预期复位 |

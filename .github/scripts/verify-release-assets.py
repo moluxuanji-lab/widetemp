@@ -17,14 +17,9 @@ if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
 from ota_image import (  # noqa: E402
-    APP_MAX_RAW_SIZE,
     APP_PARTITION_SIZE,
-    BOOT_PARTITION_SIZE,
     RBL_HEADER_SIZE,
     SLOTS,
-    STM32F407_SRAM_END,
-    STM32F407_SRAM_START,
-    STM32F407_VECTOR_TABLE_MIN_SIZE,
     firmware_image_problems,
 )
 

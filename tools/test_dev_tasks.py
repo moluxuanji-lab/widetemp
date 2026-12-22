@@ -506,6 +506,12 @@ class FirmwareArtifacts(unittest.TestCase):
                     attach.image_digest(keil, target, keil=True)
 
     def test_wrong_slot_ranges_truncation_reset_vector_and_missing_symbols(self):
+        import sys
+        scripts_dir = str(ROOT / ".github" / "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import ota_image
+        self.assertEqual(attach.SLOTS, ota_image.SLOTS)
         self.assertEqual(attach.SLOTS["application"], (0x08020000, 0x0807FFA0))
         raw, _ = self.fixture("application")
         with self.assertRaises(ValueError):

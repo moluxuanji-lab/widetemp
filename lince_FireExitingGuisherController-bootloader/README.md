@@ -14,7 +14,7 @@
 ### 位于 `applications/` 的定制代码
 
 - `applications/boot_ota_policy.c` / `applications/boot_ota_policy.h`：Bootloader 端纯 C11 OTA 策略与校验模块（IEEE CRC-32、QuickLZ 无加密 RBL 头校验、`part_name == "app"` 与 `raw_size <= app_part->len - 96` 边界校验、`align8(file_size) + 4` 擦除长度计算、`download` 分区释放前审计、`.rbl` 确定性文件名选择与 `.done` 路径格式化），支持主机端单元测试。
-- `applications/app_ota.c`：外置 NOR (`W25Q01`) 不可用时跳过 OTA 并直接调用 `qbt_jump_to_app()`；USB 挂载同时兼容 `ud0-0` 与 `udisk0` 并校验挂载点设备归属（含启动重试与超时日志）；按字典序依次尝试 `.rbl` 候选（被拒候选跳过且不修改文件）；擦写 `download` 前完成完整 RBL 头 + 载荷 CRC-32 校验，失败清理擦除检查返回值并重试一次；擦除长度覆盖 QBoot 释放标记；成功后重命名为 `.done` 防止重复刷写；退出前以失败关闭（fail-closed）策略审计 `download` 分区头部，读/擦除均重试 3 次，无法清除非法镜像时直接跳转应用以阻断 QBoot 释放。
+- `applications/app_ota.c`：外置 NOR (`W25Q01`) 不可用时跳过 OTA 并调用 `jump_to_app_or_reset()`；USB 挂载同时兼容 `ud0-0` 与 `udisk0` 并校验挂载点设备归属（含启动重试与超时日志）；按字典序依次尝试 `.rbl` 候选（被拒候选跳过且不修改文件，达到 16 候选上限输出告警）；擦写 `download` 前完成完整 RBL 头 + 载荷 CRC-32 校验，失败清理擦除检查返回值并重试一次；擦除长度覆盖 QBoot 释放标记；成功后重命名为 `.done` 防止重复刷写；退出前以失败关闭（fail-closed）策略审计 `download` 分区头部，读/擦除均重试 3 次，无法清除非法镜像时调用 `jump_to_app_or_reset()`（若 `qbt_jump_to_app()` 因应用向量无效返回，则延时 3000 ms 并执行 `rt_hw_cpu_reset()` 及兜底死循环），确保 `qboot.c:1237` 释放路径不可达。
 
 ### 第三方目录就地改动清单
 
@@ -22,7 +22,7 @@
 | --- | --- |
 | `packages/qboot-latest/src/qboot.c` | 保留 `widetemp_boot_version` 锚点供应用读取实际 Bootloader 版本 |
 | `rt-thread/components/fal/samples/porting/fal_cfg.h` | STM32F407 片内 Flash + W25Q01 外置 Flash 的 FAL 分区表（须与应用工程完全一致） |
-| `rt-thread/components/fal/samples/porting/fal_flash_sfud_port.c` | `init()`/`read()`/`write()`/`erase()` 在 SFUD 设备缺失或未初始化以及 `sfud_read()` 失败时返回 `-1`，避免 `assert()` 死循环 |
+| `rt-thread/components/fal/samples/porting/fal_flash_sfud_port.c` | `init()` 检查 `sfud_dev == NULL \|\| !sfud_dev->init_ok` 并返回 `-1`；`read()`/`write()`/`erase()` 在设备缺失/未初始化以及 `sfud_read()`/`sfud_write()`/`sfud_erase()` 返回非 `SFUD_SUCCESS` 时返回 `-1`，避免 `assert()` 死循环 |
 
 ### 工程根目录手工维护配置
 

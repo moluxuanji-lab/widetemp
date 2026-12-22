@@ -4,6 +4,8 @@
 #include <string.h>
 
 #include "boot_ota_policy.h"
+#include "boot_rtconfig_host.h"
+#include "boot_macros.inc"
 
 #define CHECK(expr)                                                                 \
     do                                                                              \
@@ -17,15 +19,12 @@
 
 typedef int rt_err_t, rt_bool_t, ml_bool;
 typedef void *rt_device_t;
-enum { RT_FALSE = 0, RT_TRUE = 1, RT_ERROR = 1, RT_EOK = 0, FILE_BUFF_SIZE = 4096 };
+enum { RT_FALSE = 0, RT_TRUE = 1, RT_ERROR = 1, RT_EOK = 0 };
 #define RT_NULL NULL
 #define LOG_E(...) ((void)0)
 #define LOG_I(...) ((void)0)
 #define LOG_W(...) ((void)0)
 #define rt_kprintf(...) ((void)printf(__VA_ARGS__))
-#define DOWNLOAD_PART "download"
-#define APP_PART "app"
-#define EXPECTED_PROD_CODE "00010000000020250428"
 #define LOAD_LED 1
 
 static struct dfs_filesystem { rt_device_t dev_id; } mount, *lookup;

@@ -7,6 +7,7 @@
  */
 
 #include <rtthread.h>
+#include <rthw.h>
 #include <rtdevice.h>
 #include <dfs.h>
 #include <dfs_fs.h>
@@ -51,14 +52,16 @@
 #include "dev_led.h"
 #include "boot_ota_policy.h"
 
+#define CPU_ID_BASE_ADDR            (u32*)(0x1FFF7A10)
+
 #define DOWNLOAD_PART               QBOOT_DOWNLOAD_PART_NAME
 #define APP_PART                    QBOOT_APP_PART_NAME
 #define FILE_BUFF_SIZE              (4*1024)
-#define CPU_ID_BASE_ADDR            (u32*)(0x1FFF7A10)
 #define UDISK_MOUNT_RETRY_MAX       8U
 #define UDISK_MOUNT_RETRY_DELAY_MS  250U
 #define UDISK_MAX_RBL_CANDIDATES    16U
 #define AUDIT_IO_RETRY_MAX          3U
+#define FAIL_STOP_REBOOT_DELAY_MS   3000U
 
 #ifdef QBOOT_USING_PRODUCT_CODE
 #define EXPECTED_PROD_CODE          QBOOT_PRODUCT_CODE
@@ -483,6 +486,29 @@ _exit:
     return ret;
 }
 
+static void jump_to_app_or_reset(const char *reason)
+{
+    qbt_jump_to_app();
+
+    /*
+     * qbt_jump_to_app() only returns when the app vector table is empty or
+     * invalid (qboot_stm32.c:160-164). Never return to qboot.c:1237, which
+     * ignores user_func()'s return value and would fall through into
+     * qbt_release_from_part(QBOOT_DOWNLOAD_PART_NAME, true).
+     */
+    LOG_E("%s; no legitimate application to jump to, resetting in %lu ms",
+          reason, (unsigned long)FAIL_STOP_REBOOT_DELAY_MS);
+    rt_thread_mdelay(FAIL_STOP_REBOOT_DELAY_MS);
+    rt_hw_cpu_reset();
+
+#ifndef BOOT_OTA_HOST_TEST
+    for (;;)
+    {
+        rt_thread_mdelay(1000U);
+    }
+#endif
+}
+
 int fw_from_udisk(void)
 {
     static char fw_path[128];
@@ -491,13 +517,14 @@ int fw_from_udisk(void)
     static char last_name[128];
     const char *scan_dir;
     rt_uint32_t tried = 0;
+    rt_bool_t loaded = RT_FALSE;
 
     if (!is_nor_flash_ready())
     {
         LOG_W("External NOR flash (%s) unavailable; jumping directly to app",
               FAL_USING_NOR_FLASH_DEV_NAME);
-        qbt_jump_to_app();
-        return 0;
+        jump_to_app_or_reset("External NOR flash unavailable");
+        return -RT_ERROR;
     }
 
     if (wait_for_udisk_mount() == RT_EOK)
@@ -528,12 +555,19 @@ int fw_from_udisk(void)
             {
                 LOG_I("Firmware load OK: %s", fw_path);
                 mark_rbl_file_done(fw_path, done_path, sizeof(done_path));
+                loaded = RT_TRUE;
                 break;
             }
 
             LOG_E("Firmware load FAILED: %s; skipping without modifying file", fw_path);
             rt_strncpy(last_name, cand_name, sizeof(last_name) - 1U);
             last_name[sizeof(last_name) - 1U] = '\0';
+        }
+
+        if (!loaded && tried >= UDISK_MAX_RBL_CANDIDATES)
+        {
+            LOG_W("Reached %lu .rbl candidate limit in %s; stopping USB OTA scan",
+                  (unsigned long)UDISK_MAX_RBL_CANDIDATES, scan_dir);
         }
     }
     else
@@ -547,13 +581,14 @@ int fw_from_udisk(void)
      * QBoot invokes user_func() (qboot.c:1233-1235) immediately before
      * qbt_release_from_part(QBOOT_DOWNLOAD_PART_NAME, true) (qboot.c:1237) and
      * ignores user_func()'s return value. Keep audit_download_partition() in
-     * this hook and fail closed via qbt_jump_to_app() if a bad header cannot
-     * be read or cleared.
+     * this hook and fail closed via jump_to_app_or_reset() (which resets and
+     * halts if qbt_jump_to_app() returns on an invalid/empty app) so
+     * qboot.c:1237 is unreachable when a bad header cannot be read or cleared.
      */
     if (audit_download_partition() != RT_EOK)
     {
         LOG_E("Download partition audit failed closed; blocking release and jumping to app");
-        qbt_jump_to_app();
+        jump_to_app_or_reset("Download partition audit failed closed");
         return -RT_ERROR;
     }
     return 0;

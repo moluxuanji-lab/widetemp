@@ -1170,6 +1170,24 @@ class PackageOta(unittest.TestCase):
                     package_ota.validate_application_firmware(image)
                 self.assertIn(message, str(ctx.exception))
 
+    def test_package_and_verifier_reject_same_invalid_images(self):
+        cases = (
+            (build_image(APP_BASE, size=APP_MAX_RAW + 1), "96-byte QBoot tail fw_info", "exceeds partition limit"),
+            (build_image(APP_BASE, size=VECTOR_TABLE_MIN - 1), "too short for an STM32F407 vector table", "too short for an STM32F407 vector table"),
+            (build_image(APP_BASE, sp=0x20000000), "invalid initial stack pointer in vector table: 0x20000000", "invalid initial stack pointer: 0x20000000"),
+            (build_image(APP_BASE, reset=APP_BASE + 0x11), "invalid Reset_Handler vector: 0x08020011", "invalid Reset_Handler vector: 0x08020011"),
+        )
+        for image, pkg_msg, ver_msg in cases:
+            with self.subTest(pkg_msg=pkg_msg), tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises(ValueError) as ctx:
+                    package_ota.validate_application_firmware(image)
+                self.assertIn(pkg_msg, str(ctx.exception))
+                root = Path(tmp)
+                (root / "application.bin").write_bytes(image)
+                (root / "bootloader.bin").write_bytes(build_image(BOOT_BASE, size=512, seed=9))
+                problems = verify.check_firmware_images(root)
+                self.assertTrue(any(ver_msg in p for p in problems), f"Expected {ver_msg!r} in {problems!r}")
+
     def test_package_roundtrip_passes_verifier(self):
         has_cc = any(shutil.which(c) for c in (os.environ.get("CC") or "", "gcc", "cc") if c)
         if not has_cc and not (ROOT / ".widetemp-tools" / "mingw" / "gcc.exe").is_file():
