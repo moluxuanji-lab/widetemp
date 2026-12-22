@@ -8,6 +8,7 @@
 
 #include <rtdevice.h>
 #include <dfs.h>
+#include <dfs_fs.h>
 #ifdef DFS_USING_POSIX
 #include <unistd.h>
 #include <fcntl.h>
@@ -27,7 +28,7 @@ Q_DEFINE_THIS_FILE
 #define DBG_LVL     DBG_INFO
 #include <rtdbg.h>
 
-/* USB Éè±¸Ãû */
+/* USB è®¾å¤‡å */
 #ifndef USB_DEV_NAME
 #define USB_DEV_NAME    "ud0-0"
 #endif
@@ -56,41 +57,27 @@ QActive * const AO_LogXfer = &LogXfer_inst.super;
 static QState logxfer_initial(LogXfer *me, QEvt const * const e);
 static QState logxfer_active(LogXfer *me, QEvt const * const e);
 
-/* ======================== LED ¿ØÖÆ¸¨Öúº¯Êý ======================== */
+/* ======================== LED æŽ§åˆ¶è¾…åŠ©å‡½æ•° ======================== */
 static void Status_led_ctr(uint8_t chx, uint16_t onT, uint16_t offT) {
     if (AO_Led == RT_NULL || AO_Led->prio == 0) {
         LOG_E("Error: AO_Led not ready\n");
         return;
     }
     LedCtrlEvt *evt = Q_NEW(LedCtrlEvt, LED_CTRL_SIG);
-    if (evt != RT_NULL) {
-        evt->chx = chx;
-        evt->onTime_ms = onT;
-        evt->offTime_ms = offT;
-        QACTIVE_POST(AO_Led, &evt->super, AO_LogXfer);
-    }
+    evt->chx = chx;
+    evt->onTime_ms = onT;
+    evt->offTime_ms = offT;
+    QACTIVE_POST(AO_Led, &evt->super, AO_LogXfer);
 }
 
 /* ======================== Worker helpers ======================== */
 static ml_bool check_is_mounted(const char *mount_point) {
-    struct statfs sfs_root, sfs_mp;
-    
-    if (rt_device_find(USB_DEV_NAME) == RT_NULL) return RT_FALSE;
-    
-//    if (statfs("/", &sfs_root) != 0) return RT_FALSE;
-//    if (statfs(mount_point, &sfs_mp) != 0) return RT_FALSE;
+    rt_device_t disk = rt_device_find(USB_DEV_NAME);
+    if (disk == RT_NULL) return RT_FALSE;
 
-//    LOG_D("[Check] Root Blks: %d, USB Blks: %d", sfs_root.f_blocks, sfs_mp.f_blocks);
-//    
-//    if (sfs_mp.f_blocks == 0 || sfs_mp.f_bsize == 0) {
-//        LOG_W("[Check] Invalid FS stats (Zero blocks)");
-//        return RT_FALSE;
-//    }
-//    
-//    if (sfs_root.f_blocks < sfs_mp.f_blocks) return RT_TRUE;
-//    if (sfs_root.f_bfree != sfs_mp.f_bfree) return RT_TRUE;
-
-    return RT_TRUE;
+    /* A failed USB mount leaves a normal directory on the root filesystem. */
+    struct dfs_filesystem *fs = dfs_filesystem_lookup(mount_point);
+    return fs != RT_NULL && fs->dev_id == disk;
 }
 
 static int write_all(int fd, const void *buf, rt_size_t len) {
@@ -128,6 +115,11 @@ static int file_copy_worker(LogXfer *me, const char *src, const char *dst, ml_bo
     sfd = open(src, O_RDONLY);
     if (sfd < 0) return -RT_ERROR;
 
+    if (!check_is_mounted(UDISK_MOUNTPOINT)) {
+        close(sfd);
+        me->abort = RT_TRUE;
+        return -RT_EINTR;
+    }
     dfd = open(dst, O_CREAT | O_WRONLY | O_TRUNC, 0666);
     if (dfd < 0) {
         close(sfd);
@@ -202,27 +194,23 @@ static void copy_logs_worker(LogXfer *me) {
     copy_one_set(me, "data", 96, RT_TRUE);
 }
 
-/* ======================== Worker thread (¶¯Ì¬´´½¨) ======================== */
+/* ======================== Worker thread (åŠ¨æ€åˆ›å»º) ======================== */
 static void logxfer_worker(void *p) {
     LogXfer *me = (LogXfer *)p;
     
     LOG_D("worker start");
     copy_logs_worker(me);
     
-    /* ·¢ËÍÍê³ÉÊÂ¼þ */
+    /* å‘é€å®Œæˆäº‹ä»¶ */
     LogXferDoneEvt *e = Q_NEW(LogXferDoneEvt, LOG_XFER_DONE_SIG);
-    if (e) {
-        e->ok = me->ok_cnt;
-        e->fail = me->fail_cnt;
-        e->bytes = me->bytes_cnt;
-        e->aborted = me->abort ? 1u : 0u;
-        QACTIVE_POST(AO_LogXfer, &e->super, RT_NULL);
-    } else {
-        LOG_W("worker done OOM");
-    }
+    e->ok = me->ok_cnt;
+    e->fail = me->fail_cnt;
+    e->bytes = me->bytes_cnt;
+    e->aborted = me->abort ? 1u : 0u;
+    QACTIVE_POST(AO_LogXfer, &e->super, RT_NULL);
     
     LOG_D("worker exit");
-    /* Ïß³ÌÖ´ÐÐÍê×Ô¶¯Ïú»Ù */
+    /* çº¿ç¨‹æ‰§è¡Œå®Œè‡ªåŠ¨é”€æ¯ */
 }
 
 static ml_bool start_copy_worker(LogXfer *me) {
@@ -293,7 +281,7 @@ static QState logxfer_active(LogXfer *me, QEvt const * const e) {
             if (evt->code != BUTTON_MUIL) {
                 return Q_HANDLED();
             }
-            if (!me->connected) {
+            if (!me->connected || !check_is_mounted(UDISK_MOUNTPOINT)) {
                 LOG_D("USB not connected");
                 return Q_HANDLED();
             }
@@ -374,7 +362,7 @@ static void logxfer_cmd_status(LogXfer *me) {
        rt_kprintf("          %s -> %s\n", me->src, me->dst);
    }
    
-   /* ÁÐ³öÈÕÖ¾ÎÄ¼þ */
+   /* åˆ—å‡ºæ—¥å¿—æ–‡ä»¶ */
    DIR *dir = opendir("/log");
    if (dir == RT_NULL) {
        rt_kprintf("[Log] Cannot open /log\n");

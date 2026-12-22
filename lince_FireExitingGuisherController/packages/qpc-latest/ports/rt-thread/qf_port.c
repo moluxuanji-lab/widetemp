@@ -137,7 +137,7 @@ bool QActive_post_(QActive * const me, QEvt const * const e,
         }
         else {
             status = false; /* cannot post */
-            Q_ERROR_ID(510); /* must be able to post the event */
+            Q_ERROR_CRIT_(510); /* must be able to post the event */
         }
     }
     else if (nFree > (QEQueueCtr)margin) {
@@ -163,12 +163,13 @@ bool QActive_post_(QActive * const me, QEvt const * const e,
             QEvt_refCtr_inc_(e); /* increment the reference counter */
         }
 
+        /* Keep mailbox enqueue atomic with nFree check and refCtr increment;
+         * rt_mb_send uses timeout=0 and PendSV stays pended until QF_CRIT_X_(). */
+        rt_err_t const mb_err = rt_mb_send(&me->eQueue, (rt_ubase_t)e);
         QF_CRIT_X_();
 
         /* posting to the RT-Thread message queue must succeed */
-        Q_ALLEGE_ID(520,
-            rt_mb_send(&me->eQueue, (rt_ubase_t)e)
-            == RT_EOK);
+        Q_ALLEGE_ID(520, mb_err == RT_EOK);
     }
     else {
 
@@ -205,12 +206,12 @@ void QActive_postLIFO_(QActive * const me, QEvt const * const e) {
         QEvt_refCtr_inc_(e); /* increment the reference counter */
     }
 
+    /* Keep urgent mailbox enqueue atomic with refCtr increment. */
+    rt_err_t const mb_err = rt_mb_urgent(&me->eQueue, (rt_ubase_t)e);
     QF_CRIT_X_();
 
     /* LIFO posting must succeed */
-    Q_ALLEGE_ID(610,
-        rt_mb_urgent(&me->eQueue, (rt_ubase_t)e)
-        == RT_EOK);
+    Q_ALLEGE_ID(610, mb_err == RT_EOK);
 }
 /*..........................................................................*/
 QEvt const *QActive_get_(QActive * const me) {

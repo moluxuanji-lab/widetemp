@@ -5,327 +5,307 @@
  * Date           Author        Version     Notes
  * 2026-01-12     moluxuanji    1.0.0       first version
  * 
- * ϵͳ�����ļ�
- * �����ģ���Ĭ�����ò�������ͨ�� -D ����ѡ���
+ * 系统配置文件
+ * 定义各模块的默认配置参数，可通过 -D 编译选项覆盖
  */
 
 #ifndef __CONFIG_H
 #define __CONFIG_H
 
-/* ͨ�����Ͷ��� */
-typedef uint8_t ml_bool;            /* �������� */
-typedef uint8_t ml_enum;            /* ö������ */
+/* 通用类型定义 */
+typedef uint8_t ml_bool;            /* 布尔类型 */
+typedef uint8_t ml_enum;            /* 枚举类型 */
 
-/* �����汾�ţ���ʽ VVMMPP��V=���汾, M=�ΰ汾, P=������*/
-#define SOFT_VERSION                    100U
+/* 客户冻结/业务交互基线版本（BMS 协议：0-255，实际版本 = val * 0.1；10U 表示 1.0）*/
+#define SW_BASELINE_VER                 10U
+/* 内部迭代版本（上位机维护寄存器 0x0005，uint16_t 范围 0..65535）*/
+#define SW_REVISION                     10000U
 
-/* ======================== INPUT ����ģ������ ======================== */
+/* ======================== INPUT 输入模块配置 ======================== */
 #ifndef INPUT_DEF_QUEUE_SIZE
-#define INPUT_DEF_QUEUE_SIZE            16U         /* �¼����д�С */
+#define INPUT_DEF_QUEUE_SIZE            16U         /* 事件队列大小 */
 #endif
 
 #ifndef INPUT_DEF_STACK_SIZE
-#define INPUT_DEF_STACK_SIZE            1024U       /* �߳�ջ��С���ֽڣ�*/
+#define INPUT_DEF_STACK_SIZE            1024U       /* 线程栈大小（字节）*/
 #endif
 
 #ifndef INPUT_DEF_PRIORITY
-#define INPUT_DEF_PRIORITY              19U         /* �߳����ȼ�����ֵԽС���ȼ�Խ�ߣ�*/
+#define INPUT_DEF_PRIORITY              19U         /* 线程优先级（数值越小优先级越高）*/
 #endif
 
 #ifndef INPUT_DEF_SCAN_MS
-#define INPUT_DEF_SCAN_MS               10U         /* ����ɨ�����ڣ�ms��*/
+#define INPUT_DEF_SCAN_MS               10U         /* 输入扫描周期（ms）*/
 #endif
 
-/* ======================== LED ��ʾģ������ ======================== */
+/* ======================== LED 显示模块配置 ======================== */
 #ifndef LED_DEF_QUEUE_SIZE
-#define LED_DEF_QUEUE_SIZE              16U         /* �¼����д�С */
+#define LED_DEF_QUEUE_SIZE              16U         /* 事件队列大小 */
 #endif
 
 #ifndef LED_DEF_STACK_SIZE
-#define LED_DEF_STACK_SIZE              1024U       /* �߳�ջ��С���ֽڣ�*/
+#define LED_DEF_STACK_SIZE              1024U       /* 线程栈大小（字节）*/
 #endif
 
 #ifndef LED_DEF_PRIORITY
-#define LED_DEF_PRIORITY                18U         /* �߳����ȼ� */
+#define LED_DEF_PRIORITY                18U         /* 线程优先级 */
 #endif
 
 #ifndef LED_REFRESH_MS
-#define LED_REFRESH_MS                  50U         /* LED ˢ�����ڣ�ms��*/
+#define LED_REFRESH_MS                  50U         /* LED 刷新周期（ms）*/
 #endif
 
 #ifndef LED_DEF_HW_WAIT_MS
-#define LED_DEF_HW_WAIT_MS              3U          /* 595 ����ȴ�ʱ�䣨ms��*/
+#define LED_DEF_HW_WAIT_MS              3U          /* 595 锁存等待时间（ms）*/
 #endif
 
-/* ======================== CAN ����ģ������ ======================== */
+/* ======================== CAN 总线模块配置 ======================== */
 #ifndef CAN_DEF_STACK_SIZE
-#define CAN_DEF_STACK_SIZE              1024U       /* �߳�ջ��С���ֽڣ�*/
+#define CAN_DEF_STACK_SIZE              1024U       /* 线程栈大小（字节）*/
 #endif
 
 #ifndef CAN_DEF_PRIORITY
-#define CAN_DEF_PRIORITY                17U         /* �߳����ȼ� */
+#define CAN_DEF_PRIORITY                17U         /* 线程优先级 */
 #endif
 
 #ifndef CAN_DEF_QUEUE_SIZE
-#define CAN_DEF_QUEUE_SIZE              32U         /* �¼����д�С */
+#define CAN_DEF_QUEUE_SIZE              32U         /* 事件队列大小 */
 #endif
 
 #ifndef CAN_DEF_BAUD
-#define CAN_DEF_BAUD                    (CAN250kBaud) /* Ĭ�ϲ����� 250kbps */
+#define CAN_DEF_BAUD                    (CAN250kBaud) /* 默认波特率 250kbps */
 #endif
 
 #ifndef CAN_DEF_MODE
-#define CAN_DEF_MODE                    (RT_CAN_MODE_NORMAL) /* Ĭ�Ϲ���ģʽ */
+#define CAN_DEF_MODE                    (RT_CAN_MODE_NORMAL) /* 默认工作模式 */
 #endif
 
 #ifndef CAN_DEF_FILTER_ITEM
 #define CAN_DEF_FILTER_ITEM             {                                           \
                                             {0x1000FE01, 1, 0, 0, 0xFFFFFFF0, -1,}, \
                                             {0x10FE0000, 1, 0, 1, 0x10FF0000, -1,}, \
-                                        }                                           /* Ĭ�Ϲ��˹��� */
+                                        }                                           /* 默认过滤规则 */
 #endif
 
 #ifndef CAN_DEF_FILTER_MAX
-#define CAN_DEF_FILTER_MAX              28U         /* �����˱���Ŀ�� */
+#define CAN_DEF_FILTER_MAX              28U         /* 最大过滤表条目数 */
 #endif
 
-/* ======================== DETECTOR ̽����ģ������ ======================== */
+/* ======================== DETECTOR 探测器模块配置 ======================== */
 #ifndef DETECTOR_DEF_NUM
-#define DETECTOR_DEF_NUM                8U          /* ̽�������� */
+#define DETECTOR_DEF_NUM                8U          /* 探测器数量 */
 #endif
 
 #ifndef DETECTOR_DEF_STACK_SIZE
-#define DETECTOR_DEF_STACK_SIZE         1024U       /* �߳�ջ��С���ֽڣ�*/
+#define DETECTOR_DEF_STACK_SIZE         1024U       /* 线程栈大小（字节）*/
 #endif
 
 #ifndef DETECTOR_DEF_QUEUE_SIZE
-#define DETECTOR_DEF_QUEUE_SIZE         16U         /* �¼����д�С */
+#define DETECTOR_DEF_QUEUE_SIZE         16U         /* 事件队列大小 */
 #endif
 
 #ifndef DETECTOR_DEF_PRIORITY
-#define DETECTOR_DEF_PRIORITY           16U         /* �߳����ȼ� */
+#define DETECTOR_DEF_PRIORITY           16U         /* 线程优先级 */
 #endif
 
 #ifndef DETECTOR_REQ_INTERVAL_MS
-#define DETECTOR_REQ_INTERVAL_MS        100U        /* ��ѯ��������ms��*/
+#define DETECTOR_REQ_INTERVAL_MS        100U        /* 轮询请求间隔（ms）*/
 #endif
 
 #ifndef DETECTOR_CHECK_STATUS_MS
-#define DETECTOR_CHECK_STATUS_MS        500U        /* ״̬������ڣ�ms��*/
+#define DETECTOR_CHECK_STATUS_MS        500U        /* 状态检查周期（ms）*/
 #endif
 
-/* ======================== BMS ��ع���ϵͳģ������ ======================== */
+/* ======================== BMS 电池管理系统模块配置 ======================== */
 
 #ifndef BMS_OFFLINE_TIMEOUT_MS
-#define BMS_OFFLINE_TIMEOUT_MS          1500        /* BMS���ճ�ʱʱ�� */
+#define BMS_OFFLINE_TIMEOUT_MS          1500        /* BMS接收超时时间 */
 #endif
 
 #ifndef BMS_PACK_VALID_MAX_TEMP
-#define BMS_PACK_VALID_MAX_TEMP         200U        /* ��ذ���Ч�¶����ֵ */
+#define BMS_PACK_VALID_MAX_TEMP         200U        /* 电池包有效温度最大值 */
 #endif
 
 #ifndef BMS_DEF_STACK_SIZE
-#define BMS_DEF_STACK_SIZE              1024U       /* �߳�ջ��С���ֽڣ�*/
+#define BMS_DEF_STACK_SIZE              1024U       /* 线程栈大小（字节）*/
 #endif
 
 #ifndef BMS_DEF_QUEUE_SIZE
-#define BMS_DEF_QUEUE_SIZE              16U         /* �¼����д�С */
+#define BMS_DEF_QUEUE_SIZE              16U         /* 事件队列大小 */
 #endif
 
 #ifndef BMS_DEF_PRIORITY
-#define BMS_DEF_PRIORITY                15U         /* �߳����ȼ� */
+#define BMS_DEF_PRIORITY                15U         /* 线程优先级 */
 #endif
 
 #ifndef BMS_INIT_MS
-#define BMS_INIT_MS                     10000U      /* ��ʼ��ʱ�䣨ms��*/
+#define BMS_INIT_MS                     10000U      /* 初始化时间（ms）*/
 #endif
 
 #ifndef BMS_REQ_INTERVAL_MS
-#define BMS_REQ_INTERVAL_MS             200U        /* ��ѯ��������ms��*/
+#define BMS_REQ_INTERVAL_MS             200U        /* 轮询请求间隔（ms）*/
 #endif
 
 #ifndef BMS_CHECK_STATUS_MS
-#define BMS_CHECK_STATUS_MS             500U        /* ״̬������ڣ�ms��*/
+#define BMS_CHECK_STATUS_MS             500U        /* 状态检查周期（ms）*/
 #endif
 
-/* ======================== FIRE ������ģ������ ======================== */
+/* ======================== FIRE 灭火控制模块配置 ======================== */
 #ifndef FIRECTRL_DEF_STACK_SIZE
-#define FIRECTRL_DEF_STACK_SIZE         2048U       /* �߳�ջ��С���ֽڣ�*/
+#define FIRECTRL_DEF_STACK_SIZE         2048U       /* 线程栈大小（字节）*/
 #endif
 
 #ifndef FIRECTRL_DEF_QUEUE_SIZE
-#define FIRECTRL_DEF_QUEUE_SIZE         32U         /* �¼����д�С */
+#define FIRECTRL_DEF_QUEUE_SIZE         32U         /* 事件队列大小 */
 #endif
 
 #ifndef FIRECTRL_DEF_PRIORITY
-#define FIRECTRL_DEF_PRIORITY           14U         /* �߳����ȼ� */
+#define FIRECTRL_DEF_PRIORITY           14U         /* 线程优先级 */
 #endif
 
-/* --- ����ֵ���� --- */
+/* --- 火警阈值配置 --- */
 #ifndef FIRE_SMOKE_THRESH
-#define FIRE_SMOKE_THRESH               300U        /* �̸�Ԥ����ֵ */
+#define FIRE_SMOKE_THRESH               300U        /* 烟感预警阈值 */
 #endif
 
 #ifndef FIRE_LEVEL1_THRESH
-#define FIRE_LEVEL1_THRESH              80U         /* L1 ���¶���ֵ���棩*/
+#define FIRE_LEVEL1_THRESH              80U         /* L1 火警温度阈值（℃）*/
 #endif
 
 #ifndef FIRE_LEVEL2_THRESH
-#define FIRE_LEVEL2_THRESH              120U        /* L2 ���¶���ֵ���棩*/
+#define FIRE_LEVEL2_THRESH              120U        /* L2 火警温度阈值（℃）*/
 #endif
 
-/* --- �𾯶�ʱ���� --- */
+/* --- 火警定时配置 --- */
 #ifndef FIRE_LEVEL1_TIME
-#define FIRE_LEVEL1_TIME                10000U      /* L1 ��ȷ��ʱ�䣨ms��*/
+#define FIRE_LEVEL1_TIME                10000U      /* L1 火警确认时间（ms）*/
 #endif
 
 #ifndef FIRE_LEVEL2_TIME
-#define FIRE_LEVEL2_TIME                10000U      /* L2 ��ȷ��ʱ�䣨ms��*/
+#define FIRE_LEVEL2_TIME                10000U      /* L2 火警确认时间（ms）*/
 #endif
 
-#ifndef FIRE_LEVEL1_ACTION_TIME
-#define FIRE_LEVEL1_ACTION_TIME         30000U      /* L1 ������ʱʱ�䣨ms��*/
-#endif
-
-#ifndef FIRE_LEVEL2_ACTION_TIME
-#define FIRE_LEVEL2_ACTION_TIME         60000U      /* L2 ������ʱʱ�䣨ms��*/
-#endif
-
-#ifndef FIRE_LEVEL1_RETRY
-#define FIRE_LEVEL1_RETRY               30U         /* L1 �������Դ��� */
-#endif
-
-#ifndef FIRE_LEVEL2_RETRY
-#define FIRE_LEVEL2_RETRY               180U        /* L2 �������Դ��� */
-#endif
-
-#ifndef FIRE_FEEDBACK_TIME
-#define FIRE_FEEDBACK_TIME              3000U       /* ���ŷ�����ʱʱ�䣨ms��*/
-#endif
-
-#ifndef FIRE_RETRY_TIME
-#define FIRE_RETRY_TIME                 1000U       /* ���Լ��ʱ�䣨ms��*/
-#endif
-
-/* --- �𾯶���Ŀ������ --- */
-#ifndef FIRE_DELAY_TIME
-#define FIRE_DELAY_TIME                 0           /* ����ʱ��ms����0=����ʱ */
-#endif
-
-#ifndef FIRE_L1_TARGET_LEVEL
-#define FIRE_L1_TARGET_LEVEL            LEVEL_LOW   /* L1 Ŀ��Һλ */
-#endif
-
-#ifndef FIRE_L2_TARGET_LEVEL
-#define FIRE_L2_TARGET_LEVEL            LEVEL_EMPTY /* L2 Ŀ��Һλ */
-#endif
-
-/* ======================== STATUS ״̬����ģ������ ======================== */
+/* ======================== STATUS 状态管理模块配置 ======================== */
 #ifndef STATUS_DEF_QUEUE_SIZE
-#define STATUS_DEF_QUEUE_SIZE           16U         /* �¼����д�С */
+#define STATUS_DEF_QUEUE_SIZE           16U         /* 事件队列大小 */
 #endif
 
 #ifndef STATUS_DEF_STACK_SIZE
-#define STATUS_DEF_STACK_SIZE           1024U       /* �߳�ջ��С���ֽڣ�*/
+#define STATUS_DEF_STACK_SIZE           1024U       /* 线程栈大小（字节）*/
 #endif
 
 #ifndef STATUS_DEF_PRIORITY
-#define STATUS_DEF_PRIORITY             13U         /* �߳����ȼ� */
+#define STATUS_DEF_PRIORITY             13U         /* 线程优先级 */
 #endif
 
-/* ======================== LOG ��־ģ������ ======================== */
-/* --- ��־�洢 --- */
+/* ======================== LOG 日志模块配置 ======================== */
+/* --- 日志存储 --- */
 #ifndef LOGSTORE_DEF_STACK_SIZE
-#define LOGSTORE_DEF_STACK_SIZE         2048U       /* �洢�߳�ջ��С���ֽڣ�*/
+#define LOGSTORE_DEF_STACK_SIZE         2048U       /* 存储线程栈大小（字节）*/
 #endif
 
 #ifndef LOGSTORE_DEF_QUEUE_SIZE
-#define LOGSTORE_DEF_QUEUE_SIZE         16U         /* �洢�¼����д�С */
+#define LOGSTORE_DEF_QUEUE_SIZE         16U         /* 存储事件队列大小 */
 #endif
 
 #ifndef LOGSTORE_DEF_PRIORITY
-#define LOGSTORE_DEF_PRIORITY           12U         /* �洢�߳����ȼ� */
+#define LOGSTORE_DEF_PRIORITY           12U         /* 存储线程优先级 */
 #endif
 
 #ifndef LOG_DEF_STORE_MS
-#define LOG_DEF_STORE_MS                1000U       /* ��־��¼���ڣ�ms��*/
+#define LOG_DEF_STORE_MS                1000U       /* 日志记录周期（ms）*/
 #endif
 
-/* --- ��־���� --- */
+/* --- 日志导出 --- */
 #ifndef LOGXFER_DEF_STACK_SIZE
-#define LOGXFER_DEF_STACK_SIZE          2048U       /* �����߳�ջ��С���ֽڣ�*/
+#define LOGXFER_DEF_STACK_SIZE          2048U       /* 导出线程栈大小（字节）*/
 #endif
 
 #ifndef LOGXFER_DEF_QUEUE_SIZE
-#define LOGXFER_DEF_QUEUE_SIZE          16U         /* �����¼����д�С */
+#define LOGXFER_DEF_QUEUE_SIZE          16U         /* 导出事件队列大小 */
 #endif
 
 #ifndef LOGXFER_DEF_PRIORITY
-#define LOGXFER_DEF_PRIORITY            11U         /* �����߳����ȼ� */
+#define LOGXFER_DEF_PRIORITY            11U         /* 导出线程优先级 */
 #endif
 
 #ifndef LOG_COPY_BUF_SIZE
-#define LOG_COPY_BUF_SIZE               1024U       /* ��־������������С���ֽڣ�*/
+#define LOG_COPY_BUF_SIZE               1024U       /* 日志拷贝缓冲区大小（字节）*/
 #endif
 
-/* --- RTC ʱ�� --- */
+/* --- RTC 时钟 --- */
 #ifndef RTC_DEF_UNIX_TS
-#define RTC_DEF_UNIX_TS                 1767196800UL /* Ĭ��ʱ�����2026-01-01 00:00:00 UTC��*/
+#define RTC_DEF_UNIX_TS                 1767196800UL /* 默认时间戳（2026-01-01 00:00:00 UTC）*/
 #endif
 
 #ifndef RTC_SYNC_THRESHOLD
-#define RTC_SYNC_THRESHOLD              5U          /* RTC ͬ����ֵ���룩*/
+#define RTC_SYNC_THRESHOLD              5U          /* RTC 同步阈值（秒）*/
 #endif
 
 /* --- USB --- */
 #ifndef USB_POLL_MS
-#define USB_POLL_MS                     1000U       /* USB ��ѯ���ڣ�ms��*/
+#define USB_POLL_MS                     1000U       /* USB 轮询周期（ms）*/
 #endif
 
-/* ======================== CCU ͨ��ģ������ ======================== */
-#ifndef CCU_DEF_STACK_SIZE
-#define CCU_DEF_STACK_SIZE              2048U       /* �߳�ջ��С���ֽڣ�*/
-#endif
-
-#ifndef CCU_DEF_QUEUE_SIZE
-#define CCU_DEF_QUEUE_SIZE              16U         /* �¼����д�С */
-#endif
-
-#ifndef CCU_DEF_PRIORITY
-#define CCU_DEF_PRIORITY                10U         /* �߳����ȼ� */
-#endif
-
-#ifndef CCU_DEF_TX_PERIOD_MS
-#define CCU_DEF_TX_PERIOD_MS            1000U       /* �� 6A �������ڣ�ms��*/
-#endif
-
-#ifndef CCU_DEF_CHK_PERIOD_MS
-#define CCU_DEF_CHK_PERIOD_MS           500U        /* ��ʱ/���������ڣ�ms��*/
-#endif
-
-#ifndef CCU_DEF_RX_TIMEOUT_MS
-#define CCU_DEF_RX_TIMEOUT_MS           1500U       /* 6A ���ճ�ʱ��ms��*/
-#endif
-
-#ifndef CCU_DEF_TX_TIMEOUT_MS
-#define CCU_DEF_TX_TIMEOUT_MS           3000U       /* 6A ���ͳ�ʱ��ms��*/
-#endif
-
-/* ======================== PARAS ��������ģ������ ======================== */
+/* ======================== PARAS 参数管理模块配置 ======================== */
 #ifndef PARAS_DEF_STACK_SIZE
-#define PARAS_DEF_STACK_SIZE            1024U       /* �߳�ջ��С���ֽڣ�*/
+#define PARAS_DEF_STACK_SIZE            1024U       /* 线程栈大小（字节）*/
 #endif
 
 #ifndef PARAS_DEF_QUEUE_SIZE
-#define PARAS_DEF_QUEUE_SIZE            16U         /* �¼����д�С */
+#define PARAS_DEF_QUEUE_SIZE            16U         /* 事件队列大小 */
 #endif
 
 #ifndef PARAS_DEF_PRIORITY
-#define PARAS_DEF_PRIORITY              9U          /* �߳����ȼ� */
+#define PARAS_DEF_PRIORITY              9U          /* 线程优先级 */
+#endif
+
+/* Run pflash and Modbus at the same priority. Round-robin scheduling keeps
+ * status reads responsive during FlashDB writes, below the control AOs. */
+#ifndef FLASH_MODBUS_THREAD_PRIORITY
+#define FLASH_MODBUS_THREAD_PRIORITY    25U
 #endif
 
 #ifndef PARAS_DEF_TICK_MS
-#define PARAS_DEF_TICK_MS               60000U      /* ����ά�����ڣ�ms�� */
+#define PARAS_DEF_TICK_MS               60000U      /* 参数维护周期（ms） */
+#endif
+
+/* ======================== TFTP 与 OTA 服务模块配置 ======================== */
+#ifndef TFTP_SERVER_THREAD_STACK_SIZE
+#define TFTP_SERVER_THREAD_STACK_SIZE   3072U       /* TFTP 服务线程栈大小（字节）*/
+#endif
+
+#ifndef TFTP_SERVER_THREAD_PRIORITY
+#define TFTP_SERVER_THREAD_PRIORITY     27U         /* 低于全部控制 AO(9-23)与 pflash(25) */
+#endif
+
+#ifndef TFTP_SERVER_THREAD_TICK
+#define TFTP_SERVER_THREAD_TICK         20U         /* TFTP 服务线程时间片 */
+#endif
+
+#ifndef TFTP_FW_COPY_THREAD_STACK_SIZE
+#define TFTP_FW_COPY_THREAD_STACK_SIZE 4096U       /* 固件搬运线程栈大小（字节）*/
+#endif
+
+#ifndef TFTP_FW_COPY_THREAD_PRIORITY
+#define TFTP_FW_COPY_THREAD_PRIORITY    26U         /* 固件搬运线程优先级 */
+#endif
+
+#ifndef TFTP_FW_COPY_THREAD_TICK
+#define TFTP_FW_COPY_THREAD_TICK        10U         /* 固件搬运线程时间片 */
+#endif
+
+#ifndef TFTP_FW_COPY_BUF_SIZE
+#define TFTP_FW_COPY_BUF_SIZE           4096U       /* 固件搬运/校验缓冲区大小（字节）*/
+#endif
+
+#ifndef TFTP_AUTO_REBOOT_DELAY_MS
+#define TFTP_AUTO_REBOOT_DELAY_MS       1000U       /* 升级包写完后重启前延时（ms）*/
+#endif
+
+/* 须与 lince_FireExitingGuisherController-bootloader/rtconfig.h 的 QBOOT_PRODUCT_CODE 一致 */
+#ifndef TFTP_RBL_PRODUCT_CODE
+#define TFTP_RBL_PRODUCT_CODE           "00010000000020250428"
 #endif
 
 #endif /* __CONFIG_H */

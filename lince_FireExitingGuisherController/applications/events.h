@@ -302,32 +302,6 @@ typedef struct {
     uint8_t ch;  /* 通道号 */
 } FireValveEvt;
 
-/* ======================== CCU 通信事件 ======================== */
-
-/**
- * @brief CCU 命令事件
- * @note  收到 6A 命令时发布
- */
-typedef struct{
-    QEvt super;
-    uint8_t fire;                   /* 灭火命令 */
-    uint8_t reset;                  /* 复位命令 */
-    uint16_t sensorMask;            /* 探测器隔离位图 */
-} CcuCmdEvt;
-
-/**
- * @brief CCU 错误状态事件
- */
-typedef struct{
-    QEvt super;
-    /* ETH */
-    uint8_t offline :1;             /* e1 链路断开 */
-    uint8_t tx_err  :1;             /* e1 发送失败 */
-    uint8_t rx_err  :1;             /* e1 接收错误（含超时/帧格式错误）*/
-    uint8_t chk_err :1;             /* e1 校验失败 */
-    uint8_t res     :4;
-} CcuErrEvt;
-
 /* ======================== Status 状态管理事件 ======================== */
 
 /**

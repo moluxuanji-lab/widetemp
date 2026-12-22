@@ -7,6 +7,7 @@
 #include "maintenanceendpoint.h"
 
 #include <QFileDialog>
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <QHostAddress>
 #include <QDir>
@@ -20,12 +21,22 @@
 #include <QDialogButtonBox>
 #include <QScrollArea>
 #include <QSizePolicy>
+#include <stdexcept>
 
 static constexpr qint64 MAX_UPLOAD_BYTES   = 1 * 1024 * 1024; // 2MB
 static constexpr qint64 MAX_DOWNLOAD_BYTES = 1 * 1024 * 1024 * 1024; // 1GB
 
-TftpClientWidget::TftpClientWidget(QWidget *parent,quint16 serverPort)
+static QString transferDirectory(const QString &directory)
+{
+    const auto path = directory.isEmpty() ? QCoreApplication::applicationDirPath() : directory;
+    if (!QDir::isAbsolutePath(path))
+        throw std::invalid_argument("TFTP application directory must be absolute");
+    return path;
+}
+
+TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QString &applicationDirectory)
     : QWidget(parent)
+    , m_applicationDirectory(transferDirectory(applicationDirectory))
     , ui(new Ui::TftpClientWidget)
     , m_worker(new TftpClientWorker(this))
     , m_serverPort(serverPort)
@@ -100,8 +111,8 @@ TftpClientWidget::TftpClientWidget(QWidget *parent,quint16 serverPort)
     ui->cmbProgramType->clear();
     ui->cmbProgramType->addItem("出厂程序", "factory");
     ui->cmbProgramType->addItem("应用程序", "download");
-    QDir().mkpath(downloadDir());
-    ui->label_5->setText(tr("0 个文件，保存到目录：%1").arg(downloadDir()));
+    ui->label_5->setTextFormat(Qt::PlainText);
+    updateDownloadLocation();
 
 
 }
@@ -180,7 +191,7 @@ TftpClientWidget::~TftpClientWidget()
 
 QString TftpClientWidget::downloadDir() const
 {
-    const auto root=QDir(QDir::currentPath()).filePath(QStringLiteral("downloaded_logs"));
+    const auto root=QDir(m_applicationDirectory).filePath(QStringLiteral("downloaded_logs"));
     const auto target=m_logSelectionTarget.isNull() ? WidetempMaintenance::savedAddress() : m_logSelectionTarget;
     const QHostAddress legacy(QString::fromLatin1(WidetempMaintenance::Address));
     return target==legacy ? root : QDir(root).filePath(target.toString());
@@ -238,6 +249,16 @@ void TftpClientWidget::setTransferActive(bool active)
     }
 }
 
+bool TftpClientWidget::updateDownloadLocation(qsizetype count)
+{
+    const auto directory = downloadDir();
+    const bool ready = QDir().mkpath(directory);
+    ui->label_5->setText(ready
+        ? tr("%1 个文件，保存到目录：%2").arg(count).arg(directory)
+        : tr("无法创建日志目录：%1").arg(directory));
+    return ready;
+}
+
 void TftpClientWidget::on_btnStop_clicked()
 {
     if (!m_transferActive) return;
@@ -248,7 +269,7 @@ void TftpClientWidget::on_btnStop_clicked()
     m_downloadIndex = 0;
     m_lastKind = UiTransferKind::None;
     m_lastUploadTypeText.clear();
-    ui->label_5->setText(tr("0 个文件，保存到目录：%1").arg(downloadDir()));
+    updateDownloadLocation();
     ui->progressBar->setValue(0);
     setTransferActive(false);
     onLogMessage(tr("已取消传输"));
@@ -267,8 +288,13 @@ void TftpClientWidget::on_btnDownloadSelectedLog_clicked()
         m_selectedLogFileNames.clear();
         m_logSelectionTarget=QHostAddress{};
         m_downloadIndex=0;
-        ui->label_5->setText(tr("0 个文件，保存到目录：%1").arg(downloadDir()));
+        updateDownloadLocation();
         showResultTip(tr("维护目标 IP 已更改，请重新选择新设备的日志文件。"),false);
+        return;
+    }
+    if (!updateDownloadLocation(m_selectedLogFileNames.size())) {
+        onLogMessage(ui->label_5->text());
+        showResultTip(ui->label_5->text(), false);
         return;
     }
     if (m_downloadIndex < 0 || m_downloadIndex >= m_selectedLogFileNames.size())
@@ -293,10 +319,12 @@ void TftpClientWidget::onLogMessage(const QString &msg)
     const QString line = QString("%1) %2").arg(++m_logLineNo).arg(msg);
     ui->logText->append(line);
 
-    QFile logFile("data.log");
-    if (logFile.open(QIODevice::Append | QIODevice::Text)) {
-        logFile.write((line + "\n").toUtf8());
-        logFile.close();
+    const QDir logs(QDir(m_applicationDirectory).filePath(QStringLiteral("logs")));
+    QFile logFile(logs.filePath(QStringLiteral("data.log")));
+    const auto bytes = (line + "\n").toUtf8();
+    if (!logs.mkpath(QStringLiteral(".")) || !logFile.open(QIODevice::Append | QIODevice::Text)
+        || logFile.write(bytes) != bytes.size() || !logFile.flush()) {
+        ui->logText->append(tr("无法写入上位机日志：%1").arg(logFile.fileName()));
     }
 }
 
@@ -354,15 +382,19 @@ void TftpClientWidget::onTransferFinished(bool ok, const QString &reason)
             QStringList picked = showLogPickDialog(this, allNames);
             if (picked.isEmpty()) {
                 onLogMessage("未选择任何日志文件");
-                ui->label_5->setText(QString("0 个文件，保存到目录：%1").arg(downloadDir()));
+                updateDownloadLocation();
                 return;
             }
 
+            // The directory can become unavailable while the modal picker is open.
+            if (!updateDownloadLocation(picked.size())) {
+                m_logSelectionTarget = QHostAddress{};
+                onLogMessage(ui->label_5->text());
+                showResultTip(ui->label_5->text(), false);
+                return;
+            }
             m_selectedLogFileNames = picked;
             m_downloadIndex = 0;
-            ui->label_5->setText(QString("%1 个文件，保存到目录：%2")
-                                     .arg(m_selectedLogFileNames.size())
-                                     .arg(downloadDir()));
             onLogMessage(QString("已选择日志：%1").arg(m_selectedLogFileNames.join(", ")));
             showResultTip("索引读取完成，请点击“下载”开始", true);
             return;
@@ -385,6 +417,7 @@ void TftpClientWidget::onTransferFinished(bool ok, const QString &reason)
             return;
         }
         setTransferActive(false);
+        m_downloadIndex = 0;
         showResultTip(QString("日志下载完成，共%1个，保存到：%2")
                           .arg(m_selectedLogFileNames.size())
                           .arg(downloadDir()), true);
@@ -399,9 +432,12 @@ void TftpClientWidget::on_btnSelectFile_2_clicked()
     if (m_transferActive) return;
 
     m_logSelectionTarget=WidetempMaintenance::savedAddress();
-    if (!QDir().mkpath(downloadDir())) {
+    if (!updateDownloadLocation()) {
         m_selectedLogFileNames.clear();
-        showResultTip(tr("无法创建日志目录：%1").arg(downloadDir()),false);
+        m_downloadIndex = 0;
+        m_logSelectionTarget = QHostAddress{};
+        onLogMessage(ui->label_5->text());
+        showResultTip(ui->label_5->text(), false);
         return;
     }
     m_worker->setServer(m_logSelectionTarget,m_serverPort);

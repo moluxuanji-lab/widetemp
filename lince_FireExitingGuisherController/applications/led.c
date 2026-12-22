@@ -26,43 +26,43 @@ Q_DEFINE_THIS_FILE
 #define DBG_LVL     DBG_INFO
 #include <rtdbg.h>
 
-#define MATRIX_SIZE             4                       /**< LED¾ØÕóµÄ´óĞ¡£¨ĞĞÁĞÊı£© */
+#define MATRIX_SIZE             4                       /**< LEDçŸ©é˜µçš„å¤§å°ï¼ˆè¡Œåˆ—æ•°ï¼‰ */
 #define DISPLAY_8SG_5GR         0x00
 #define DISPLAY_7SG_6GR         0x01
 #define DEFAULT_DISPLAY_CTRL    {0x18,DISPLAY_7SG_6GR}
 
 #define MS_TO_REFRESHTICKS(ms) (((ms) + (LED_REFRESH_MS - 1U)) / LED_REFRESH_MS)
 
-/* ===================== ÁÁ¶È×ª»»²é±í ===================== */
-/* GRÕ¼¿Õ±È²é±í (0-15¼¶, bit-reversed) */
+/* ===================== äº®åº¦è½¬æ¢æŸ¥è¡¨ ===================== */
+/* GRå ç©ºæ¯”æŸ¥è¡¨ (0-15çº§, bit-reversed) */
 static const uint8_t gr_duty_tbl[16] = {
     0x00, 0x80, 0x40, 0xC0, 0x20, 0xA0, 0x60, 0xE0,
     0x10, 0x90, 0x50, 0xD0, 0x30, 0xB0, 0x70, 0xF0
 };
 
 /**
- * @brief °Ù·Ö±ÈÁÁ¶È×ª»»ÎªÓ²¼ş¼Ä´æÆ÷Öµ
- * @param percent ÁÁ¶È°Ù·Ö±È (0-100)
- * @return Ó²¼ş¼Ä´æÆ÷Öµ (GR_DUTY | SG_DUTY)
+ * @brief ç™¾åˆ†æ¯”äº®åº¦è½¬æ¢ä¸ºç¡¬ä»¶å¯„å­˜å™¨å€¼
+ * @param percent äº®åº¦ç™¾åˆ†æ¯” (0-100)
+ * @return ç¡¬ä»¶å¯„å­˜å™¨å€¼ (GR_DUTY | SG_DUTY)
  */
 static uint8_t bright_percent_to_hw(uint8_t percent)
 {
     if (percent > 100U) percent = 100U;
     
-    /* °Ù·Ö±È -> GR¼¶±ğ (0-15), ËÄÉáÎåÈë */
+    /* ç™¾åˆ†æ¯” -> GRçº§åˆ« (0-15), å››èˆäº”å…¥ */
     uint8_t gr_lvl = (uint8_t)((percent * 15U + 50U) / 100U);
     
-    /* SG ¹Ì¶¨ÎªÖĞ¼äÖµ£¬¼ò»¯¿ØÖÆ */
+    /* SG å›ºå®šä¸ºä¸­é—´å€¼ï¼Œç®€åŒ–æ§åˆ¶ */
     return gr_duty_tbl[gr_lvl] | LED_SG_DUTY4;
 }
 
-/* LED¿ØÖÆµÄÊı¾İ */
-static uint8_t const CMD_GRx[] = {0x08, 0x88, 0x48, 0xC8, 0X28, 0XA8};  /**< LEDÃüÁî */
+/* LEDæ§åˆ¶çš„æ•°æ® */
+static uint8_t const CMD_GRx[] = {0x08, 0x88, 0x48, 0xC8, 0X28, 0XA8};  /**< LEDå‘½ä»¤ */
 
 typedef struct {
-    uint8_t start_cmd;                /* ¶ÎÆğÊ¼µØÖ·ÃüÁî */
-    uint8_t len;                      /* Á¬ĞøÊı¾İ³¤¶È */
-    uint8_t data[MATRIX_SIZE];        /* ¶ÎÊı¾İ */
+    uint8_t start_cmd;                /* æ®µèµ·å§‹åœ°å€å‘½ä»¤ */
+    uint8_t len;                      /* è¿ç»­æ•°æ®é•¿åº¦ */
+    uint8_t data[MATRIX_SIZE];        /* æ®µæ•°æ® */
 } TxSeg;
 
 typedef struct{
@@ -82,9 +82,9 @@ typedef struct {
     Led_info info[LED_MAX];
     uint8_t dirtyMask;
     uint8_t ctrlDirty;
-    uint8_t bright;         /**< ´æ´¢µÄÊÇÓ²¼ş¼Ä´æÆ÷Öµ */
-    uint8_t brightPct;      /**< ´æ´¢µÄÊÇ°Ù·Ö±ÈÖµ (0-100) */
-    TxSeg seg;              /**< µ±Ç°·¢ËÍ¶Î */
+    uint8_t bright;         /**< å­˜å‚¨çš„æ˜¯ç¡¬ä»¶å¯„å­˜å™¨å€¼ */
+    uint8_t brightPct;      /**< å­˜å‚¨çš„æ˜¯ç™¾åˆ†æ¯”å€¼ (0-100) */
+    TxSeg seg;              /**< å½“å‰å‘é€æ®µ */
 } Led;
 
 static Led Led_inst;
@@ -142,7 +142,7 @@ static QState Led_initial(Led *me, QEvt const * const e){
     me->dirtyMask = 0U;
     me->ctrlDirty = RT_FALSE;
     
-    /* ³õÊ¼»¯ÁÁ¶È */
+    /* åˆå§‹åŒ–äº®åº¦ */
     me->brightPct = LED_BRIGHT_DEFAULT;
     me->bright = bright_percent_to_hw(me->brightPct);
     
@@ -202,13 +202,13 @@ static QState Led_tx_idle(Led * const me, QEvt const * const e){
             return Q_HANDLED();
 
         case LED_TX_STEP_SIG:
-            /* Ã¿´ÎÖ»·¢ËÍÒ»¸öÁ¬Ğø¶Î */
+            /* æ¯æ¬¡åªå‘é€ä¸€ä¸ªè¿ç»­æ®µ */
             if (build_one_segment(me)){
                 hw_write_segment(me->dev, &me->seg);
                 return Q_TRAN(&Led_tx_wait_after_data);
             }
             
-            /* Ã»ÓĞÊı¾İ¶ÎÁË£¬¼ì²éÊÇ·ñĞèÒªµ¥¶À·¢ËÍ¿ØÖÆÖ¸Áî */
+            /* æ²¡æœ‰æ•°æ®æ®µäº†ï¼Œæ£€æŸ¥æ˜¯å¦éœ€è¦å•ç‹¬å‘é€æ§åˆ¶æŒ‡ä»¤ */
             if (me->ctrlDirty == RT_TRUE) {
                 hw_write_ctrl(me->dev, me->bright);
                 me->ctrlDirty = RT_FALSE;
@@ -274,15 +274,15 @@ static void surat_hw_init(Led *me){
         return;
     }
     
-   /* ÅäÖÃ´®¿Ú */
+   /* é…ç½®ä¸²å£ */
     struct serial_configure cfg = {
-        BAUD_RATE_19200,  /* ²¨ÌØÂÊ19200 */
-        DATA_BITS_9,      /* Êı¾İÎ»8 */
-        STOP_BITS_1,      /* Í£Ö¹Î»1 */
-        PARITY_ODD,       /* ÆæĞ£Ñé */
-        BIT_ORDER_LSB,    /* LSBÓÅÏÈ */
-        NRZ_NORMAL,       /* ÆÕÍ¨Ä£Ê½ */
-        RT_SERIAL_RB_BUFSZ,  /* »º³åÇø´óĞ¡ */
+        BAUD_RATE_19200,  /* æ³¢ç‰¹ç‡19200 */
+        DATA_BITS_9,      /* æ•°æ®ä½8 */
+        STOP_BITS_1,      /* åœæ­¢ä½1 */
+        PARITY_ODD,       /* å¥‡æ ¡éªŒ */
+        BIT_ORDER_LSB,    /* LSBä¼˜å…ˆ */
+        NRZ_NORMAL,       /* æ™®é€šæ¨¡å¼ */
+        RT_SERIAL_RB_BUFSZ,  /* ç¼“å†²åŒºå¤§å° */
         0
     };
     result = rt_device_control(dev, RT_DEVICE_CTRL_CONFIG, &cfg);
@@ -328,16 +328,16 @@ static void hw_write_ctrl(rt_device_t dev, rt_uint8_t bright){
 }
 
 /**
- * @brief ÅĞ¶ÏÁ½ĞĞµØÖ·ÊÇ·ñÁ¬Ğø
+ * @brief åˆ¤æ–­ä¸¤è¡Œåœ°å€æ˜¯å¦è¿ç»­
  */
 static rt_bool_t is_cmd_contiguous(uint8_t row_a, uint8_t row_b){
     return (rt_bool_t)(row_b == (uint8_t)(row_a + 1U));
 }
 
 /**
- * @brief ´Ó dirty ±ê¼Ç¹¹½¨Ò»¸öÁ¬Ğø·¢ËÍ¶Î
- * @param me LED ÊµÀı
- * @return RT_TRUE: ÓĞ¶ÎĞèÒª·¢ËÍ; RT_FALSE: ÎŞÊı¾İ
+ * @brief ä» dirty æ ‡è®°æ„å»ºä¸€ä¸ªè¿ç»­å‘é€æ®µ
+ * @param me LED å®ä¾‹
+ * @return RT_TRUE: æœ‰æ®µéœ€è¦å‘é€; RT_FALSE: æ— æ•°æ®
  */
 static rt_bool_t build_one_segment(Led *me){
     for(uint8_t r = 0U; r < MATRIX_SIZE; r++){
@@ -345,13 +345,13 @@ static rt_bool_t build_one_segment(Led *me){
             continue;
         }
 
-        /* ÕÒµ½µÚÒ»¸ö dirty ĞĞ£¬¿ªÊ¼¹¹½¨¶Î */
+        /* æ‰¾åˆ°ç¬¬ä¸€ä¸ª dirty è¡Œï¼Œå¼€å§‹æ„å»ºæ®µ */
         me->seg.start_cmd = CMD_GRx[r];
         me->seg.len = 1U;
         me->seg.data[0] = me->data[r];
         me->dirtyMask &= (uint8_t)~(1U << r);
 
-        /* ³¢ÊÔºÏ²¢ºóĞøÁ¬ĞøµÄ dirty ĞĞ */
+        /* å°è¯•åˆå¹¶åç»­è¿ç»­çš„ dirty è¡Œ */
         uint8_t prev = r;
         uint8_t rr = (uint8_t)(r + 1U);
         while(rr < MATRIX_SIZE &&
@@ -439,7 +439,7 @@ static void process_ctrl(Led *me, LedCtrlEvt const * const e){
     me->info[chx].offTicks = MS_TO_REFRESHTICKS(e->offTime_ms);
     me->info[chx].count = 0U;
     
-    /* Í¬²½ÉÁË¸ÏàÎ» */
+    /* åŒæ­¥é—ªçƒç›¸ä½ */
     if(e->onTime_ms != 0U && e->offTime_ms != 0U){
         for(uint8_t i = 0; i < LED_MAX; i++){
             if(i != chx && me->info[i].cycleCount == -1 && me->info[i].count != 0U){
@@ -453,7 +453,7 @@ static void process_ctrl(Led *me, LedCtrlEvt const * const e){
 }
 
 /*==========================================================================*/
-/* MSH µ÷ÊÔÃüÁî */
+/* MSH è°ƒè¯•å‘½ä»¤ */
 /*==========================================================================*/
 #define LED_USING_MSH
 #if defined(FINSH_USING_MSH) && defined(LED_USING_MSH)
@@ -488,7 +488,7 @@ static void Led_cmdStatus(void) {
     rt_kprintf("        C0       C1       C2       C3      RAW\n" LED_LINE);
     
     for (int r = 0; r < MATRIX_SIZE; r++) {
-        /* µÚ1ĞĞ: Ãû³Æ+×´Ì¬ */
+        /* ç¬¬1è¡Œ: åç§°+çŠ¶æ€ */
         rt_kprintf("  R%d  |", r);
         for (int c = 0; c < MATRIX_SIZE; c++) {
             int i = r * MATRIX_SIZE + c;
@@ -496,7 +496,7 @@ static void Led_cmdStatus(void) {
         }
         rt_kprintf(" 0x%02X\n      |", me->data[r]);
         
-        /* µÚ2ĞĞ: ticks */
+        /* ç¬¬2è¡Œ: ticks */
         for (int c = 0; c < MATRIX_SIZE; c++) {
             Led_info *p = &me->info[r * MATRIX_SIZE + c];
             if (p->cycleCount && (p->onTicks || p->offTicks))
@@ -518,50 +518,21 @@ static void Led_cmdSet(int argc, char **argv) {
     if (ch < 0) { rt_kprintf("Bad ch:%s\n", argv[2]); return; }
     
     LedCtrlEvt *evt = Q_NEW(LedCtrlEvt, LED_CTRL_SIG);
-    if (evt) {
-        evt->chx = (uint8_t)ch;
-        evt->onTime_ms = (uint16_t)atoi(argv[3]);
-        evt->offTime_ms = (uint16_t)atoi(argv[4]);
-        QACTIVE_POST(AO_Led, &evt->super, RT_NULL);
-        rt_kprintf("%s:%u/%u\n", led_name_tbl[ch], evt->onTime_ms, evt->offTime_ms);
-    }
-}
-
-static void Led_cmdBright(int argc, char **argv) {
-    Led *me = &Led_inst;
-    if (argc < 3) {
-        rt_kprintf("Bright:%d%%\n", me->brightPct);
-        return;
-    }
-    if (AO_Paras == RT_NULL || AO_Paras->prio == 0) {
-        rt_kprintf("Paras not ready\n");
-        return;
-    }
-    if (!Paras_check_legacy_edit())
-        return;
-    int val = atoi(argv[2]);
-    if (val < 0) val = 0; if (val > 100) val = 100;
-    
-    ParasSetEvt *evt = Q_NEW(ParasSetEvt, PARAS_SET_REQ_SIG);
-    if (evt) {
-        evt->setting.bright = (uint8_t)val;
-        evt->change_flags = CFG_CHG_BRIGHT;
-        evt->reply_to = RT_NULL;
-        QACTIVE_POST(AO_Paras, &evt->super, RT_NULL);
-        rt_kprintf("Posted bright=%d%% (apply/save not confirmed)\n", val);
-    }
+    evt->chx = (uint8_t)ch;
+    evt->onTime_ms = (uint16_t)atoi(argv[3]);
+    evt->offTime_ms = (uint16_t)atoi(argv[4]);
+    QACTIVE_POST(AO_Led, &evt->super, RT_NULL);
+    rt_kprintf("%s:%u/%u\n", led_name_tbl[ch], evt->onTime_ms, evt->offTime_ms);
 }
 
 static void led(int argc, char **argv) {
     if (argc < 2) { Led_cmdStatus(); return; }
-    
+
     const char *cmd = argv[1];
     if (rt_strcmp(cmd, "set") == 0)    Led_cmdSet(argc, argv);
-    else if (rt_strcmp(cmd, "bright") == 0) Led_cmdBright(argc, argv);
     else if (rt_strcmp(cmd, "help") == 0 || rt_strcmp(cmd, "?") == 0) {
         rt_kprintf("led            - show matrix\n"
                    "led set <ch> <on> <off> - set ms\n"
-                   "led bright [0-100]      - bright\n"
                    "ch: 0-15 or PWR ETH SP1...\n");
     }
     else rt_kprintf("Unknown:%s\n", cmd);

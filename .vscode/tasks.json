@@ -1,0 +1,383 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Desktop (Qt): Build",
+      "type": "process",
+      "command": "py",
+      "args": [
+        "-3",
+        "${workspaceFolder}/tools/dev.py",
+        "desktop"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "build",
+      "problemMatcher": [
+        "$gcc"
+      ]
+    },
+    {
+      "label": "Desktop (Qt): Rebuild",
+      "type": "process",
+      "command": "py",
+      "args": [
+        "-3",
+        "${workspaceFolder}/tools/dev.py",
+        "desktop-rebuild"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "build",
+      "problemMatcher": [
+        "$gcc"
+      ]
+    },
+    {
+      "label": "Desktop (Qt): Clean",
+      "type": "process",
+      "command": "py",
+      "args": [
+        "-3",
+        "${workspaceFolder}/tools/dev.py",
+        "desktop-clean"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "build",
+      "problemMatcher": [
+        "$gcc"
+      ]
+    },
+    {
+      "label": "Firmware (GCC): Build",
+      "type": "process",
+      "command": "py",
+      "args": [
+        "-3",
+        "${workspaceFolder}/tools/dev.py",
+        "app"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "build",
+      "problemMatcher": [
+        "$gcc"
+      ]
+    },
+    {
+      "label": "Firmware (GCC): Rebuild",
+      "type": "process",
+      "command": "py",
+      "args": [
+        "-3",
+        "${workspaceFolder}/tools/dev.py",
+        "app-rebuild"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "build",
+      "problemMatcher": [
+        "$gcc"
+      ]
+    },
+    {
+      "label": "Firmware (GCC): Clean",
+      "type": "process",
+      "command": "py",
+      "args": [
+        "-3",
+        "${workspaceFolder}/tools/dev.py",
+        "app-clean"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "build",
+      "problemMatcher": [
+        "$gcc"
+      ]
+    },
+    {
+      "label": "Firmware (Keil): Build",
+      "type": "process",
+      "command": "py",
+      "args": [
+        "-3",
+        "${workspaceFolder}/tools/dev.py",
+        "app-keil-build"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "Firmware (Keil): Rebuild",
+      "type": "process",
+      "command": "py",
+      "args": [
+        "-3",
+        "${workspaceFolder}/tools/dev.py",
+        "app-keil"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "Firmware (Keil): Clean",
+      "type": "process",
+      "command": "py",
+      "args": [
+        "-3",
+        "${workspaceFolder}/tools/dev.py",
+        "app-keil-clean"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "Bootloader (GCC): Build",
+      "type": "process",
+      "command": "py",
+      "args": [
+        "-3",
+        "${workspaceFolder}/tools/dev.py",
+        "boot"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "build",
+      "problemMatcher": [
+        "$gcc"
+      ]
+    },
+    {
+      "label": "Bootloader (GCC): Rebuild",
+      "type": "process",
+      "command": "py",
+      "args": [
+        "-3",
+        "${workspaceFolder}/tools/dev.py",
+        "boot-rebuild"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "build",
+      "problemMatcher": [
+        "$gcc"
+      ]
+    },
+    {
+      "label": "Bootloader (GCC): Clean",
+      "type": "process",
+      "command": "py",
+      "args": [
+        "-3",
+        "${workspaceFolder}/tools/dev.py",
+        "boot-clean"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "build",
+      "problemMatcher": [
+        "$gcc"
+      ]
+    },
+    {
+      "label": "Bootloader (Keil): Build",
+      "type": "process",
+      "command": "py",
+      "args": [
+        "-3",
+        "${workspaceFolder}/tools/dev.py",
+        "boot-keil-build"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "Bootloader (Keil): Rebuild",
+      "type": "process",
+      "command": "py",
+      "args": [
+        "-3",
+        "${workspaceFolder}/tools/dev.py",
+        "boot-keil"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "Bootloader (Keil): Clean",
+      "type": "process",
+      "command": "py",
+      "args": [
+        "-3",
+        "${workspaceFolder}/tools/dev.py",
+        "boot-keil-clean"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "release",
+      "type": "process",
+      "command": "py",
+      "args": ["-3", "-u", "${workspaceFolder}/tools/release.py"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": "build",
+      "detail": "全量构建固件、OTA 和 Windows 上位机，成功后替换 dist/gcc 与 dist/keil",
+      "problemMatcher": []
+    },
+      {
+        "label": "Desktop (Qt, Release): Build",
+        "type": "process",
+        "command": "py",
+        "args": [
+          "-3",
+          "${workspaceFolder}/tools/dev.py",
+          "desktop",
+          "--profile",
+          "Release"
+        ],
+        "options": {
+          "cwd": "${workspaceFolder}"
+        },
+        "problemMatcher": [
+          "$gcc"
+        ],
+        "hide": true
+      },
+      {
+        "label": "Desktop (Qt, RelWithDebInfo): Build",
+        "type": "process",
+        "command": "py",
+        "args": [
+          "-3",
+          "${workspaceFolder}/tools/dev.py",
+          "desktop",
+          "--profile",
+          "RelWithDebInfo"
+        ],
+        "options": {
+          "cwd": "${workspaceFolder}"
+        },
+        "problemMatcher": [
+          "$gcc"
+        ],
+        "hide": true
+      },
+      {
+        "label": "Desktop (Qt, MinSizeRel): Build",
+        "type": "process",
+        "command": "py",
+        "args": [
+          "-3",
+          "${workspaceFolder}/tools/dev.py",
+          "desktop",
+          "--profile",
+          "MinSizeRel"
+        ],
+        "options": {
+          "cwd": "${workspaceFolder}"
+        },
+        "problemMatcher": [
+          "$gcc"
+        ],
+        "hide": true
+      },
+    {
+      "label": "Firmware (J-Link): Download",
+      "type": "process",
+      "command": "py",
+      "args": ["-3", "${workspaceFolder}/tools/probe.py", "download", "application"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "detail": "写入当前 BIN，校验后复位运行，不启动调试器",
+      "problemMatcher": []
+    },
+    {
+      "label": "Firmware (J-Link): Prepare Debug",
+      "type": "process",
+      "command": "py",
+      "args": ["-3", "${workspaceFolder}/tools/probe.py", "debug", "application"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "hide": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "Bootloader (J-Link): Download",
+      "type": "process",
+      "command": "py",
+      "args": ["-3", "${workspaceFolder}/tools/probe.py", "download", "bootloader"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "detail": "写入当前 BIN，校验后复位运行，不启动调试器",
+      "problemMatcher": []
+    },
+    {
+      "label": "Bootloader (J-Link): Prepare Debug",
+      "type": "process",
+      "command": "py",
+      "args": ["-3", "${workspaceFolder}/tools/probe.py", "debug", "bootloader"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "hide": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "Firmware (J-Link): Verify Attach",
+      "type": "process",
+      "command": "py",
+      "args": [
+        "-3",
+        "${workspaceFolder}/tools/attach.py",
+        "select",
+        "application"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "hide": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "Bootloader (J-Link): Verify Attach",
+      "type": "process",
+      "command": "py",
+      "args": [
+        "-3",
+        "${workspaceFolder}/tools/attach.py",
+        "select",
+        "bootloader"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "hide": true,
+      "problemMatcher": []
+    }
+  ]
+}

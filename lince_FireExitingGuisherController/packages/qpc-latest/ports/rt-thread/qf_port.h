@@ -32,6 +32,13 @@
 #ifndef QF_PORT_H
 #define QF_PORT_H
 
+#ifdef Q_NASSERT
+#error "Q_NASSERT must not be defined: application Q_NEW() call sites rely on QP assertions."
+#endif
+
+#include <rtthread.h>   /* RT-Thread API */
+#include <rthw.h>       /* rt_hw_interrupt_disable/enable */
+
 /* RT-Thread event queue and thread types */
 #define QF_EQUEUE_TYPE      struct rt_mailbox
 #define QF_THREAD_TYPE      struct rt_thread
@@ -40,14 +47,13 @@
 #define QF_MAX_ACTIVE       (RT_THREAD_PRIORITY_MAX)
 
 /* QF critical section for RT-Thread, see NOTE3 */
-#define QF_CRIT_ENTRY(stat_)  (rt_enter_critical())
-#define QF_CRIT_EXIT(stat_)   (rt_exit_critical())
+#define QF_CRIT_STAT_TYPE     rt_base_t
+#define QF_CRIT_ENTRY(stat_)  ((stat_) = rt_hw_interrupt_disable())
+#define QF_CRIT_EXIT(stat_)   (rt_hw_interrupt_enable(stat_))
 
 enum RT_Thread_ThreadAttrs {
     THREAD_NAME_ATTR
 };
-
-#include <rtthread.h>   /* RT-Thread API */
 
 #include "qep_port.h" /* QEP port */
 #include "qequeue.h"  /* native QF event queue for deferring events */
@@ -76,4 +82,14 @@ enum RT_Thread_ThreadAttrs {
 #endif /* ifdef QP_IMPL */
 
 #endif /* QF_PORT_H */
+
+/*****************************************************************************
+* NOTE3:
+* QF_CRIT_ENTRY()/QF_CRIT_EXIT() must disable interrupts via
+* rt_hw_interrupt_disable()/rt_hw_interrupt_enable() rather than only locking
+* the RT-Thread scheduler via rt_enter_critical()/rt_exit_critical().
+* QF_TICK_X() runs inside the SysTick hook ISR and CAN RX callbacks can post
+* events from ISR context, so QMPool, QTimeEvt lists, event reference counts,
+* and mailbox free-slot accounting require interrupt-level mutual exclusion.
+*****************************************************************************/
 

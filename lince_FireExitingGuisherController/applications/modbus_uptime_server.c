@@ -7,13 +7,13 @@
 #include "modbus_uptime_protocol.h"
 #include "modbus_restart.h"
 
-/* Defined by the existing CCU observer. */
-extern uint32_t ccu_modbus_diagnostic_state(void);
+/* Defined by the Status active object. */
+extern uint32_t status_modbus_diagnostic_state(void);
 
 #include "config.h"
 
-#if SOFT_VERSION > UINT16_MAX
-#error "SOFT_VERSION exceeds Modbus version register width"
+#if SW_REVISION > UINT16_MAX
+#error "SW_REVISION exceeds Modbus version register width"
 #endif
 
 #include <lwip/netif.h>
@@ -148,10 +148,10 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
             if (reply_length != 0)
                 ++counters->accepted_requests;
         } else {
-            const uint32_t ccu = ccu_modbus_diagnostic_state();
+            const uint32_t diag = status_modbus_diagnostic_state();
             const modbus_diagnostic_snapshot snapshot = {
-                .status = (uint16_t)(ccu >> 16),
-                .faults = (uint16_t)ccu,
+                .status = (uint16_t)(diag >> 16),
+                .faults = (uint16_t)diag,
                 .uptime = uptime_seconds()
             };
             reply_length = maintenance ? config_store_reply(request, length,
@@ -159,7 +159,7 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
             if (reply_length != 0)
                 ++counters->accepted_requests;
             else
-                reply_length = modbus_status_versioned_reply(request, length, &snapshot, SOFT_VERSION,
+                reply_length = modbus_status_versioned_reply(request, length, &snapshot, SW_REVISION,
                                     boot_version_valid ? &boot_version : RT_NULL, counters, response);
         }
         if (reply_length == 0 || !send_exact(fd, response, reply_length))
@@ -206,10 +206,8 @@ static int modbus_uptime_start(void)
     rt_timer_init(&uptime_timer, "mbtime", uptime_sample, RT_NULL, RT_TICK_PER_SECOND,
                   RT_TIMER_FLAG_PERIODIC | RT_TIMER_FLAG_SOFT_TIMER);
     rt_timer_start(&uptime_timer);
-    /* A configuration save can nest FlashDB garbage collection and SPI
-     * error logging on this worker. Keep stack headroom for that path. */
     worker = rt_thread_create("mbuptime", modbus_run, RT_NULL, 3072,
-                              RT_THREAD_PRIORITY_MAX - 4, 10);
+                              FLASH_MODBUS_THREAD_PRIORITY, 10);
     if (worker == RT_NULL) {
         rt_timer_detach(&uptime_timer);
         return -RT_ENOMEM;

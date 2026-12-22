@@ -2,12 +2,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Run only the read-only dispatch / counter cases in memory. No board or socket."""
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 
 src = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parents[2]).resolve()
 app = src / "lince_FireExitingGuisherController/applications"
+config_h = (app / "config.h").read_text(encoding="utf-8")
+m_rev = re.search(r"#define\s+SW_REVISION\s+(\d+U?)", config_h)
+if not m_rev:
+    raise ValueError("SW_REVISION macro not found in config.h")
+sw_revision_macro = m_rev.group(1)
+sw_revision_val = int(sw_revision_macro.rstrip("U"))
 server = (app / "modbus_uptime_server.c").read_text(encoding="utf-8")
 # Compile the MCU's own request loop against in-memory I/O. Do not copy
 # this logic into a host-only server that could silently drift from firmware.
@@ -33,7 +40,7 @@ front = r"""
 struct timeval { long tv_sec; long tv_usec; };
 #define MODBUS_IO_TIMEOUT_SECONDS 3
 #define RT_NULL NULL
-#define SOFT_VERSION 100
+#define SW_REVISION """ + sw_revision_macro + r"""
 #define is_maintenance_socket(fd) true
 #define paras_production_config_read NULL
 #define paras_production_config_write NULL
@@ -44,12 +51,14 @@ struct timeval { long tv_sec; long tv_usec; };
 static struct modbus_boot_version boot_version;
 static int boot_version_valid;
 void Detector_getModbusSnapshot(ModbusDetectorSnapshot *s) { (void)s; abort(); }
-static uint32_t ccu_modbus_diagnostic_state(void) { return 0; }
+static uint32_t status_modbus_diagnostic_state(void) { return 0; }
 static uint32_t uptime_seconds(void) { return 42; }
 static const uint8_t *input;
 static size_t remaining;
 static int fail_send, sent;
 static uint32_t visible;
+static uint16_t ver_regs[6];
+static int ver_regs_seen;
 static int read_exact(int fd, uint8_t *out, size_t n)
 {
     assert(fd == -1);
@@ -63,6 +72,12 @@ static int send_exact(int fd, const uint8_t *out, size_t n)
     if (n == 17) {
         visible = ((uint32_t)out[9] << 24) | ((uint32_t)out[10] << 16) |
                   ((uint32_t)out[11] << 8) | out[12];
+    }
+    if (n == 21 && out[7] == 3 && out[8] == 12) {
+        for (int i = 0; i < 6; ++i) {
+            ver_regs[i] = (uint16_t)(((uint16_t)out[9 + i * 2] << 8) | out[10 + i * 2]);
+        }
+        ver_regs_seen = 1;
     }
     ++sent; return 1;
 }
@@ -97,6 +112,19 @@ int main(void)
     failed += check("normal send fails", good[1], 12, 1, 0, 1, 0, 0, UINT32_MAX);
     failed += check("short read", good[1], 11, 0, 0, 0, 0, 0, UINT32_MAX);
     failed += check("counter wraps", good[1], 12, 0, UINT32_MAX, 0, 0, 1, UINT32_MAX);
+    const uint8_t version_req[] = {0,5,0,0,0,6,1,3,0,0x04,0,6};
+    ver_regs_seen = 0;
+    memset(ver_regs, 0, sizeof ver_regs);
+    const int ver_bad = check("version block", version_req, 12, 0, 0, 1, 0, 1, UINT32_MAX);
+    const bool ver_ok = ver_bad == 0 && ver_regs_seen &&
+                        ver_regs[0] == 1 && ver_regs[1] == (uint16_t)SW_REVISION &&
+                        ver_regs[2] == 0 && ver_regs[3] == 0 &&
+                        ver_regs[4] == 0 && ver_regs[5] == 0;
+    printf("version regs: %s 0x0004..0x0009=[%u,%u,%u,%u,%u,%u]\n",
+           ver_ok ? "PASS" : "FAIL",
+           ver_regs[0], ver_regs[1], ver_regs[2], ver_regs[3], ver_regs[4], ver_regs[5]);
+    failed += ver_ok ? 0 : 1;
+    assert(SW_REVISION == """ + str(sw_revision_val) + r"""U);
     return failed;
 }
 """
