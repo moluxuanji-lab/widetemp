@@ -99,6 +99,11 @@ fdb_err_t __real__fdb_write_status(fdb_db_t, uint32_t, uint8_t *, size_t, size_t
 fdb_err_t __wrap__fdb_write_status(fdb_db_t db, uint32_t addr, uint8_t *table,
                                    size_t count, size_t index, bool sync)
 {
+    if (fail_marker == 3 && count == FDB_KV_STATUS_NUM && index == FDB_KV_PRE_DELETE) {
+        fail_marker = 0;
+        assert(__real__fdb_write_status(db, addr, table, count, index, sync) == FDB_NO_ERR);
+        return FDB_WRITE_ERR;
+    }
     if (fail_marker && count == FDB_KV_STATUS_NUM && index == FDB_KV_WRITE) {
         fired_marker = fail_marker;
         fail_marker = 0;
@@ -241,17 +246,26 @@ static void test_production_io_faults(void)
     assert(config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_OK);
     assert(out.brightness == 9 && set_calls == 1);
 
+    /* Pre-delete landed but the driver timed out. No replacement
+     * was attempted. Retry below must work without reopening the DB. */
+    fail_marker = 3;
+    assert(config_store_flashdb_write_production(&db, &cache, &next) == CONFIG_STORE_IO_ERROR);
+    assert(!fail_marker && !cache.verify_pending);
+    assert(config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_OK);
+    assert(out.brightness == 9);
+    assert(set_calls == 2);
+
     /* Failed AFTER commit: verify the new generation once, never rewrite it. */
     fail_read = 1;
     assert(config_store_flashdb_write_production(&db, &cache, &next) == CONFIG_STORE_IO_ERROR);
-    assert(cache.verify_pending && !fail_read && set_calls == 2);
+    assert(cache.verify_pending && !fail_read && set_calls == 3);
     assert(config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_OK);
-    assert(out.brightness == 15 && !cache.verify_pending && set_calls == 2);
+    assert(out.brightness == 15 && !cache.verify_pending && set_calls == 3);
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
     open_db(&db, dir);
     assert(config_store_flashdb_load_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out, NULL)
            == CONFIG_STORE_OK);
-    assert(out.brightness == 15 && set_calls == 2);
+    assert(out.brightness == 15 && set_calls == 3);
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
     remove_db(dir);
 }

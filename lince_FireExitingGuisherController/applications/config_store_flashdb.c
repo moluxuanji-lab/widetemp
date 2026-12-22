@@ -77,7 +77,8 @@ static bool write_slot(void *context, unsigned slot, const uint8_t data[CONFIG_S
                                             fdb_blob_make(&blob, data, CONFIG_STORE_RECORD_SIZE));
     /* A late error can follow creation of the new key. On the other hand,
      * FDB_SAVED_FULL and FDB_INIT_FAILED reject the operation before it starts. */
-    if (result != FDB_SAVED_FULL && result != FDB_INIT_FAILED)
+    if (result != FDB_SAVED_FULL && result != FDB_INIT_FAILED &&
+        result != FDB_KV_PRE_DELETE_ERR)
         slots->verify_mask = (uint8_t)(1u << slot);
     return result == FDB_NO_ERR;
 }
