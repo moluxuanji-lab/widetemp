@@ -99,8 +99,7 @@
 /* end of elm-chan's FatFs, Generic FAT Filesystem Module */
 /* end of DFS: device virtual file system */
 #define RT_USING_FAL
-#define FAL_DEBUG_CONFIG
-#define FAL_DEBUG 1
+#define FAL_DEBUG 0
 #define FAL_PART_HAS_TABLE_CFG
 #define FAL_USING_SFUD_PORT
 #define FAL_USING_NOR_FLASH_DEV_NAME "W25Q01"

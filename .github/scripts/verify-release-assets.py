@@ -12,18 +12,22 @@ import zipfile
 import zlib
 from pathlib import Path
 
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+from ota_image import (  # noqa: E402
+    APP_PARTITION_SIZE,
+    RBL_HEADER_SIZE,
+    SLOTS,
+    firmware_image_problems,
+)
+
 RBL_HEADER_FORMAT = "<4sHHI16s24s24sIIII"
-RBL_HEADER_SIZE = 96
 RBL_CRC_OFFSET = 92
 RBL_MAGIC = b"RBL\x00"
 QBOOT_ALGO_CMPRS_QUICKLZ = 0x0200
 QBOOT_ALGO2_VERIFY_CRC = 0x0001
-APP_PARTITION_SIZE = 384 * 1024
-
-SLOTS = {
-    "application": (0x08020000, 0x08080000),
-    "bootloader": (0x08000000, 0x08020000),
-}
 
 REQUIRED_ASSETS = (
     "application.bin",
@@ -147,6 +151,16 @@ def parse_intel_hex(content: str, name: str, lo: int, hi: int) -> bytes:
             image.extend(bytes(gap))
         image.extend(data)
     return bytes(image)
+
+
+def check_firmware_images(release: Path) -> list:
+    problems = []
+    for target, (base, end) in SLOTS.items():
+        bin_name = f"{target}.bin"
+        max_size = end - base
+        image = (release / bin_name).read_bytes()
+        problems.extend(firmware_image_problems(image, bin_name, base, max_size))
+    return problems
 
 
 def check_hex(release: Path) -> list:
@@ -282,6 +296,7 @@ def main(argv=None) -> int:
                 product = read_product_code(args.boot_config)
             except (OSError, ValueError) as error:
                 problems.append(str(error))
+        problems += check_firmware_images(args.release_dir)
         problems += check_hex(args.release_dir)
         problems += check_rbl(args.release_dir, args.expected_version, product)
         problems += check_zip(args.release_dir)

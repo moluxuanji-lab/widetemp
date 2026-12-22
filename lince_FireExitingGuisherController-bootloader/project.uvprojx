@@ -338,7 +338,7 @@
             <v6Rtti>0</v6Rtti>
             <VariousControls>
               <MiscControls></MiscControls>
-              <Define>RT_USING_ARMLIBC, __STDC_LIMIT_MACROS, __RTTHREAD__, USE_HAL_DRIVER, STM32F407xx, __CLK_TCK=RT_TICK_PER_SECOND, RT_USING_LIBC</Define>
+              <Define>RT_USING_ARMLIBC, __STDC_LIMIT_MACROS, __RTTHREAD__, USE_HAL_DRIVER, STM32F407xx, CHIP_FAMILY_STM32, __CLK_TCK=RT_TICK_PER_SECOND, RT_USING_LIBC</Define>
               <Undefine></Undefine>
               <IncludePath>libraries\HAL_Drivers\drivers\drv_flash;rt-thread\components\libc\compilers\common\extension;rt-thread\components\finsh;rt-thread\components\drivers\include;rt-thread\libcpu\arm\common;rt-thread\components\drivers\usb\usbhost\class;rt-thread\components\dfs\dfs_v1\include;rt-thread\components\fal\samples\porting;rt-thread\components\libc\posix\ipc;rt-thread\include;rt-thread\components\drivers\spi;rt-thread\components\drivers\include;libraries\HAL_Drivers;rt-thread\components\fal\inc;rt-thread\components\drivers\usb\usbhost\include;rt-thread\libcpu\arm\cortex-m4;packages\syswatch-latest\inc;board;packages\qboot-latest\inc;rt-thread\components\drivers\include;applications;packages\crclib-latest\inc;rt-thread\components\drivers\usb\usbhost;rt-thread\components\drivers\include;rt-thread\components\drivers\include;rt-thread\components\drivers\include;rt-thread\components\drivers\spi\sfud\inc;libraries\HAL_Drivers\CMSIS\Include;rt-thread\components\libc\posix\io\poll;rt-thread\components\drivers\usb\usbhost\core;board\CubeMX_Config\Core\Inc;libraries\HAL_Drivers\drivers\config;libraries\HAL_Drivers\drivers;rt-thread\components\libc\posix\io\epoll;libraries\STM32F4xx_HAL\CMSIS\Device\ST\STM32F4xx\Include;rt-thread\components\libc\compilers\common\extension\fcntl\octal;rt-thread\components\drivers\include;rt-thread\components\libc\compilers\common\include;rt-thread\components\dfs\dfs_v1\filesystems\elmfat;.;libraries\STM32F4xx_HAL\STM32F4xx_HAL_Driver\Inc;rt-thread\components\libc\posix\io\eventfd;packages\quicklz-latest</IncludePath>
             </VariousControls>
@@ -398,6 +398,11 @@
               <FileName>app_ota.c</FileName>
               <FileType>1</FileType>
               <FilePath>applications\app_ota.c</FilePath>
+            </File>
+            <File>
+              <FileName>boot_ota_policy.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>applications\boot_ota_policy.c</FilePath>
             </File>
           </Files>
         </Group>

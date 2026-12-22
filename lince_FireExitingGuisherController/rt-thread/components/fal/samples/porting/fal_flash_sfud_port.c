@@ -48,8 +48,9 @@ static int init(void)
     sfud_dev = &sfud_norflash0;
 #endif
 
-    if (NULL == sfud_dev)
+    if (NULL == sfud_dev || !sfud_dev->init_ok)
     {
+        sfud_dev = NULL;
         return -1;
     }
 
@@ -62,17 +63,24 @@ static int init(void)
 
 static int read(long offset, uint8_t *buf, size_t size)
 {
-    assert(sfud_dev);
-    assert(sfud_dev->init_ok);
-    sfud_read(sfud_dev, nor_flash0.addr + offset, size, buf);
+    if (sfud_dev == NULL || !sfud_dev->init_ok)
+    {
+        return -1;
+    }
+    if (sfud_read(sfud_dev, nor_flash0.addr + offset, size, buf) != SFUD_SUCCESS)
+    {
+        return -1;
+    }
 
     return size;
 }
 
 static int write(long offset, const uint8_t *buf, size_t size)
 {
-    assert(sfud_dev);
-    assert(sfud_dev->init_ok);
+    if (sfud_dev == NULL || !sfud_dev->init_ok)
+    {
+        return -1;
+    }
     if (sfud_write(sfud_dev, nor_flash0.addr + offset, size, buf) != SFUD_SUCCESS)
     {
         return -1;
@@ -83,8 +91,10 @@ static int write(long offset, const uint8_t *buf, size_t size)
 
 static int erase(long offset, size_t size)
 {
-    assert(sfud_dev);
-    assert(sfud_dev->init_ok);
+    if (sfud_dev == NULL || !sfud_dev->init_ok)
+    {
+        return -1;
+    }
     if (sfud_erase(sfud_dev, nor_flash0.addr + offset, size) != SFUD_SUCCESS)
     {
         return -1;
@@ -94,11 +104,11 @@ static int erase(long offset, size_t size)
 }
 #endif /* FAL_USING_SFUD_PORT */
 
-/* ½«ÖÐ¶ÏÏòÁ¿±íÆðÊ¼µØÖ·ÖØÐÂÉèÖÃÎª application ·ÖÇøµÄÆðÊ¼µØÖ· */
+/* å°†ä¸­æ–­å‘é‡è¡¨èµ·å§‹åœ°å€é‡æ–°è®¾ç½®ä¸º application åˆ†åŒºçš„èµ·å§‹åœ°å€ */
 static int rt_hw_app_vector_reconfig(void)
 {
     #define NVIC_VECTOR_MASK   0xFFFFFF80
-    /* ÖØÐÂÉèÖÃÖÐ¶ÏÏòÁ¿±í */
+    /* é‡æ–°è®¾ç½®ä¸­æ–­å‘é‡è¡¨ */
     SCB->VTOR = RT_APP_PART_ADDR & NVIC_VECTOR_MASK;
     return 0;
 }

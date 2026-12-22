@@ -74,6 +74,16 @@ jobs:
           scons -j "$(nproc)"
           mkdir -p "$RUNNER_TEMP/firmware"
           test -s rtthread.bin
+          bin_size="$(stat -c%s rtthread.bin)"
+          if [[ "$TARGET" == application ]]; then
+            max_size=$((384 * 1024 - 96))
+          else
+            max_size=$((128 * 1024))
+          fi
+          if (( bin_size <= 0 || bin_size > max_size )); then
+            echo "error: $TARGET.bin size ($bin_size bytes) exceeds partition limit ($max_size bytes)" >&2
+            exit 1
+          fi
           cp rtthread.bin "$RUNNER_TEMP/firmware/$TARGET.bin"
           cp rt-thread.elf "$RUNNER_TEMP/firmware/$TARGET.elf"
           arm-none-eabi-objcopy -O ihex rt-thread.elf "$RUNNER_TEMP/firmware/$TARGET.hex"

@@ -506,11 +506,22 @@ class FirmwareArtifacts(unittest.TestCase):
                     attach.image_digest(keil, target, keil=True)
 
     def test_wrong_slot_ranges_truncation_reset_vector_and_missing_symbols(self):
+        import sys
+        scripts_dir = str(ROOT / ".github" / "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import ota_image
+        self.assertEqual(attach.SLOTS, ota_image.SLOTS)
+        self.assertEqual(attach.SLOTS["application"], (0x08020000, 0x0807FFA0))
         raw, _ = self.fixture("application")
         with self.assertRaises(ValueError):
             attach.image_digest(raw, "bootloader")
-        for pos, value in ((64, 0x08020004), (96, 0x08020004), (96, 0x08080000),
-                           (100, 200), (160, 0), (200, 0x0802000A)):
+        # Tail reservation boundary: 0x0807FFA0 accepted, 0x0807FFA1..0x08080000 rejected.
+        at_limit = bytearray(raw)
+        struct.pack_into("<I", at_limit, 96, 0x0807FFA0 - 4)
+        attach.image_digest(at_limit, "application")
+        for pos, value in ((64, 0x08020004), (96, 0x08020004), (96, 0x0807FFA0 - 3),
+                           (96, 0x08080000), (100, 200), (160, 0), (200, 0x0802000A)):
             bad = bytearray(raw)
             struct.pack_into("<I", bad, pos, value)
             with self.subTest(pos=pos, value=value), self.assertRaises(ValueError):

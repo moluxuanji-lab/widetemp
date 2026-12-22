@@ -4,9 +4,16 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from zlib import crc32
+
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+from ota_image import validate_application_firmware  # noqa: E402
 
 QBOOT_ALGO_CMPRS_QUICKLZ = 0x0200
 QBOOT_ALGO2_VERIFY_CRC = 0x0001
@@ -164,14 +171,14 @@ int main(int argc, char **argv)
         return pkg_bin.read_bytes()
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description="Build a QuickLZ-compressed QBoot RBL.")
     parser.add_argument("firmware", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("version")
     parser.add_argument("timestamp", type=int)
     parser.add_argument("boot_config", type=Path)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,22}", args.version):
         parser.error("version must be 1–23 ASCII letters, digits, dots, underscores or hyphens")
@@ -187,9 +194,10 @@ def main():
     qlz_level = int(qlz_level_m.group(1)) if qlz_level_m else 1
 
     firmware = args.firmware.read_bytes()
-    header_size = 96
-    if not 0 < len(firmware) <= 384 * 1024 - header_size:
-        parser.error("firmware must fit in the application partition with room for the QBoot header")
+    try:
+        validate_application_firmware(firmware)
+    except ValueError as error:
+        parser.error(str(error))
 
     quicklz_dir = args.boot_config.resolve().parent / "packages" / "quicklz-latest"
     repo_root = Path(__file__).resolve().parents[2]

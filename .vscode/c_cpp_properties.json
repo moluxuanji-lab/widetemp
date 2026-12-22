@@ -124,6 +124,7 @@
                 "${workspaceFolder}/lince_FireExitingGuisherController-bootloader/packages/syswatch-latest/inc"
             ],
             "defines": [
+                "CHIP_FAMILY_STM32",
                 "RT_USING_LIBC",
                 "RT_USING_NEWLIBC",
                 "STM32F407xx",
