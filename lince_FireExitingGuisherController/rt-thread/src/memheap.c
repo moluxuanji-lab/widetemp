@@ -774,17 +774,8 @@ void *_memheap_alloc(struct rt_memheap *heap, rt_size_t size)
 {
     void *ptr;
 
-#if defined(RT_USING_MEMHEAP_AUTO_BINDING) && defined(BSP_SRAM_HEAP_RESERVE) && BSP_SRAM_HEAP_RESERVE > 0
-    /* Keep room for alignment, the split header and an unsplittable tail.
-     * This is a preference only. In-place realloc can also use this space. */
-    const rt_size_t margin = BSP_SRAM_HEAP_RESERVE + RT_MEMHEAP_SIZE
-                           + 2 * RT_MEMHEAP_MINIALLOC + RT_ALIGN_SIZE;
-    const rt_bool_t prefer_external = heap->available_size <= margin ||
-                                      size > heap->available_size - margin;
-    ptr = prefer_external ? RT_NULL : rt_memheap_alloc(heap, size);
-#else
+    /* try to allocate in system heap */
     ptr = rt_memheap_alloc(heap, size);
-#endif
 #ifdef RT_USING_MEMHEAP_AUTO_BINDING
     if (ptr == RT_NULL)
     {
@@ -811,10 +802,6 @@ void *_memheap_alloc(struct rt_memheap *heap, rt_size_t size)
             if (ptr != RT_NULL)
                 break;
         }
-#if defined(BSP_SRAM_HEAP_RESERVE) && BSP_SRAM_HEAP_RESERVE > 0
-        if (ptr == RT_NULL && prefer_external)
-            ptr = rt_memheap_alloc(heap, size);
-#endif
     }
 #endif /* RT_USING_MEMHEAP_AUTO_BINDING */
     return ptr;

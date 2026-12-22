@@ -67,13 +67,7 @@ static sfud_err hardware_init(sfud_flash *flash);
 static sfud_err page256_or_1_byte_write(const sfud_flash *flash, uint32_t addr, size_t size, uint16_t write_gran,
         const uint8_t *data);
 static sfud_err aai_write(const sfud_flash *flash, uint32_t addr, size_t size, const uint8_t *data);
-static sfud_err wait_busy_limit(const sfud_flash *flash, size_t retry_times);
-
-/* App port sleeps one 1 ms tick per poll. Bound normal reads, programs
- * and block erases independently of the much longer whole-chip erase. */
-static sfud_err wait_busy(const sfud_flash *flash) {
-    return wait_busy_limit(flash, flash->retry.times < 10000 ? flash->retry.times : 10000);
-}
+static sfud_err wait_busy(const sfud_flash *flash);
 static sfud_err reset(const sfud_flash *flash);
 static sfud_err read_jedec_id(sfud_flash *flash);
 static sfud_err set_write_enabled(const sfud_flash *flash, bool enabled);
@@ -489,7 +483,7 @@ sfud_err sfud_chip_erase(const sfud_flash *flash) {
         SFUD_INFO("Error: Flash chip erase SPI communicate error.");
         goto __exit;
     }
-    result = wait_busy_limit(flash, flash->retry.times);
+    result = wait_busy(flash);
 
 __exit:
     /* set the flash write disable */
@@ -978,10 +972,10 @@ sfud_err sfud_read_status(const sfud_flash *flash, uint8_t *status) {
     return flash->spi.wr(&flash->spi, &cmd, 1, status, 1);
 }
 
-static sfud_err wait_busy_limit(const sfud_flash *flash, size_t retry_times) {
+static sfud_err wait_busy(const sfud_flash *flash) {
     sfud_err result = SFUD_SUCCESS;
     uint8_t status;
-    unsigned invalid = 0;
+    size_t retry_times = flash->retry.times;
 
     SFUD_ASSERT(flash);
 
@@ -989,16 +983,6 @@ static sfud_err wait_busy_limit(const sfud_flash *flash, size_t retry_times) {
         result = sfud_read_status(flash, &status);
         if (result == SFUD_SUCCESS && ((status & SFUD_STATUS_REGISTER_BUSY)) == 0) {
             break;
-        }
-        /* On this board an unselected W25Q bus reads all ones. Avoid
-         * multiplying the busy budget across FlashDB lookup retries. */
-        if (result != SFUD_SUCCESS || status == 0xff) {
-            if (++invalid >= 3) {
-                result = SFUD_ERR_TIMEOUT;
-                break;
-            }
-        } else {
-            invalid = 0;
         }
         /* retry counts */
         SFUD_RETRY_PROCESS(flash->retry.delay, retry_times, result);

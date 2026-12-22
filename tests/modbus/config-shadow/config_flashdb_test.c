@@ -96,7 +96,7 @@ static const char *bad_kv_crc;
 static uint32_t bad_record_addr;
 
 fdb_err_t __real__fdb_write_status(fdb_db_t, uint32_t, uint8_t *, size_t, size_t, bool);
-fdb_err_t __wrap__fdb_write_status(fdb_db_t db, uint32_t addr, uint8_t *table,
+fdb_err_t test_write_status(fdb_db_t db, uint32_t addr, uint8_t *table,
                                    size_t count, size_t index, bool sync)
 {
     if (fail_marker == 3 && count == FDB_KV_STATUS_NUM && index == FDB_KV_PRE_DELETE) {

@@ -1,6 +1,37 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "config_store_flashdb.h"
 #include <string.h>
+#include <fdb_low_lvl.h>
+
+/* Private adapter result. In this FlashDB release set_kv propagates a
+ * failed PRE_DELETE directly and skips create. GC ignores this result.
+ * Evict only the affected address while the DB is still locked. */
+#define CONFIG_PRE_DELETE_FAILED ((fdb_err_t)0x7e)
+#if defined(__arm__) || defined(__ARMCC_VERSION) || defined(WIDETEMP_FLASHDB_FAULT_TEST)
+#ifdef __ARMCC_VERSION
+#define __real__fdb_write_status $Super$$_fdb_write_status
+#define __wrap__fdb_write_status $Sub$$_fdb_write_status
+#endif
+#ifdef WIDETEMP_FLASHDB_FAULT_TEST
+#define __real__fdb_write_status test_write_status
+#endif
+fdb_err_t __real__fdb_write_status(fdb_db_t, uint32_t, uint8_t *, size_t, size_t, bool);
+fdb_err_t __wrap__fdb_write_status(fdb_db_t db, uint32_t addr, uint8_t *table,
+                                   size_t count, size_t index, bool sync)
+{
+    fdb_err_t err = __real__fdb_write_status(db, addr, table, count, index, sync);
+    if (err == FDB_NO_ERR || db->type != FDB_DB_TYPE_KV ||
+        count != FDB_KV_STATUS_NUM || index != FDB_KV_PRE_DELETE)
+        return err;
+#ifdef FDB_KV_USING_CACHE
+    fdb_kvdb_t kv = (fdb_kvdb_t)db;
+    for (size_t i = 0; i < FDB_KV_CACHE_TABLE_SIZE; ++i)
+        if (kv->kv_cache_table[i].addr == addr)
+            kv->kv_cache_table[i].addr = FDB_DATA_UNUSED;
+#endif
+    return CONFIG_PRE_DELETE_FAILED;
+}
+#endif
 
 static const char *const bench_keys[2] = { "bench_cfg_v1_0", "bench_cfg_v1_1" };
 static const char *const production_keys[2] = { "cfg_v1_0", "cfg_v1_1" };
@@ -78,7 +109,7 @@ static bool write_slot(void *context, unsigned slot, const uint8_t data[CONFIG_S
     /* A late error can follow creation of the new key. On the other hand,
      * FDB_SAVED_FULL and FDB_INIT_FAILED reject the operation before it starts. */
     if (result != FDB_SAVED_FULL && result != FDB_INIT_FAILED &&
-        result != FDB_KV_PRE_DELETE_ERR)
+        result != CONFIG_PRE_DELETE_FAILED)
         slots->verify_mask = (uint8_t)(1u << slot);
     return result == FDB_NO_ERR;
 }

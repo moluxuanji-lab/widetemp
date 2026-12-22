@@ -1318,14 +1318,6 @@ static fdb_err_t set_kv(fdb_kvdb_t db, const char *key, const void *value_buf, s
         /* prepare to delete the old KV */
         if (kv_is_found) {
             result = del_kv(db, key, &db->cur_kv, false);
-            if (result != FDB_NO_ERR) {
-#ifdef FDB_KV_USING_CACHE
-                /* The marker may have landed despite the error. Force
-                 * the next lookup to use committed records only. */
-                update_kv_cache(db, key, strlen(key), FDB_DATA_UNUSED);
-#endif
-                result = FDB_KV_PRE_DELETE_ERR;
-            }
         }
         /* create the new KV */
         if (result == FDB_NO_ERR) {

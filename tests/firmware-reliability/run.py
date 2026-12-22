@@ -37,6 +37,14 @@ def run(name, source, dependencies):
 
 
 if __name__ == "__main__":
+    sfud = "../rt-thread/components/drivers/spi/sfud/"
+    run("storage",
+        section("../board/ports/drv_sram.c", "#ifdef RT_USING_MEMHEAP_AS_HEAP\nstatic struct rt_memheap",
+                "static SRAM_HandleTypeDef")
+        + section("../board/ports/spi_flash_init.c", "static sfud_err (*bus_wr)", "static int rt_hw_spi_flash_init")
+        + section(sfud + "inc/sfud_def.h", "#define SFUD_RETRY_PROCESS", "/* software version")
+        + section(sfud + "src/sfud.c", "static sfud_err wait_busy(const sfud_flash *flash) {",
+                  "static void make_address_byte_array"), [])
     run("pvd", section("../board/ports/drv_sram.c", "void PVD_IRQHandler(", "\n#endif"), [])
     run("paras",
         section("paras.c", "static enum { SETTING_LEGACY", "static rt_thread_t paras_flash_th")

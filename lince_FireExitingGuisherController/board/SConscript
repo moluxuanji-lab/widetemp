@@ -45,6 +45,11 @@ elif rtconfig.PLATFORM in ['iccarm']:
 # STM32F412Zx) || STM32F413xx) || STM32F423xx)
 # You can select chips from the list above
 CPPDEFINES = ['STM32F407xx']
-group = DefineGroup('Drivers', src, depend = [''], CPPPATH = path, CPPDEFINES = CPPDEFINES)
+linkflags = ''
+if (rtconfig.PLATFORM == 'gcc' and GetDepend(['BSP_USING_SRAM', 'RT_USING_MEMHEAP_AS_HEAP',
+                                             'RT_USING_MEMHEAP_AUTO_BINDING', 'BSP_SRAM_HEAP_RESERVE'])):
+    linkflags = ' -Wl,--wrap=_memheap_alloc'
+
+group = DefineGroup('Drivers', src, depend = [''], CPPPATH = path, CPPDEFINES = CPPDEFINES, LINKFLAGS = linkflags)
 
 Return('group')
