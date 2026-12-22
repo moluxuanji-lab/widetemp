@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import runpy
 import struct
 from tempfile import TemporaryDirectory
@@ -314,9 +315,9 @@ class FirmwareArtifacts(unittest.TestCase):
                         self.assertIn(f"-DCURL_DIR={root / 'build/curl/install/lib/cmake/CURL'}", args)
                 elif args[0] == Path("qt/bin/windeployqt.exe"):
                     self.assertIn("--compiler-runtime", args)
-                    for name in ("Qt6Core.dll", "Qt6Widgets.dll", "Qt6Network.dll",
-                                 "platforms/qwindows.dll", "libstdc++-6.dll", "Qt6Sql.dll",
-                                 "sqldrivers/qsqlite.dll"):
+                    for name in ("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll",
+                                 "Qt6Sql.dll", "platforms/qwindows.dll", "sqldrivers/qsqlite.dll",
+                                 "libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll"):
                         path = args[-1].parent / name
                         path.parent.mkdir(exist_ok=True)
                         path.write_bytes(b"dll")
@@ -379,17 +380,38 @@ class FirmwareArtifacts(unittest.TestCase):
                 self.assertEqual(collect.call_args.args[3], "elf")
 
     def test_release_desktop_missing_dll_without_source_archive(self):
-        with TemporaryDirectory() as tmp, patch.object(release, "ROOT", Path(tmp)), \
-                patch.object(release.dev, "prepare_curl"), patch.object(release, "run"):
-            work = Path(tmp)
-            for name in ("README.md", "LICENSE", "qt/Widetemp.exe", "build/curl/install/LICENSE-libcurl.txt"):
-                path = work / name
-                path.parent.mkdir(exist_ok=True, parents=True)
-                path.write_bytes(b"data")
-            with self.assertRaisesRegex(RuntimeError, "Qt6Core.dll"):
-                release.desktop(work, dict(qt="qt", mingw="mingw", cmake="cmake"), {})
-            self.assertEqual((work / "windows/LICENSE-libcurl.txt").read_bytes(), b"data")
-            self.assertFalse((work / release.DESKTOP).exists())
+        required_dlls = (
+            "Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll",
+            "Qt6Sql.dll", "platforms/qwindows.dll", "sqldrivers/qsqlite.dll",
+            "libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll",
+        )
+        for omit in required_dlls:
+            for mode in ("missing", "empty"):
+                with self.subTest(omit=omit, mode=mode), TemporaryDirectory() as tmp, \
+                        patch.object(release, "ROOT", Path(tmp)), \
+                        patch.object(release.dev, "prepare_curl"):
+                    work = Path(tmp)
+                    for name in ("README.md", "LICENSE", "qt/Widetemp.exe",
+                                 "build/curl/install/LICENSE-libcurl.txt"):
+                        path = work / name
+                        path.parent.mkdir(exist_ok=True, parents=True)
+                        path.write_bytes(b"data")
+
+                    def fake_run(*args, _omit=omit, _mode=mode, **kwargs):
+                        if args[0] == Path("qt/bin/windeployqt.exe"):
+                            out_dir = args[-1].parent
+                            for name in required_dlls:
+                                if name == _omit and _mode == "missing":
+                                    continue
+                                dll = out_dir / name
+                                dll.parent.mkdir(exist_ok=True, parents=True)
+                                dll.write_bytes(b"" if name == _omit else b"dll")
+
+                    with patch.object(release, "run", side_effect=fake_run):
+                        with self.assertRaisesRegex(RuntimeError, re.escape(omit)):
+                            release.desktop(work, dict(qt="qt", mingw="mingw", cmake="cmake"), {})
+                    self.assertEqual((work / "windows/LICENSE-libcurl.txt").read_bytes(), b"data")
+                    self.assertFalse((work / release.DESKTOP).exists())
 
     def test_redirected_outputs(self):
         with TemporaryDirectory() as tmp:
@@ -484,11 +506,22 @@ class FirmwareArtifacts(unittest.TestCase):
                     attach.image_digest(keil, target, keil=True)
 
     def test_wrong_slot_ranges_truncation_reset_vector_and_missing_symbols(self):
+        import sys
+        scripts_dir = str(ROOT / ".github" / "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import ota_image
+        self.assertEqual(attach.SLOTS, ota_image.SLOTS)
+        self.assertEqual(attach.SLOTS["application"], (0x08020000, 0x0807FFA0))
         raw, _ = self.fixture("application")
         with self.assertRaises(ValueError):
             attach.image_digest(raw, "bootloader")
-        for pos, value in ((64, 0x08020004), (96, 0x08020004), (96, 0x08080000),
-                           (100, 200), (160, 0), (200, 0x0802000A)):
+        # Tail reservation boundary: 0x0807FFA0 accepted, 0x0807FFA1..0x08080000 rejected.
+        at_limit = bytearray(raw)
+        struct.pack_into("<I", at_limit, 96, 0x0807FFA0 - 4)
+        attach.image_digest(at_limit, "application")
+        for pos, value in ((64, 0x08020004), (96, 0x08020004), (96, 0x0807FFA0 - 3),
+                           (96, 0x08080000), (100, 200), (160, 0), (200, 0x0802000A)):
             bad = bytearray(raw)
             struct.pack_into("<I", bad, pos, value)
             with self.subTest(pos=pos, value=value), self.assertRaises(ValueError):

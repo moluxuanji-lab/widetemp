@@ -395,9 +395,24 @@
               <FilePath>applications\fire.c</FilePath>
             </File>
             <File>
+              <FileName>fire_alarm_eval.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>applications\fire_alarm_eval.c</FilePath>
+            </File>
+            <File>
+              <FileName>fire_logic.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>applications\fire_logic.c</FilePath>
+            </File>
+            <File>
               <FileName>bms.c</FileName>
               <FileType>1</FileType>
               <FilePath>applications\bms.c</FilePath>
+            </File>
+            <File>
+              <FileName>bms_codec.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>applications\bms_codec.c</FilePath>
             </File>
             <File>
               <FileName>logstore.c</FileName>
@@ -468,6 +483,11 @@
               <FileName>status.c</FileName>
               <FileType>1</FileType>
               <FilePath>applications\status.c</FilePath>
+            </File>
+            <File>
+              <FileName>status_logic.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>applications\status_logic.c</FilePath>
             </File>
             <File>
               <FileName>canbus.c</FileName>

@@ -32,6 +32,8 @@ typedef struct {
     rt_uint32_t err_cnt;            /* 错误计数 */
 } CanPortState;
 
+typedef char CanRxMaskMustFit[(CAN_PORT_NUM <= 8) ? 1 : -1];
+
 /*==========================================================================*/
 /* ID 注册条目 */
 /*==========================================================================*/
@@ -52,6 +54,8 @@ typedef struct {
     QActive super;
     CanPortState ports[CAN_PORT_NUM];
     rt_slist_t slist;
+    rt_uint8_t rx_pending;
+    rt_uint8_t rx_notified;
 } Canbus;
 
 /*==========================================================================*/
@@ -79,7 +83,8 @@ static QState Canbus_active(Canbus *me, QEvt const * const e);
 static void canbus_hw_init(Canbus *me);
 static rt_err_t canbus_rx_callback(rt_device_t dev, rt_size_t size);
 static inline rt_uint8_t is_entry_matched(CanSigEntry *entry, rt_uint32_t id, CanPort port);
-static void process_recv(Canbus *me, CanCbEvt const * const e);
+static void process_recv(Canbus *me, CanPort port);
+static void process_pending_rx(Canbus *me, CanPort notified_port);
 static inline ml_bool send_one_port(CanPortState *p, struct rt_can_msg const *msg);
 static void process_send(Canbus *me, CanTxEvt const * const e);
 static void process_register(Canbus *me, CanRegEvt const * const e);
@@ -128,6 +133,8 @@ static QState Canbus_initial(Canbus *me, QEvt const * const e) {
         me->ports[i].err_cnt = 0;
     }
     
+    me->rx_pending = 0;
+    me->rx_notified = 0;
     canbus_hw_init(me);
     
     return Q_TRAN(&Canbus_active);
@@ -137,6 +144,11 @@ static QState Canbus_initial(Canbus *me, QEvt const * const e) {
 /* 运行状态 */
 /*==========================================================================*/
 static QState Canbus_active(Canbus *me, QEvt const * const e) {
+    if (e->sig >= Q_USER_SIG) {
+        CanPort notified_port = e->sig == CAN_CB_SIG ? Q_EVT_CAST(CanCbEvt)->port : CAN_PORT_NUM;
+        process_pending_rx(me, notified_port);
+    }
+
     switch (e->sig) {
         case Q_ENTRY_SIG:
             return Q_HANDLED();
@@ -145,7 +157,6 @@ static QState Canbus_active(Canbus *me, QEvt const * const e) {
             return Q_HANDLED();
         
         case CAN_CB_SIG:
-            process_recv(me, Q_EVT_CAST(CanCbEvt));
             return Q_HANDLED();
         
         case CAN_TX_SIG:
@@ -204,8 +215,7 @@ static rt_uint8_t is_entry_matched(CanSigEntry *entry, rt_uint32_t id, CanPort p
 /*==========================================================================*/
 /* 处理接收 */
 /*==========================================================================*/
-static void process_recv(Canbus *me, CanCbEvt const * const e) {
-    CanPort port = e->port;
+static void process_recv(Canbus *me, CanPort port) {
     rt_device_t dev = me->ports[port].dev;
     if (dev == RT_NULL) return;
     
@@ -224,19 +234,17 @@ static void process_recv(Canbus *me, CanCbEvt const * const e) {
             if (!is_entry_matched(entry, rx_id, port)) continue;
             
             CanRxEvt *evt = Q_NEW(CanRxEvt, entry->sig);
-            if (evt != RT_NULL) {
-                evt->msg = rxmsg;
-                evt->port = port;
-                if (entry->act != RT_NULL && entry->act->prio != 0) {
-                    QACTIVE_POST(entry->act, &evt->super, &me->super);
+            evt->msg = rxmsg;
+            evt->port = port;
+            if (entry->act != RT_NULL && entry->act->prio != 0) {
+                QACTIVE_POST(entry->act, &evt->super, &me->super);
+            } else {
+                if (!published) {
+                    published = RT_TRUE;
+                    QACTIVE_PUBLISH(&evt->super, &me->super);
                 } else {
-                    if (!published) {
-                        published = RT_TRUE;
-                        QACTIVE_PUBLISH(&evt->super, &me->super);
-                    } else {
-                        /* 已经 PUBLISH 过，释放重复的事件 */
-                        QF_gc(&evt->super);
-                    }
+                    /* 已经 PUBLISH 过，释放重复的事件 */
+                    QF_gc(&evt->super);
                 }
             }
         }
@@ -246,6 +254,24 @@ static void process_recv(Canbus *me, CanCbEvt const * const e) {
 /*==========================================================================*/
 /* 处理发送 */
 /*==========================================================================*/
+static void process_pending_rx(Canbus *me, CanPort notified_port)
+{
+    rt_base_t level = rt_hw_interrupt_disable();
+    if (notified_port < CAN_PORT_NUM)
+        me->rx_notified &= (rt_uint8_t)~(1U << notified_port);
+
+    /* A full mailbox already has an event to wake this AO. Drain pending
+     * ports without a queued notification on that dispatch as well. */
+    rt_uint8_t pending = me->rx_pending & (rt_uint8_t)~me->rx_notified;
+    me->rx_pending &= (rt_uint8_t)~pending;
+    rt_hw_interrupt_enable(level);
+
+    for (CanPort port = CAN_PORT_1; port < CAN_PORT_NUM; ++port) {
+        if (pending & (1U << port))
+            process_recv(me, port);
+    }
+}
+
 static inline ml_bool send_one_port(CanPortState *p, struct rt_can_msg const *msg) {
     if (p->dev == RT_NULL) return RT_FALSE;
     
@@ -338,7 +364,6 @@ static void post_one_status_rsp(Canbus *me,
                                 rt_uint8_t last_flag)
 {
     CanStatusRspEvt *rsp = Q_NEW(CanStatusRspEvt, CAN_STATUS_RSP_SIG);
-    if (rsp == RT_NULL) return;
 
     rsp->port   = port;
     rsp->last   = last_flag;
@@ -398,11 +423,9 @@ static void process_cfg_baud(Canbus *me, CanCfgBaudReqEvt const * const e){
 
     if (e->reply_to != RT_NULL && e->reply_to->prio != 0) {
         CanCfgBaudRspEvt *rsp = Q_NEW(CanCfgBaudRspEvt, CAN_CFG_BAUD_RSP_SIG);
-        if(rsp != RT_NULL){
-            rsp->port = e->port;
-            rsp->result = res;
-            QACTIVE_POST(e->reply_to, &rsp->super, &me->super);
-        }
+        rsp->port = e->port;
+        rsp->result = res;
+        QACTIVE_POST(e->reply_to, &rsp->super, &me->super);
     }
 }
 
@@ -426,11 +449,9 @@ static void process_cfg_mode(Canbus *me, CanCfgModeReqEvt const * const e){
 
     if (e->reply_to != RT_NULL && e->reply_to->prio != 0) {
         CanCfgModeRspEvt *rsp = Q_NEW(CanCfgModeRspEvt, CAN_CFG_MODE_RSP_SIG);
-        if (rsp != RT_NULL) {
-            rsp->port = e->port;
-            rsp->result = res;
-            QACTIVE_POST(e->reply_to, &rsp->super, &me->super);
-        }
+        rsp->port = e->port;
+        rsp->result = res;
+        QACTIVE_POST(e->reply_to, &rsp->super, &me->super);
     }
 }
 
@@ -483,11 +504,9 @@ reply:
     /* 回复 */
     if (e->reply_to != RT_NULL) {
         CanCfgFilterRspEvt *rsp = Q_NEW(CanCfgFilterRspEvt, CAN_CFG_FILTER_RSP_SIG);
-        if (rsp != RT_NULL) {
-            rsp->port = e->port;
-            rsp->result = success;
-            QACTIVE_POST(e->reply_to, &rsp->super, &me->super);
-        }
+        rsp->port = e->port;
+        rsp->result = success;
+        QACTIVE_POST(e->reply_to, &rsp->super, &me->super);
     }
 }
 
@@ -510,14 +529,14 @@ static void canbus_hw_init(Canbus *me) {
             continue;
         }
         
+        me->ports[i].dev = dev;
         result = rt_device_set_rx_indicate(dev, canbus_rx_callback);
         if (result != RT_EOK) {
             LOG_E("set %s callback failed", can_dev_names[i]);
+            me->ports[i].dev = RT_NULL;
             rt_device_close(dev);
             continue;
         }
-        
-        me->ports[i].dev = dev;
 
         result = rt_device_control(dev, RT_CAN_CMD_SET_BAUD, (void *)CAN_DEF_BAUD);
         if (result != RT_EOK) {
@@ -542,6 +561,8 @@ static void canbus_hw_init(Canbus *me) {
             LOG_E("CAN%d set filter failed:%d", i + 1, result);
         }
 
+        /* Pick up frames buffered before callback registration. */
+        canbus_rx_callback(dev, 0);
         LOG_I("CAN%d (%s) initialized successfully", i + 1, can_dev_names[i]);
     }
 }
@@ -564,7 +585,15 @@ static rt_err_t canbus_rx_callback(rt_device_t dev, rt_size_t size) {
     
     if (port >= CAN_PORT_NUM) return -RT_ERROR;
     if (me->super.prio == 0) return -RT_ERROR;
-    QACTIVE_POST(&me->super, &can_cb_evt[port].super, RT_NULL);
+    const rt_uint8_t bit = (rt_uint8_t)(1U << port);
+    rt_base_t level = rt_hw_interrupt_disable();
+    if ((me->rx_pending & bit) == 0U) {
+        me->rx_pending |= bit;
+        /* Keep the port update and the QP mailbox check/send together on this MCU. */
+        if (QACTIVE_POST_X(&me->super, &can_cb_evt[port].super, 0U, RT_NULL))
+            me->rx_notified |= bit;
+    }
+    rt_hw_interrupt_enable(level);
     
     return RT_EOK;
 }
@@ -685,11 +714,7 @@ static void Canbus_cmdSend(int argc, char **argv) {
    rt_uint32_t id = strtoul(argv[3], RT_NULL, 0);
    
    CanTxEvt *evt = Q_NEW(CanTxEvt, CAN_TX_SIG);
-   if (evt == RT_NULL) {
-       rt_kprintf("Error: OOM\n");
-       return;
-   }
-   
+
    rt_memset(&evt->msg, 0, sizeof(evt->msg));
    evt->port = port;
    evt->msg.id = id;

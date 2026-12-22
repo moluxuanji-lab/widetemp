@@ -19,13 +19,23 @@
   - `applications/config.h`：集中定义 `TFTP_SERVER_*`、`TFTP_FW_COPY_*` 及 `TFTP_RBL_PRODUCT_CODE` 配置宏。
   - `packages/netutils-latest/tftp/tftp_port.c` 已恢复为最小 `RT_WEAK` 默认实现。
 
+- **可主机测试的纯 C 核心逻辑模块**（`applications/`）：
+  - `applications/fire_alarm_eval.c` / `applications/fire_alarm_eval.h`：探测器与 BMS 温度火警判定、确认与单样本解除逻辑。
+  - `applications/fire_logic.c` / `applications/fire_logic.h`：灭火状态目标选择、气瓶优先级与空瓶防复用、有/无命令故障判定及复检时机逻辑。
+  - `applications/status_logic.c` / `applications/status_logic.h`：系统总故障判定（含 `bms_checksumErr` 与屏蔽）及 Modbus `0x0040`/`0x0041` 快照打包。
+  - `applications/bms_codec.c` / `applications/bms_codec.h`：BMS 帧校验与上传帧位域编码（含 `SW_BASELINE_VER`）。
+
 ### 仍保留在第三方目录的就地改动清单
 
 | 文件路径 | 定制说明 |
 | --- | --- |
-| `rt-thread/components/utilities/ulog/backend/file_be.c` | ulog 双文件后端（`sys` / `data` 分流至 `/log/` 及轮转参数） |
-| `rt-thread/components/utilities/ulog/backend/console_be.c` | ulog 控制台输出过滤定制 |
+| `rt-thread/components/utilities/ulog/backend/file_be.c` | ulog 双文件后端（`sys` / `data` 分流至 `/log/`、轮转参数、专用 `"Data"` 标签过滤及弱符号 `ulog_formater()` 覆盖以输出无头 CSV，并按 `newline` 参数安全追加换行避免双换行） |
+| `rt-thread/components/utilities/ulog/backend/console_be.c` | ulog 控制台输出过滤定制（排除专用 `"Data"` 标签，恢复 `LOG_RAW` 控制台输出） |
 | `rt-thread/components/fal/samples/porting/fal_cfg.h` | STM32F407 片内 Flash + W25Q01 外置 Flash 的 FAL 分区表（`bl`、`app`、`paras`、`download`、`factory`、`system`、`filesystem`） |
+| `rt-thread/components/fal/samples/porting/fal_flash_sfud_port.c` | `init()` 检查 `sfud_dev == NULL \|\| !sfud_dev->init_ok` 并返回 `-1`；`read()`/`write()`/`erase()` 在设备缺失/未初始化以及 `sfud_read()`/`sfud_write()`/`sfud_erase()` 返回非 `SFUD_SUCCESS` 时返回 `-1`，避免 `assert()` 死循环；保留 `rt_hw_app_vector_reconfig()` 重定向中断向量表 |
+| `packages/qpc-latest/ports/rt-thread/qf_port.h` | QP/C 移植层临界区改为开关中断（`rt_hw_interrupt_disable`/`enable`），补 `NOTE3` 说明，并添加 `#ifdef Q_NASSERT` 编译期 `#error` 守卫 |
+| `packages/qpc-latest/ports/rt-thread/qf_port.c` | `QActive_post_()`/`QActive_postLIFO_()` 中将 `rt_mb_send`/`rt_mb_urgent` 移入临界区消除 `nFree`/`refCtr` 竞态，满队列分支使用 `Q_ERROR_CRIT_(510)` |
+| `packages/qpc-latest/ports/rt-thread/qf_hooks.c` | `Q_onAssert()` 增加防重入保护，无条件先经 `rt_kprintf` 输出断言位置，非重入且线程调度可用上下文再经 ulog 落盘，落盘后锁调度再进入断言死循环以确保看门狗按预期复位 |
 
 ### 工程根目录手工维护配置
 
@@ -34,6 +44,12 @@
 > **说明**：禁止直接修改 `rt-thread`、`qboot`、`qpc` 核心源码；新增业务定制代码应优先放在 `applications/` 或 `board/` 中。
 
 ## 构建说明
+
+### 外扩 SRAM 低压复位
+
+STM32F407ZE 应用在使用外扩 SRAM 时默认启用 `BSP_SRAM_PVD_RESET`。初始化外存前启用 PVD 级别 6，低压时通过 EXTI16 请求系统复位。短时压降可能中断写入，持续低压可能导致反复进入 Qboot。此选项不修改 Bootloader 或 BOR 选项字节。
+
+做关闭对照时，在应用 `.config` 中显式设为 `# CONFIG_BSP_SRAM_PVD_RESET is not set`，同时删除手工维护的 `rtconfig.h` 中对应的宏定义。重新构建后运行 `python ../tests/firmware-reliability/check_pvd.py --disabled`。默认构建运行同一命令时省略 `--disabled`。详见[台架验证及现场使用限制](../docs/pr25-board-validation.md)。
 
 ### GCC（SCons，与 GitHub Actions CI 一致）
 

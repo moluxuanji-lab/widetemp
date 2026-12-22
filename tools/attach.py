@@ -4,10 +4,15 @@ import hashlib
 import os
 from pathlib import Path
 import struct
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-SLOTS = {"application": (0x08020000, 0x08080000), "bootloader": (0x08000000, 0x08020000)}
+_OTA_SCRIPT_DIR = str(ROOT / ".github" / "scripts")
+if _OTA_SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _OTA_SCRIPT_DIR)
+
+from ota_image import SLOTS  # noqa: E402
 ELF32 = struct.Struct("<16sHHIIIIIHHHHHH")
 PROGRAM = struct.Struct("<8I")
 SECTION = struct.Struct("<10I")

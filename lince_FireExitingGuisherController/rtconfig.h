@@ -63,7 +63,7 @@
 
 #define RT_USING_COMPONENTS_INIT
 #define RT_USING_USER_MAIN
-#define RT_MAIN_THREAD_STACK_SIZE 2048
+#define RT_MAIN_THREAD_STACK_SIZE 2560
 #define RT_MAIN_THREAD_PRIORITY 10
 #define RT_USING_MSH
 #define RT_USING_FINSH
@@ -108,8 +108,7 @@
 #define RT_USING_DFS_DEVFS
 /* end of DFS: device virtual file system */
 #define RT_USING_FAL
-#define FAL_DEBUG_CONFIG
-#define FAL_DEBUG 1
+#define FAL_DEBUG 0
 #define FAL_PART_HAS_TABLE_CFG
 #define FAL_USING_SFUD_PORT
 #define FAL_USING_NOR_FLASH_DEV_NAME "W25Q01"
@@ -530,6 +529,7 @@
 /* Onboard Peripheral Drivers */
 
 #define BSP_USING_SRAM
+#define BSP_SRAM_PVD_RESET
 #define BSP_USING_SPI_FLASH
 #define BSP_USING_ETH
 #define PHY_USING_LAN8720A
