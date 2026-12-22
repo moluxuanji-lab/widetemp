@@ -16,22 +16,15 @@
 
 #define DB_PATH_MAX            256
 
-static void get_db_file_path(fdb_db_t db, uint32_t addr, char *path, size_t size)
+static bool get_db_file_path(fdb_db_t db, uint32_t addr, char *path, size_t size)
 {
 #define DB_NAME_MAX            8
 
-    /* from db_name.fdb.0 to db_name.fdb.n */
-    char file_name[DB_NAME_MAX + 4 + 10];
     uint32_t sec_addr = FDB_ALIGN_DOWN(addr, db->sec_size);
-    int index = sec_addr / db->sec_size;
-
-    snprintf(file_name, sizeof(file_name), "%.*s.fdb.%d", DB_NAME_MAX, db->name, index);
-    if (strlen(db->storage.dir) + 1 + strlen(file_name) >= size) {
-        /* path is too long */
-        FDB_INFO("Error: db (%s) file path (%s) is too log.\n", file_name, db->storage.dir);
-        FDB_ASSERT(0)
-    }
-    snprintf(path, size, "%s/%s", db->storage.dir, file_name);
+    unsigned long index = sec_addr / db->sec_size;
+    int len = snprintf(path, size, "%s/%.*s.fdb.%lu", db->storage.dir,
+                       DB_NAME_MAX, db->name, index);
+    return len >= 0 && (size_t)len < size;
 }
 
 #if defined(FDB_USING_FILE_POSIX_MODE)
@@ -90,7 +83,8 @@ static int open_db_file(fdb_db_t db, uint32_t addr, bool clean)
     char path[DB_PATH_MAX];
 
     if (fd <= 0 || clean) {
-        get_db_file_path(db, addr, path, DB_PATH_MAX);
+        if (!get_db_file_path(db, addr, path, DB_PATH_MAX))
+            return -1;
 
         if (fd > 0) {
             close(fd);
@@ -161,16 +155,17 @@ fdb_err_t _fdb_file_erase(fdb_db_t db, uint32_t addr, size_t size)
     if (fd > 0) {
 #define BUF_SIZE 32
         uint8_t buf[BUF_SIZE];
-        size_t i;
-        lseek(fd, 0, SEEK_SET);
-        for (i = 0; i * BUF_SIZE < size; i++)
-        {
-            memset(buf, 0xFF, BUF_SIZE);
-            write(fd, buf, BUF_SIZE);
+        if (lseek(fd, 0, SEEK_SET) != 0)
+            return FDB_ERASE_ERR;
+        memset(buf, 0xFF, sizeof(buf));
+        while (size) {
+            size_t chunk = size < sizeof(buf) ? size : sizeof(buf);
+            if (write(fd, buf, chunk) != (ssize_t)chunk)
+                return FDB_ERASE_ERR;
+            size -= chunk;
         }
-        memset(buf, 0xFF, BUF_SIZE);
-        write(fd, buf, size - i * BUF_SIZE);
-        fsync(fd);
+        if (fsync(fd) != 0)
+            return FDB_ERASE_ERR;
     } else {
         result = FDB_ERASE_ERR;
     }
@@ -228,7 +223,8 @@ static FILE *open_db_file(fdb_db_t db, uint32_t addr, bool clean)
     char path[DB_PATH_MAX];
 
     if (fd == NULL || clean) {
-        get_db_file_path(db, addr, path, DB_PATH_MAX);
+        if (!get_db_file_path(db, addr, path, DB_PATH_MAX))
+            return NULL;
 
         if (fd) {
             fclose(fd);
