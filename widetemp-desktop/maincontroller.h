@@ -24,9 +24,11 @@ public slots:
 
 private slots:
     void onCanUdpReceived(const QByteArray &data, const QHostAddress &sender);
+    void onCanListenError(const QString &reason);
 
 signals:
     void signalStatusChanged(const QString &msg);
+    void signalCanListenError(const QString &reason);
 
 private:
     NetworkManager *m_networkManager = nullptr;

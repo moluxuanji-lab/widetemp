@@ -11,6 +11,8 @@ MainController::MainController(QObject *parent)
 
     connect(m_networkManager, &NetworkManager::signalCanUdpReceived,
             this, &MainController::onCanUdpReceived);
+    connect(m_networkManager, &NetworkManager::signalCanListenError,
+            this, &MainController::onCanListenError);
 }
 
 bool MainController::startCanMonitoring()
@@ -35,6 +37,13 @@ void MainController::stopCanMonitoring()
     m_networkManager->stopListeningCan();
     m_canReceiver->resetSession();
     emit signalStatusChanged("CAN监听已停止");
+}
+
+void MainController::onCanListenError(const QString &reason)
+{
+    m_canReceiver->resetSession();
+    emit signalStatusChanged(QStringLiteral("CAN监听异常: %1").arg(reason));
+    emit signalCanListenError(reason);
 }
 
 void MainController::onCanUdpReceived(const QByteArray &data, const QHostAddress &sender)

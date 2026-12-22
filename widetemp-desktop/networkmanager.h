@@ -23,9 +23,11 @@ public:
 
 signals:
     void signalCanUdpReceived(const QByteArray &data, const QHostAddress &sender);
+    void signalCanListenError(const QString &reason);
 
 private slots:
     void onCanReadyRead();
+    void onCanSocketError(QAbstractSocket::SocketError error);
 
 private:
     QUdpSocket *m_udpSocketCan  = nullptr; // MCU→BMS

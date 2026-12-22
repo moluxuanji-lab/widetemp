@@ -17,6 +17,8 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
             this, &canreceiverwidget::updateUi);
     connect(controller.m_canReceiver, &CanReceiver::signalCanOffline,
             this, &canreceiverwidget::initCanStatusUi);
+    connect(&controller, &MainController::signalCanListenError,
+            this, &canreceiverwidget::onCanListenError);
     delete ui->gridLayout_5;
     for(auto *old : findChildren<QWidget *>(QString(),Qt::FindDirectChildrenOnly)) old->hide();
     auto *outer=new QVBoxLayout(this);
@@ -166,14 +168,15 @@ void canreceiverwidget::initCanStatusUi()
                                    QStringLiteral("gray"));
 }
 
-void canreceiverwidget::updateUi(const CanProbePacket &pkt,
-                                 const QString &senderIp, quint8 received, quint8 expired,
-                                 bool commonConfirmed)
+void canreceiverwidget::updateUi(const CanMonitorSnapshot &snapshot)
 {
-    const QString pending = received == 0xff ? tr("待一致") : tr("未收齐");
-    auto showCommon = [&](QLabel *label, QString text, QString color) {
+    const CanProbePacket &pkt = snapshot.packet;
+    const QString &senderIp = snapshot.sourceIp;
+    const bool commonConfirmed = snapshot.commonConfirmed;
+    const QString pending = snapshot.allReceived() ? tr("待一致") : tr("未收齐");
+    auto showCommon = [&](QLabel *label, QString text, QString color, bool isAlarm) {
         if (!commonConfirmed) {
-            if (color == QStringLiteral("red")) {
+            if (isAlarm) {
                 text = tr("%1（%2）").arg(text, pending);
             } else {
                 text = pending;
@@ -194,7 +197,7 @@ void canreceiverwidget::updateUi(const CanProbePacket &pkt,
         auto lblC = findChild<QLabel*>(QString("lblCO_%1").arg(i+1));
         // Offline packets may carry cached samples. Preserve the reported
         // alarm and fault bits below, but do not present those samples as live.
-        if (!(received & (1u << i)) || pkt.probeOffline[i]) {
+        if (!snapshot.hasProbe(i) || pkt.probeOffline[i]) {
             StyleHelper::setLabelTextColor(lblT, tr("——"), QStringLiteral("gray"));
             StyleHelper::setLabelTextColor(lblC, tr("——"), QStringLiteral("gray"));
             continue;
@@ -214,21 +217,22 @@ void canreceiverwidget::updateUi(const CanProbePacket &pkt,
     QString txtS1 = "——", colorS1 = "gray";
     if (pkt.sysAlarmState1 == 0) { txtS1 = "正常";          colorS1 = "white"; }
     else if (pkt.sysAlarmState1 == 1) { txtS1 = "火警"; colorS1 = "red";   }
-    showCommon(ui->lblSysAlarmState1, txtS1, colorS1);
+    showCommon(ui->lblSysAlarmState1, txtS1, colorS1, pkt.sysAlarmState1 == 1);
 
     //系统报警状态2（Byte2 bit7-6）
     QString txtS2 = "——", colorS2 = "gray";
     if (pkt.sysAlarmState2 == 0) { txtS2 = "正常";          colorS2 = "white"; }
     else if (pkt.sysAlarmState2 == 1) { txtS2 = "1级火警"; colorS2 = "red";   }
     else if (pkt.sysAlarmState2 == 2) { txtS2 = "2级火警"; colorS2 = "red";   }
-    showCommon(ui->lblSysAlarmState2, txtS2, colorS2);
+    showCommon(ui->lblSysAlarmState2, txtS2, colorS2,
+               pkt.sysAlarmState2 == 1 || pkt.sysAlarmState2 == 2);
 
     // 0白 / 1红 / 其他灰
     auto setFlag01Gray = [&](QLabel* lbl, bool val, const QString& txt0, const QString& txt1){
         QString color = "gray", txt = "——";
         if (!val) { color = "white"; txt = txt0; }
         else { color = "red"; txt = txt1; }
-        showCommon(lbl, txt, color);
+        showCommon(lbl, txt, color, val);
     };
     setFlag01Gray(ui->lblBmsOffline, pkt.bmsOffline, "正常", "离线");
     setFlag01Gray(ui->lblValveStartedCommon, pkt.valveStartedCommon, "未启动", "启动");
@@ -241,7 +245,7 @@ void canreceiverwidget::updateUi(const CanProbePacket &pkt,
         QString color = "gray", txt = "——";
         if (!fault) { txt = "正常"; color = "white"; }
         else { txt = "故障"; color = "red"; }
-        showCommon(lbl, txt, color);
+        showCommon(lbl, txt, color, fault);
     };
     setFault(ui->lblTempSensorFaultCommon, pkt.tempSensorFaultCommon);
     setFault(ui->lblCoSensorFaultCommon, pkt.coSensorFaultCommon);
@@ -258,11 +262,11 @@ void canreceiverwidget::updateUi(const CanProbePacket &pkt,
     };
 
     for (int i = 0; i < 8; ++i) {
-        if (!(received & (1u << i))) {
+        if (!snapshot.hasProbe(i)) {
             for (const auto *prefix : {"lblProbeFire_", "lblProbeTempFault_", "lblProbeCoFault_", "lblProbeSmokeFault_"})
                 StyleHelper::setLabelTextColor(findChild<QLabel *>(QLatin1String(prefix) + QString::number(i + 1)),
                                                tr("——"), QStringLiteral("gray"));
-            const bool timedOut = (expired & (1u << i)) != 0;
+            const bool timedOut = snapshot.isProbeExpired(i);
             StyleHelper::setLabelTextColor(findChild<QLabel *>(QStringLiteral("lblProbeOffline_%1").arg(i + 1)),
                                            timedOut ? tr("超时") : tr("未收到"),
                                            timedOut ? QStringLiteral("orange") : QStringLiteral("gray"));
@@ -312,4 +316,13 @@ void canreceiverwidget::on_pushButton_stopMonitor_clicked()
     m_monitoring = false;
     initCanStatusUi();
     StyleHelper::setLabelTextColor(ui->label_status, tr("已停止监控"), QStringLiteral("red"));
+}
+
+void canreceiverwidget::onCanListenError(const QString &reason)
+{
+    Q_UNUSED(reason)
+    m_monitoring = false;
+    initCanStatusUi();
+    StyleHelper::setLabelTextColor(ui->label_status, tr("监听异常，请检查网络或端口后重试"), QStringLiteral("red"));
+    StyleHelper::setLabelTextColor(ui->label_CANtoUDP, tr("未监听"), QStringLiteral("gray"));
 }

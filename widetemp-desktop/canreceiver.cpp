@@ -2,15 +2,26 @@
 #include "configmanager.h"
 
 namespace {
+constexpr bool CanProbePacket::*kCommonBoolFields[] = {
+    &CanProbePacket::agentLeak,
+    &CanProbePacket::diverterValve,
+    &CanProbePacket::tempSensorFaultCommon,
+    &CanProbePacket::coSensorFaultCommon,
+    &CanProbePacket::smokeSensorFaultCommon,
+    &CanProbePacket::probeOfflineCommon,
+    &CanProbePacket::valveStartedCommon,
+    &CanProbePacket::bmsOffline,
+};
+
 bool sameCommon(const CanProbePacket &a, const CanProbePacket &b)
 {
-    return a.sysAlarmState1 == b.sysAlarmState1 && a.sysAlarmState2 == b.sysAlarmState2 &&
-           a.agentLeak == b.agentLeak && a.diverterValve == b.diverterValve &&
-           a.tempSensorFaultCommon == b.tempSensorFaultCommon &&
-           a.coSensorFaultCommon == b.coSensorFaultCommon &&
-           a.smokeSensorFaultCommon == b.smokeSensorFaultCommon &&
-           a.probeOfflineCommon == b.probeOfflineCommon &&
-           a.valveStartedCommon == b.valveStartedCommon && a.bmsOffline == b.bmsOffline;
+    if (a.sysAlarmState1 != b.sysAlarmState1 || a.sysAlarmState2 != b.sysAlarmState2)
+        return false;
+    for (auto field : kCommonBoolFields) {
+        if (a.*field != b.*field)
+            return false;
+    }
+    return true;
 }
 }
 
@@ -109,8 +120,6 @@ void CanReceiver::updateFromPacket(const CanProbePacket &pkt, const QString &sen
     m_received |= bit;
     m_expired &= ~bit;
     scheduleExpiry(now);
-    if (wasOffline)
-        emit signalCanOnline();
     publishSnapshot();
 }
 
@@ -142,18 +151,18 @@ void CanReceiver::publishSnapshot()
             view.sysAlarmState1 = 1;
         if (p.sysAlarmState2 == 2 || (p.sysAlarmState2 == 1 && view.sysAlarmState2 == 0))
             view.sysAlarmState2 = p.sysAlarmState2;
-        view.agentLeak |= p.agentLeak;
-        view.diverterValve |= p.diverterValve;
-        view.tempSensorFaultCommon |= p.tempSensorFaultCommon;
-        view.coSensorFaultCommon |= p.coSensorFaultCommon;
-        view.smokeSensorFaultCommon |= p.smokeSensorFaultCommon;
-        view.probeOfflineCommon |= p.probeOfflineCommon;
-        view.valveStartedCommon |= p.valveStartedCommon;
-        view.bmsOffline |= p.bmsOffline;
+        for (auto field : kCommonBoolFields)
+            view.*field |= p.*field;
     }
     if (confirmed) {
         view.sysAlarmState1 = latest.sysAlarmState1;
         view.sysAlarmState2 = latest.sysAlarmState2;
     }
-    emit signalUpdateCanUi(view, m_sourceIp, m_received, m_expired, confirmed);
+    CanMonitorSnapshot snapshot;
+    snapshot.packet = view;
+    snapshot.sourceIp = m_sourceIp;
+    snapshot.receivedMask = m_received;
+    snapshot.expiredMask = m_expired;
+    snapshot.commonConfirmed = confirmed;
+    emit signalUpdateCanUi(snapshot);
 }

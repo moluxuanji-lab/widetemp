@@ -11,9 +11,6 @@ public:
     explicit CanParser(QObject* parent = nullptr);
 
     bool parse18FF301D(const QByteArray& udpPayload, CanProbePacket& out);
-
-signals:
-    void signalCanProbePacket(const CanProbePacket& pkt);
 };
 
 #endif

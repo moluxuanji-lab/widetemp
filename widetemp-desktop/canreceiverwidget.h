@@ -18,14 +18,15 @@ public:
     ~canreceiverwidget();
 
 public slots:
-    void updateUi(const CanProbePacket& pkt,
-                  const QString& senderIp, quint8 received, quint8 expired, bool commonConfirmed);
+    void updateUi(const CanMonitorSnapshot &snapshot);
     void initCanStatusUi();
 
 private slots:
     void on_pushButton_startMonitor_clicked();
 
     void on_pushButton_stopMonitor_clicked();
+
+    void onCanListenError(const QString &reason);
 
 private:
     Ui::canreceiverwidget *ui;
