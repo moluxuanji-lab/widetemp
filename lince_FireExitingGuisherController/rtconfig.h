@@ -530,6 +530,7 @@
 /* Onboard Peripheral Drivers */
 
 #define BSP_USING_SRAM
+#define BSP_SRAM_HEAP_RESERVE 8192
 #define BSP_SRAM_PVD_RESET
 #define BSP_USING_SPI_FLASH
 #define BSP_USING_ETH
