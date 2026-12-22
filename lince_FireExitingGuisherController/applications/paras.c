@@ -183,12 +183,22 @@ static ConfigStoreResult save_config_locked(const ConfigStore *next, bool reset)
     if (production_config_cache.result != CONFIG_STORE_OK && !allow_full_replacement)
         return production_config_cache.result;
 
-    const ConfigStoreResult result = config_store_flashdb_save_domain(
-        &paras_inst.db, CONFIG_STORE_FLASHDB_PRODUCTION, next);
+    /* Legacy recovery may replace an empty database. Do not publish the
+     * temporary seed, and revoke replacement on an uncertain write. */
+    ConfigStoreCache replacement;
+    ConfigStoreCache *cache = &production_config_cache;
+    if (allow_full_replacement) {
+        config_store_cache_seed(&replacement, CONFIG_STORE_OK, false, NULL, next);
+        cache = &replacement;
+    }
+    const ConfigStoreResult result = config_store_flashdb_write_production(
+        &paras_inst.db, cache, next);
+    if (allow_full_replacement && (result == CONFIG_STORE_OK || cache->verify_pending)) {
+        production_config_cache = replacement;
+        allow_full_replacement = false;
+    }
     if (result != CONFIG_STORE_OK)
         return result;
-    config_store_cache_commit(&production_config_cache, result, next);
-    allow_full_replacement = false;
     setting_source = SETTING_PRODUCTION;
 
     if (!AO_Paras->prio) {
