@@ -326,13 +326,13 @@ bool boot_ota_format_done_path(const char *fw_path, char *out_path, size_t out_s
         return false;
     }
 
-    path_len = strlen(fw_path);
-    if (path_len == 0U || path_len > (out_size - 1U - suffix_len))
+    if (out_size <= suffix_len)
     {
         return false;
     }
 
-    if (out_size <= suffix_len)
+    path_len = strlen(fw_path);
+    if (path_len == 0U || path_len > (out_size - 1U - suffix_len))
     {
         return false;
     }

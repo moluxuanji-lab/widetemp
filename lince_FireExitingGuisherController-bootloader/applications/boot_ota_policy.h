@@ -9,6 +9,15 @@
 extern "C" {
 #endif
 
+/*
+ * Wire-format constants mirrored from QBoot:
+ *   - packages/qboot-latest/src/qboot.c:84-97 (fw_info_t layout, 96 B, CRC at 92)
+ *   - packages/qboot-latest/inc/qboot.h:28-29 (QBOOT_RELEASE_SIGN_ALIGN_SIZE /
+ *     QBOOT_RELEASE_SIGN_WORD)
+ *   - QBOOT_APP_PART_NAME ("app")
+ * Keep these definitions synchronized if QBoot's header layout, algorithm flags,
+ * release-sign alignment, or target partition name changes.
+ */
 #define BOOT_RBL_HEADER_SIZE          96U
 #define BOOT_RBL_CRC_OFFSET           92U
 #define BOOT_RBL_ALGO_QUICKLZ         0x0200U
@@ -60,8 +69,20 @@ uint32_t boot_ota_crc32(const uint8_t *data, size_t len);
 
 const char *boot_ota_status_str(boot_rbl_status_t status);
 
+/*
+ * Computes align8(image_size) + 4 so the download-partition erase covers
+ * QBoot's trailing QBOOT_RELEASE_SIGN_WORD. Returns false if the erase length
+ * overflows or exceeds dl_part_len.
+ */
 bool boot_ota_rbl_erase_length(size_t image_size, size_t dl_part_len, size_t *out_erase_len);
 
+/*
+ * Validates an RBL header against QBoot's wire contract and partition bounds.
+ * When image_size == 0U, acts as a header-only audit sentinel (skips the strict
+ * total_size == image_size equality check); used by
+ * boot_ota_audit_download_header(). File-backed USB OTA must pass the real file
+ * size to enforce len(rbl) == 96 + pkg_size.
+ */
 boot_rbl_status_t boot_ota_validate_rbl_header(const uint8_t hdr_bytes[BOOT_RBL_HEADER_SIZE],
                                                size_t image_size,
                                                size_t app_part_len,

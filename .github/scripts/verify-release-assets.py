@@ -12,23 +12,27 @@ import zipfile
 import zlib
 from pathlib import Path
 
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+from ota_image import (  # noqa: E402
+    APP_MAX_RAW_SIZE,
+    APP_PARTITION_SIZE,
+    BOOT_PARTITION_SIZE,
+    RBL_HEADER_SIZE,
+    SLOTS,
+    STM32F407_SRAM_END,
+    STM32F407_SRAM_START,
+    STM32F407_VECTOR_TABLE_MIN_SIZE,
+    firmware_image_problems,
+)
+
 RBL_HEADER_FORMAT = "<4sHHI16s24s24sIIII"
-RBL_HEADER_SIZE = 96
 RBL_CRC_OFFSET = 92
 RBL_MAGIC = b"RBL\x00"
 QBOOT_ALGO_CMPRS_QUICKLZ = 0x0200
 QBOOT_ALGO2_VERIFY_CRC = 0x0001
-APP_PARTITION_SIZE = 384 * 1024
-APP_MAX_RAW_SIZE = APP_PARTITION_SIZE - RBL_HEADER_SIZE
-BOOT_PARTITION_SIZE = 128 * 1024
-STM32F407_SRAM_START = 0x20000000
-STM32F407_SRAM_END = 0x20020000
-STM32F407_VECTOR_TABLE_MIN_SIZE = 0x188
-
-SLOTS = {
-    "application": (0x08020000, 0x08020000 + APP_MAX_RAW_SIZE),
-    "bootloader": (0x08000000, 0x08000000 + BOOT_PARTITION_SIZE),
-}
 
 REQUIRED_ASSETS = (
     "application.bin",
@@ -160,17 +164,7 @@ def check_firmware_images(release: Path) -> list:
         bin_name = f"{target}.bin"
         max_size = end - base
         image = (release / bin_name).read_bytes()
-        if len(image) > max_size:
-            problems.append(f"{bin_name} size ({len(image)} bytes) exceeds partition limit ({max_size} bytes)")
-        if len(image) < STM32F407_VECTOR_TABLE_MIN_SIZE:
-            problems.append(f"{bin_name} is too short for an STM32F407 vector table ({len(image)} bytes)")
-            continue
-        sp, reset = struct.unpack_from("<II", image, 0)
-        if not (STM32F407_SRAM_START < sp <= STM32F407_SRAM_END and (sp & 0x3) == 0):
-            problems.append(f"{bin_name} has invalid initial stack pointer: 0x{sp:08X}")
-        reset_addr = reset & ~1
-        if (reset & 1) == 0 or not (base + STM32F407_VECTOR_TABLE_MIN_SIZE <= reset_addr < base + len(image)):
-            problems.append(f"{bin_name} has invalid Reset_Handler vector: 0x{reset:08X}")
+        problems.extend(firmware_image_problems(image, bin_name, base, max_size))
     return problems
 
 

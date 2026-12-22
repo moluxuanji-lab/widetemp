@@ -16,13 +16,11 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
-#ifdef RT_USING_SFUD
-#include <spi_flash_sfud.h>
-#endif
-#include <qboot.h>
-#include "dev_led.h"
-#include "boot_ota_policy.h"
-
+/*
+ * Include <rtdbg.h> with app_ota's DBG_ENABLE/DBG_TAG/DBG_LVL BEFORE
+ * <spi_flash_sfud.h> because sfud_cfg.h pulls in <rtdbg.h> without DBG_ENABLE
+ * and defines DBG_TAG "SFUD", which would otherwise silence all LOG_* calls.
+ */
 #ifndef DBG_ENABLE
 #define DBG_ENABLE
 #endif
@@ -40,12 +38,27 @@
 #define DBG_LVL DBG_LOG
 #include <rtdbg.h>
 
+#ifdef RT_USING_SFUD
+#undef DBG_TAG
+#undef DBG_LVL
+#include <spi_flash_sfud.h>
+#undef DBG_TAG
+#undef DBG_LVL
+#define DBG_TAG "app_ota"
+#define DBG_LVL DBG_LOG
+#endif
+#include <qboot.h>
+#include "dev_led.h"
+#include "boot_ota_policy.h"
+
 #define DOWNLOAD_PART               QBOOT_DOWNLOAD_PART_NAME
 #define APP_PART                    QBOOT_APP_PART_NAME
 #define FILE_BUFF_SIZE              (4*1024)
 #define CPU_ID_BASE_ADDR            (u32*)(0x1FFF7A10)
 #define UDISK_MOUNT_RETRY_MAX       8U
 #define UDISK_MOUNT_RETRY_DELAY_MS  250U
+#define UDISK_MAX_RBL_CANDIDATES    16U
+#define AUDIT_IO_RETRY_MAX          3U
 
 #ifdef QBOOT_USING_PRODUCT_CODE
 #define EXPECTED_PROD_CODE          QBOOT_PRODUCT_CODE
@@ -129,7 +142,12 @@ static rt_err_t wait_for_udisk_mount(void)
     return RT_ERROR;
 }
 
-static rt_err_t find_rbl_file(const char *dir_path, char *out_path, size_t out_size)
+static rt_err_t find_next_rbl_file(const char *dir_path,
+                                   const char *after_name,
+                                   char *out_name,
+                                   size_t out_name_size,
+                                   char *out_path,
+                                   size_t out_path_size)
 {
     DIR *dir;
     struct dirent *entry;
@@ -137,7 +155,8 @@ static rt_err_t find_rbl_file(const char *dir_path, char *out_path, size_t out_s
     size_t match_count = 0;
     size_t dir_len;
 
-    if (dir_path == RT_NULL || out_path == RT_NULL || out_size == 0U)
+    if (dir_path == RT_NULL || out_name == RT_NULL || out_name_size == 0U ||
+        out_path == RT_NULL || out_path_size == 0U)
     {
         return RT_ERROR;
     }
@@ -165,9 +184,14 @@ static rt_err_t find_rbl_file(const char *dir_path, char *out_path, size_t out_s
         {
             continue;
         }
+        if (after_name != RT_NULL && after_name[0] != '\0' &&
+            strcmp(entry->d_name, after_name) <= 0)
+        {
+            continue;
+        }
 
         name_len = strlen(entry->d_name);
-        if (name_len >= sizeof(best_name))
+        if (name_len >= sizeof(best_name) || name_len >= out_name_size)
         {
             LOG_W("Skipping overly long RBL filename: %s", entry->d_name);
             continue;
@@ -175,7 +199,7 @@ static rt_err_t find_rbl_file(const char *dir_path, char *out_path, size_t out_s
 
         /* Reserve space for "<dir>/<name>.done\0". */
         needed = dir_len + 1U + name_len + 5U + 1U;
-        if (needed > out_size)
+        if (needed > out_path_size)
         {
             LOG_W("Skipping RBL path exceeding buffer: %s/%s", dir_path, entry->d_name);
             continue;
@@ -196,10 +220,12 @@ static rt_err_t find_rbl_file(const char *dir_path, char *out_path, size_t out_s
         return RT_ERROR;
     }
 
-    rt_snprintf(out_path, out_size, "%s/%s", dir_path, best_name);
+    rt_strncpy(out_name, best_name, out_name_size - 1U);
+    out_name[out_name_size - 1U] = '\0';
+    rt_snprintf(out_path, out_path_size, "%s/%s", dir_path, best_name);
     if (match_count > 1U)
     {
-        LOG_W("Found %lu .rbl files in %s; selecting first lexicographically: %s",
+        LOG_I("Found %lu remaining .rbl files in %s; trying next lexicographically: %s",
               (unsigned long)match_count, dir_path, out_path);
     }
     else
@@ -260,26 +286,37 @@ static void mark_rbl_file_done(const char *fw_path, char *done_path, size_t done
     }
 }
 
-static void audit_download_partition(void)
+static rt_err_t audit_download_partition(void)
 {
     const struct fal_partition *dl_part;
     const struct fal_partition *app_part;
     uint8_t hdr_buf[BOOT_RBL_HEADER_SIZE];
     boot_rbl_status_t reason = BOOT_RBL_OK;
     boot_dl_audit_t verdict;
+    rt_uint32_t attempt;
+    rt_bool_t read_ok = RT_FALSE;
 
     dl_part = fal_partition_find(DOWNLOAD_PART);
     app_part = fal_partition_find(APP_PART);
     if (dl_part == RT_NULL || app_part == RT_NULL)
     {
-        LOG_E("Audit skipped: partition lookup failed");
-        return;
+        LOG_E("Audit failed: partition lookup failed");
+        return RT_ERROR;
     }
 
-    if (fal_partition_read(dl_part, 0, hdr_buf, sizeof(hdr_buf)) != (int)sizeof(hdr_buf))
+    for (attempt = 0; attempt < AUDIT_IO_RETRY_MAX; ++attempt)
     {
-        LOG_E("Audit failed: cannot read %s header", DOWNLOAD_PART);
-        return;
+        if (fal_partition_read(dl_part, 0, hdr_buf, sizeof(hdr_buf)) == (int)sizeof(hdr_buf))
+        {
+            read_ok = RT_TRUE;
+            break;
+        }
+        LOG_E("Audit failed: cannot read %s header (attempt %lu/%lu)",
+              DOWNLOAD_PART, (unsigned long)(attempt + 1U), (unsigned long)AUDIT_IO_RETRY_MAX);
+    }
+    if (!read_ok)
+    {
+        return RT_ERROR;
     }
 
     verdict = boot_ota_audit_download_header(hdr_buf, app_part->len, dl_part->len,
@@ -290,11 +327,19 @@ static void audit_download_partition(void)
                          ? dl_part->len : BOOT_NOR_ERASE_SECTOR_SIZE;
         LOG_E("Rejecting %s partition image (%s); clearing first %lu bytes",
               DOWNLOAD_PART, boot_ota_status_str(reason), (unsigned long)clear_len);
-        if (fal_partition_erase(dl_part, 0, clear_len) < 0)
+        for (attempt = 0; attempt < AUDIT_IO_RETRY_MAX; ++attempt)
         {
-            LOG_E("Failed to clear rejected %s header!", DOWNLOAD_PART);
+            if (fal_partition_erase(dl_part, 0, clear_len) >= 0)
+            {
+                return RT_EOK;
+            }
+            LOG_E("Failed to clear rejected %s header (attempt %lu/%lu)!",
+                  DOWNLOAD_PART, (unsigned long)(attempt + 1U), (unsigned long)AUDIT_IO_RETRY_MAX);
         }
+        return RT_ERROR;
     }
+
+    return RT_EOK;
 }
 
 static rt_err_t fw_load(const char *fw_path)
@@ -424,7 +469,14 @@ _exit:
     {
         size_t clear_len = dl_part->len < BOOT_NOR_ERASE_SECTOR_SIZE
                          ? dl_part->len : BOOT_NOR_ERASE_SECTOR_SIZE;
-        (void)fal_partition_erase(dl_part, 0, clear_len);
+        if (fal_partition_erase(dl_part, 0, clear_len) < 0)
+        {
+            LOG_E("Failed to clear partially written %s partition; retrying once", dl_part->name);
+            if (fal_partition_erase(dl_part, 0, clear_len) < 0)
+            {
+                LOG_E("Retry failed clearing partially written %s partition!", dl_part->name);
+            }
+        }
     }
     fclose(f);
     dev_led_close(LOAD_LED);
@@ -435,7 +487,10 @@ int fw_from_udisk(void)
 {
     static char fw_path[128];
     static char done_path[136];
+    static char cand_name[128];
+    static char last_name[128];
     const char *scan_dir;
+    rt_uint32_t tried = 0;
 
     if (!is_nor_flash_ready())
     {
@@ -448,29 +503,65 @@ int fw_from_udisk(void)
     if (wait_for_udisk_mount() == RT_EOK)
     {
         scan_dir = fw_scan_dir();
+        last_name[0] = '\0';
         LOG_I("Scanning %s for .rbl ...", scan_dir);
 
-        if (find_rbl_file(scan_dir, fw_path, sizeof(fw_path)) != RT_EOK)
+        while (tried < UDISK_MAX_RBL_CANDIDATES)
         {
-            LOG_W("No .rbl found in %s", scan_dir);
-        }
-        else if (fw_load(fw_path) == RT_EOK)
-        {
-            LOG_I("Firmware load OK: %s", fw_path);
-            mark_rbl_file_done(fw_path, done_path, sizeof(done_path));
-        }
-        else
-        {
-            LOG_E("Firmware load FAILED: %s", fw_path);
+            if (find_next_rbl_file(scan_dir, last_name, cand_name, sizeof(cand_name),
+                                   fw_path, sizeof(fw_path)) != RT_EOK)
+            {
+                if (tried == 0U)
+                {
+                    LOG_W("No .rbl found in %s", scan_dir);
+                }
+                else
+                {
+                    LOG_E("All %lu .rbl candidates in %s failed validation",
+                          (unsigned long)tried, scan_dir);
+                }
+                break;
+            }
+
+            ++tried;
+            if (fw_load(fw_path) == RT_EOK)
+            {
+                LOG_I("Firmware load OK: %s", fw_path);
+                mark_rbl_file_done(fw_path, done_path, sizeof(done_path));
+                break;
+            }
+
+            LOG_E("Firmware load FAILED: %s; skipping without modifying file", fw_path);
+            rt_strncpy(last_name, cand_name, sizeof(last_name) - 1U);
+            last_name[sizeof(last_name) - 1U] = '\0';
         }
     }
+    else
+    {
+        LOG_W("USB disk not mounted at %s after %lu ms; skipping USB OTA",
+              UDISK_MOUNTPOINT,
+              (unsigned long)UDISK_MOUNT_RETRY_MAX * UDISK_MOUNT_RETRY_DELAY_MS);
+    }
 
-    audit_download_partition();
+    /*
+     * QBoot invokes user_func() (qboot.c:1233-1235) immediately before
+     * qbt_release_from_part(QBOOT_DOWNLOAD_PART_NAME, true) (qboot.c:1237) and
+     * ignores user_func()'s return value. Keep audit_download_partition() in
+     * this hook and fail closed via qbt_jump_to_app() if a bad header cannot
+     * be read or cleared.
+     */
+    if (audit_download_partition() != RT_EOK)
+    {
+        LOG_E("Download partition audit failed closed; blocking release and jumping to app");
+        qbt_jump_to_app();
+        return -RT_ERROR;
+    }
     return 0;
 }
 
 int fw_copy_init(void)
 {
+    /* Must run via qbt_hook_register() so audit executes before qboot.c:1237 release. */
     qbt_hook_register(fw_from_udisk);
     return 0;
 }

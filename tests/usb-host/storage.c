@@ -51,7 +51,9 @@ static enum
     SHORT_PASS2_FIRST,
     SHORT_PASS2_SECOND,
     ERASE_ERROR,
-    WRITE_ERROR
+    WRITE_ERROR,
+    CLEANUP_ERASE_FAIL_ONCE,
+    CLEANUP_ERASE_FAIL_TWICE
 } fault;
 
 #define dev_led_open(id) (++led)
@@ -131,7 +133,19 @@ static int fal_partition_erase(const struct fal_partition *p, size_t offset, siz
         erase_sizes[erase_count_log++] = size;
     }
     ++erases;
-    return fault == ERASE_ERROR ? -1 : (int)size;
+    if (fault == ERASE_ERROR)
+    {
+        return -1;
+    }
+    if (fault == CLEANUP_ERASE_FAIL_ONCE && erases == 2)
+    {
+        return -1;
+    }
+    if (fault == CLEANUP_ERASE_FAIL_TWICE && erases >= 2)
+    {
+        return -1;
+    }
+    return (int)size;
 }
 
 static int fal_partition_write(const struct fal_partition *p, size_t offset, uint8_t *data, size_t n)
@@ -140,7 +154,7 @@ static int fal_partition_write(const struct fal_partition *p, size_t offset, uin
     CHECK(offset + n <= image_len);
     CHECK(memcmp(data, image_buf + offset, n) == 0);
     ++writes;
-    if (fault == WRITE_ERROR)
+    if (fault == WRITE_ERROR || fault == CLEANUP_ERASE_FAIL_ONCE || fault == CLEANUP_ERASE_FAIL_TWICE)
     {
         return (int)n - 1;
     }
@@ -319,6 +333,22 @@ int main(void)
     reset_state(WRITE_ERROR);
     CHECK(fw_load("fw.rbl") == RT_ERROR && erases == 2 && writes == 1 && led == 0 && closed == 1);
     CHECK(erase_sizes[1] == BOOT_NOR_ERASE_SECTOR_SIZE);
+
+    /* Cleanup erase fails once -> retries once and succeeds (3 total erases) */
+    reset_state(CLEANUP_ERASE_FAIL_ONCE);
+    CHECK(fw_load("fw.rbl") == RT_ERROR && erases == 3 && writes == 1 && led == 0 && closed == 1);
+    CHECK(erase_sizes[1] == BOOT_NOR_ERASE_SECTOR_SIZE && erase_sizes[2] == BOOT_NOR_ERASE_SECTOR_SIZE);
+
+    /* Cleanup erase fails twice -> retries once, logs failure, returns RT_ERROR cleanly */
+    reset_state(CLEANUP_ERASE_FAIL_TWICE);
+    CHECK(fw_load("fw.rbl") == RT_ERROR && erases == 3 && writes == 1 && led == 0 && closed == 1);
+
+    /* Realistic partition sizes (dl=1 MiB, app=384 KiB) catch app/dl argument swap */
+    dl_part.len = 1024U * 1024U;
+    build_rbl_image(128U, "RBL", BOOT_RBL_ALGO_QUICKLZ, BOOT_RBL_ALGO2_CRC,
+                    "app", EXPECTED_PROD_CODE, (uint32_t)(app_part.len - BOOT_RBL_HEADER_SIZE + 1U), false, false);
+    reset_state(OK);
+    CHECK(fw_load("fw.rbl") == RT_ERROR && erases == 0 && writes == 0 && led == 0 && closed == 1);
 
     return 0;
 }

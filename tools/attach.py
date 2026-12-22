@@ -7,7 +7,7 @@ import struct
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-SLOTS = {"application": (0x08020000, 0x08080000), "bootloader": (0x08000000, 0x08020000)}
+SLOTS = {"application": (0x08020000, 0x08020000 + 384 * 1024 - 96), "bootloader": (0x08000000, 0x08020000)}
 ELF32 = struct.Struct("<16sHHIIIIIHHHHHH")
 PROGRAM = struct.Struct("<8I")
 SECTION = struct.Struct("<10I")

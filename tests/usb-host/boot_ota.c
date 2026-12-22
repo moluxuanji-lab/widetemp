@@ -1,3 +1,4 @@
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -5,17 +6,18 @@
 
 #include "boot_ota_policy.h"
 
-#define CHECK(expr)                                                                 \
-    do                                                                              \
-    {                                                                               \
-        if (!(expr))                                                                \
-        {                                                                           \
+#define CHECK(expr)                                                                     \
+    do                                                                                  \
+    {                                                                                   \
+        if (!(expr))                                                                    \
+        {                                                                               \
             fprintf(stderr, "CHECK failed at %s:%d: %s\n", __FILE__, __LINE__, #expr); \
-            abort();                                                                \
-        }                                                                           \
+            abort();                                                                    \
+        }                                                                               \
     } while (0)
 
 typedef int rt_err_t, rt_bool_t;
+typedef uint32_t rt_uint32_t;
 typedef void *rt_device_t;
 enum { RT_FALSE = 0, RT_TRUE = 1, RT_ERROR = 1, RT_EOK = 0 };
 #define RT_NULL NULL
@@ -27,11 +29,36 @@ enum { RT_FALSE = 0, RT_TRUE = 1, RT_ERROR = 1, RT_EOK = 0 };
 #define DOWNLOAD_PART "download"
 #define APP_PART "app"
 #define UDISK_MOUNTPOINT "/"
+#define UDISK_MOUNT_RETRY_MAX       8U
+#define UDISK_MOUNT_RETRY_DELAY_MS  250U
+#define UDISK_MAX_RBL_CANDIDATES    16U
+#define AUDIT_IO_RETRY_MAX          3U
+#define EXPECTED_PROD_CODE          "00010000000020250428"
+
+#ifndef DT_REG
+#define DT_REG 8
+#endif
+#ifndef DT_DIR
+#define DT_DIR 4
+#endif
 
 struct dfs_filesystem { rt_device_t dev_id; };
 struct sfud_flash { int init_ok; };
 typedef struct sfud_flash *sfud_flash_t;
 struct fal_partition { const char *name; size_t len; };
+
+struct mock_dirent {
+    int d_type;
+    char d_name[256];
+};
+typedef struct {
+    int index;
+    int count;
+    const struct mock_dirent *entries;
+} MOCK_DIR;
+
+#define dirent mock_dirent
+#define DIR MOCK_DIR
 
 static int dev_ud0_0_tag, dev_udisk0_tag, dev_other_tag;
 static rt_device_t found_ud0_0, found_udisk0;
@@ -40,8 +67,62 @@ static struct sfud_flash mock_sfud;
 static sfud_flash_t mock_sfud_ptr;
 static struct fal_partition mock_dl = { "download", 1024U * 1024U };
 static struct fal_partition mock_app = { "app", 384U * 1024U };
+static bool mock_dl_present = true;
+static bool mock_app_present = true;
+
 static int mock_fal_read_ret;
-static int jump_calls, mount_waits, scan_calls, load_calls, done_calls, audit_calls;
+static uint8_t mock_dl_hdr[BOOT_RBL_HEADER_SIZE];
+static int mock_fal_read_fail_count;
+static int mock_fal_read_calls;
+static int mock_fal_erase_fail_count;
+static int mock_fal_erase_calls;
+static size_t mock_fal_erase_last_offset;
+static size_t mock_fal_erase_last_len;
+
+static int mock_mount_succeed_after;
+static int mock_mount_checks;
+static int mock_delay_calls;
+static rt_uint32_t mock_delay_total_ms;
+
+static MOCK_DIR mock_dir;
+static int mock_dir_open_ok;
+static int mock_dir_count;
+static struct mock_dirent mock_dir_entries[32];
+
+static int jump_calls;
+static int load_calls;
+static char loaded_paths[16][128];
+static char load_succeed_name[128];
+
+static int unlink_calls;
+static int rename_calls;
+static int mock_rename_ret;
+static char last_unlinked[136];
+static char last_rename_src[128];
+static char last_rename_dst[136];
+static char fs_ops_order[16];
+static int fs_ops_len;
+
+static char *rt_strncpy(char *dst, const char *src, size_t n)
+{
+    return strncpy(dst, src, n);
+}
+
+static int rt_snprintf(char *buf, size_t size, const char *fmt, ...)
+{
+    va_list ap;
+    int r;
+    va_start(ap, fmt);
+    r = vsnprintf(buf, size, fmt, ap);
+    va_end(ap);
+    return r;
+}
+
+static void rt_thread_mdelay(rt_uint32_t ms)
+{
+    ++mock_delay_calls;
+    mock_delay_total_ms += ms;
+}
 
 static rt_device_t rt_device_find(const char *name)
 {
@@ -53,6 +134,11 @@ static rt_device_t rt_device_find(const char *name)
 static struct dfs_filesystem *dfs_filesystem_lookup(const char *path)
 {
     (void)path;
+    ++mock_mount_checks;
+    if (mock_mount_succeed_after >= 0 && mock_mount_checks <= mock_mount_succeed_after)
+    {
+        return NULL;
+    }
     return mock_lookup;
 }
 
@@ -64,8 +150,8 @@ static sfud_flash_t rt_sfud_flash_find_by_dev_name(const char *name)
 
 static const struct fal_partition *fal_partition_find(const char *name)
 {
-    if (strcmp(name, "download") == 0) return &mock_dl;
-    if (strcmp(name, "app") == 0) return &mock_app;
+    if (strcmp(name, "download") == 0) return mock_dl_present ? &mock_dl : NULL;
+    if (strcmp(name, "app") == 0) return mock_app_present ? &mock_app : NULL;
     return NULL;
 }
 
@@ -73,56 +159,124 @@ static int fal_partition_read(const struct fal_partition *part, uint32_t addr, u
 {
     (void)part;
     (void)addr;
-    if (mock_fal_read_ret >= 0 && buf != NULL)
+    ++mock_fal_read_calls;
+    if (mock_fal_read_ret < 0)
     {
-        memset(buf, 0xFF, size);
+        return mock_fal_read_ret;
     }
-    return mock_fal_read_ret;
+    if (mock_fal_read_fail_count > 0 && size == BOOT_RBL_HEADER_SIZE)
+    {
+        --mock_fal_read_fail_count;
+        return -1;
+    }
+    if (buf != NULL)
+    {
+        if (size == BOOT_RBL_HEADER_SIZE)
+        {
+            memcpy(buf, mock_dl_hdr, size);
+        }
+        else
+        {
+            memset(buf, 0xFF, size);
+        }
+    }
+    return (int)size;
 }
+
+static int fal_partition_erase(const struct fal_partition *part, uint32_t addr, size_t size)
+{
+    (void)part;
+    ++mock_fal_erase_calls;
+    mock_fal_erase_last_offset = (size_t)addr;
+    mock_fal_erase_last_len = size;
+    if (mock_fal_erase_fail_count > 0)
+    {
+        --mock_fal_erase_fail_count;
+        return -1;
+    }
+    return (int)size;
+}
+
+static MOCK_DIR *mock_opendir(const char *path)
+{
+    (void)path;
+    if (!mock_dir_open_ok)
+    {
+        return NULL;
+    }
+    mock_dir.index = 0;
+    mock_dir.count = mock_dir_count;
+    mock_dir.entries = mock_dir_entries;
+    return &mock_dir;
+}
+
+static struct mock_dirent *mock_readdir(MOCK_DIR *dir)
+{
+    if (dir == NULL || dir->index >= dir->count)
+    {
+        return NULL;
+    }
+    return (struct mock_dirent *)&dir->entries[dir->index++];
+}
+
+static int mock_closedir(MOCK_DIR *dir)
+{
+    (void)dir;
+    return 0;
+}
+
+static int mock_unlink(const char *path)
+{
+    ++unlink_calls;
+    strncpy(last_unlinked, path, sizeof(last_unlinked) - 1U);
+    last_unlinked[sizeof(last_unlinked) - 1U] = '\0';
+    if (fs_ops_len < (int)sizeof(fs_ops_order) - 1)
+    {
+        fs_ops_order[fs_ops_len++] = 'U';
+        fs_ops_order[fs_ops_len] = '\0';
+    }
+    return 0;
+}
+
+static int mock_rename(const char *src, const char *dst)
+{
+    ++rename_calls;
+    strncpy(last_rename_src, src, sizeof(last_rename_src) - 1U);
+    last_rename_src[sizeof(last_rename_src) - 1U] = '\0';
+    strncpy(last_rename_dst, dst, sizeof(last_rename_dst) - 1U);
+    last_rename_dst[sizeof(last_rename_dst) - 1U] = '\0';
+    if (fs_ops_len < (int)sizeof(fs_ops_order) - 1)
+    {
+        fs_ops_order[fs_ops_len++] = 'R';
+        fs_ops_order[fs_ops_len] = '\0';
+    }
+    return mock_rename_ret;
+}
+
+#define opendir mock_opendir
+#define readdir mock_readdir
+#define closedir mock_closedir
+#define unlink mock_unlink
+#define rename mock_rename
 
 static void qbt_jump_to_app(void)
 {
     ++jump_calls;
 }
 
-static rt_err_t wait_for_udisk_mount(void)
-{
-    ++mount_waits;
-    return RT_ERROR;
-}
-
-static const char *fw_scan_dir(void)
-{
-    return "/app";
-}
-
-static rt_err_t find_rbl_file(const char *dir_path, char *out_path, size_t out_size)
-{
-    (void)dir_path;
-    (void)out_path;
-    (void)out_size;
-    ++scan_calls;
-    return RT_ERROR;
-}
-
 static rt_err_t fw_load(const char *fw_path)
 {
-    (void)fw_path;
+    if (load_calls < 16)
+    {
+        strncpy(loaded_paths[load_calls], fw_path, sizeof(loaded_paths[0]) - 1U);
+        loaded_paths[load_calls][sizeof(loaded_paths[0]) - 1U] = '\0';
+    }
     ++load_calls;
-    return RT_EOK;
-}
-
-static void mark_rbl_file_done(const char *fw_path, char *done_path, size_t done_size)
-{
-    (void)fw_path;
-    (void)done_path;
-    (void)done_size;
-    ++done_calls;
-}
-
-static void audit_download_partition(void)
-{
-    ++audit_calls;
+    if (load_succeed_name[0] != '\0' && strcmp(fw_path, load_succeed_name) == 0)
+    {
+        return RT_EOK;
+    }
+    return RT_ERROR;
 }
 
 #include "boot_ota.inc"
@@ -165,6 +319,60 @@ static void make_header(uint8_t hdr[BOOT_RBL_HEADER_SIZE],
     write_le32(&hdr[92], boot_ota_crc32(hdr, BOOT_RBL_CRC_OFFSET));
 }
 
+static void reset_env(void)
+{
+    found_ud0_0 = NULL;
+    found_udisk0 = NULL;
+    mock_lookup = NULL;
+    mock_sfud.init_ok = 1;
+    mock_sfud_ptr = &mock_sfud;
+    mock_dl.len = 1024U * 1024U;
+    mock_app.len = 384U * 1024U;
+    mock_dl_present = true;
+    mock_app_present = true;
+    mock_fal_read_ret = 4;
+    memset(mock_dl_hdr, 0xFF, sizeof(mock_dl_hdr));
+    mock_fal_read_fail_count = 0;
+    mock_fal_read_calls = 0;
+    mock_fal_erase_fail_count = 0;
+    mock_fal_erase_calls = 0;
+    mock_fal_erase_last_offset = 0;
+    mock_fal_erase_last_len = 0;
+    mock_mount_succeed_after = -1;
+    mock_mount_checks = 0;
+    mock_delay_calls = 0;
+    mock_delay_total_ms = 0;
+    mock_dir_open_ok = 1;
+    mock_dir_count = 0;
+    jump_calls = 0;
+    load_calls = 0;
+    memset(loaded_paths, 0, sizeof(loaded_paths));
+    load_succeed_name[0] = '\0';
+    unlink_calls = 0;
+    rename_calls = 0;
+    mock_rename_ret = 0;
+    last_unlinked[0] = '\0';
+    last_rename_src[0] = '\0';
+    last_rename_dst[0] = '\0';
+    fs_ops_order[0] = '\0';
+    fs_ops_len = 0;
+}
+
+static void add_dir_entry(int d_type, const char *name)
+{
+    CHECK(mock_dir_count < (int)(sizeof(mock_dir_entries) / sizeof(mock_dir_entries[0])));
+    mock_dir_entries[mock_dir_count].d_type = d_type;
+    strncpy(mock_dir_entries[mock_dir_count].d_name, name, sizeof(mock_dir_entries[0].d_name) - 1U);
+    mock_dir_entries[mock_dir_count].d_name[sizeof(mock_dir_entries[0].d_name) - 1U] = '\0';
+    ++mock_dir_count;
+}
+
+static void test_crc32_golden_vector(void)
+{
+    static const uint8_t msg[] = "123456789";
+    CHECK(boot_ota_crc32(msg, 9U) == 0xCBF43926U);
+}
+
 static void test_erase_length(void)
 {
     size_t out = 0U;
@@ -190,7 +398,7 @@ static void test_validate_and_audit(void)
     const size_t app_len = 384U * 1024U;
     const size_t max_raw = app_len - BOOT_RBL_HEADER_SIZE;
     const size_t dl_len = 1024U * 1024U;
-    const char *prod = "00010000000020250428";
+    const char *prod = EXPECTED_PROD_CODE;
     const char *bad_parts[] = { "bl", "paras", "factory", "system", "filesystem" };
     uint8_t hdr[BOOT_RBL_HEADER_SIZE];
     boot_rbl_header_t parsed;
@@ -226,13 +434,12 @@ static void test_validate_and_audit(void)
         CHECK(reason == BOOT_RBL_ERR_PART_NAME);
     }
 
-    /* Non-NUL-terminated part_name rejected */
+    /* Non-NUL-terminated part_name / prod_code rejected */
     make_header(hdr, "RBL", BOOT_RBL_ALGO_QUICKLZ, BOOT_RBL_ALGO2_CRC, "app", prod, 1024U, 100U);
     memset(&hdr[12], 'a', 16);
     write_le32(&hdr[92], boot_ota_crc32(hdr, BOOT_RBL_CRC_OFFSET));
     CHECK(boot_ota_validate_rbl_header(hdr, 196U, app_len, dl_len, prod, NULL, NULL) == BOOT_RBL_ERR_PART_NAME);
 
-    /* Non-NUL-terminated prod_code rejected */
     make_header(hdr, "RBL", BOOT_RBL_ALGO_QUICKLZ, BOOT_RBL_ALGO2_CRC, "app", prod, 1024U, 100U);
     memset(&hdr[52], '0', 24);
     write_le32(&hdr[92], boot_ota_crc32(hdr, BOOT_RBL_CRC_OFFSET));
@@ -284,20 +491,172 @@ static void test_filenames_and_done_path(void)
     CHECK(!boot_ota_is_better_rbl_candidate("b.rbl", best));
     CHECK(!boot_ota_is_better_rbl_candidate("0.bin", best));
 
-    CHECK(boot_ota_format_done_path("/app/fw.rbl", done, sizeof(done)));
+    /* Exact fit (11 + 5 + 1 = 17) and minimum fit (1 + 5 + 1 = 7) */
+    CHECK(boot_ota_format_done_path("/app/fw.rbl", done, 17U));
     CHECK(strcmp(done, "/app/fw.rbl.done") == 0);
     CHECK(!boot_ota_format_done_path("/app/fw.rbl", done, 16U));
-    CHECK(!boot_ota_format_done_path("/app/fw.rbl", done, 1U));
+    CHECK(boot_ota_format_done_path("a", done, 7U));
+    CHECK(strcmp(done, "a.done") == 0);
+    CHECK(!boot_ota_format_done_path("a", done, 6U));
+    CHECK(!boot_ota_format_done_path("a", done, 5U));
+    CHECK(!boot_ota_format_done_path("a", done, 1U));
+    CHECK(!boot_ota_format_done_path("a", done, 0U));
     CHECK(!boot_ota_format_done_path("", done, sizeof(done)));
     CHECK(!boot_ota_format_done_path(NULL, done, sizeof(done)));
+}
+
+static void test_wait_for_udisk_mount_real(void)
+{
+    /* Immediate mount: 0 retries, 0 ms */
+    reset_env();
+    found_ud0_0 = &dev_ud0_0_tag;
+    mock_lookup = &mock_fs;
+    mock_fs.dev_id = &dev_ud0_0_tag;
+    CHECK(wait_for_udisk_mount() == RT_EOK);
+    CHECK(mock_delay_calls == 0 && mock_delay_total_ms == 0U);
+
+    /* Succeeds on 3rd retry: 3 x 250 ms = 750 ms */
+    reset_env();
+    found_ud0_0 = &dev_ud0_0_tag;
+    mock_lookup = &mock_fs;
+    mock_fs.dev_id = &dev_ud0_0_tag;
+    mock_mount_succeed_after = 3;
+    CHECK(wait_for_udisk_mount() == RT_EOK);
+    CHECK(mock_delay_calls == 3 && mock_delay_total_ms == 750U);
+
+    /* Fails after exactly 8 x 250 ms = 2000 ms */
+    reset_env();
+    found_ud0_0 = &dev_ud0_0_tag;
+    mock_lookup = &mock_fs;
+    mock_fs.dev_id = &dev_other_tag;
+    CHECK(wait_for_udisk_mount() == RT_ERROR);
+    CHECK(mock_delay_calls == 8 && mock_delay_total_ms == 2000U);
+}
+
+static void test_mark_done_real(void)
+{
+    char done_path[136];
+
+    /* Unlinks stale .done before renaming; succeeds cleanly */
+    reset_env();
+    mark_rbl_file_done("/app/fw.rbl", done_path, sizeof(done_path));
+    CHECK(unlink_calls == 1 && rename_calls == 1);
+    CHECK(strcmp(fs_ops_order, "UR") == 0);
+    CHECK(strcmp(last_unlinked, "/app/fw.rbl.done") == 0);
+    CHECK(strcmp(last_rename_src, "/app/fw.rbl") == 0);
+    CHECK(strcmp(last_rename_dst, "/app/fw.rbl.done") == 0);
+
+    /* Rename failure is tolerated without aborting */
+    reset_env();
+    mock_rename_ret = -1;
+    mark_rbl_file_done("/app/fw.rbl", done_path, sizeof(done_path));
+    CHECK(unlink_calls == 1 && rename_calls == 1);
+
+    /* Too-small done_path skips unlink/rename */
+    reset_env();
+    mark_rbl_file_done("/app/fw.rbl", done_path, 16U);
+    CHECK(unlink_calls == 0 && rename_calls == 0);
+}
+
+static void test_multi_candidate_fallback_real(void)
+{
+    char long_name[130];
+
+    memset(long_name, 'z', sizeof(long_name) - 5U);
+    memcpy(long_name + sizeof(long_name) - 5U, ".rbl", 5U);
+
+    /* Mixed dir: 01_bad, 02_bad, 03_good, 04_later, existing .done, dir entry, too-long path */
+    reset_env();
+    found_ud0_0 = &dev_ud0_0_tag;
+    mock_lookup = &mock_fs;
+    mock_fs.dev_id = &dev_ud0_0_tag;
+    add_dir_entry(DT_REG, "04_later.rbl");
+    add_dir_entry(DT_REG, "00_prev.rbl.done");
+    add_dir_entry(DT_DIR, "00_dir.rbl");
+    add_dir_entry(DT_REG, long_name);
+    add_dir_entry(DT_REG, "02_bad.rbl");
+    add_dir_entry(DT_REG, "03_good.rbl");
+    add_dir_entry(DT_REG, "01_bad.rbl");
+    strcpy(load_succeed_name, "/app/03_good.rbl");
+
+    CHECK(fw_from_udisk() == 0);
+    CHECK(jump_calls == 0);
+    CHECK(load_calls == 3);
+    CHECK(strcmp(loaded_paths[0], "/app/01_bad.rbl") == 0);
+    CHECK(strcmp(loaded_paths[1], "/app/02_bad.rbl") == 0);
+    CHECK(strcmp(loaded_paths[2], "/app/03_good.rbl") == 0);
+    CHECK(unlink_calls == 1 && rename_calls == 1);
+    CHECK(strcmp(last_rename_src, "/app/03_good.rbl") == 0);
+    CHECK(strcmp(last_rename_dst, "/app/03_good.rbl.done") == 0);
+
+    /* All-bad dir: tries every candidate in order, never renames any, runs audit */
+    reset_env();
+    found_ud0_0 = &dev_ud0_0_tag;
+    mock_lookup = &mock_fs;
+    mock_fs.dev_id = &dev_ud0_0_tag;
+    add_dir_entry(DT_REG, "b_bad.rbl");
+    add_dir_entry(DT_REG, "a_bad.rbl");
+    CHECK(fw_from_udisk() == 0);
+    CHECK(load_calls == 2 && unlink_calls == 0 && rename_calls == 0 && jump_calls == 0);
+    CHECK(strcmp(loaded_paths[0], "/app/a_bad.rbl") == 0);
+    CHECK(strcmp(loaded_paths[1], "/app/b_bad.rbl") == 0);
+}
+
+static void test_audit_fail_closed_real(void)
+{
+    /* Empty download partition (0xFF): valid, 0 erases, no jump */
+    reset_env();
+    CHECK(audit_download_partition() == RT_EOK);
+    CHECK(mock_fal_erase_calls == 0 && jump_calls == 0);
+
+    /* Valid app header: 0 erases, no jump */
+    reset_env();
+    make_header(mock_dl_hdr, "RBL", BOOT_RBL_ALGO_QUICKLZ, BOOT_RBL_ALGO2_CRC,
+                "app", EXPECTED_PROD_CODE, 1024U, 100U);
+    CHECK(audit_download_partition() == RT_EOK);
+    CHECK(mock_fal_erase_calls == 0 && jump_calls == 0);
+
+    /* Reject header (part_name="bl"): erases min(dl_len, 4096) at offset 0 */
+    reset_env();
+    make_header(mock_dl_hdr, "RBL", BOOT_RBL_ALGO_QUICKLZ, BOOT_RBL_ALGO2_CRC,
+                "bl", EXPECTED_PROD_CODE, 1024U, 100U);
+    CHECK(audit_download_partition() == RT_EOK);
+    CHECK(mock_fal_erase_calls == 1);
+    CHECK(mock_fal_erase_last_offset == 0U && mock_fal_erase_last_len == BOOT_NOR_ERASE_SECTOR_SIZE);
+
+    /* Transient read failures (2 fail then succeed): passes on attempt 3 */
+    reset_env();
+    mock_fal_read_fail_count = 2;
+    CHECK(audit_download_partition() == RT_EOK);
+    CHECK(mock_fal_read_calls == 3);
+
+    /* Persistent read failures (3 fail): fw_from_udisk fails closed -> qbt_jump_to_app() */
+    reset_env();
+    found_ud0_0 = &dev_ud0_0_tag;
+    mock_lookup = &mock_fs;
+    mock_fs.dev_id = &dev_ud0_0_tag;
+    mock_fal_read_fail_count = 3;
+    CHECK(fw_from_udisk() == -RT_ERROR);
+    CHECK(mock_fal_read_calls == 4); /* 1 probe read + 3 audit read retries */
+    CHECK(jump_calls == 1);
+
+    /* Persistent erase failures (3 fail): fw_from_udisk fails closed -> qbt_jump_to_app() */
+    reset_env();
+    found_ud0_0 = &dev_ud0_0_tag;
+    mock_lookup = &mock_fs;
+    mock_fs.dev_id = &dev_ud0_0_tag;
+    make_header(mock_dl_hdr, "RBL", BOOT_RBL_ALGO_QUICKLZ, BOOT_RBL_ALGO2_CRC,
+                "bl", EXPECTED_PROD_CODE, 1024U, 100U);
+    mock_fal_erase_fail_count = 3;
+    CHECK(fw_from_udisk() == -RT_ERROR);
+    CHECK(mock_fal_erase_calls == 3);
+    CHECK(jump_calls == 1);
 }
 
 static void test_mount_and_nor_fallback(void)
 {
     /* check_mount accepts both ud0-0 and udisk0 only when mounted at / */
-    found_ud0_0 = NULL;
-    found_udisk0 = NULL;
-    mock_lookup = NULL;
+    reset_env();
     CHECK(check_mount() == RT_ERROR);
 
     found_ud0_0 = &dev_ud0_0_tag;
@@ -315,39 +674,39 @@ static void test_mount_and_nor_fallback(void)
     CHECK(check_mount() == RT_EOK);
 
     /* NOR unavailable: fast jump to app, no USB wait, no audit */
-    jump_calls = mount_waits = scan_calls = load_calls = done_calls = audit_calls = 0;
+    reset_env();
     mock_sfud_ptr = NULL;
-    mock_fal_read_ret = 4;
     CHECK(fw_from_udisk() == 0);
-    CHECK(jump_calls == 1 && mount_waits == 0 && audit_calls == 0);
+    CHECK(jump_calls == 1 && mock_delay_calls == 0 && mock_fal_read_calls == 0);
 
     /* SFUD present but init_ok == 0: fast jump to app */
-    jump_calls = mount_waits = scan_calls = load_calls = done_calls = audit_calls = 0;
+    reset_env();
     mock_sfud.init_ok = 0;
-    mock_sfud_ptr = &mock_sfud;
     CHECK(fw_from_udisk() == 0);
-    CHECK(jump_calls == 1 && mount_waits == 0 && audit_calls == 0);
+    CHECK(jump_calls == 1 && mock_delay_calls == 0 && mock_fal_read_calls == 0);
 
     /* SFUD init_ok == 1 but read probe fails: fast jump to app */
-    jump_calls = mount_waits = scan_calls = load_calls = done_calls = audit_calls = 0;
-    mock_sfud.init_ok = 1;
+    reset_env();
     mock_fal_read_ret = -1;
     CHECK(fw_from_udisk() == 0);
-    CHECK(jump_calls == 1 && mount_waits == 0 && audit_calls == 0);
+    CHECK(jump_calls == 1 && mock_delay_calls == 0 && mock_fal_read_calls == 1);
 
-    /* NOR ready: waits for USB and runs download partition audit */
-    jump_calls = mount_waits = scan_calls = load_calls = done_calls = audit_calls = 0;
-    mock_sfud.init_ok = 1;
-    mock_fal_read_ret = 4;
+    /* NOR ready, no USB mounted: waits 8 x 250 ms and audits empty download partition */
+    reset_env();
     CHECK(fw_from_udisk() == 0);
-    CHECK(jump_calls == 0 && mount_waits == 1 && audit_calls == 1);
+    CHECK(jump_calls == 0 && mock_delay_calls == 8 && mock_fal_read_calls == 2);
 }
 
 int main(void)
 {
+    test_crc32_golden_vector();
     test_erase_length();
     test_validate_and_audit();
     test_filenames_and_done_path();
+    test_wait_for_udisk_mount_real();
+    test_mark_done_real();
+    test_multi_candidate_fallback_real();
+    test_audit_fail_closed_real();
     test_mount_and_nor_fallback();
     return 0;
 }

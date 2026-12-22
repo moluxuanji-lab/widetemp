@@ -4,43 +4,30 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from zlib import crc32
+
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+from ota_image import (  # noqa: E402
+    APP_BASE_ADDR,
+    APP_MAX_RAW_SIZE,
+    APP_PARTITION_SIZE,
+    RBL_HEADER_SIZE,
+    STM32F407_SRAM_END,
+    STM32F407_SRAM_START,
+    STM32F407_VECTOR_TABLE_MIN_SIZE,
+    validate_application_firmware,
+)
 
 QBOOT_ALGO_CMPRS_QUICKLZ = 0x0200
 QBOOT_ALGO2_VERIFY_CRC = 0x0001
 QBOOT_BUF_SIZE = 4096
 QLZ_PADDING = 400
-RBL_HEADER_SIZE = 96
-APP_PARTITION_SIZE = 384 * 1024
-APP_MAX_RAW_SIZE = APP_PARTITION_SIZE - RBL_HEADER_SIZE
-APP_BASE_ADDR = 0x08020000
-STM32F407_SRAM_START = 0x20000000
-STM32F407_SRAM_END = 0x20020000
-STM32F407_VECTOR_TABLE_MIN_SIZE = 0x188
-
-
-def validate_application_firmware(firmware: bytes) -> None:
-    if not 0 < len(firmware) <= APP_MAX_RAW_SIZE:
-        raise ValueError(
-            f"firmware size ({len(firmware)} bytes) must be 1..{APP_MAX_RAW_SIZE} bytes "
-            "to fit the application partition with room for the 96-byte QBoot tail fw_info"
-        )
-    if len(firmware) < STM32F407_VECTOR_TABLE_MIN_SIZE:
-        raise ValueError(
-            f"firmware is too short for an STM32F407 vector table ({len(firmware)} bytes)"
-        )
-    sp, reset = struct.unpack_from("<II", firmware, 0)
-    if not (STM32F407_SRAM_START < sp <= STM32F407_SRAM_END and (sp & 0x3) == 0):
-        raise ValueError(f"invalid initial stack pointer in vector table: 0x{sp:08X}")
-    reset_addr = reset & ~1
-    if (reset & 1) == 0 or not (
-        APP_BASE_ADDR + STM32F407_VECTOR_TABLE_MIN_SIZE
-        <= reset_addr
-        < APP_BASE_ADDR + len(firmware)
-    ):
-        raise ValueError(f"invalid Reset_Handler vector: 0x{reset:08X}")
 
 
 def find_c_compiler(repo_root: Path) -> str:

@@ -32,8 +32,7 @@ with tempfile.TemporaryDirectory() as tmp:
         + section(APP / "applications/logxfer.c", "static ml_bool check_is_mounted(", "static int write_all("),
         encoding="utf-8")
     (work / "boot_ota.inc").write_text(
-        section(BOOT / "applications/app_ota.c", "static rt_err_t check_mount(", "static rt_err_t wait_for_udisk_mount(")
-        + section(BOOT / "applications/app_ota.c", "static rt_bool_t is_nor_flash_ready(", "static void mark_rbl_file_done(")
+        section(BOOT / "applications/app_ota.c", "static const char *fw_scan_dir(", "static rt_err_t fw_load(")
         + section(BOOT / "applications/app_ota.c", "int fw_from_udisk(", "int fw_copy_init("),
         encoding="utf-8")
 
