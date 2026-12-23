@@ -43,9 +43,15 @@ static sfud_err bounded_wr(const sfud_spi *spi, const uint8_t *tx, size_t nt,
         if (*rx == 0xff)
             return SFUD_ERR_TIMEOUT;
         if (!(*rx & SFUD_STATUS_REGISTER_BUSY))
+        {
+            chip_erase = RT_FALSE;
             return SFUD_SUCCESS;
+        }
         if (rt_tick_get() - start >= budget)
+        {
+            chip_erase = RT_FALSE;
             return SFUD_ERR_TIMEOUT;
+        }
         rt_thread_delay(1);
     }
 }

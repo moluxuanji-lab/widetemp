@@ -41,11 +41,17 @@ size_t config_store_reply(const uint8_t *frame, size_t length, ConfigStoreRead r
 /* both_invalid is true only when both records were found and failed validation. */
 ConfigStoreResult config_store_load_state(const ConfigStoreSlots *, ConfigStore *, bool *present, bool *both_invalid);
 ConfigStoreResult config_store_load_present(const ConfigStoreSlots *, ConfigStore *, bool *);
+typedef bool (*ConfigStoreRawRead)(void *context, void *buffer, size_t length);
+bool config_store_double_read(ConfigStoreRawRead reader, void *context,
+                              void *out, void *scratch, size_t length);
+bool config_store_is_all_ff(const void *buffer, size_t length);
+
 typedef struct {
     ConfigStore value;
     ConfigStore pending_value; /* Complete FC16 payload while verification is pending. */
     ConfigStoreResult result;
     bool verify_pending; /* An unconfirmed write, not a failed boot-time load. */
+    bool storage_suspect; /* A rejected write precondition saw inconsistent storage. */
     uint8_t verify_mask; /* Target of a write that may have reached storage. */
     bool persisted; /* Was the last confirmed value read from a slot? */
     bool peer_conflict; /* A first save encountered a valid peer. Require a fresh boot scan. */

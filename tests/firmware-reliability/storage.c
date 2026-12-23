@@ -5,21 +5,42 @@
 #include <stdbool.h>
 #define RT_USING_MEMHEAP_AS_HEAP
 #define RT_USING_MEMHEAP_AUTO_BINDING
+#ifndef BSP_SRAM_HEAP_RESERVE
 #define BSP_SRAM_HEAP_RESERVE 8192
-#define RT_ALIGN_SIZE 4
+#endif
+#ifndef RT_ALIGN_SIZE
+#define RT_ALIGN_SIZE 8
+#endif
 #define RT_ALIGN(n,a) (((n)+(a)-1)&~((a)-1))
 typedef size_t rt_size_t;
 typedef bool rt_bool_t;
+#define RT_FALSE false
 struct rt_memheap { size_t available_size; };
 struct rt_memheap_item { uint32_t words[6]; };
-static bool full;
 static int attempts;
+static int real_calls;
+static int lock_depth;
+#if BSP_SRAM_HEAP_RESERVE > 0
+static bool full;
+static int free_calls;
 static void *rt_memheap_alloc(struct rt_memheap *heap, size_t size)
 {
+    assert(lock_depth == 1); /* Must not drop/re-acquire allocator lock recursively. */
     attempts++;
     return full ? NULL : heap;
 }
-void *__real__memheap_alloc(struct rt_memheap *heap, size_t size) { return heap; }
+static void test_free(void *ptr)
+{
+    (void)ptr;
+    free_calls++;
+}
+#endif
+void *__real__memheap_alloc(struct rt_memheap *heap, size_t size)
+{
+    assert(lock_depth == 1);
+    real_calls++;
+    return heap;
+}
 
 #define SFUD_ASSERT assert
 #define SFUD_INFO(...)
@@ -59,18 +80,55 @@ static void check(int value, int at, sfud_err expected, int polls)
     now = UINT32_MAX - 10;
     assert(wait_busy(&f) == expected && calls == polls);
 }
+static void *alloc_locked(struct rt_memheap *heap, size_t size)
+{
+    lock_depth++;
+#if BSP_SRAM_HEAP_RESERVE > 0
+    void *ptr = __wrap__memheap_alloc(heap, size);
+#else
+    void *ptr = __real__memheap_alloc(heap, size);
+#endif
+    lock_depth--;
+    return ptr;
+}
+
 int main(void)
 {
     struct rt_memheap internal = {8192};
-    assert(__wrap__memheap_alloc(&internal, 256) == &internal && !attempts);
+#if BSP_SRAM_HEAP_RESERVE > 0
+    const rt_size_t margin = BSP_SRAM_HEAP_RESERVE + RT_ALIGN(sizeof(struct rt_memheap_item), RT_ALIGN_SIZE)
+                           + 2 * RT_ALIGN(12, RT_ALIGN_SIZE) + RT_ALIGN_SIZE;
+    /* Before SRAM is ready, stay on internal heap. */
+    assert(alloc_locked(&internal, 256) == &internal && !attempts && real_calls == 1);
+    /* SRAM ready, internal free below margin -> prefer external system_heap. */
     sram_ready = true;
-    assert(__wrap__memheap_alloc(&internal, 256) == &system_heap);
+    assert(alloc_locked(&internal, 256) == &system_heap && attempts == 1 && real_calls == 1);
+    test_free(&system_heap);
+    /* External full -> auto-binding fallback to internal heap. */
     full = true;
-    assert(__wrap__memheap_alloc(&internal, 256) == &internal && attempts == 2);
-    internal.available_size = 16384;
-    assert(__wrap__memheap_alloc(&internal, 256) == &internal && attempts == 2);
+    assert(alloc_locked(&internal, 256) == &internal && attempts == 2 && real_calls == 2);
+    /* Internal free comfortably above margin -> stay on internal. */
+    internal.available_size = margin + 4096;
+    assert(alloc_locked(&internal, 256) == &internal && attempts == 2 && real_calls == 3);
+    /* Large request that would drop below margin -> prefer external. */
     full = false;
-    assert(__wrap__memheap_alloc(&internal, 8192) == &system_heap);
+    assert(alloc_locked(&internal, 8192) == &system_heap && attempts == 3 && real_calls == 3);
+    test_free(&system_heap);
+    /* Gap #23: direct call targeting system_heap below margin must not recurse. */
+    system_heap.available_size = margin;
+    const int attempts_before = attempts;
+    const int real_before = real_calls;
+    assert(alloc_locked(&system_heap, 128) == &system_heap);
+    assert(attempts == attempts_before && real_calls == real_before + 1);
+    /* Gap #2: sram_ready dropping false mid-run falls back to internal. */
+    sram_ready = false;
+    internal.available_size = 8192;
+    assert(alloc_locked(&internal, 256) == &internal && attempts == attempts_before);
+    assert(free_calls == 2);
+#else
+    /* Reserve == 0: wrapper disabled; original internal-first behavior. */
+    assert(alloc_locked(&internal, 256) == &internal && !attempts && real_calls == 1);
+#endif
     bus_wr = transfer;
     check(255, 0, SFUD_ERR_TIMEOUT, 3);
     check(-1, 0, SFUD_ERR_TIMEOUT, 3);
@@ -78,7 +136,15 @@ int main(void)
     check(1, 0, SFUD_ERR_TIMEOUT, 9903);
     check(1, 4000, SFUD_SUCCESS, 4000);
     check(0, 0, SFUD_SUCCESS, 1);
+    /* Gap #5: chip_erase allows long wait, then resets on completion. */
     uint8_t erase = SFUD_CMD_ERASE_CHIP;
     assert(!bounded_wr(NULL, &erase, 1, NULL, 0));
     check(1, 12000, SFUD_SUCCESS, 12000);
+    /* After completion, budget must be back to 3.3 s (9903 polls max). */
+    check(1, 0, SFUD_ERR_TIMEOUT, 9903);
+    /* Gap #5: non-status command after chip_erase also resets budget immediately. */
+    assert(!bounded_wr(NULL, &erase, 1, NULL, 0));
+    uint8_t read_cmd = 0x03;
+    assert(!bounded_wr(NULL, &read_cmd, 1, NULL, 0));
+    check(1, 0, SFUD_ERR_TIMEOUT, 9903);
 }

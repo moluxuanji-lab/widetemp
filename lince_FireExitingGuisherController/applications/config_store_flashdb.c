@@ -7,6 +7,8 @@
  * failed PRE_DELETE directly and skips create. GC ignores this result.
  * Evict only the affected address while the DB is still locked. */
 #define CONFIG_PRE_DELETE_FAILED ((fdb_err_t)0x7e)
+/* Guard against future FlashDB error enum growth colliding with 0x7e. */
+typedef char config_pre_delete_code_guard[(CONFIG_PRE_DELETE_FAILED > FDB_INIT_FAILED) ? 1 : -1];
 #if defined(__arm__) || defined(__ARMCC_VERSION) || defined(WIDETEMP_FLASHDB_FAULT_TEST)
 #ifdef __ARMCC_VERSION
 #define __real__fdb_write_status $Super$$_fdb_write_status
@@ -15,15 +17,23 @@
 #ifdef WIDETEMP_FLASHDB_FAULT_TEST
 #define __real__fdb_write_status test_write_status
 #endif
+typedef struct {
+    fdb_db_t db;
+    uint32_t addr;
+} FlashStatusReadCtx;
+
+static bool read_status_raw(void *ctx, void *buf, size_t len)
+{
+    const FlashStatusReadCtx *r = ctx;
+    return _fdb_flash_read(r->db, r->addr, buf, len) == FDB_NO_ERR;
+}
+
 static bool kv_status_is_pre_write(fdb_db_t db, uint32_t addr)
 {
     uint8_t a[FDB_STATUS_TABLE_SIZE(FDB_KV_STATUS_NUM)];
     uint8_t b[FDB_STATUS_TABLE_SIZE(FDB_KV_STATUS_NUM)];
-    memset(a, 0xa5, sizeof(a));
-    memset(b, 0x5a, sizeof(b));
-    if (_fdb_flash_read(db, addr, a, sizeof(a)) != FDB_NO_ERR ||
-        _fdb_flash_read(db, addr, b, sizeof(b)) != FDB_NO_ERR ||
-        memcmp(a, b, sizeof(a)) != 0)
+    FlashStatusReadCtx ctx = { db, addr };
+    if (!config_store_double_read(read_status_raw, &ctx, a, b, sizeof(a)))
         return false;
     return _fdb_get_status(a, FDB_KV_STATUS_NUM) == FDB_KV_PRE_WRITE;
 }
@@ -55,13 +65,21 @@ static const char *const bench_keys[2] = { "bench_cfg_v1_0", "bench_cfg_v1_1" };
 static const char *const production_keys[2] = { "cfg_v1_0", "cfg_v1_1" };
 
 typedef struct {
+    uint32_t meta_addr;
+    uint32_t value_addr;
+    uint32_t value_len;
+    uint8_t status;
+    bool crc_is_ok;
+} ScannedSlot;
+
+typedef struct {
     fdb_kvdb_t db;
     const char *const *keys;
     uint8_t verify_mask;
     uint8_t missing_mask;
     uint8_t scan_mask;
     uint8_t found_mask;
-    struct fdb_kv scanned[2];
+    ScannedSlot scanned[2];
 } FlashdbSlots;
 
 static const char *const *keys_for_domain(ConfigStoreFlashdbDomain domain)
@@ -137,7 +155,11 @@ static void scan_uncached_slots(FlashdbSlots *slots)
             if (!(slots->found_mask & (1u << i)) &&
                 it.curr_kv.name_len == key_len[i] &&
                 memcmp(it.curr_kv.name, slots->keys[i], key_len[i]) == 0) {
-                slots->scanned[i] = it.curr_kv;
+                slots->scanned[i].meta_addr = it.curr_kv.addr.start;
+                slots->scanned[i].value_addr = it.curr_kv.addr.value;
+                slots->scanned[i].value_len = it.curr_kv.value_len;
+                slots->scanned[i].status = (uint8_t)it.curr_kv.status;
+                slots->scanned[i].crc_is_ok = it.curr_kv.crc_is_ok;
                 slots->found_mask |= (uint8_t)(1u << i);
             }
         }
@@ -149,11 +171,26 @@ static void scan_uncached_slots(FlashdbSlots *slots)
         db->parent.unlock((fdb_db_t)db);
 }
 
+typedef struct {
+    fdb_db_t db;
+    const ScannedSlot *slot;
+} BlobReadCtx;
+
+static bool read_blob_raw(void *ctx, void *buf, size_t len)
+{
+    const BlobReadCtx *r = ctx;
+    struct fdb_blob blob;
+    fdb_blob_make(&blob, buf, len);
+    blob.saved.meta_addr = r->slot->meta_addr;
+    blob.saved.addr = r->slot->value_addr;
+    blob.saved.len = r->slot->value_len;
+    return fdb_blob_read(r->db, &blob) == len;
+}
+
 static int read_slot(void *context, unsigned slot, uint8_t out[CONFIG_STORE_RECORD_SIZE])
 {
     FlashdbSlots *slots = context;
-    struct fdb_kv kv = {0};
-    struct fdb_blob blob;
+    ScannedSlot info;
 
     if (!slots->scan_mask)
         scan_uncached_slots(slots);
@@ -162,33 +199,34 @@ static int read_slot(void *context, unsigned slot, uint8_t out[CONFIG_STORE_RECO
             slots->missing_mask |= (uint8_t)(1u << slot);
             return 0;
         }
-        kv = slots->scanned[slot];
-    } else if (!fdb_kv_get_obj(slots->db, slots->keys[slot], &kv)) {
-        slots->missing_mask |= (uint8_t)(1u << slot);
-        return 0;
+        info = slots->scanned[slot];
+    } else {
+        struct fdb_kv kv = {0};
+        if (!fdb_kv_get_obj(slots->db, slots->keys[slot], &kv)) {
+            slots->missing_mask |= (uint8_t)(1u << slot);
+            return 0;
+        }
+        info.meta_addr = kv.addr.start;
+        info.value_addr = kv.addr.value;
+        info.value_len = kv.value_len;
+        info.status = (uint8_t)kv.status;
+        info.crc_is_ok = kv.crc_is_ok;
     }
     /* The FlashDB cache may point to a complete payload before the final
      * commit marker. A cache hit alone does not certify status or CRC. */
-    if (kv.status != FDB_KV_WRITE || !kv.crc_is_ok)
+    if (info.status != FDB_KV_WRITE || !info.crc_is_ok)
         return -1;
-    if (kv.value_len != CONFIG_STORE_RECORD_SIZE) {
+    if (info.value_len != CONFIG_STORE_RECORD_SIZE) {
         memset(out, 0, CONFIG_STORE_RECORD_SIZE);
         return 1; /* An existing record with the wrong size cannot validate. */
     }
     /* As for legacy settings, the port can report a full transfer without
-     * touching the buffer. Distinguish that from a damaged record, which
-     * would otherwise permit fallback or replacement on the next write. */
+     * touching the buffer, or return all FF on a floating SPI line. Treat
+     * either as an I/O failure so fallback or replacement is blocked. */
     uint8_t check[CONFIG_STORE_RECORD_SIZE];
-    memset(out, 0xa5, sizeof(check));
-    memset(check, 0x5a, sizeof(check));
-    fdb_blob_make(&blob, out, sizeof(check));
-    fdb_kv_to_blob(&kv, &blob);
-    if (fdb_blob_read((fdb_db_t)slots->db, &blob) != sizeof(check))
-        return -1;
-    fdb_blob_make(&blob, check, sizeof(check));
-    fdb_kv_to_blob(&kv, &blob);
-    if (fdb_blob_read((fdb_db_t)slots->db, &blob) != sizeof(check) ||
-        memcmp(out, check, sizeof(check)) != 0)
+    BlobReadCtx ctx = { (fdb_db_t)slots->db, &info };
+    if (!config_store_double_read(read_blob_raw, &ctx, out, check, sizeof(check)) ||
+        config_store_is_all_ff(out, sizeof(check)))
         return -1;
     return 1;
 }
@@ -293,6 +331,16 @@ ConfigStoreResult config_store_flashdb_read_production(fdb_kvdb_t db, ConfigStor
         if (!db || !db->parent.init_ok || !verified_slots(&slots, cache))
             return CONFIG_STORE_IO_ERROR;
         config_store_cache_commit(cache, CONFIG_STORE_OK, &cache->pending_value);
+    } else if (cache->storage_suspect) {
+        ConfigStore loaded;
+        bool present = false, both_invalid = false;
+        if (!db || !db->parent.init_ok ||
+            config_store_flashdb_load_state(db, CONFIG_STORE_FLASHDB_PRODUCTION,
+                                            &loaded, &present, &both_invalid) != CONFIG_STORE_OK ||
+            both_invalid || present != cache->persisted ||
+            (present && memcmp(&loaded, &cache->value, sizeof(loaded)) != 0))
+            return CONFIG_STORE_IO_ERROR;
+        cache->storage_suspect = false;
     }
     return config_store_cache_read(cache, out);
 }
@@ -316,6 +364,9 @@ ConfigStoreResult config_store_flashdb_write_production(fdb_kvdb_t db, ConfigSto
         config_store_cache_commit(cache, result, next);
         if (cache->verify_pending)
             cache->verify_mask = context.verify_mask;
+    } else if (result == CONFIG_STORE_IO_ERROR) {
+        /* A failed precondition saw inconsistent storage before any write. */
+        cache->storage_suspect = true;
     }
     return result;
 }

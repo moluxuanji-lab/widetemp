@@ -251,11 +251,36 @@ size_t config_store_reply(const uint8_t *r, size_t n, ConfigStoreRead read,
     return 9;
 }
 
+bool config_store_double_read(ConfigStoreRawRead reader, void *context,
+                              void *out, void *scratch, size_t length)
+{
+    if (!reader || !out || !scratch || length == 0)
+        return false;
+    memset(out, 0xa5, length);
+    memset(scratch, 0x5a, length);
+    if (!reader(context, out, length) || !reader(context, scratch, length))
+        return false;
+    return memcmp(out, scratch, length) == 0;
+}
+
+bool config_store_is_all_ff(const void *buffer, size_t length)
+{
+    if (!buffer || length == 0)
+        return false;
+    const uint8_t *bytes = buffer;
+    for (size_t i = 0; i < length; ++i) {
+        if (bytes[i] != 0xffu)
+            return false;
+    }
+    return true;
+}
+
 void config_store_cache_seed(ConfigStoreCache *cache, ConfigStoreResult result, bool present,
                              const ConfigStore *stored, const ConfigStore *fallback)
 {
     const ConfigStore *candidate = present ? stored : fallback;
     cache->verify_pending = false;
+    cache->storage_suspect = false;
     cache->verify_mask = 0;
     cache->persisted = present;
     cache->peer_conflict = false;
@@ -283,11 +308,13 @@ void config_store_cache_commit(ConfigStoreCache *cache, ConfigStoreResult result
         if (cache->verify_pending)
             cache->pending_value = *value;
         cache->verify_mask = 0;
+        cache->storage_suspect = false;
     } else if (result == CONFIG_STORE_OK && config_store_valid(value)) {
         cache->value = *value;
         cache->persisted = true;
         cache->result = CONFIG_STORE_OK;
         cache->verify_pending = false;
+        cache->storage_suspect = false;
         cache->verify_mask = 0;
     }
 }

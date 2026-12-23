@@ -186,11 +186,34 @@ static void test_cached_config_reads(void)
 #undef READ_CACHED
 }
 
+static void test_guarded_cache_slot_mismatch(void)
+{
+    Storage s = { .write_count = CONFIG_STORE_RECORD_SIZE };
+    memset(s.slots, 0xff, sizeof(s.slots));
+    const ConfigStoreSlots storage = { &s, read_record, write_record };
+    ConfigStore a = config_store_default, b = a;
+    b.brightness = 15;
+    ConfigStoreCache cache;
+
+    /* Direction 1: cache claims persisted, but both storage slots are erased/invalid. */
+    config_store_cache_seed(&cache, CONFIG_STORE_OK, true, &a, NULL);
+    assert(config_store_save_guarded(&storage, &b, &cache) == CONFIG_STORE_IO_ERROR);
+    assert(s.writes == 0);
+
+    /* Direction 2: cache claims unpersisted, but one valid slot exists in storage. */
+    assert(config_store_save(&storage, &a) == CONFIG_STORE_OK);
+    const unsigned writes_before = s.writes;
+    config_store_cache_seed(&cache, CONFIG_STORE_OK, false, NULL, &a);
+    assert(config_store_save_guarded(&storage, &b, &cache) == CONFIG_STORE_IO_ERROR);
+    assert(s.writes == writes_before);
+}
+
 int main(void)
 {
     test_codec();
     test_cached_config_reads();
     test_whole_bench_reply();
     test_storage();
+    test_guarded_cache_slot_mismatch();
     puts("whole configuration host model passed");
 }
