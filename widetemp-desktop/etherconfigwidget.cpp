@@ -102,6 +102,10 @@ etherconfigwidget::etherconfigwidget(QWidget *parent)
 
 etherconfigwidget::~etherconfigwidget()
 {
+    // QTcpSocket may emit disconnected()/errorOccurred() while the child socket
+    // is destroyed; detach those callbacks before deleting the UI pointers.
+    QObject::disconnect(m_sock, nullptr, this, nullptr);
+    m_sock->abort();
     delete ui;
 }
 
