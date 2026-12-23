@@ -154,36 +154,42 @@ ConfigStoreResult config_store_flashdb_save_domain(fdb_kvdb_t db, ConfigStoreFla
     return config_store_save(&slots, next);
 }
 
+/* A verified target alone does not prove that boot will select it. Use
+ * the same peer check for an immediate FC16 and a later FC03 confirmation. */
+static bool verified_slots(FlashdbSlots *slots, ConfigStoreCache *cache)
+{
+    if (cache->peer_conflict || (slots->verify_mask != 1 && slots->verify_mask != 2))
+        return false;
+    const unsigned target = slots->verify_mask == 1 ? 0 : 1;
+    uint8_t record[CONFIG_STORE_RECORD_SIZE];
+    /* The synchronous path just compared the entire target in save_guarded.
+     * After an uncertain result, recheck it before consulting the other slot. */
+    if (cache->verify_pending &&
+        (read_slot(slots, target, record) != 1 ||
+         !config_store_record_matches(record, cache->next_generation, &cache->pending_value)))
+        return false;
+    const int prior = read_slot(slots, 1u - target, record);
+    if (cache->persisted)
+        return prior == 1 &&
+            config_store_record_matches(record, cache->next_generation - 1u, &cache->value);
+
+    /* Once a valid peer contradicts a first save, another failed lookup
+     * cannot prove absence. Only seeding from a new boot scan clears it. */
+    uint32_t generation;
+    if (prior == 1 && config_store_record_generation(record, &generation))
+        cache->peer_conflict = true;
+    return prior >= 0 && !cache->peer_conflict;
+}
+
 ConfigStoreResult config_store_flashdb_read_production(fdb_kvdb_t db, ConfigStoreCache *cache,
                                                        ConfigStore *out)
 {
     if (!cache || !out)
         return CONFIG_STORE_INVALID;
     if (cache->verify_pending) {
-        if (!db || !db->parent.init_ok)
+        FlashdbSlots slots = { db, production_keys, cache->verify_mask };
+        if (!db || !db->parent.init_ok || !verified_slots(&slots, cache))
             return CONFIG_STORE_IO_ERROR;
-        /* Boot can choose a surviving slot. A live write may only be
-         * confirmed by its exact record, never by an older valid fallback. */
-        if (cache->verify_mask != 1 && cache->verify_mask != 2)
-            return CONFIG_STORE_IO_ERROR;
-        const unsigned target = cache->verify_mask == 1 ? 0 : 1;
-        FlashdbSlots slots = { db, production_keys, 0 };
-        uint8_t record[CONFIG_STORE_RECORD_SIZE];
-        if (read_slot(&slots, target, record) != 1 ||
-            !config_store_record_matches(record, cache->next_generation, &cache->pending_value))
-            return CONFIG_STORE_IO_ERROR;
-        const int prior = read_slot(&slots, 1u - target, record);
-        if (cache->persisted) {
-            if (prior != 1 ||
-                !config_store_record_matches(record, cache->next_generation - 1u, &cache->value))
-                return CONFIG_STORE_IO_ERROR;
-        } else {
-            /* First save: a newly visible valid peer contradicts the empty
-             * snapshot that authorized generation zero. */
-            uint32_t generation;
-            if (prior < 0 || (prior == 1 && config_store_record_generation(record, &generation)))
-                return CONFIG_STORE_IO_ERROR;
-        }
         config_store_cache_commit(cache, CONFIG_STORE_OK, &cache->pending_value);
     }
     return config_store_cache_read(cache, out);
@@ -200,7 +206,10 @@ ConfigStoreResult config_store_flashdb_write_production(fdb_kvdb_t db, ConfigSto
         return CONFIG_STORE_IO_ERROR;
     FlashdbSlots context = { db, production_keys, 0 };
     const ConfigStoreSlots slots = { &context, read_slot, write_slot };
-    const ConfigStoreResult result = config_store_save_guarded(&slots, next, cache);
+    ConfigStoreResult result = config_store_save_guarded(&slots, next, cache);
+    /* An unchanged configuration skips the write and has no new target. */
+    if (result == CONFIG_STORE_OK && context.verify_mask && !verified_slots(&context, cache))
+        result = CONFIG_STORE_IO_ERROR;
     if (result == CONFIG_STORE_OK || context.verify_mask) {
         config_store_cache_commit(cache, result, next);
         if (cache->verify_pending)

@@ -113,6 +113,7 @@ static const char *const fault_names[] = {
 };
 static enum CommitFault injected;
 static const char *hidden_key;
+static const char *toggle_peer;
 static uint32_t altered_addr;
 static unsigned altered_reads;
 static int fail_marker, fired_marker;
@@ -158,6 +159,10 @@ fdb_err_t __wrap_fdb_kv_set_blob(fdb_kvdb_t db, const char *key, fdb_blob_t blob
     if (fail_write)
         return FDB_WRITE_ERR;
     const fdb_err_t status = __real_fdb_kv_set_blob(db, key, blob);
+    if (toggle_peer && status == FDB_NO_ERR) {
+        hidden_key = hidden_key ? NULL : toggle_peer;
+        toggle_peer = NULL;
+    }
     if (fail_read == 1 && status == FDB_NO_ERR)
         fail_read = 2;
     return status;
@@ -293,6 +298,94 @@ static ConfigStoreResult guarded_write(const ConfigStore *next)
     return config_store_flashdb_write_production(protocol_db, &wire_cache, next);
 }
 
+static const uint8_t fc16[] = {
+    0, 1, 0, 0, 0, 25, 1, 16, 1, 0x10, 0, 9, 18,
+    0, 'B', 1, 244, 0, 100, 0, 140, 0, 0, 0, 0x80, 0, 1, 0, 2, 0, 15
+};
+static const uint8_t fc03[] = {0, 2, 0, 0, 0, 6, 1, 3, 1, 0x10, 0, 9};
+
+/* Slot 1 holds a valid generation 1, but lookups miss it through the
+ * pre-write scan. It becomes visible again as soon as slot 0 is written. */
+static void test_reappearing_peer(bool delayed)
+{
+    char dir[] = "widetemp-peer-XXXXXX";
+    assert(make_test_dir(dir));
+    struct fdb_kvdb db;
+    open_db(&db, dir);
+    protocol_db = &db;
+    ConfigStore prior = config_store_default, out;
+    assert(write_production(&prior) == CONFIG_STORE_OK);
+    prior.brightness = 9;
+    assert(write_production(&prior) == CONFIG_STORE_OK);
+    assert(fdb_kv_del(&db, "cfg_v1_0") == FDB_NO_ERR);
+    hidden_key = "cfg_v1_1";
+    bool present = true;
+    assert(config_store_flashdb_load_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out, &present)
+           == CONFIG_STORE_OK && !present);
+    config_store_cache_seed(&wire_cache, CONFIG_STORE_OK, present, &out, &config_store_default);
+    set_calls = 0;
+    toggle_peer = hidden_key;
+    fail_read = delayed ? 1 : 0;
+    uint8_t reply[CONFIG_STORE_REPLY_CAPACITY];
+    const size_t ack = config_store_reply(fc16, sizeof(fc16), guarded_read, guarded_write, reply);
+    assert(ack == 9 && reply[7] == 0x90 && reply[8] == 4);
+    assert(!hidden_key && !toggle_peer && set_calls == 1 && wire_cache.verify_pending);
+    assert(wire_cache.peer_conflict == !delayed);
+    assert(config_store_reply(fc03, sizeof(fc03), guarded_read, guarded_write, reply) == 9);
+    assert(reply[7] == 0x83 && reply[8] == 4 && wire_cache.peer_conflict);
+    /* Hiding the conflicting key again must not unlock generation zero. */
+    hidden_key = "cfg_v1_1";
+    assert(config_store_reply(fc03, sizeof(fc03), guarded_read, guarded_write, reply) == 9);
+    assert(reply[7] == 0x83 && reply[8] == 4);
+    assert(config_store_reply(fc16, sizeof(fc16), guarded_read, guarded_write, reply) == 9);
+    assert(reply[7] == 0x90 && reply[8] == 4 && set_calls == 1);
+    hidden_key = NULL;
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+    open_db(&db, dir);
+    assert(read_production(&out) == CONFIG_STORE_OK && out.brightness == prior.brightness);
+    config_store_cache_seed(&wire_cache, CONFIG_STORE_OK, true, &out, NULL);
+    assert(!wire_cache.peer_conflict && !wire_cache.verify_pending);
+    assert(guarded_read(&out) == CONFIG_STORE_OK && out.brightness == 9);
+    printf("reappearing peer: delayed=%d FC16=9004 FC03=8304 reopened=%d writes=%d\n",
+           delayed, (int)out.brightness, set_calls);
+    assert(config_store_reply(fc16, sizeof(fc16), guarded_read, guarded_write, reply) == 12);
+    assert(config_store_reply(fc03, sizeof(fc03), guarded_read, guarded_write, reply) == sizeof(reply));
+    assert(!memcmp(reply + 9, fc16 + 13, 18) && set_calls == 2);
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+    protocol_db = NULL;
+    remove_db(dir);
+}
+
+/* A transient peer read failure must block confirmation, then recover
+ * without a second physical write. Exercise both target slots. */
+static void test_missing_peer_after_write(unsigned slot)
+{
+    char dir[] = "widetemp-prior-XXXXXX";
+    assert(make_test_dir(dir));
+    struct fdb_kvdb db;
+    open_db(&db, dir);
+    ConfigStore prior = config_store_default, next = prior, out;
+    ConfigStoreCache cache;
+    config_store_cache_seed(&cache, CONFIG_STORE_OK, false, NULL, &prior);
+    assert(config_store_flashdb_write_production(&db, &cache, &prior) == CONFIG_STORE_OK);
+    if (slot == 0) {
+        prior.brightness = 9;
+        assert(config_store_flashdb_write_production(&db, &cache, &prior) == CONFIG_STORE_OK);
+    }
+    set_calls = 0;
+    next.brightness = 15;
+    toggle_peer = slot == 0 ? "cfg_v1_1" : "cfg_v1_0";
+    assert(config_store_flashdb_write_production(&db, &cache, &next) == CONFIG_STORE_IO_ERROR);
+    assert(cache.verify_pending && cache.verify_mask == (1u << slot));
+    assert(config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_IO_ERROR);
+    assert(config_store_flashdb_write_production(&db, &cache, &prior) == CONFIG_STORE_IO_ERROR);
+    hidden_key = NULL;
+    assert(config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_OK);
+    assert(out.brightness == next.brightness && !cache.verify_pending && set_calls == 1);
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+    remove_db(dir);
+}
+
 static void test_first_save_recheck(void)
 {
     char dir[] = "widetemp-first-XXXXXX";
@@ -301,25 +394,20 @@ static void test_first_save_recheck(void)
     open_db(&db, dir);
     protocol_db = &db;
     config_store_cache_seed(&wire_cache, CONFIG_STORE_OK, false, NULL, &config_store_default);
-    const uint8_t write[] = {
-        0, 1, 0, 0, 0, 25, 1, 16, 1, 0x10, 0, 9, 18,
-        0, 'B', 1, 244, 0, 100, 0, 140, 0, 0, 0, 0x80, 0, 1, 0, 2, 0, 15
-    };
-    const uint8_t read[] = {0, 2, 0, 0, 0, 6, 1, 3, 1, 0x10, 0, 9};
     uint8_t reply[CONFIG_STORE_REPLY_CAPACITY];
     set_calls = 0;
     fail_read = 1;
-    assert(config_store_reply(write, sizeof(write), guarded_read, guarded_write, reply) == 9);
+    assert(config_store_reply(fc16, sizeof(fc16), guarded_read, guarded_write, reply) == 9);
     assert(reply[7] == 0x90 && reply[8] == 4 && wire_cache.verify_pending);
     assert(wire_cache.verify_mask == 1 && wire_cache.next_generation == 0);
     hidden_key = "cfg_v1_0";
-    assert(config_store_reply(read, sizeof(read), guarded_read, guarded_write, reply) == 9);
+    assert(config_store_reply(fc03, sizeof(fc03), guarded_read, guarded_write, reply) == 9);
     assert(reply[7] == 0x83 && reply[8] == 4 && wire_cache.verify_pending);
-    assert(config_store_reply(write, sizeof(write), guarded_read, guarded_write, reply) == 9);
+    assert(config_store_reply(fc16, sizeof(fc16), guarded_read, guarded_write, reply) == 9);
     assert(reply[7] == 0x90 && reply[8] == 4 && set_calls == 1);
     hidden_key = NULL;
-    assert(config_store_reply(read, sizeof(read), guarded_read, guarded_write, reply) == sizeof(reply));
-    assert(!memcmp(reply + 9, write + 13, 18) && !wire_cache.verify_pending && set_calls == 1);
+    assert(config_store_reply(fc03, sizeof(fc03), guarded_read, guarded_write, reply) == sizeof(reply));
+    assert(!memcmp(reply + 9, fc16 + 13, 18) && !wire_cache.verify_pending && set_calls == 1);
     protocol_db = NULL;
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
     remove_db(dir);
@@ -450,6 +538,10 @@ int main(int argc, char **argv)
         return failures != 0;
     }
     if (argc == 2 && strcmp(argv[1], "--faults") == 0) {
+        test_reappearing_peer(false);
+        test_reappearing_peer(true);
+        test_missing_peer_after_write(0);
+        test_missing_peer_after_write(1);
         test_first_save_recheck();
         test_generation_wrap_recheck();
         test_production_io_faults();

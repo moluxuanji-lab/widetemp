@@ -258,6 +258,7 @@ void config_store_cache_seed(ConfigStoreCache *cache, ConfigStoreResult result, 
     cache->verify_pending = false;
     cache->verify_mask = 0;
     cache->persisted = present;
+    cache->peer_conflict = false;
     cache->next_generation = 0;
     cache->result = result;
     if (result == CONFIG_STORE_OK && config_store_valid(candidate))

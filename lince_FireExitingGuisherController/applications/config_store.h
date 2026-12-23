@@ -48,6 +48,7 @@ typedef struct {
     bool verify_pending; /* An unconfirmed write, not a failed boot-time load. */
     uint8_t verify_mask; /* Target of a write that may have reached storage. */
     bool persisted; /* Was the last confirmed value read from a slot? */
+    bool peer_conflict; /* A first save encountered a valid peer. Require a fresh boot scan. */
     uint32_t next_generation; /* Only used while rechecking a pending write. */
 } ConfigStoreCache;
 ConfigStoreResult config_store_save_guarded(const ConfigStoreSlots *, const ConfigStore *next,
