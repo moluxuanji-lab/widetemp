@@ -29,7 +29,8 @@ public:
 
 private:
     bool enqueueBatch(QVector<History::LocalSample> batch);
-    void onBatchWritten(bool ok, bool hadDataSample, const QString &error, quint64 lostRows);
+    void onBatchWritten(bool ok, int dataBatches, int gapBatches, bool lastEventWasGap,
+                        const QString &error, quint64 lostRows);
     bool pauseWriterForMaintenance(int timeoutMs);
     void resumeWriterAfterMaintenance();
     bool refreshLocal();
@@ -58,6 +59,7 @@ private:
     HistoryWriterWorker *m_writer = nullptr;
     bool m_maintenancePaused = false;
     int m_pendingDataBatches = 0;
+    int m_pendingGapEvents = 0;
     bool m_deferredDetectorGap = false;
     QDateTime m_deferredGapAt;
     quint64 m_lostLocalRows = 0;

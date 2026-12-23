@@ -40,6 +40,11 @@
 class HistoryWriterWorker final : public QObject
 {
     Q_OBJECT
+    struct PendingBatch {
+        QVector<History::LocalSample> rows;
+        bool hasData = false;
+        bool hasGap = false;
+    };
 public:
     explicit HistoryWriterWorker(QString path) : m_path(std::move(path)) {}
 
@@ -47,10 +52,18 @@ public:
     {
         if (batch.isEmpty())
             return;
+        bool hasData = false;
+        bool hasGap = false;
+        for (const auto &row : batch) {
+            if (row.streamGap)
+                hasGap = true;
+            else
+                hasData = true;
+        }
         bool schedule = false;
         {
             QMutexLocker lock(&m_mutex);
-            m_pending.append(std::move(batch));
+            m_pending.append(PendingBatch{std::move(batch), hasData, hasGap});
             if (!m_scheduled && !m_paused && !m_stopping) {
                 m_scheduled = true;
                 schedule = true;
@@ -126,7 +139,8 @@ public:
     }
 
 signals:
-    void batchWritten(bool ok, bool hadDataSample, const QString &error, quint64 lostRows);
+    void batchWritten(bool ok, int dataBatches, int gapBatches, bool lastEventWasGap,
+                      const QString &error, quint64 lostRows);
 
 private:
     void ensureStore()
@@ -139,7 +153,7 @@ private:
     {
         ensureStore();
         for (;;) {
-            QVector<History::LocalSample> batch;
+            QVector<PendingBatch> groups;
             {
                 QMutexLocker lock(&m_mutex);
                 if (m_stopping || m_paused || m_pending.isEmpty()) {
@@ -148,14 +162,25 @@ private:
                     m_idle.wakeAll();
                     return;
                 }
-                batch.swap(m_pending);
+                groups.swap(m_pending);
                 m_busy = true;
             }
-            bool hadDataSample = false;
-            for (const auto &row : batch) {
-                if (!row.streamGap) {
-                    hadDataSample = true;
-                    break;
+            QVector<History::LocalSample> batch;
+            qsizetype rowCount = 0;
+            for (const auto &group : std::as_const(groups))
+                rowCount += group.rows.size();
+            batch.reserve(rowCount);
+            int dataBatches = 0;
+            int gapBatches = 0;
+            bool lastEventWasGap = false;
+            for (auto &group : groups) {
+                if (group.hasData)
+                    ++dataBatches;
+                if (group.hasGap)
+                    ++gapBatches;
+                for (auto &row : group.rows) {
+                    lastEventWasGap = row.streamGap;
+                    batch.push_back(std::move(row));
                 }
             }
             QString error;
@@ -171,7 +196,7 @@ private:
             }
             if (!ok)
                 m_lostRows += static_cast<quint64>(batch.size());
-            emit batchWritten(ok, hadDataSample, error, m_lostRows);
+            emit batchWritten(ok, dataBatches, gapBatches, lastEventWasGap, error, m_lostRows);
         }
     }
 
@@ -179,7 +204,7 @@ private:
     std::unique_ptr<History::LocalStore> m_store;
     QMutex m_mutex;
     QWaitCondition m_idle;
-    QVector<History::LocalSample> m_pending;
+    QVector<PendingBatch> m_pending;
     quint64 m_lostRows = 0;
     bool m_scheduled = false;
     bool m_busy = false;
@@ -590,6 +615,7 @@ bool HistoryWidget::enqueueBatch(QVector<History::LocalSample> batch)
 {
     if (!m_localStore || !m_localStore->isOpen() || !m_writer || batch.isEmpty())
         return false;
+    bool hasData = false;
     for (const auto &sample : batch) {
         if (!History::isValidLocalSample(sample)) {
             m_appendError = true;
@@ -597,16 +623,21 @@ bool HistoryWidget::enqueueBatch(QVector<History::LocalSample> batch)
                                  .arg(QDir::toNativeSeparators(m_localStore->filePath())));
             return false;
         }
+        if (!sample.streamGap)
+            hasData = true;
     }
     m_writer->enqueue(std::move(batch));
+    if (hasData)
+        ++m_pendingDataBatches;
     return true;
 }
 
-void HistoryWidget::onBatchWritten(bool ok, bool hadDataSample, const QString &error, quint64 lostRows)
+void HistoryWidget::onBatchWritten(bool ok, int dataBatches, int gapBatches, bool lastEventWasGap,
+                                   const QString &error, quint64 lostRows)
 {
     m_lostLocalRows = lostRows;
-    if (hadDataSample && m_pendingDataBatches > 0)
-        --m_pendingDataBatches;
+    m_pendingDataBatches = qMax(0, m_pendingDataBatches - qMax(0, dataBatches));
+    m_pendingGapEvents = qMax(0, m_pendingGapEvents - qMax(0, gapBatches));
     if (!ok) {
         m_appendError = true;
         m_localHint->setText(tr("本机记录未保存：%1。请检查写入权限和剩余空间。%2 已累计丢失 %3 行。")
@@ -620,21 +651,22 @@ void HistoryWidget::onBatchWritten(bool ok, bool hadDataSample, const QString &e
         } else {
             m_appendError = false;
         }
-        m_gotLocalSample = m_gotLocalSample || hadDataSample;
-        if (hadDataSample)
-            m_detectorStreamRecorded = true;
+        if (dataBatches > 0)
+            m_gotLocalSample = true;
+        if (dataBatches > 0 || gapBatches > 0)
+            m_detectorStreamRecorded = !lastEventWasGap;
     }
     if (m_deferredDetectorGap && m_pendingDataBatches == 0) {
         const QDateTime gapAt = m_deferredGapAt;
         m_deferredDetectorGap = false;
         m_deferredGapAt = {};
-        if (m_detectorStreamRecorded && gapAt.isValid()) {
-            m_detectorStreamRecorded = false;
+        if (m_detectorStreamRecorded && gapAt.isValid() && m_pendingGapEvents == 0) {
             History::LocalSample event;
             event.observedAt = gapAt;
             event.streamGap = true;
             event.statusText = tr("采样流中断（本机标记）");
-            enqueueBatch({std::move(event)});
+            if (enqueueBatch({std::move(event)}))
+                ++m_pendingGapEvents;
         }
     }
     if (!m_refreshTimer->isActive())
@@ -676,27 +708,30 @@ void HistoryWidget::recordDetectorSnapshot(const DetectorTelemetry::Snapshot &sn
         recordDetectorGap(snapshot.receivedUtc);
         return;
     }
-    if (enqueueBatch(std::move(batch)))
-        ++m_pendingDataBatches;
+    enqueueBatch(std::move(batch));
 }
 
 void HistoryWidget::recordDetectorGap(const QDateTime &atUtc)
 {
     if (!atUtc.isValid())
         return;
-    if (m_detectorStreamRecorded) {
-        m_detectorStreamRecorded = false;
-        History::LocalSample event;
-        event.observedAt = atUtc;
-        event.streamGap = true;
-        event.statusText = tr("采样流中断（本机标记）");
-        enqueueBatch({std::move(event)});
+    // Keep the first interruption time and avoid queueing a second marker for
+    // the same pending stream transition.
+    if (m_pendingGapEvents > 0 || m_deferredDetectorGap)
         return;
-    }
     if (m_pendingDataBatches > 0) {
         m_deferredDetectorGap = true;
         m_deferredGapAt = atUtc;
+        return;
     }
+    if (!m_detectorStreamRecorded)
+        return;
+    History::LocalSample event;
+    event.observedAt = atUtc;
+    event.streamGap = true;
+    event.statusText = tr("采样流中断（本机标记）");
+    if (enqueueBatch({std::move(event)}))
+        ++m_pendingGapEvents;
 }
 #endif
 

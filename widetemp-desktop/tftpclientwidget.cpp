@@ -25,14 +25,32 @@
 #include <QTextStream>
 #include <QVBoxLayout>
 #include <QtEndian>
+#include <limits>
 #include <stdexcept>
 
-static constexpr qint64 MAX_UPLOAD_BYTES   = TftpClientWidget::MaxUploadBytes;
+static constexpr qint64 MAX_RAW_BYTES      = TftpClientWidget::MaxRawBytes;
+static constexpr qint64 MAX_RBL_FILE_BYTES = TftpClientWidget::MaxRblFileBytes;
+static constexpr qint64 TARGET_PART_BYTES = 1024 * 1024;
+static constexpr qint64 RBL_RELEASE_SIGN_ALIGN = 8;
+static constexpr qint64 RBL_RELEASE_SIGN_SIZE = 4;
 static constexpr qint64 MAX_DOWNLOAD_BYTES = 1 * 1024 * 1024 * 1024; // 1GB
 static constexpr int RBL_HEADER_BYTES      = 96;
 static constexpr quint16 RBL_ALGO_QUICKLZ  = 0x0200;
 static constexpr quint16 RBL_ALGO2_CRC     = 0x0001;
 static constexpr char RBL_PRODUCT_CODE[]   = "00010000000020250428";
+
+static bool rblFitsTargetPartition(qint64 fileSize)
+{
+    if (fileSize < RBL_HEADER_BYTES)
+        return false;
+    if (fileSize > std::numeric_limits<qint64>::max() - (RBL_RELEASE_SIGN_ALIGN - 1)
+        - RBL_RELEASE_SIGN_SIZE) {
+        return false;
+    }
+    const qint64 aligned = (fileSize + (RBL_RELEASE_SIGN_ALIGN - 1))
+                           & ~(RBL_RELEASE_SIGN_ALIGN - 1);
+    return aligned + RBL_RELEASE_SIGN_SIZE <= TARGET_PART_BYTES;
+}
 
 static quint32 rblCrc32(const QByteArray &data)
 {
@@ -56,11 +74,13 @@ static bool rblHeaderString(const QByteArray &hdr, int offset, int length, QByte
     return true;
 }
 
-static QString validateRblPackage(const QByteArray &data, qint64 maxUploadBytes)
+static QString validateRblPackage(const QByteArray &data)
 {
-    if (data.size() <= RBL_HEADER_BYTES || data.size() > maxUploadBytes)
+    if (data.size() <= RBL_HEADER_BYTES || data.size() > MAX_RBL_FILE_BYTES
+        || !rblFitsTargetPartition(data.size())) {
         return QObject::tr("文件大小超出允许范围（需在 %1–%2 字节之间，当前 %3 字节）。")
-            .arg(RBL_HEADER_BYTES + 1).arg(maxUploadBytes).arg(data.size());
+            .arg(RBL_HEADER_BYTES + 1).arg(MAX_RBL_FILE_BYTES).arg(data.size());
+    }
     if (!data.startsWith(QByteArray("RBL\0", 4)))
         return QObject::tr("文件不是有效的 RBL 固件（缺少 RBL 魔数）。");
     const QByteArray hdr = data.left(RBL_HEADER_BYTES);
@@ -82,9 +102,9 @@ static QString validateRblPackage(const QByteArray &data, qint64 maxUploadBytes)
         return QObject::tr("RBL 产品码不匹配（应为 %1）。").arg(QString::fromLatin1(RBL_PRODUCT_CODE));
     const quint32 rawSize = le32(84);
     const quint32 pkgSize = le32(88);
-    if (rawSize == 0 || rawSize > quint32(maxUploadBytes))
+    if (rawSize == 0 || rawSize > quint32(MAX_RAW_BYTES))
         return QObject::tr("RBL 解压大小无效：%1 字节（上限 %2 字节）。")
-            .arg(rawSize).arg(maxUploadBytes);
+            .arg(rawSize).arg(MAX_RAW_BYTES);
     if (pkgSize == 0 || qint64(RBL_HEADER_BYTES) + qint64(pkgSize) != data.size())
         return QObject::tr("RBL 包长度与文件大小不一致：包=%1 字节，文件=%2 字节。")
             .arg(pkgSize).arg(data.size());
@@ -353,9 +373,10 @@ void TftpClientWidget::on_btnSend_clicked()
         return;
     }
     const qint64 fileSize = sourceFile.size();
-    if (fileSize <= RBL_HEADER_BYTES || fileSize > MAX_UPLOAD_BYTES) {
+    if (fileSize <= RBL_HEADER_BYTES || fileSize > MAX_RBL_FILE_BYTES
+        || !rblFitsTargetPartition(fileSize)) {
         const QString msg = tr("文件大小超出允许范围（需在 %1–%2 字节之间，当前 %3 字节）。")
-            .arg(RBL_HEADER_BYTES + 1).arg(MAX_UPLOAD_BYTES).arg(fileSize);
+            .arg(RBL_HEADER_BYTES + 1).arg(MAX_RBL_FILE_BYTES).arg(fileSize);
         onLogMessage(msg);
         showResultTip(msg, false);
         return;
@@ -371,7 +392,7 @@ void TftpClientWidget::on_btnSend_clicked()
         showResultTip(msg, false);
         return;
     }
-    if (const QString error = validateRblPackage(uploadBytes, MAX_UPLOAD_BYTES); !error.isEmpty()) {
+    if (const QString error = validateRblPackage(uploadBytes); !error.isEmpty()) {
         onLogMessage(error);
         showResultTip(error, false);
         return;
@@ -403,10 +424,10 @@ void TftpClientWidget::on_btnSend_clicked()
     const QString remotePath = type + QLatin1Char('/') + fi.fileName();
 
     m_worker->setServer(WidetempMaintenance::savedAddress(), m_serverPort);
-    m_worker->setMaxUploadBytes(MAX_UPLOAD_BYTES);
+    m_worker->setMaxUploadBytes(MAX_RBL_FILE_BYTES);
     setTransferActive(true);
-    m_worker->startUploadData(uploadBytes, remotePath);
     onLogMessage(tr("开始上传（已校验 RBL）：%1 -> %2").arg(localFile, remotePath));
+    m_worker->startUploadData(uploadBytes, remotePath);
 }
 
 void TftpClientWidget::setTransferActive(bool active)
@@ -484,11 +505,11 @@ void TftpClientWidget::on_btnDownloadSelectedLog_clicked()
     const QString local = QDir(downloadDir()).filePath(fileName);
     m_lastKind = UiTransferKind::DownloadLog;
     setTransferActive(true);
-    m_worker->startDownload(remote, local);
     onLogMessage(tr("开始下载(%1/%2)：%3 -> %4")
                      .arg(m_downloadIndex + 1)
                      .arg(m_selectedLogFileNames.size())
                      .arg(remote, local));
+    m_worker->startDownload(remote, local);
 }
 
 void TftpClientWidget::appendLogText(const QString &line)
@@ -642,8 +663,8 @@ void TftpClientWidget::on_btnSelectFile_2_clicked()
     const QString remote = QStringLiteral("log/index.txt");
     const QString local = indexLocalPath();
     setTransferActive(true);
-    m_worker->startDownload(remote, local);
     onLogMessage(tr("开始下载：%1 -> %2（索引文件）").arg(remote, local));
+    m_worker->startDownload(remote, local);
 }
 
 void TftpClientWidget::on_btnStop_2_clicked()

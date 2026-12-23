@@ -1,7 +1,10 @@
 #include "historydata.h"
+#include <QElapsedTimer>
 #include <QFile>
+#include <QSemaphore>
 #include <QSqlQuery>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QtTest>
 #include <algorithm>
 #include <limits>
@@ -405,6 +408,62 @@ private slots:
         QCOMPARE(trend[0][1].atMs - trend[0][0].atMs, 1000);
         QCOMPARE(plotMcu(rows, 1, PlotField::BmsTemperature).first().first().value, -50.0);
         QVERIFY(plotMcu(rows, 8, PlotField::Co).isEmpty());
+    }
+
+    void recentWaitsThroughShortOtherWriterTransaction()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("recent-wait.sqlite");
+        QString error;
+        History::LocalSample sample;
+        sample.observedAt = QDateTime::currentDateTimeUtc();
+        sample.detector = 1;
+        sample.temperature = 18;
+        History::LocalStore store(path);
+        QVERIFY(store.isOpen());
+        QVERIFY(store.append(sample, error));
+        History::LocalStore reader(path);
+        QVERIFY(reader.isOpen());
+
+        QSemaphore locked;
+        QString lockError;
+        QThread *locker = QThread::create([&] {
+            const QString connection = QStringLiteral("history-recent-lock");
+            {
+                auto db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
+                db.setDatabaseName(path);
+                if (!db.open()) {
+                    lockError = QStringLiteral("open");
+                } else {
+                    QSqlQuery q(db);
+                    if (!q.exec(QStringLiteral("BEGIN EXCLUSIVE"))) {
+                        lockError = QStringLiteral("lock");
+                    } else {
+                        locked.release();
+                        QThread::msleep(40);
+                        q.exec(QStringLiteral("ROLLBACK"));
+                    }
+                    q.finish();
+                    db.close();
+                }
+            }
+            QSqlDatabase::removeDatabase(connection);
+        });
+        locker->start();
+        QVERIFY(locked.tryAcquire(1, 2000));
+        QElapsedTimer timer;
+        timer.start();
+        error.clear();
+        const auto rows = reader.recent(error);
+        const qint64 elapsed = timer.elapsed();
+        locker->wait();
+        delete locker;
+        QVERIFY2(lockError.isEmpty(), qPrintable(lockError));
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(rows.size(), 1);
+        QVERIFY2(elapsed >= 15, qPrintable(QStringLiteral("elapsed %1 ms").arg(elapsed)));
+        QVERIFY2(elapsed < 1000, qPrintable(QStringLiteral("elapsed %1 ms").arg(elapsed)));
     }
 
     void maintenanceErrorsAreChineseAndComplete()

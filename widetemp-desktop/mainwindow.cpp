@@ -517,7 +517,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(QGuiApplication::styleHints()->accessibility(), &QAccessibilityHints::contrastPreferenceChanged,
             this, [theme, updateTheme] { updateTheme(theme->currentIndex()); }, Qt::QueuedConnection);
 #endif
-#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6,0,0)
+#if defined(Q_OS_WIN)
     m_lastSystemContrast = FluentUI::highContrast();
     connect(this, &MainWindow::systemContrastChanged, this, [theme, updateTheme] {
         updateTheme(theme->currentIndex());
@@ -526,7 +526,7 @@ MainWindow::MainWindow(QWidget *parent)
     nav->setCurrentRow(0);
 }
 
-#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6,0,0)
+#if defined(Q_OS_WIN)
 bool MainWindow::nativeEvent(const QByteArray &type, void *message, qintptr *result)
 {
     auto *msg = static_cast<MSG *>(message);

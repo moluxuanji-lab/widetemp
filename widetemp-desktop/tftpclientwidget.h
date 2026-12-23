@@ -18,7 +18,11 @@ public:
     ~TftpClientWidget();
 
     void setLogRotationLimit(qint64 maxBytes, int maxBackups = 3);
-    static constexpr qint64 MaxUploadBytes = 384 * 1024 - 96; // app partition minus 96-byte QBoot footer
+    // app partition raw image limit, excluding the 96-byte QBoot footer
+    static constexpr qint64 MaxRawBytes = 384 * 1024 - 96;
+    // download/factory target partitions are 1 MiB; RBL file bytes must fit
+    // align8(file_size) + 4-byte release signature within the target partition.
+    static constexpr qint64 MaxRblFileBytes = 1024 * 1024 - 8;
 
 private slots:
     void on_btnSelectFile_clicked();

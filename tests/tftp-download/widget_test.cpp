@@ -66,7 +66,7 @@ void setLe32(QByteArray &bytes, int offset, quint32 value)
     bytes[offset + 3] = static_cast<char>(value >> 24);
 }
 
-QByteArray validRbl(const QByteArray &payload)
+QByteArray validRbl(const QByteArray &payload, quint32 rawSize = 0)
 {
     QByteArray header(96, '\0');
     header.replace(0, 4, QByteArray("RBL\0", 4));
@@ -78,7 +78,7 @@ QByteArray validRbl(const QByteArray &payload)
     header.replace(52, product.size(), product);
     setLe32(header, 76, crc32(payload));
     setLe32(header, 80, crc32(payload));
-    setLe32(header, 84, static_cast<quint32>(payload.size()));
+    setLe32(header, 84, rawSize ? rawSize : static_cast<quint32>(payload.size()));
     setLe32(header, 88, static_cast<quint32>(payload.size()));
     setLe32(header, 92, crc32(header.left(92)));
     return header + payload;
@@ -401,7 +401,7 @@ private slots:
         // Oversized upload is rejected before any UDP traffic.
         QFile bigFile(temp.filePath("too_big.rbl"));
         QVERIFY(bigFile.open(QIODevice::WriteOnly));
-        QVERIFY(bigFile.resize(TftpClientWidget::MaxUploadBytes + 1));
+        QVERIFY(bigFile.resize(TftpClientWidget::MaxRblFileBytes + 1));
         bigFile.close();
         widget.findChild<QLabel *>("lblFilePath")->setText(bigFile.fileName());
         upload->click();
@@ -516,7 +516,7 @@ private slots:
         cases.append({QStringLiteral("解压大小无效"),
                       withHeader([&](QByteArray &b) { setLe32(b, 84, 0); })});
         cases.append({QStringLiteral("解压大小无效"), withHeader([&](QByteArray &b) {
-            setLe32(b, 84, static_cast<quint32>(TftpClientWidget::MaxUploadBytes + 1));
+            setLe32(b, 84, static_cast<quint32>(TftpClientWidget::MaxRawBytes + 1));
         })});
         cases.append({QStringLiteral("包长度与文件大小不一致"), withHeader([&](QByteArray &b) {
             setLe32(b, 88, static_cast<quint32>(payload.size() + 1));
@@ -603,6 +603,131 @@ private slots:
         QVERIFY(noUdpPayload(server));
     }
 
+    void synchronousTransferFailureLogsStartBeforeError()
+    {
+        QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const CurrentDirectoryGuard cwd;
+        QVERIFY(QDir::setCurrent(temp.path()));
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, temp.path());
+        QVERIFY(WidetempMaintenance::saveAddress(QStringLiteral("127.0.0.1")).isEmpty());
+        TftpClientWidget widget(nullptr, 0, temp.path());
+        auto *upload = widget.findChild<QPushButton *>("btnSend");
+        auto *choose = widget.findChild<QPushButton *>("btnSelectFile_2");
+        auto *log = widget.findChild<QTextEdit *>("logText");
+        auto *result = widget.findChild<QLabel *>("label_result");
+        QVERIFY(upload && choose && log && result);
+        const QByteArray firmware = validRbl(QByteArray(104, 'a'));
+        QFile file(temp.filePath("sync-fail.rbl"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(firmware), qint64(firmware.size()));
+        file.close();
+        widget.findChild<QLabel *>("lblFilePath")->setText(file.fileName());
+        QTimer::singleShot(10, &widget, [] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+                box->button(QMessageBox::Yes)->click();
+        });
+        upload->click();
+        QString text = log->toPlainText();
+        int startPos = text.indexOf(QStringLiteral("开始上传"));
+        int errorPos = text.indexOf(QStringLiteral("libcurl TFTP 需要有效"));
+        QVERIFY2(startPos >= 0 && errorPos > startPos, qPrintable(text));
+        QVERIFY(result->text().contains(QStringLiteral("libcurl TFTP 需要有效")));
+
+        log->clear();
+        choose->click();
+        text = log->toPlainText();
+        startPos = text.indexOf(QStringLiteral("开始下载：log/index.txt"));
+        errorPos = text.indexOf(QStringLiteral("libcurl TFTP 需要有效"));
+        QVERIFY2(startPos >= 0 && errorPos > startPos, qPrintable(text));
+    }
+
+    void uploadRblSizeBoundsFollowRawAndTargetPartitionLimits()
+    {
+        QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const CurrentDirectoryGuard cwd;
+        QVERIFY(QDir::setCurrent(temp.path()));
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, temp.path());
+        QVERIFY(WidetempMaintenance::saveAddress(QStringLiteral("127.0.0.1")).isEmpty());
+        QUdpSocket server;
+        QVERIFY(server.bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
+        TftpClientWidget widget(nullptr, server.localPort(), temp.path());
+        auto *upload = widget.findChild<QPushButton *>("btnSend");
+        auto *result = widget.findChild<QLabel *>("label_result");
+        auto *pathLabel = widget.findChild<QLabel *>("lblFilePath");
+        QVERIFY(upload && result && pathLabel);
+        QFile file(temp.filePath("bounds.rbl"));
+        const auto writeFixture = [&](const QByteArray &bytes) {
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QCOMPARE(file.write(bytes), qint64(bytes.size()));
+            file.close();
+            pathLabel->setText(file.fileName());
+        };
+        const auto acceptThenCancel = [&](const QByteArray &bytes) {
+            writeFixture(bytes);
+            bool confirmed = false;
+            bool sizeShown = false;
+            QTimer::singleShot(10, &widget, [&] {
+                auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                assert(box != nullptr);
+                confirmed = true;
+                sizeShown = box->text().contains(QStringLiteral("%1 字节").arg(bytes.size()));
+                box->button(QMessageBox::Cancel)->click();
+            });
+            upload->click();
+            QVERIFY(confirmed && sizeShown);
+            QVERIFY(!result->text().contains(QStringLiteral("超出允许范围")));
+            QVERIFY(!result->text().contains(QStringLiteral("解压大小无效")));
+            QVERIFY(noUdpPayload(server));
+        };
+
+        // QuickLZ worst-case package may exceed the old 393120-byte file limit
+        // while raw_size still fits the 384 KiB application partition.
+        const QByteArray compressed(400000, 'z');
+        const QByteArray largerPackage = validRbl(compressed, TftpClientWidget::MaxRawBytes);
+        QCOMPARE(largerPackage.size(), qsizetype(400096));
+        QVERIFY(largerPackage.size() > TftpClientWidget::MaxRawBytes);
+        acceptThenCancel(largerPackage);
+
+        // Exact file-size boundary allowed by align8(file_size)+4 <= 1 MiB.
+        const QByteArray boundaryPayload(TftpClientWidget::MaxRblFileBytes - 96, 'q');
+        const QByteArray maxFile = validRbl(boundaryPayload, TftpClientWidget::MaxRawBytes);
+        QCOMPARE(maxFile.size(), qsizetype(TftpClientWidget::MaxRblFileBytes));
+        acceptThenCancel(maxFile);
+
+        // raw_size one byte over the 384 KiB app partition is rejected.
+        const QByteArray rawTooLarge = validRbl(QByteArray(104, 'r'),
+                                                TftpClientWidget::MaxRawBytes + 1);
+        writeFixture(rawTooLarge);
+        bool unexpectedModal = false;
+        QTimer guard;
+        guard.setSingleShot(true);
+        QObject::connect(&guard, &QTimer::timeout, &widget, [&] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                unexpectedModal = true;
+                box->reject();
+            }
+        });
+        guard.start(30);
+        upload->click();
+        guard.stop();
+        QVERIFY(!unexpectedModal);
+        QVERIFY(result->text().contains(QStringLiteral("解压大小无效")));
+        QVERIFY(result->text().contains(QString::number(TftpClientWidget::MaxRawBytes)));
+        QVERIFY(noUdpPayload(server));
+
+        // One byte over the target-partition file limit is rejected before read/confirm.
+        const QByteArray fileTooLarge(TftpClientWidget::MaxRblFileBytes + 1, '\0');
+        writeFixture(fileTooLarge);
+        upload->click();
+        QVERIFY(result->text().contains(QStringLiteral("超出允许范围")));
+        QVERIFY(result->text().contains(QString::number(TftpClientWidget::MaxRblFileBytes)));
+        QVERIFY(noUdpPayload(server));
+    }
+
     void uploadUsesValidatedSnapshotDuringConfirmation()
     {
         QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
@@ -672,7 +797,7 @@ private slots:
         QVERIFY(upload && log);
         QFile bigFile(temp.filePath("too_big.rbl"));
         QVERIFY(bigFile.open(QIODevice::WriteOnly));
-        QVERIFY(bigFile.resize(TftpClientWidget::MaxUploadBytes + 1));
+        QVERIFY(bigFile.resize(TftpClientWidget::MaxRblFileBytes + 1));
         bigFile.close();
         widget.findChild<QLabel *>("lblFilePath")->setText(bigFile.fileName());
         for (int i = 0; i < 6; ++i)
@@ -706,6 +831,40 @@ private slots:
         upload->click();
         QVERIFY(readFile(active).contains("8)"));
         QVERIFY(!readFile(active).isEmpty());
+    }
+
+    void uploadLogRotationKeepsThreeBackups()
+    {
+        QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const CurrentDirectoryGuard cwd;
+        QVERIFY(QDir::setCurrent(temp.path()));
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, temp.path());
+        QVERIFY(WidetempMaintenance::saveAddress(QStringLiteral("127.0.0.1")).isEmpty());
+        QUdpSocket server;
+        QVERIFY(server.bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
+        TftpClientWidget widget(nullptr, server.localPort(), temp.path());
+        widget.setLogRotationLimit(120, 3);
+        auto *upload = widget.findChild<QPushButton *>("btnSend");
+        QVERIFY(upload);
+        QFile bigFile(temp.filePath("too_big.rbl"));
+        QVERIFY(bigFile.open(QIODevice::WriteOnly));
+        QVERIFY(bigFile.resize(TftpClientWidget::MaxRblFileBytes + 1));
+        bigFile.close();
+        widget.findChild<QLabel *>("lblFilePath")->setText(bigFile.fileName());
+        for (int i = 0; i < 8; ++i)
+            upload->click();
+        const auto readFile = [](const QString &path) {
+            QFile f(path);
+            return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+        };
+        const auto logs = QDir(temp.filePath("logs"));
+        QVERIFY(readFile(logs.filePath("widetemp-desktop.log.3")).contains("5)"));
+        QVERIFY(readFile(logs.filePath("widetemp-desktop.log.2")).contains("6)"));
+        QVERIFY(readFile(logs.filePath("widetemp-desktop.log.1")).contains("7)"));
+        QVERIFY(readFile(logs.filePath("widetemp-desktop.log")).contains("8)"));
+        QVERIFY(!QFile::exists(logs.filePath("widetemp-desktop.log.4")));
     }
 
     void logSelectionUsesPlainTextForAngleBrackets()

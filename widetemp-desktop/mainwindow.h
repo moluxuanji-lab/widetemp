@@ -18,7 +18,7 @@ public:
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow();
 
-#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6,0,0)
+#if defined(Q_OS_WIN)
 protected:
     bool nativeEvent(const QByteArray &type, void *message, qintptr *result) override;
 signals:

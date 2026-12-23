@@ -476,4 +476,66 @@ int main(int argc, char **argv)
     assert(hiddenPrompt.contains(QStringLiteral("烟雾阈值：300 → 445")));
     assert(full.node == 'B' && full.cabinet == 3 && full.smoke == 445
            && full.brightness == 12);
+
+    // Saving a draft preserves hidden fields and clears the dirty state, so a
+    // later changed device read replaces fields without an overwrite prompt.
+    auto *saveDraftButton = view.findChild<QPushButton *>("configSaveDraft");
+    assert(saveDraftButton && saveDraftButton->isEnabled());
+    const auto savedPath = draftDir.filePath("saved.wdcfg.json");
+    QTimer savePicker;
+    savePicker.setInterval(10);
+    bool savedPicked = false;
+    QObject::connect(&savePicker, &QTimer::timeout, &view, [&] {
+        auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        savePicker.stop();
+        dialog->setDirectory(draftDir.path());
+        dialog->selectFile(QStringLiteral("saved.wdcfg.json"));
+        static_cast<QDialog *>(dialog)->accept();
+        savedPicked = true;
+    });
+    const auto loadDraftAgain = view.findChild<QPushButton *>("configLoadDraft");
+    assert(loadDraftAgain);
+    bool reloaded = false;
+    QTimer reloadPicker;
+    reloadPicker.setInterval(10);
+    QObject::connect(&reloadPicker, &QTimer::timeout, &view, [&] {
+        auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        reloadPicker.stop();
+        dialog->setDirectory(draftDir.path());
+        dialog->selectFile(QStringLiteral("loaded.wdcfg.json"));
+        static_cast<QDialog *>(dialog)->accept();
+        reloaded = true;
+    });
+    reloadPicker.start();
+    loadDraftAgain->click();
+    assert(reloaded && smoke->value() == 444 && brightness->value() == 12);
+    savePicker.start();
+    saveDraftButton->click();
+    assert(savedPicked);
+    bool savedMessage = false;
+    for (auto *label : view.findChildren<QLabel *>())
+        savedMessage |= label->text().contains(QStringLiteral("已保存本机草稿"));
+    assert(savedMessage);
+    DeviceConfigDraft::FullConfig savedValues{};
+    assert(DeviceConfigDraft::loadFull(savedPath, savedValues, draftError));
+    assert(savedValues[0] == 'B' && savedValues[1] == 444 && savedValues[7] == 3
+           && savedValues[8] == 12);
+    full.smoke = 333;
+    bool unexpectedModal = false;
+    QTimer modalGuard;
+    modalGuard.setInterval(10);
+    QObject::connect(&modalGuard, &QTimer::timeout, &view, [&] {
+        if (QApplication::activeModalWidget() != nullptr)
+            unexpectedModal = true;
+    });
+    modalGuard.start();
+    read->click();
+    assert(done() && smoke->value() == 333);
+    modalGuard.stop();
+    assert(!unexpectedModal);
+    assert(status->text().contains(QStringLiteral("已读取当前整组配置")));
 }

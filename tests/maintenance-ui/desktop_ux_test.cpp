@@ -5,11 +5,15 @@
 #include "etherconfigwidget.h"
 #include "fluentui.h"
 #include "networkmanager.h"
+#include "qtlocalization.h"
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDir>
+#include <QFile>
 #include <QFontDatabase>
 #include <QLabel>
+#include <QLibraryInfo>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
@@ -20,6 +24,7 @@
 #include <QTemporaryDir>
 #include <QTextEdit>
 #include <QTimer>
+#include <QTranslator>
 #include <QUdpSocket>
 #include <QtTest>
 
@@ -283,6 +288,40 @@ private slots:
         QTRY_COMPARE(btnConnect->text(), QStringLiteral("连接"));
     }
 
+    void qtChineseTranslationsLoadFromAppDirectoryAndFallback()
+    {
+        const QString sourceDir = QLibraryInfo::path(QLibraryInfo::TranslationsPath);
+        const QString catalog = QDir(sourceDir).filePath(QStringLiteral("qtbase_zh_CN.qm"));
+        QVERIFY2(QFileInfo::exists(catalog), qPrintable(catalog));
+        QTemporaryDir appDir;
+        QVERIFY(appDir.isValid());
+        QVERIFY(QDir().mkpath(QDir(appDir.path()).filePath(QStringLiteral("translations"))));
+        QVERIFY(QFile::copy(catalog, QDir(appDir.path()).filePath(
+                                        QStringLiteral("translations/qtbase_zh_CN.qm"))));
+        const QStringList paths = WidetempLocalization::qtTranslationSearchPaths(appDir.path());
+        QCOMPARE(paths.value(0), QDir(appDir.path()).filePath(QStringLiteral("translations")));
+        QCOMPARE(paths.value(1), sourceDir);
+        QTranslator translator;
+        QVERIFY(WidetempLocalization::installQtChineseTranslations(*qApp, translator, paths));
+        QCOMPARE(QCoreApplication::translate("QPlatformTheme", "OK"), QString::fromUtf8("确定"));
+        QCoreApplication::removeTranslator(&translator);
+
+        QTemporaryDir emptyAppDir;
+        QVERIFY(emptyAppDir.isValid());
+        QTranslator fallback;
+        QVERIFY(WidetempLocalization::installQtChineseTranslations(
+            *qApp, fallback,
+            WidetempLocalization::qtTranslationSearchPaths(emptyAppDir.path())));
+        QCOMPARE(QCoreApplication::translate("QPlatformTheme", "OK"), QString::fromUtf8("确定"));
+        QCoreApplication::removeTranslator(&fallback);
+        QCOMPARE(QCoreApplication::translate("QPlatformTheme", "OK"), QStringLiteral("OK"));
+
+        QTranslator missing;
+        QVERIFY(!WidetempLocalization::installQtChineseTranslations(
+            *qApp, missing,
+            {QDir(emptyAppDir.path()).filePath(QStringLiteral("missing"))}));
+    }
+
     void canSenderSafetyBindFailureAndLoopbackSend()
     {
         QTemporaryDir settingsDir;
@@ -308,7 +347,20 @@ private slots:
         QTRY_VERIFY(rx.hasPendingDatagrams());
         QByteArray dgram(rx.pendingDatagramSize(), '\0');
         QVERIFY(rx.readDatagram(dgram.data(), dgram.size()) == dgram.size());
-        QVERIFY(!dgram.isEmpty());
+        QCOMPARE(dgram.size(), qsizetype(13));
+        QCOMPARE(static_cast<quint8>(dgram.at(0)), quint8(0xA8));
+        QCOMPARE(dgram.mid(1, 4), QByteArray::fromHex("10FE0000"));
+        QCOMPARE(static_cast<quint8>(dgram.at(5)), quint8(0x00));
+        QCOMPARE(static_cast<quint8>(dgram.at(6)), quint8(0x02));
+        QCOMPARE(static_cast<quint8>(dgram.at(7)), quint8(0x00));
+        QCOMPARE(static_cast<quint8>(dgram.at(8)), quint8(25 + 40));
+        QCOMPARE(static_cast<quint8>(dgram.at(9)), quint8(0x00));
+        QVERIFY(static_cast<quint8>(dgram.at(10)) != 0);
+        QCOMPARE(static_cast<quint8>(dgram.at(11)), quint8(0x01));
+        quint8 checksum = 0;
+        for (int i = 5; i <= 11; ++i)
+            checksum = static_cast<quint8>(checksum + static_cast<quint8>(dgram.at(i)));
+        QCOMPARE(static_cast<quint8>(dgram.at(12)), checksum);
 
         cansenderwidget widget;
         widget.setSender(&sender);

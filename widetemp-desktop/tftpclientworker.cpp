@@ -52,12 +52,15 @@ struct TftpClientWorker::CurlTransfer {
             t.madeProgress();
         }
         const qint64 want = std::min<qint64>(qint64(size * nmemb), t.uploadSize - t.supplied);
-        QIODevice *source = t.worker.m_file.isOpen()
+        const bool fromFile = t.worker.m_file.isOpen();
+        QIODevice *source = fromFile
             ? static_cast<QIODevice *>(&t.worker.m_file)
             : static_cast<QIODevice *>(&t.worker.m_uploadBuffer);
         const qint64 n = source->read(data, want);
         if (n != want) {
-            t.localError = t.worker.tr("读取上传文件失败，文件可能在传输过程中更改");
+            t.localError = fromFile
+                ? t.worker.tr("读取上传文件失败，文件可能在传输过程中更改")
+                : t.worker.tr("读取上传数据快照失败");
             return CURL_READFUNC_ABORT;
         }
         t.supplied += n;

@@ -286,7 +286,8 @@ namespace {
 // change the busy policy of ordinary appends or exports.
 class MaintenanceWindow {
 public:
-    explicit MaintenanceWindow(const QSqlDatabase &db) : query(db) {}
+    explicit MaintenanceWindow(const QSqlDatabase &db, int busyTimeoutMs = 0)
+        : query(db), m_busyTimeoutMs(qMax(0, busyTimeoutMs)) {}
     bool enter(QString &error) {
         if (!query.exec(QStringLiteral("PRAGMA busy_timeout")) || !query.next()) {
             qWarning() << "[History] Failed to read SQLite busy_timeout:" << query.lastError().text();
@@ -295,8 +296,8 @@ public:
         }
         previous = query.value(0).toInt();
         query.finish();
-        if (!query.exec(QStringLiteral("PRAGMA busy_timeout=0"))) {
-            qWarning() << "[History] Failed to set SQLite busy_timeout=0:" << query.lastError().text();
+        if (!query.exec(QStringLiteral("PRAGMA busy_timeout=%1").arg(m_busyTimeoutMs))) {
+            qWarning() << "[History] Failed to set SQLite busy_timeout:" << query.lastError().text();
             error = QStringLiteral("无法调整数据库忙等待设置，详情已写入日志。");
             return false;
         }
@@ -310,6 +311,7 @@ public:
 private:
     QSqlQuery query;
     int previous = -1;
+    int m_busyTimeoutMs = 0;
 };
 }
 
@@ -559,8 +561,10 @@ QVector<LocalSample> LocalStore::recent(QString &error) const
         return {};
     }
     // Refresh may follow a failed cleanup, or race a new exclusive writer.
-    // A busy read must not restore a multi-second GUI wait.
-    MaintenanceWindow window(m_db);
+    // Allow a short wait so the writer's own commit does not flash a transient
+    // read error, while an external long lock still cannot stall the GUI.
+    constexpr int recentBusyTimeoutMs = 100;
+    MaintenanceWindow window(m_db, recentBusyTimeoutMs);
     if (!window.enter(error))
         return {};
     QSqlQuery q(m_db);

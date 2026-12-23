@@ -9,8 +9,7 @@ set(CMAKE_AUTORCC ON)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Widgets Network Sql)
-find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets Network Sql)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Network Sql)
 
 include_directories(
 ${PROJECT_SOURCE_DIR}
@@ -30,6 +29,7 @@ set(PROJECT_SOURCES
         mainwindow.cpp
         mainwindow.h
         mainwindow.ui
+        qtlocalization.h
         fluent-icons.qrc
         deviceconfigdraft.h deviceconfigdraft.cpp
         deviceconfigdraftwidget.h deviceconfigdraftwidget.cpp
@@ -40,45 +40,27 @@ set(PROJECT_SOURCES
         historywidget.h
 )
 
-if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
-    qt_add_executable(Widetemp
-        MANUAL_FINALIZATION
-        ${PROJECT_SOURCES}
-        maincontroller.h maincontroller.cpp
-        networkmanager.h networkmanager.cpp
-        configmanager.h configmanager.cpp
-        devicemodel.h
-        stylehelper.h stylehelper.cpp
-        canparser.h canparser.cpp
-        canreceiver.h canreceiver.cpp
-        cansender.h cansender.cpp
-        cansenderwidget.h cansenderwidget.cpp cansenderwidget.ui
-        canreceiverwidget.h canreceiverwidget.cpp canreceiverwidget.ui
-        tftpclientworker.h tftpclientworker.cpp
-        tftpclientwidget.h tftpclientwidget.cpp tftpclientwidget.ui
-        etherconfigwidget.h etherconfigwidget.cpp etherconfigwidget.ui
-    )
-# Define target properties for Android with Qt 6 as:
-#    set_property(TARGET Widetemp APPEND PROPERTY QT_ANDROID_PACKAGE_SOURCE_DIR
-#                 ${CMAKE_CURRENT_SOURCE_DIR}/android)
-# For more information, see https://doc.qt.io/qt-6/qt-add-executable.html#target-creation
-else()
-    if(ANDROID)
-        add_library(Widetemp SHARED
-            ${PROJECT_SOURCES}
-        )
-# Define properties for Android with Qt 5 after find_package() calls as:
-#    set(ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android")
-    else()
-        add_executable(Widetemp
-            ${PROJECT_SOURCES}
-        )
-    endif()
-endif()
+qt_add_executable(Widetemp
+    MANUAL_FINALIZATION
+    ${PROJECT_SOURCES}
+    maincontroller.h maincontroller.cpp
+    networkmanager.h networkmanager.cpp
+    configmanager.h configmanager.cpp
+    devicemodel.h
+    stylehelper.h stylehelper.cpp
+    canparser.h canparser.cpp
+    canreceiver.h canreceiver.cpp
+    cansender.h cansender.cpp
+    cansenderwidget.h cansenderwidget.cpp cansenderwidget.ui
+    canreceiverwidget.h canreceiverwidget.cpp canreceiverwidget.ui
+    tftpclientworker.h tftpclientworker.cpp
+    tftpclientwidget.h tftpclientwidget.cpp tftpclientwidget.ui
+    etherconfigwidget.h etherconfigwidget.cpp etherconfigwidget.ui
+)
 
 target_compile_definitions(Widetemp PRIVATE WIDETEMP_DESKTOP_VERSION="${PROJECT_VERSION}")
 
-target_link_libraries(Widetemp PRIVATE Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Sql)
+target_link_libraries(Widetemp PRIVATE Qt6::Widgets Qt6::Network Qt6::Sql)
 
 find_package(CURL 8.14 REQUIRED)
 target_link_libraries(Widetemp PRIVATE CURL::libcurl)
@@ -89,7 +71,7 @@ endif()
 # Qt for iOS sets MACOSX_BUNDLE_GUI_IDENTIFIER automatically since Qt 6.1.
 # If you are developing for iOS or macOS you should consider setting an
 # explicit, fixed bundle identifier manually though.
-if(${QT_VERSION} VERSION_LESS 6.1.0)
+if(Qt6_VERSION VERSION_LESS 6.1.0)
   set(BUNDLE_ID_OPTION MACOSX_BUNDLE_GUI_IDENTIFIER com.example.20260201_czxmhxt)
 endif()
 set_target_properties(Widetemp PROPERTIES
@@ -107,19 +89,17 @@ install(TARGETS Widetemp
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 
-if(QT_VERSION_MAJOR EQUAL 6)
-    qt_finalize_executable(Widetemp)
-endif()
+qt_finalize_executable(Widetemp)
 
 option(WIDETEMP_BUILD_MODBUS_TESTS "Build loopback Modbus monitoring tests" OFF)
 if(WIDETEMP_BUILD_MODBUS_TESTS)
     enable_language(C)
     enable_testing()
-    find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Test)
+    find_package(Qt6 REQUIRED COMPONENTS Test)
     add_executable(widetemp_network_settings_test
         "../tests/network_settings/settings_test.cpp" configmanager.cpp)
     target_link_libraries(widetemp_network_settings_test PRIVATE
-        Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Test)
+        Qt6::Network Qt6::Test)
     add_test(NAME widetemp_network_settings COMMAND widetemp_network_settings_test)
     add_executable(widetemp_can_monitor_test
         "../tests/can/monitor_test.cpp"
@@ -127,7 +107,7 @@ if(WIDETEMP_BUILD_MODBUS_TESTS)
         maincontroller.cpp networkmanager.cpp configmanager.cpp
         canreceiver.cpp canparser.cpp cansender.cpp)
     target_link_libraries(widetemp_can_monitor_test PRIVATE
-        Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Test)
+        Qt6::Widgets Qt6::Network Qt6::Test)
     add_test(NAME widetemp_can_monitor COMMAND widetemp_can_monitor_test)
     set_tests_properties(widetemp_can_monitor PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1")
@@ -146,7 +126,7 @@ if(WIDETEMP_BUILD_MODBUS_TESTS)
         ${MODBUS_QT_SOURCES} ${RESTART_UI_SOURCES})
     target_include_directories(modbus_uptime_widget_test PRIVATE "${MODBUS_FW_DIR}")
     target_link_libraries(modbus_uptime_widget_test PRIVATE
-        Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Test)
+        Qt6::Widgets Qt6::Network Qt6::Test)
     target_compile_definitions(modbus_uptime_widget_test PRIVATE WIDETEMP_DESKTOP_VERSION="${PROJECT_VERSION}")
     add_test(NAME modbus_uptime_widget COMMAND modbus_uptime_widget_test)
     # Windows runners can route QtTest output to the debugger instead of CTest.
@@ -156,8 +136,8 @@ if(WIDETEMP_BUILD_MODBUS_TESTS)
         "${MODBUS_TEST_DIR}/config_widget_test.cpp" "${MODBUS_FW_DIR}/modbus_uptime_protocol.c" "${MODBUS_FW_DIR}/config_store.c"
         deviceconfigdraftwidget.cpp deviceconfigdraft.cpp)
     target_include_directories(modbus_config_widget_test PRIVATE "${MODBUS_FW_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
-    target_link_libraries(modbus_config_widget_test PRIVATE Qt${QT_VERSION_MAJOR}::Widgets
-        Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Test)
+    target_link_libraries(modbus_config_widget_test PRIVATE Qt6::Widgets
+        Qt6::Network Qt6::Test)
     add_test(NAME modbus_config_widget COMMAND modbus_config_widget_test)
     set_tests_properties(modbus_config_widget PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
@@ -165,12 +145,12 @@ endif()
 option(WIDETEMP_BUILD_RESTART_TESTS "Build Qt restart UI tests (no hardware or transport)" OFF)
 if(WIDETEMP_BUILD_RESTART_TESTS)
     enable_testing()
-    find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Test)
+    find_package(Qt6 REQUIRED COMPONENTS Test)
     add_executable(widetemp_restart_button_test
         "${CMAKE_CURRENT_SOURCE_DIR}/../tests/restart/widget_test.cpp"
         ${RESTART_UI_SOURCES} ${MODBUS_QT_SOURCES})
     target_link_libraries(widetemp_restart_button_test PRIVATE
-        Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Test)
+        Qt6::Widgets Qt6::Network Qt6::Test)
     enable_language(C)
     add_executable(widetemp_restart_protocol_test "../tests/restart/protocol_test.c")
     target_include_directories(widetemp_restart_protocol_test PRIVATE "../lince_FireExitingGuisherController/applications")

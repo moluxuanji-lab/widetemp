@@ -644,6 +644,144 @@ private slots:
         QVERIFY(hasLabelContaining(widget, QStringLiteral("已累计丢失 1 行")));
     }
 
+    void flushTimeoutReturnsFalseWhileWriterIsBusy()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("flush-timeout.sqlite");
+        HistoryWidget widget(nullptr, path);
+        createTrigger(path, QStringLiteral("flushfail"),
+                      QStringLiteral("CREATE TRIGGER flushfail BEFORE INSERT ON sample_v1"
+                                     " WHEN NEW.temperature = 999"
+                                     " BEGIN SELECT RAISE(ABORT, 'forced failure'); END"));
+        History::LocalSample bad;
+        bad.observedAt = QDateTime::currentDateTimeUtc();
+        bad.detector = 1;
+        bad.temperature = 999;
+        QVERIFY(widget.appendLocalSample(bad));
+        QVERIFY(!widget.flushPendingWrites(20));
+        QTRY_VERIFY_WITH_TIMEOUT(hasLabelContaining(widget, QStringLiteral("已累计丢失 1 行")), 4000);
+        createTrigger(path, QStringLiteral("flushdrop"), QStringLiteral("DROP TRIGGER flushfail"));
+        History::LocalSample good;
+        good.observedAt = bad.observedAt.addSecs(1);
+        good.detector = 1;
+        good.temperature = 25;
+        QVERIFY(widget.appendLocalSample(good));
+        QVERIFY(widget.flushPendingWrites(5000));
+        History::LocalStore reader(path);
+        QString error;
+        const auto rows = reader.recent(error);
+        QVERIFY(error.isEmpty());
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows.first().temperature, 25.0);
+    }
+
+    void multiRowSnapshotBatchIsAtomicAndCountsAllLostRows()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("multi-row-loss.sqlite");
+        HistoryWidget widget(nullptr, path);
+        auto *table = widget.findChild<QTabWidget *>()->widget(0)->findChild<QTableView *>();
+        QVERIFY(table);
+        using namespace DetectorTelemetry;
+        auto makeSnapshot = [](const QDateTime &at, qint16 temperature) {
+            Snapshot snap;
+            snap.receivedUtc = at;
+            snap.detectorCount = 8;
+            for (int d = 0; d < 8; ++d)
+                snap.detectors[static_cast<size_t>(d)] = {
+                    LinkState::Online, true, static_cast<qint16>(temperature + d), 10,
+                    static_cast<quint16>(d), 0};
+            return snap;
+        };
+        createTrigger(path, QStringLiteral("midrow"),
+                      QStringLiteral("CREATE TRIGGER midrow BEFORE INSERT ON sample_v1"
+                                     " WHEN NEW.detector = 5"
+                                     " BEGIN SELECT RAISE(ABORT, 'forced failure'); END"));
+        const auto base = QDateTime::currentDateTimeUtc();
+        widget.recordDetectorSnapshot(makeSnapshot(base, 35));
+        QTRY_VERIFY_WITH_TIMEOUT(hasLabelContaining(widget, QStringLiteral("已累计丢失 8 行")), 4000);
+        {
+            History::LocalStore reader(path);
+            QString error;
+            const auto rows = reader.recent(error);
+            QVERIFY(error.isEmpty());
+            QVERIFY2(rows.isEmpty(), "a failed multi-row snapshot batch must roll back completely");
+        }
+        QCOMPARE(table->model()->rowCount(), 0);
+        createTrigger(path, QStringLiteral("midrowdrop"), QStringLiteral("DROP TRIGGER midrow"));
+        widget.recordDetectorSnapshot(makeSnapshot(base.addSecs(1), 36));
+        QTRY_COMPARE(table->model()->rowCount(), 8);
+        History::LocalStore reader(path);
+        QString error;
+        const auto rows = reader.recent(error);
+        QVERIFY(error.isEmpty());
+        QCOMPARE(rows.size(), 8);
+        for (const auto &row : rows)
+            QVERIFY(row.temperature.value_or(-1) >= 36.0 && row.temperature.value_or(-1) < 44.0);
+        QVERIFY(hasLabelContaining(widget, QStringLiteral("已累计丢失 8 行")));
+    }
+
+    void mergedSnapshotsResolveDeferredGapWithFirstTimestamp()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("local.sqlite");
+        const auto now = QDateTime::currentDateTimeUtc();
+        {
+            History::LocalStore seed(path);
+            QVector<History::LocalSample> rows;
+            rows.reserve(History::ManualCleanupRows + 5);
+            for (int i = 0; i < rows.capacity(); ++i) {
+                History::LocalSample s;
+                s.observedAt = now.addMSecs(i);
+                s.detector = 1;
+                s.temperature = 11;
+                rows.push_back(s);
+            }
+            QString error;
+            QVERIFY2(seed.appendBatch(rows, error), qPrintable(error));
+        }
+        HistoryWidget widget(nullptr, path);
+        auto *local = widget.findChild<QTabWidget *>()->widget(0);
+        auto *clear = local->findChild<QPushButton *>("clearLocalHistory");
+        auto *status = local->findChild<QLabel *>("localCleanupStatus");
+        QVERIFY(clear && status);
+        QVERIFY(chooseClear(clear, true)); // pauses writer after first clear batch
+        using namespace DetectorTelemetry;
+        auto makeSnap = [&](const QDateTime &at, qint16 temperature) {
+            Snapshot snap;
+            snap.receivedUtc = at;
+            snap.detectorCount = 1;
+            snap.detectors[0] = {LinkState::Online, true, temperature, 10, 5, 0};
+            return snap;
+        };
+        const auto t1 = now.addSecs(1);
+        const auto t2 = now.addSecs(2);
+        const auto gapAt1 = now.addSecs(10);
+        const auto gapAt2 = now.addSecs(11);
+        widget.recordDetectorSnapshot(makeSnap(t1, 21));
+        widget.recordDetectorGap(gapAt1);
+        widget.recordDetectorSnapshot(makeSnap(t2, 22));
+        widget.recordDetectorGap(gapAt2);
+        QTRY_VERIFY_WITH_TIMEOUT(status->text().contains(QStringLiteral("已清空")), 5000);
+        QVERIFY(widget.flushPendingWrites(5000));
+        History::LocalStore reader(path);
+        QString error;
+        const auto rows = reader.recent(error);
+        QVERIFY(error.isEmpty());
+        QCOMPARE(rows.size(), 3);
+        QVERIFY(rows.at(0).streamGap);
+        QCOMPARE(rows.at(0).observedAt, gapAt1);
+        QCOMPARE(rows.at(1).detector, 1);
+        QCOMPARE(rows.at(1).observedAt, t2);
+        QCOMPARE(rows.at(1).temperature, 22.0);
+        QCOMPARE(rows.at(2).detector, 1);
+        QCOMPARE(rows.at(2).observedAt, t1);
+        QCOMPARE(rows.at(2).temperature, 21.0);
+    }
+
     void sourcesAreSeparate()
     {
         QTemporaryDir dir;

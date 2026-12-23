@@ -1,8 +1,8 @@
 #include "mainwindow.h"
 #include "configmanager.h"
+#include "qtlocalization.h"
 #include <QApplication>
 #include <QCursor>
-#include <QLibraryInfo>
 #include <QScreen>
 #include <QTranslator>
 #include "fluentui.h"
@@ -11,20 +11,9 @@ int main(int argc, char *argv[])
 {
     QApplication a(argc, argv);
     QTranslator qtTranslator;
-    QStringList translationDirs;
-    translationDirs << QCoreApplication::applicationDirPath() + QStringLiteral("/translations");
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-    translationDirs << QLibraryInfo::path(QLibraryInfo::TranslationsPath);
-#else
-    translationDirs << QLibraryInfo::location(QLibraryInfo::TranslationsPath);
-#endif
-    for (const QString &translationsPath : translationDirs) {
-        if (qtTranslator.load(QStringLiteral("qtbase_zh_CN"), translationsPath)
-            || qtTranslator.load(QStringLiteral("qt_zh_CN"), translationsPath)) {
-            a.installTranslator(&qtTranslator);
-            break;
-        }
-    }
+    WidetempLocalization::installQtChineseTranslations(
+        a, qtTranslator,
+        WidetempLocalization::qtTranslationSearchPaths(QCoreApplication::applicationDirPath()));
     // Keep per-user settings stable. Local history now lives beside the executable.
     QCoreApplication::setApplicationName(QStringLiteral("20260201_czxmhxt"));
     QApplication::setApplicationDisplayName(QStringLiteral("\u5bbd\u6e29\u706d\u706b\u4e0a\u4f4d\u673a"));
