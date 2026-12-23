@@ -29,6 +29,7 @@ add_executable(mainwindow_settings_test mainwindow_settings_test.cpp
     "${APP}/detectortelemetry.cpp" "${APP}/detectortelemetry.h"
     "${APP}/detectorpanel.cpp" "${APP}/detectorpanel.h"
     "${APP}/devicerestartbutton.cpp" "${APP}/devicerestartbutton.h"
+    "${APP}/devicefactoryrestorebutton.cpp" "${APP}/devicefactoryrestorebutton.h"
     "${APP}/historydata.cpp" "${APP}/historydata.h"
     "${APP}/historywidget.cpp" "${APP}/historywidget.h"
     "${APP}/fluent-icons.qrc")
