@@ -9,18 +9,31 @@ target_include_directories(widetemp_config_shadow_test PRIVATE "${app}")
 set_target_properties(widetemp_config_shadow_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
 add_test(NAME widetemp_config_shadow COMMAND widetemp_config_shadow_test)
 if(UNIX OR MINGW)
-    add_executable(widetemp_config_flashdb_test config_flashdb_test.c
+    add_library(config_flashdb_host OBJECT
         "${app}/config_store.c" "${app}/config_store_flashdb.c"
         "${fdb}/src/fdb.c" "${fdb}/src/fdb_kvdb.c" "${fdb}/src/fdb_utils.c" "${fdb}/src/fdb_file.c")
-    target_include_directories(widetemp_config_flashdb_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${app}" "${fdb}/inc")
-    target_compile_definitions(widetemp_config_flashdb_test PRIVATE WIDETEMP_CONFIG_STORE_HOST_TEST)
+    target_include_directories(config_flashdb_host PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${app}" "${fdb}/inc")
+    target_compile_definitions(config_flashdb_host PUBLIC WIDETEMP_CONFIG_STORE_HOST_TEST)
+    add_executable(widetemp_config_flashdb_test config_flashdb_test.c)
+    target_link_libraries(widetemp_config_flashdb_test PRIVATE config_flashdb_host)
     add_test(NAME widetemp_config_flashdb COMMAND widetemp_config_flashdb_test)
     if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR MINGW) AND CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang)$")
-        target_compile_definitions(widetemp_config_flashdb_test PRIVATE WIDETEMP_FLASHDB_FAULT_TEST)
+        target_compile_definitions(config_flashdb_host PUBLIC WIDETEMP_FLASHDB_FAULT_TEST)
         target_link_options(widetemp_config_flashdb_test PRIVATE
             -Wl,--wrap=fdb_kv_get_obj -Wl,--wrap=fdb_kv_set_blob -Wl,--wrap=fdb_blob_read
             -Wl,--wrap=_fdb_write_status)
         add_test(NAME widetemp_config_flashdb_faults COMMAND widetemp_config_flashdb_test --faults)
         add_test(NAME widetemp_config_flashdb_commit COMMAND widetemp_config_flashdb_test --commit)
+
+        find_package(Python3 3.8 COMPONENTS Interpreter)
+        if(Python3_Interpreter_FOUND)
+            add_executable(widetemp_config_restart_test config_restart_test.c)
+            target_link_libraries(widetemp_config_restart_test PRIVATE config_flashdb_host)
+            target_link_options(widetemp_config_restart_test PRIVATE
+                -Wl,--wrap=_fdb_write_status -Wl,--wrap=_fdb_file_write -Wl,--wrap=_fdb_file_erase)
+            add_test(NAME widetemp_config_restart COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/restart_test.py" $<TARGET_FILE:widetemp_config_restart_test>)
+            set_tests_properties(widetemp_config_restart PROPERTIES TIMEOUT 180)
+        endif()
     endif()
 endif()
