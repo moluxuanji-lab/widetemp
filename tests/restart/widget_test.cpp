@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "devicerestartbutton.h"
+#include "devicefactoryrestorebutton.h"
 #include "modbusuptimewidget.h"
 #include "../network_settings/readonly_ini_fixture.h"
 #include <QTemporaryDir>
@@ -31,6 +32,11 @@ QMessageBox *confirmation(DeviceRestartButton &button)
 {
     return button.findChild<QMessageBox *>(QStringLiteral("deviceRestartConfirmation"));
 }
+
+QMessageBox *confirmation(DeviceFactoryRestoreButton &button)
+{
+    return button.findChild<QMessageBox *>(QStringLiteral("deviceFactoryRestoreConfirmation"));
+}
 }
 
 class DeviceRestartButtonTest : public QObject
@@ -51,6 +57,11 @@ private slots:
         button.click();
         QVERIFY(confirmation(button) == nullptr);
         QVERIFY(backend.requests.isEmpty());
+
+        auto *factory = page.findChild<DeviceFactoryRestoreButton *>();
+        QVERIFY(factory);
+        QCOMPARE(factory->text(), QStringLiteral("恢复出厂固件"));
+        QVERIFY(!factory->isEnabled());
     }
 
     void cancelEscapeAndCloseDoNotDispatch()
@@ -177,6 +188,10 @@ private slots:
                         if (availability >= 0)
                             payload[8] = char(availability == 2 ? 2 : int(armed));
                         socket->write(frame.left(2) + payload);
+                    } else if (frame.mid(7, 5) == QByteArray::fromHex("0303110001")) {
+                        auto payload = availability < 0 ? QByteArray::fromHex("00000003018302")
+                                                        : QByteArray::fromHex("000000050103020001");
+                        socket->write(frame.left(2) + payload);
                     } else if (frame.mid(7, 5) == QByteArray::fromHex("0603100001")) {
                         ++writes;
                         armed = false;
@@ -261,6 +276,8 @@ private slots:
                             data[3]=8;
                             socket->write(request.left(2)+QByteArray::fromHex("00000057010354")+data);
                         } else if (operation=="0303100001") {
+                            socket->write(request.left(2)+QByteArray::fromHex("000000050103020001"));
+                        } else if (operation=="0303110001") {
                             socket->write(request.left(2)+QByteArray::fromHex("000000050103020001"));
                         }
                     }
@@ -350,6 +367,122 @@ private slots:
         button.click();
         QVERIFY(confirmation(button) == nullptr);
         QVERIFY(backend.requests.isEmpty());
+    }
+
+    void factoryRestoreRequiresConfirmationAndCapability()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        int writes = 0;
+        bool capable = true;
+        QByteArray pending;
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+            auto *socket = server.nextPendingConnection();
+            QObject::connect(socket, &QTcpSocket::readyRead, &server, [&, socket] {
+                pending += socket->readAll();
+                while (pending.size() >= 12) {
+                    const QByteArray frame = pending.left(12);
+                    pending.remove(0, 12);
+                    const auto operation = frame.mid(7, 5).toHex();
+                    if (operation == "0300420002")
+                        socket->write(frame.left(2) + QByteArray::fromHex("000000070103040000002a"));
+                    else if (operation == "0300400004")
+                        socket->write(frame.left(2) + QByteArray::fromHex("0000000b010308800080000000002a"));
+                    else if (operation == "0300040006")
+                        socket->write(frame.left(2) + QByteArray::fromHex("00000003018302"));
+                    else if (operation == "030080002a") {
+                        QByteArray payload(DetectorTelemetry::PayloadBytes, '\0');
+                        payload[1] = 1;
+                        payload[3] = 8;
+                        socket->write(frame.left(2) + QByteArray::fromHex("00000057010354") + payload);
+                    } else if (operation == "0303100001")
+                        socket->write(frame.left(2) + QByteArray::fromHex("000000050103020001"));
+                    else if (operation == "0303110001") {
+                        socket->write(frame.left(2) +
+                            (capable ? QByteArray::fromHex("000000050103020001")
+                                     : QByteArray::fromHex("00000003018302")));
+                    } else if (operation == "0603110001") {
+                        ++writes;
+                        socket->write(frame);
+                    }
+                }
+            });
+        });
+        ModbusUptimeWidget page(nullptr, QHostAddress::LocalHost, server.serverPort());
+        page.show();
+        auto *factory = page.findChild<DeviceFactoryRestoreButton *>();
+        auto *connectButton = page.findChild<QPushButton *>("modbusUptimeConnect");
+        auto *state = page.findChild<QLabel *>("modbusUptimeState");
+        QVERIFY(factory && connectButton && state);
+        QVERIFY(!factory->isEnabled());
+        connectButton->click();
+        QTRY_VERIFY(factory->isEnabled());
+
+        factory->click();
+        QPointer<QMessageBox> dialog = confirmation(*factory);
+        QVERIFY(dialog && dialog->isVisible());
+        QCOMPARE(dialog->defaultButton(), qobject_cast<QPushButton *>(dialog->button(QMessageBox::Cancel)));
+        dialog->button(QMessageBox::Cancel)->click();
+        QTRY_VERIFY(!dialog);
+        QCOMPARE(writes, 0);
+        QVERIFY(factory->isEnabled());
+
+        factory->click();
+        dialog = confirmation(*factory);
+        QVERIFY(dialog && dialog->isVisible());
+        dialog->button(QMessageBox::Ok)->click();
+        QTRY_COMPARE(writes, 1);
+        QTRY_VERIFY(state->text().contains(QStringLiteral("恢复出厂固件")));
+        QCOMPARE(writes, 1);
+        QVERIFY(!factory->isEnabled());
+    }
+
+    void factoryRestoreButtonDisabledWhenBoardLacksCapability()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QByteArray pending;
+        bool answeredFactory = false;
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+            auto *socket = server.nextPendingConnection();
+            QObject::connect(socket, &QTcpSocket::readyRead, &server, [&, socket] {
+                pending += socket->readAll();
+                while (pending.size() >= 12) {
+                    const QByteArray frame = pending.left(12);
+                    pending.remove(0, 12);
+                    const auto operation = frame.mid(7, 5).toHex();
+                    if (operation == "0300420002")
+                        socket->write(frame.left(2) + QByteArray::fromHex("000000070103040000002a"));
+                    else if (operation == "0300400004")
+                        socket->write(frame.left(2) + QByteArray::fromHex("0000000b010308800080000000002a"));
+                    else if (operation == "0300040006")
+                        socket->write(frame.left(2) + QByteArray::fromHex("00000003018302"));
+                    else if (operation == "030080002a") {
+                        QByteArray payload(DetectorTelemetry::PayloadBytes, '\0');
+                        payload[1] = 1;
+                        payload[3] = 8;
+                        socket->write(frame.left(2) + QByteArray::fromHex("00000057010354") + payload);
+                    } else if (operation == "0303100001")
+                        socket->write(frame.left(2) + QByteArray::fromHex("000000050103020001"));
+                    else if (operation == "0303110001") {
+                        answeredFactory = true;
+                        socket->write(frame.left(2) + QByteArray::fromHex("00000003018302"));
+                    }
+                }
+            });
+        });
+        ModbusUptimeWidget page(nullptr, QHostAddress::LocalHost, server.serverPort());
+        page.show();
+        auto *factory = page.findChild<DeviceFactoryRestoreButton *>();
+        auto *restart = page.findChild<DeviceRestartButton *>();
+        auto *connectButton = page.findChild<QPushButton *>("modbusUptimeConnect");
+        QVERIFY(factory && restart && connectButton);
+        connectButton->click();
+        QTRY_VERIFY(answeredFactory);
+        QTRY_VERIFY(restart->isEnabled());
+        QVERIFY(!factory->isEnabled());
+        factory->click();
+        QVERIFY(confirmation(*factory) == nullptr);
     }
 };
 

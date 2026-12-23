@@ -51,6 +51,7 @@
 #include <qboot.h>
 #include "dev_led.h"
 #include "boot_ota_policy.h"
+#include "boot_state.h"
 
 #define CPU_ID_BASE_ADDR            (u32*)(0x1FFF7A10)
 
@@ -527,54 +528,63 @@ int fw_from_udisk(void)
         return -RT_ERROR;
     }
 
-    if (wait_for_udisk_mount() == RT_EOK)
+    const bool restore_queued = boot_state_prepare_boot();
+    if (!restore_queued)
     {
-        scan_dir = fw_scan_dir();
-        last_name[0] = '\0';
-        LOG_I("Scanning %s for .rbl ...", scan_dir);
-
-        while (tried < UDISK_MAX_RBL_CANDIDATES)
+        if (wait_for_udisk_mount() == RT_EOK)
         {
-            if (find_next_rbl_file(scan_dir, last_name, cand_name, sizeof(cand_name),
-                                   fw_path, sizeof(fw_path)) != RT_EOK)
+            scan_dir = fw_scan_dir();
+            last_name[0] = '\0';
+            LOG_I("Scanning %s for .rbl ...", scan_dir);
+
+            while (tried < UDISK_MAX_RBL_CANDIDATES)
             {
-                if (tried == 0U)
+                if (find_next_rbl_file(scan_dir, last_name, cand_name, sizeof(cand_name),
+                                       fw_path, sizeof(fw_path)) != RT_EOK)
                 {
-                    LOG_W("No .rbl found in %s", scan_dir);
+                    if (tried == 0U)
+                    {
+                        LOG_W("No .rbl found in %s", scan_dir);
+                    }
+                    else
+                    {
+                        LOG_E("All %lu .rbl candidates in %s failed validation",
+                              (unsigned long)tried, scan_dir);
+                    }
+                    break;
                 }
-                else
+
+                ++tried;
+                if (fw_load(fw_path) == RT_EOK)
                 {
-                    LOG_E("All %lu .rbl candidates in %s failed validation",
-                          (unsigned long)tried, scan_dir);
+                    LOG_I("Firmware load OK: %s", fw_path);
+                    mark_rbl_file_done(fw_path, done_path, sizeof(done_path));
+                    loaded = RT_TRUE;
+                    break;
                 }
-                break;
+
+                LOG_E("Firmware load FAILED: %s; skipping without modifying file", fw_path);
+                rt_strncpy(last_name, cand_name, sizeof(last_name) - 1U);
+                last_name[sizeof(last_name) - 1U] = '\0';
             }
 
-            ++tried;
-            if (fw_load(fw_path) == RT_EOK)
+            if (!loaded && tried >= UDISK_MAX_RBL_CANDIDATES)
             {
-                LOG_I("Firmware load OK: %s", fw_path);
-                mark_rbl_file_done(fw_path, done_path, sizeof(done_path));
-                loaded = RT_TRUE;
-                break;
+                LOG_W("Reached %lu .rbl candidate limit in %s; stopping USB OTA scan",
+                      (unsigned long)UDISK_MAX_RBL_CANDIDATES, scan_dir);
             }
-
-            LOG_E("Firmware load FAILED: %s; skipping without modifying file", fw_path);
-            rt_strncpy(last_name, cand_name, sizeof(last_name) - 1U);
-            last_name[sizeof(last_name) - 1U] = '\0';
         }
-
-        if (!loaded && tried >= UDISK_MAX_RBL_CANDIDATES)
+        else
         {
-            LOG_W("Reached %lu .rbl candidate limit in %s; stopping USB OTA scan",
-                  (unsigned long)UDISK_MAX_RBL_CANDIDATES, scan_dir);
+            LOG_W("USB disk not mounted at %s after %lu ms; skipping USB OTA",
+                  UDISK_MOUNTPOINT,
+                  (unsigned long)UDISK_MOUNT_RETRY_MAX * UDISK_MOUNT_RETRY_DELAY_MS);
         }
+        boot_state_note_download();
     }
     else
     {
-        LOG_W("USB disk not mounted at %s after %lu ms; skipping USB OTA",
-              UDISK_MOUNTPOINT,
-              (unsigned long)UDISK_MOUNT_RETRY_MAX * UDISK_MOUNT_RETRY_DELAY_MS);
+        LOG_W("Factory restore image queued; skipping USB OTA scan");
     }
 
     /*

@@ -6,6 +6,7 @@
 #include "detector.h"
 #include "modbus_detector_telemetry.h"
 #include <time.h>
+#include <stdarg.h>
 
 typedef int rt_base_t, rt_slist_t;
 typedef size_t rt_size_t;
@@ -49,8 +50,17 @@ static void drain(CanPort port);
 #define process_status_req(...) ((void)0)
 #define RT_TICK_PER_SECOND 1000
 static unsigned warnings;
+static char last_log[160];
+static void capture_log(const char *fmt, ...)
+{
+    va_list ap;
+    ++warnings;
+    va_start(ap, fmt);
+    vsnprintf(last_log, sizeof(last_log), fmt, ap);
+    va_end(ap);
+}
 #undef LOG_W
-#define LOG_W(...) (++warnings)
+#define LOG_W(...) capture_log(__VA_ARGS__)
 #include "can_rx_diag.h"
 #undef LOG_W
 #define LOG_W(...) ((void)0)
@@ -147,15 +157,31 @@ static void check_frames(void)
         }
     }
     assert(warnings == 2);
+    assert(!strcmp(last_log, "CAN2 RX reject len=0 ide=0 rtr=0 type=1 length=0"));
     assert(detector_drops[1].type == 48 && detector_drops[1].length == 14);
     assert(bms_drops[1].type == 48 && bms_drops[1].length == 15);
     assert(!detector_drops[0].type && !bms_drops[0].length);
     now += 10 * RT_TICK_PER_SECOND;
     can_rx_reject(detector_drops, &(CanRxEvt){.port = CAN_PORT_2});
     assert(warnings == 3 && detector_drops[1].type == 49);
+    assert(!strcmp(last_log, "CAN2 RX reject len=0 ide=0 rtr=0 type=49 length=14"));
     Detector d = {.isAwaitingAck = 1};
     CanRxEvt e = {.port = CAN_PORT_ALL, .msg = {.id = CAN_ID_DETECTOR_RSP(1), .ide = 1, .len = 8}};
     Detector_processRx(&d, &e);
+    assert(d.isAwaitingAck && !modbus_detectors[0].has_sample);
+    assert(warnings == 4 && detector_drops[CAN_PORT_NUM].unknown_port == 1);
+    assert(!strcmp(last_log, "CAN RX reject unknown port=255 len=8 ide=1 rtr=0 unknown=1"));
+    Detector_processRx(&d, &e);
+    assert(warnings == 4 && detector_drops[CAN_PORT_NUM].unknown_port == 2);
+    now += 10 * RT_TICK_PER_SECOND;
+    e.port = CAN_PORT_1;
+    e.msg.len = 6;
+    Detector_processRx(&d, &e);
+    assert(warnings == 5 && !strcmp(last_log, "CAN1 RX reject len=6 ide=1 rtr=0 type=0 length=1"));
+    e.msg.len = 8;
+    e.port = CAN_PORT_ALL;
+    Detector_processRx(&d, &e);
+    assert(warnings == 6 && !strcmp(last_log, "CAN RX reject unknown port=255 len=8 ide=1 rtr=0 unknown=3"));
     assert(d.isAwaitingAck && !modbus_detectors[0].has_sample);
     e.port = CAN_PORT_1;
     Detector_processRx(&d, &e);

@@ -24,6 +24,8 @@
   - `applications/fire_logic.c` / `applications/fire_logic.h`：灭火状态目标选择、气瓶优先级与空瓶防复用、有/无命令故障判定及复检时机逻辑。
   - `applications/status_logic.c` / `applications/status_logic.h`：系统总故障判定（含 `bms_checksumErr` 与屏蔽）及 Modbus `0x0040`/`0x0041` 快照打包。
   - `applications/bms_codec.c` / `applications/bms_codec.h`：BMS 帧校验与上传帧位域编码（含 `SW_BASELINE_VER`）。
+  - `applications/boot_state.c` / `applications/boot_state.h`：应用启动自确认（运行满 `OTA_CONFIRM_DELAY_MS` 后写入共享启动状态）与恢复出厂请求；共享记录布局见仓库根 `shared/boot_state.h`。
+  - `applications/modbus_factory_restore.h`：维护口 `0x0311` 恢复出厂固件命令的纯协议处理（主机可测）。
 
 ### 仍保留在第三方目录的就地改动清单
 
@@ -70,3 +72,5 @@ RTT_CC=gcc RTT_BUILD=release scons -j
 - 串口调试终端：`UART1`，`115200 8N1`。
 - 烧录地址：应用固件位于 `0x08020000`（Bootloader 位于 `0x08000000`，日常仅更新应用固件时请勿擦写 Bootloader 区域）。
 - TFTP 服务：监听维护口 `69/UDP`，仅允许向 `/download/<name>.rbl`（升级并重启）与 `/factory/<name>.rbl`（更新出厂区，不重启）写入合法 QuickLZ 无加密 RBL 包（校验产品识别码与 CRC-32），其余路径只读。
+
+- CAN 帧格式与畸形帧丢弃日志说明见 [docs/can-frame-formats.md](../docs/can-frame-formats.md)。

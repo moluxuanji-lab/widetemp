@@ -73,6 +73,8 @@ with tempfile.TemporaryDirectory() as tmp:
         ("boot_ota", [HERE / "boot_ota.c", policy_src], ["-DBOOT_OTA_HOST_TEST"]),
         ("boot_ota_nonroot", [HERE / "boot_ota.c", policy_src],
          ["-DBOOT_OTA_HOST_TEST", '-DUDISK_MOUNTPOINT="/usb"']),
+        ("boot_state", [HERE / "boot_state.c", BOOT / "applications/boot_state.c", policy_src],
+         ["-DBOOT_STATE_HOST_TEST", "-include", str(work / "boot_rtconfig_host.h"), "-I", str(HERE)]),
     )
     for name, sources, extra_flags in builds:
         exe = work / (name + ".exe")

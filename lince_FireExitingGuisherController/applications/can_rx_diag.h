@@ -4,25 +4,47 @@
 
 /* One writer per instance (the receiving AO). Last bucket is unknown port. */
 typedef struct {
-    uint32_t type, length;
+    uint32_t type, length, unknown_port;
     rt_tick_t last_log;
     bool logged;
 } CanRxDrops;
 
+static inline bool can_rx_log_due(CanRxDrops *d, rt_tick_t now)
+{
+    if (!d->logged || (rt_tick_t)(now - d->last_log) >= 10U * RT_TICK_PER_SECOND) {
+        d->logged = true;
+        d->last_log = now;
+        return true;
+    }
+    return false;
+}
+
 static inline void can_rx_reject(CanRxDrops drops[CAN_PORT_NUM + 1], const CanRxEvt *e)
 {
     unsigned port = (unsigned)e->port;
-    CanRxDrops *d = &drops[port < CAN_PORT_NUM ? port : CAN_PORT_NUM];
+    const bool known = port < CAN_PORT_NUM;
+    CanRxDrops *d = &drops[known ? port : CAN_PORT_NUM];
     if (e->msg.ide != RT_CAN_EXTID || e->msg.rtr != RT_CAN_DTR)
         ++d->type;
     else
         ++d->length;
-    const rt_tick_t now = rt_tick_get();
-    if (!d->logged || (rt_tick_t)(now - d->last_log) >= 10U * RT_TICK_PER_SECOND) {
-        d->logged = true;
-        d->last_log = now;
-        LOG_W("RX drops CAN%u type=%u length=%u", port < CAN_PORT_NUM ? port + 1U : 0U,
+    if (can_rx_log_due(d, rt_tick_get())) {
+        LOG_W("CAN%u RX reject len=%u ide=%u rtr=%u type=%u length=%u",
+              known ? port + 1U : 0U, (unsigned)e->msg.len,
+              (unsigned)e->msg.ide, (unsigned)e->msg.rtr,
               (unsigned)d->type, (unsigned)d->length);
+    }
+}
+
+static inline void can_rx_reject_port(CanRxDrops drops[CAN_PORT_NUM + 1], const CanRxEvt *e)
+{
+    CanRxDrops *d = &drops[CAN_PORT_NUM];
+    ++d->unknown_port;
+    if (can_rx_log_due(d, rt_tick_get())) {
+        LOG_W("CAN RX reject unknown port=%u len=%u ide=%u rtr=%u unknown=%u",
+              (unsigned)e->port, (unsigned)e->msg.len,
+              (unsigned)e->msg.ide, (unsigned)e->msg.rtr,
+              (unsigned)d->unknown_port);
     }
 }
 #endif

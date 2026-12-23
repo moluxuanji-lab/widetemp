@@ -71,19 +71,26 @@ private slots:
         QVERIFY(!page.findChild<QWidget *>("maintenanceDiagnosticsCard"));
         QVERIFY(!page.findChild<QPushButton *>("modbusDiagnosticsRefresh"));
         auto *restartButton = page.findChild<QPushButton *>(QStringLiteral("deviceRestartButton"));
+        auto *factoryButton = page.findChild<QPushButton *>(QStringLiteral("deviceFactoryRestoreButton"));
         auto *commands = page.findChild<QWidget *>(QStringLiteral("maintenanceCommands"));
-        QVERIFY(restartButton && commands);
+        QVERIFY(restartButton && factoryButton && commands);
         QCOMPARE(connectButton->size(), disconnectButton->size());
         QCOMPARE(connectButton->size(), restartButton->size());
+        QCOMPARE(connectButton->size(), factoryButton->size());
         QVERIFY(!restartButton->isEnabled());
+        QVERIFY(!factoryButton->isEnabled());
         const int top = connectButton->mapTo(commands, QPoint()).y();
         QCOMPARE(disconnectButton->mapTo(commands, QPoint()).y(), top);
         const int restartTop = restartButton->mapTo(commands, QPoint()).y();
-        if (width == 360)
+        const int factoryTop = factoryButton->mapTo(commands, QPoint()).y();
+        if (width == 360) {
             QVERIFY(restartTop > top);
-        else
+            QCOMPARE(factoryTop, restartTop);
+        } else {
             QCOMPARE(restartTop, top);
-        for (auto *button : {connectButton, disconnectButton, restartButton}) {
+            QCOMPARE(factoryTop, top);
+        }
+        for (auto *button : {connectButton, disconnectButton, restartButton, factoryButton}) {
             const auto right = button->mapTo(scroll->viewport(), button->rect().bottomRight()).x();
             QVERIFY(right < scroll->viewport()->width());
         }

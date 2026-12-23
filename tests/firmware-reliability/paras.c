@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <stdlib.h>
 #include <setjmp.h>
+#include <stdarg.h>
 #include "host.h"
 #include "led.h"
 #include "config_store_flashdb.h"
@@ -13,7 +14,9 @@ static unsigned posts, publications, live_requests;
 static bool fail_setting_write, skip_read, skip_read_after_write;
 static unsigned blob_reads;
 static unsigned fail_running, attempts;
+static bool fail_record;
 static void (*during_failure)(void);
+static void (*during_success)(void);
 static jmp_buf idle;
 typedef int32_t rt_int32_t;
 enum { RT_TICK_PER_SECOND = 1000, RT_ETIMEOUT = 20 };
@@ -60,7 +63,11 @@ fdb_err_t __wrap_fdb_kv_set_blob(fdb_kvdb_t db, const char *key, fdb_blob_t blob
     }
     if (fail_setting_write && strcmp(key, "kv_blob_setting") == 0)
         return FDB_WRITE_ERR;
+    if (fail_record && strcmp(key, "kv_blob_record") == 0)
+        return FDB_WRITE_ERR;
     const fdb_err_t err = __real_fdb_kv_set_blob(db, key, blob);
+    if (err == FDB_NO_ERR && !strcmp(key, "kv_blob_running") && during_success)
+        during_success();
     if (err == FDB_NO_ERR && skip_read_after_write &&
         (!strcmp(key, "cfg_v1_0") || !strcmp(key, "cfg_v1_1"))) {
         skip_read = true;
@@ -95,9 +102,45 @@ size_t __wrap_fdb_blob_read(fdb_db_t db, fdb_blob_t blob)
 static void dispatch_live(QActive *ao, QEvt const *e);
 #define QACTIVE_POST(ao, e, sender) dispatch_live(ao, e)
 #define PARAS_PART_NAME "."
+static char last_log[192];
+static char log_history[1024];
+static unsigned log_count;
+static void capture_log(const char *fmt, ...)
+{
+    va_list ap;
+    size_t used = strlen(log_history);
+    ++log_count;
+    va_start(ap, fmt);
+    vsnprintf(last_log, sizeof(last_log), fmt, ap);
+    va_end(ap);
+    if (used < sizeof(log_history) - 1)
+        snprintf(log_history + used, sizeof(log_history) - used, "%s;", last_log);
+}
+static void reset_logs(void)
+{
+    log_count = 0;
+    last_log[0] = '\0';
+    log_history[0] = '\0';
+}
+#undef LOG_W
+#undef LOG_E
+#define LOG_W(...) capture_log(__VA_ARGS__)
+#define LOG_E(...) capture_log(__VA_ARGS__)
 #include "paras.inc"
 
 static Paras *const me = &paras_inst;
+static unsigned dirty_on_failure;
+static void observe_dirty_failure(void)
+{
+    assert(wr_running_dirty);
+    ++dirty_on_failure;
+}
+static void tick_during_success_once(void)
+{
+    during_success = NULL;
+    ++me->running.run_time;
+    paras_flash_post_running(me);
+}
 static void dispatch_live(QActive *ao, QEvt const *e)
 {
     assert(ao == AO_Paras && (e->sig == PARAS_SET_REQ_SIG || e->sig == PARAS_RESET_SIG));
@@ -205,11 +248,18 @@ static void check_replacement(void)
     paras_active(me, &req.super);
     write_legacy_setting(me, &stale);
     assert(!setting_baseline_ready());
+    fail_setting_write = true;
+    reset_logs();
+    assert(write_legacy_setting(me, &wr_setting) != RT_EOK);
+    assert(log_count == 2 && strstr(log_history, "legacy setting write failed") &&
+           strstr(log_history, "kv_blob_setting"));
+    fail_setting_write = false;
+    assert(!setting_baseline_ready());
     skip_read = true;
     write_legacy_setting(me, &wr_setting);
     assert(!setting_baseline_ready());
     skip_read = false;
-    write_legacy_setting(me, &wr_setting);
+    assert(write_legacy_setting(me, &wr_setting) == RT_EOK);
     assert(setting_baseline_ready());
     assert(boot() == RT_EOK && me->setting.node == 'B' && me->setting.bright == 53);
 }
@@ -257,6 +307,63 @@ static void check_retry(void)
     drain_worker();
     during_failure = NULL;
     assert(!wr_running_dirty && boot() == RT_EOK && !me->running.run_time);
+
+    /* Issue #82: dirty must remain set across a failed write and be cleared
+     * only after the retried write succeeds. */
+    assert(boot() == RT_EOK);
+    me->running.run_time = 500;
+    dirty_on_failure = 0;
+    fail_running = 1;
+    during_failure = observe_dirty_failure;
+    paras_flash_post_running(me);
+    drain_worker();
+    during_failure = NULL;
+    assert(dirty_on_failure == 1 && !wr_running_dirty);
+    assert(boot() == RT_EOK && me->running.run_time == 500);
+
+    /* A tick posted while a write is in flight must not be cleared by that
+     * older write's success; the newer snapshot is written next. */
+    me->running.run_time = 600;
+    during_success = tick_during_success_once;
+    paras_flash_post_running(me);
+    drain_worker();
+    during_success = NULL;
+    assert(!wr_running_dirty && boot() == RT_EOK && me->running.run_time == 601);
+
+    /* A failed record write is checked and logged with its key. */
+    me->running.run_time = 700;
+    fail_record = true;
+    reset_logs();
+    paras_flash_post_reset_all(me);
+    drain_worker();
+    fail_record = false;
+    assert(log_count > 0 && strstr(log_history, "kv_blob_record"));
+    assert(boot() == RT_EOK && me->running.run_time == 700);
+}
+
+static void check_recover_lock_busy(void)
+{
+    skip_read = true;
+    assert(boot() != RT_EOK && !me->running_ready);
+    struct running prior = {.run_time = 800, .fault_time = 20, .reboot_times = 5};
+    save(KV_RUNNING_BLOB_NAME, &prior, sizeof(prior));
+    ++me->running.reboot_times;
+    paras_flash_post_running(me);
+    assert(wr_running_dirty && !wr_running_ready);
+
+    test_tick += 10 * RT_TICK_PER_SECOND;
+    production_db_lock.held = true;
+    reset_logs();
+    assert(!recover_running(me));
+    assert(!wr_running_ready && wr_running_dirty && wr_running.reboot_times == 1);
+    assert(log_count == 1 && strstr(last_log, "database busy"));
+    production_db_lock.held = false;
+    skip_read = false;
+    assert(recover_running(me));
+    assert(wr_running_ready && wr_running_dirty);
+    assert(wr_running.reboot_times == 6 && wr_running.run_time == 800);
+    assert(me->running.reboot_times == 1);
+    assert(boot() == RT_EOK && me->running.reboot_times == 5);
 }
 
 static void check_maintenance(void)
@@ -275,19 +382,48 @@ static void check_maintenance(void)
     save(KV_FIRST_NAME, "1", 1);
     assert(boot() != RT_EOK && allow_full_replacement);
     ConfigStore next = config_store_default, out;
+    me->super.prio = 1;
     assert(paras_production_config_read(&out) == CONFIG_STORE_IO_ERROR);
+
+    /* Issue #78: full Modbus FC16 creates the production bank from an
+     * untrusted legacy setting when the production domain is verified empty. */
+    const uint8_t fc16_bright8[] = {
+        0, 1, 0, 0, 0, 25, 1, 16, 1, 0x10, 0, 9, 18,
+        0, 'A', 1, 44, 0, 80, 0, 120, 0, 0, 0, 0, 0, 0, 0, 1, 0, 8
+    };
+    uint8_t reply[CONFIG_STORE_REPLY_CAPACITY];
+    live_requests = publications = posts = 0;
+    assert(config_store_reply(fc16_bright8, sizeof(fc16_bright8),
+                              paras_production_config_read, paras_production_config_write,
+                              reply) == 12);
+    assert(reply[7] == 16 && me->setting.bright == 8 && publications == 1 &&
+           posts == 0 && live_requests == 1 && !allow_full_replacement);
+    assert(paras_production_config_read(&out) == CONFIG_STORE_OK && out.brightness == 8);
+
+    /* A fresh untrusted-legacy/empty-production boot also accepts a single
+     * shell/app field edit, persisting defaults plus that edit as a real bank. */
+    assert(fdb_kv_del(&me->db, "cfg_v1_0") == FDB_NO_ERR);
+    save(KV_SETTING_BLOB_NAME, &bad, sizeof(bad));
+    save(KV_FIRST_NAME, "1", 1);
+    assert(boot() != RT_EOK && allow_full_replacement);
+    assert(paras_production_config_read(&out) == CONFIG_STORE_IO_ERROR);
+    me->super.prio = 1;
+    live_requests = publications = posts = 0;
+    assert(shell_update(false, "bright", "8") == CONFIG_STORE_OK);
+    assert(me->setting.bright == 8 && publications == 1 && posts == 0 &&
+           live_requests == 1 && !allow_full_replacement && setting_baseline_ready());
+    assert(paras_production_config_read(&out) == CONFIG_STORE_OK && out.brightness == 8);
+
     next.brightness = 101;
     assert(paras_production_config_write(&next) == CONFIG_STORE_INVALID);
     next.brightness = 8;
-    me->super.prio = 1;
-    assert(shell_update(false, "bright", "8") == CONFIG_STORE_IO_ERROR);
     production_db_lock.held = true;
     assert(shell_update(false, "bright", "8") == CONFIG_STORE_BUSY);
     assert(paras_production_config_write(&next) == CONFIG_STORE_BUSY);
     production_db_lock.held = false;
     assert(paras_production_config_write(&next) == CONFIG_STORE_OK);
     assert(!legacy_setting_ready && setting_baseline_ready() && !allow_full_replacement);
-    assert(me->setting.bright == 8 && publications == 1 && posts == 0);
+    assert(me->setting.bright == 8);
     assert(paras_production_config_read(&out) == CONFIG_STORE_OK && out.brightness == 8);
     assert(boot() != RT_EOK && setting_source == SETTING_PRODUCTION && me->setting.bright == 8);
     assert(!legacy_setting_ready && setting_baseline_ready());
@@ -522,6 +658,7 @@ int main(void)
     paras_wlock = &snapshots;
     check_boot();
     check_retry();
+    check_recover_lock_busy();
     check_replacement();
     check_maintenance();
     check_production();

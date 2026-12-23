@@ -24,6 +24,7 @@ extern "C" {
 #define BOOT_RBL_ALGO2_CRC            0x0001U
 #define BOOT_RBL_RELEASE_SIGN_ALIGN   8U
 #define BOOT_RBL_RELEASE_SIGN_SIZE    4U
+#define BOOT_RBL_RELEASE_SIGN_WORD    0x5555AAAAU
 #define BOOT_NOR_ERASE_SECTOR_SIZE    4096U
 
 typedef struct

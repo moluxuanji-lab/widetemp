@@ -286,6 +286,20 @@ static rt_err_t fw_load(const char *fw_path)
     return RT_ERROR;
 }
 
+static int prepare_calls, note_calls;
+static bool mock_restore_queued;
+static bool prepare_restore_download(void)
+{
+    ++prepare_calls;
+    return mock_restore_queued;
+}
+static void note_pending_download(void)
+{
+    ++note_calls;
+}
+#define boot_state_prepare_boot prepare_restore_download
+#define boot_state_note_download note_pending_download
+
 #include "boot_ota.inc"
 
 static void write_le16(uint8_t *p, uint16_t v)
@@ -364,6 +378,8 @@ static void reset_env(void)
     last_rename_dst[0] = '\0';
     fs_ops_order[0] = '\0';
     fs_ops_len = 0;
+    prepare_calls = note_calls = 0;
+    mock_restore_queued = false;
 }
 
 static void add_dir_entry(int d_type, const char *name)
@@ -802,8 +818,28 @@ static void test_mount_and_nor_fallback(void)
     CHECK(mock_delay_calls == (int)UDISK_MOUNT_RETRY_MAX && mock_fal_read_calls == 2);
 }
 
+static void test_boot_state_hooks(void)
+{
+    reset_env();
+    found_ud0_0 = &dev_ud0_0_tag;
+    mock_lookup = &mock_fs;
+    mock_fs.dev_id = &dev_ud0_0_tag;
+    mock_restore_queued = true;
+    CHECK(fw_from_udisk() == 0);
+    CHECK(prepare_calls == 1 && note_calls == 0 && load_calls == 0 &&
+          mock_mount_checks == 0 && mock_fal_read_calls == 2);
+
+    reset_env();
+    found_ud0_0 = &dev_ud0_0_tag;
+    mock_lookup = &mock_fs;
+    mock_fs.dev_id = &dev_ud0_0_tag;
+    CHECK(fw_from_udisk() == 0);
+    CHECK(prepare_calls == 1 && note_calls == 1 && mock_fal_read_calls == 2);
+}
+
 int main(void)
 {
+    test_boot_state_hooks();
     test_crc32_golden_vector();
     test_scan_dir_macro();
     test_erase_length();

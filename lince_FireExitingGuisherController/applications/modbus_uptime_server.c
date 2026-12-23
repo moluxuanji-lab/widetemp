@@ -6,6 +6,8 @@
 #include <lwip/inet.h>
 #include "modbus_uptime_protocol.h"
 #include "modbus_restart.h"
+#include "modbus_factory_restore.h"
+#include "boot_state.h"
 
 /* Defined by the Status active object. */
 extern uint32_t status_modbus_diagnostic_state(void);
@@ -135,6 +137,24 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
                 modbus_uptime_response_sent(counters, response, reply_length);
                 if (restart) {
                     rt_kprintf("System reset by Modbus request\n");
+                    rt_thread_mdelay(100);
+                    rt_hw_cpu_reset();
+                    return;
+                }
+                continue;
+            }
+        }
+        {
+            int factory_restore;
+            reply_length = wd_factory_restore_reply(request, length, response,
+                boot_state_request_factory_restore, &factory_restore);
+            if (reply_length != 0) {
+                ++counters->accepted_requests;
+                if (!send_exact(fd, response, reply_length))
+                    return;
+                modbus_uptime_response_sent(counters, response, reply_length);
+                if (factory_restore) {
+                    rt_kprintf("Factory firmware restore requested by Modbus\n");
                     rt_thread_mdelay(100);
                     rt_hw_cpu_reset();
                     return;

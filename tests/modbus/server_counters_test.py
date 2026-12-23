@@ -36,12 +36,15 @@ front = r"""
 #include <string.h>
 #include "modbus_uptime_protocol.h"
 #include "modbus_restart.h"
+#include "modbus_factory_restore.h"
 #include "config_store.h"
 struct timeval { long tv_sec; long tv_usec; };
 #define MODBUS_IO_TIMEOUT_SECONDS 3
 #define RT_NULL NULL
 #define SW_REVISION """ + sw_revision_macro + r"""
 #define is_maintenance_socket(fd) true
+static bool test_factory_restore(void) { return true; }
+#define boot_state_request_factory_restore test_factory_restore
 #define paras_production_config_read NULL
 #define paras_production_config_write NULL
 #define rt_hw_cpu_reset() abort()

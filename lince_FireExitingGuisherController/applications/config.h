@@ -308,4 +308,21 @@ typedef uint8_t ml_enum;            /* 枚举类型 */
 #define TFTP_RBL_PRODUCT_CODE           "00010000000020250428"
 #endif
 
+/* ======================== OTA 自确认与恢复出厂 ======================== */
+#ifndef OTA_CONFIRM_DELAY_MS
+#define OTA_CONFIRM_DELAY_MS            10000U      /* 启动后运行满该时长才确认可启动 */
+#endif
+
+#ifndef OTA_CONFIRM_THREAD_STACK_SIZE
+#define OTA_CONFIRM_THREAD_STACK_SIZE   2048U
+#endif
+
+#ifndef OTA_CONFIRM_THREAD_PRIORITY
+#define OTA_CONFIRM_THREAD_PRIORITY     29U
+#endif
+
+#ifndef OTA_CONFIRM_THREAD_TICK
+#define OTA_CONFIRM_THREAD_TICK         10U
+#endif
+
 #endif /* __CONFIG_H */

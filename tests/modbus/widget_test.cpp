@@ -422,6 +422,10 @@ private slots:
         QCOMPARE(capability.mid(2).toHex(), QByteArray("00000006010303100001"));
         peer->write(reply(capability, 1234));
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        const auto factoryCapability = peer->readAll();
+        QCOMPARE(factoryCapability.mid(2).toHex(), QByteArray("00000006010303110001"));
+        peer->write(reply(factoryCapability, 1234));
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         const auto nextUptime = peer->readAll();
         QCOMPARE(nextUptime.mid(2).toHex(), QByteArray("00000006010300400004"));
         peer->write(reply(nextUptime, 1235));

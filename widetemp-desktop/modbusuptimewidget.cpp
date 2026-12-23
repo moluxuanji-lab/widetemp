@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "modbusuptimewidget.h"
 #include "devicerestartbutton.h"
+#include "devicefactoryrestorebutton.h"
 #include "detectorpanel.h"
 #include "modbusreadtags.h"
 #include "fluentui.h"
@@ -77,7 +78,7 @@ QFormLayout *card(const QString &title, const QString &name, QWidget *parent)
 class MaintenanceCommands final : public QWidget
 {
 public:
-    explicit MaintenanceCommands(std::array<QPushButton *, 3> buttons, QWidget *parent)
+    explicit MaintenanceCommands(std::array<QPushButton *, 4> buttons, QWidget *parent)
         : QWidget(parent), buttons(buttons), grid(new QGridLayout(this))
     {
         setObjectName(QStringLiteral("maintenanceCommands"));
@@ -89,7 +90,7 @@ public:
 
     QSize minimumSizeHint() const override
     {
-        // The widest individual action, not the three-column arrangement, is
+        // The widest individual action, not the full-row arrangement, is
         // this container's minimum width. It can shrink and reflow.
         return QSize(commandWidth(), grid->minimumSize().height());
     }
@@ -99,7 +100,7 @@ protected:
     {
         QWidget::resizeEvent(event);
         const int unit = commandWidth() + grid->horizontalSpacing();
-        arrange(qBound(1, (event->size().width() + grid->horizontalSpacing()) / unit, 3));
+        arrange(qBound(1, (event->size().width() + grid->horizontalSpacing()) / unit, 4));
     }
 
 private:
@@ -118,14 +119,14 @@ private:
         columns = count;
         for (auto *button : buttons)
             grid->removeWidget(button);
-        for (int i = 0; i <= 3; ++i)
+        for (int i = 0; i <= 4; ++i)
             grid->setColumnStretch(i, i == columns ? 1 : 0);
         for (int i = 0; i < int(buttons.size()); ++i)
             grid->addWidget(buttons[i], i / columns, i % columns);
         updateGeometry();
     }
 
-    std::array<QPushButton *, 3> buttons;
+    std::array<QPushButton *, 4> buttons;
     QGridLayout *grid;
     int columns = 0;
 };
@@ -196,9 +197,12 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     panels->addStretch(1);
 
     auto *restartButton = new DeviceRestartButton(this);
+    auto *factoryRestoreButton = new DeviceFactoryRestoreButton(this);
     m_connectButton->setProperty("primary", true);
-    const int buttonWidth=qMax(96,restartButton->sizeHint().width()+12);
-    for(auto *button : {m_connectButton,m_disconnectButton,static_cast<QPushButton *>(restartButton)}) {
+    const int buttonWidth=qMax(96, qMax(restartButton->sizeHint().width()+12,
+                                        factoryRestoreButton->sizeHint().width()+12));
+    for(auto *button : {m_connectButton,m_disconnectButton,static_cast<QPushButton *>(restartButton),
+                        static_cast<QPushButton *>(factoryRestoreButton)}) {
         button->setMinimumSize(buttonWidth,34);
         button->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Preferred);
     }
@@ -213,6 +217,19 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
         m_restartRequestId = id;
         if (m_pending == Read::None)
             sendRead(Read::Restart);
+    });
+    m_factoryRestoreButton = factoryRestoreButton;
+    connect(m_factoryRestoreButton, &DeviceFactoryRestoreButton::factoryRestoreRequested,
+            this, [this](quint64 id) {
+        if (m_connectionState != ConnectionState::Connected || !m_factoryCapable ||
+            m_socket.state() != QAbstractSocket::ConnectedState || !restartTargetMatches()) {
+            m_factoryRestoreButton->finishFactoryRestoreRequest(id);
+            refreshMaintenanceTarget();
+            return;
+        }
+        m_factoryRestoreRequestId = id;
+        if (m_pending == Read::None)
+            sendRead(Read::FactoryRestore);
     });
     m_connectButton->setObjectName(QStringLiteral("modbusUptimeConnect"));
     m_disconnectButton->setObjectName(QStringLiteral("modbusUptimeDisconnect"));
@@ -243,7 +260,8 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     connection->addRow(tr("板卡状态"), m_boardStatus);
     connection->addRow(tr("板卡故障"), m_boardFaults);
     connection->addRow(new MaintenanceCommands(
-        {m_connectButton, m_disconnectButton, restartButton}, connection->parentWidget()));
+        {m_connectButton, m_disconnectButton, restartButton, factoryRestoreButton},
+        connection->parentWidget()));
 
     versions->addRow(tr("应用固件"), m_appVersion);
     m_bootVersion->setObjectName(QStringLiteral("modbusBootVersion"));
@@ -254,6 +272,7 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
 
     QWidget::setTabOrder(m_connectButton, m_disconnectButton);
     QWidget::setTabOrder(m_disconnectButton, restartButton);
+    QWidget::setTabOrder(restartButton, factoryRestoreButton);
 
     m_socket.setReadBufferSize(MaxResponseSize + 1);
     m_pollTimer.setInterval(PollIntervalMs);
@@ -314,6 +333,10 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
             stopConnection(tr("未收到重启应答，请重新连接确认设备状态"));
             return;
         }
+        if (m_pending == Read::FactoryRestore) {
+            stopConnection(tr("未收到恢复出厂固件应答，请重新连接确认设备状态"));
+            return;
+        }
         if (m_connectionState == ConnectionState::Connecting)
             handleConnectionLoss(tr("连接超时"));
         else if (m_connectionState == ConnectionState::Connected && m_pending != Read::None)
@@ -351,6 +374,8 @@ void ModbusUptimeWidget::startConnection()
     // One budget per click, including retry waits and the first valid read.
     m_startupDeadline.start(StartupWindowMs);
     m_probeSupported = true;
+    m_factoryProbeSupported = true;
+    m_factoryCapable = false;
     m_retryIndex = 0;
     m_connectButton->setEnabled(false);
     m_disconnectButton->setEnabled(true);
@@ -374,10 +399,16 @@ void ModbusUptimeWidget::handleConnectionLoss(const QString &reason)
         stopConnection(tr("重启结果未确认，请重新连接检查设备状态"));
         return;
     }
+    if (m_pending == Read::FactoryRestore) {
+        stopConnection(tr("恢复出厂固件结果未确认，请重新连接检查设备状态"));
+        return;
+    }
     // Legacy firmware can close or ignore the optional capability request.
     // Do not repeat it on automatic reconnects; keep the button unavailable.
     if (m_pending == Read::Capability)
         m_probeSupported = false;
+    if (m_pending == Read::FactoryCapability)
+        m_factoryProbeSupported = false;
     if (m_startupDeadline.isActive())
         m_startupFailure = reason;
 
@@ -411,6 +442,8 @@ void ModbusUptimeWidget::sendRead(Read read)
     }
     if (read == Read::Capability)
         request = QByteArray::fromHex("000000000006010303100001");
+    else if (read == Read::FactoryCapability)
+        request = QByteArray::fromHex("000000000006010303110001");
     else if (read == Read::Restart) {
         if (!restartTargetMatches()) {
             refreshMaintenanceTarget();
@@ -421,6 +454,16 @@ void ModbusUptimeWidget::sendRead(Read read)
         request = QByteArray::fromHex("000000000006010603100001");
         m_capable = false;
         m_restartButton->setRestartAvailable(false);
+    } else if (read == Read::FactoryRestore) {
+        if (!restartTargetMatches()) {
+            refreshMaintenanceTarget();
+            return;
+        }
+        if (!m_factoryCapable || !m_factoryRestoreRequestId)
+            return;
+        request = QByteArray::fromHex("000000000006010603110001");
+        m_factoryCapable = false;
+        m_factoryRestoreButton->setFactoryRestoreAvailable(false);
     }
     if (request.isEmpty())
         return;
@@ -443,7 +486,8 @@ void ModbusUptimeWidget::receiveRead()
         return;
     }
 
-    if (m_pending == Read::Capability || m_pending == Read::Restart) {
+    if (m_pending == Read::Capability || m_pending == Read::Restart ||
+        m_pending == Read::FactoryCapability || m_pending == Read::FactoryRestore) {
         receiveRestartOperation();
         return;
     }
@@ -559,8 +603,17 @@ void ModbusUptimeWidget::receiveRead()
         sendRead(Read::Restart);
         return;
     }
+    if (m_factoryRestoreRequestId && m_factoryCapable) {
+        sendRead(Read::FactoryRestore);
+        return;
+    }
     if (m_probeSupported) {
         sendRead(Read::Capability);
+        return;
+    }
+    if (m_factoryProbeSupported) {
+        m_factoryProbeSupported = false;
+        sendRead(Read::FactoryCapability);
         return;
     }
 }
@@ -568,6 +621,7 @@ void ModbusUptimeWidget::receiveRead()
 void ModbusUptimeWidget::resetSocket()
 {
     finishRestart();
+    finishFactoryRestore();
     m_pending = Read::None;
     m_pollTimer.stop();
     m_deadline.stop();
@@ -617,15 +671,23 @@ void ModbusUptimeWidget::refreshMaintenanceTarget()
         m_targetState->setText(tr("%1（当前会话）。请断开后连接 %2，才能重启。")
                                    .arg(m_sessionAddress.toString(),target.toString()));
         m_restartButton->setRestartAvailable(false);
+        m_factoryRestoreButton->setFactoryRestoreAvailable(false);
         if (m_restartRequestId && m_pending!=Read::Restart) {
             const auto queued=m_restartRequestId;
             m_restartRequestId=0;
             m_restartButton->finishRestartRequest(queued);
         }
+        if (m_factoryRestoreRequestId && m_pending!=Read::FactoryRestore) {
+            const auto queued=m_factoryRestoreRequestId;
+            m_factoryRestoreRequestId=0;
+            m_factoryRestoreButton->finishFactoryRestoreRequest(queued);
+        }
     } else {
         m_targetState->setText(active ? target.toString() : QStringLiteral("—"));
         m_restartButton->setRestartAvailable(matches && m_capable &&
                                              m_connectionState==ConnectionState::Connected);
+        m_factoryRestoreButton->setFactoryRestoreAvailable(
+            matches && m_factoryCapable && m_connectionState==ConnectionState::Connected);
     }
 }
 
@@ -642,9 +704,13 @@ void ModbusUptimeWidget::receiveRestartOperation()
         return;
     const quint16 length = word(m_response, 4);
     const bool restart = m_pending == Read::Restart;
-    const quint8 function = restart ? 6 : 3;
+    const bool factoryRestore = m_pending == Read::FactoryRestore;
+    const bool capability = m_pending == Read::Capability;
+    const bool factoryCapability = m_pending == Read::FactoryCapability;
+    const bool writeCommand = restart || factoryRestore;
+    const quint8 function = writeCommand ? 6 : 3;
     if (word(m_response, 0) != m_transaction || word(m_response, 2) != 0 ||
-        octet(m_response, 6) != UnitId || (length != 3 && length != (restart ? 6 : 5)) ||
+        octet(m_response, 6) != UnitId || (length != 3 && length != (writeCommand ? 6 : 5)) ||
         m_response.size() > 6 + length) {
         stopConnection(tr("Modbus 响应不匹配，数据失效"));
         return;
@@ -655,11 +721,22 @@ void ModbusUptimeWidget::receiveRestartOperation()
     if (length == 3 && octet(m_response, 7) == (function | 0x80)) {
         m_pending = Read::None;
         m_deadline.stop();
-        finishRestart();
-        if (restart)
+        if (restart) {
+            finishRestart();
             m_state->setText(tr("设备拒绝重启请求"));
-        else
+        } else if (factoryRestore) {
+            finishFactoryRestore();
+            m_state->setText(tr("设备拒绝恢复出厂固件请求"));
+        } else if (capability) {
             m_probeSupported = false;
+            if (m_factoryProbeSupported) {
+                m_factoryProbeSupported = false;
+                sendRead(Read::FactoryCapability);
+            }
+        } else if (factoryCapability) {
+            m_factoryCapable = false;
+            refreshMaintenanceTarget();
+        }
         return;
     }
     if (restart && length == 6 && octet(m_response, 7) == 6 &&
@@ -667,7 +744,12 @@ void ModbusUptimeWidget::receiveRestartOperation()
         stopConnection(tr("设备已接受重启请求，请重新连接确认"));
         return;
     }
-    if (!restart && length == 5 && octet(m_response, 7) == 3 &&
+    if (factoryRestore && length == 6 && octet(m_response, 7) == 6 &&
+        word(m_response, 8) == 0x0311 && word(m_response, 10) == 1) {
+        stopConnection(tr("设备已接受恢复出厂固件请求，重启后由 Bootloader 恢复出厂固件；请重新连接确认"));
+        return;
+    }
+    if (capability && length == 5 && octet(m_response, 7) == 3 &&
         octet(m_response, 8) == 2) {
         m_pending = Read::None;
         m_deadline.stop();
@@ -677,11 +759,29 @@ void ModbusUptimeWidget::receiveRestartOperation()
             m_probeSupported = false;
         if (!m_capable)
             finishRestart();
-        else {
+        else
             refreshMaintenanceTarget();
-            if (m_restartRequestId)
-                sendRead(Read::Restart);
+        if (m_restartRequestId && m_capable)
+            sendRead(Read::Restart);
+        else if (m_factoryProbeSupported) {
+            m_factoryProbeSupported = false;
+            sendRead(Read::FactoryCapability);
         }
+        return;
+    }
+    if (factoryCapability && length == 5 && octet(m_response, 7) == 3 &&
+        octet(m_response, 8) == 2) {
+        m_pending = Read::None;
+        m_deadline.stop();
+        const auto availability = word(m_response, 9);
+        m_factoryCapable = availability == 1;
+        if (!m_factoryCapable)
+            finishFactoryRestore();
+        refreshMaintenanceTarget();
+        if (m_factoryRestoreRequestId && m_factoryCapable)
+            sendRead(Read::FactoryRestore);
+        else if (m_restartRequestId && m_capable)
+            sendRead(Read::Restart);
         return;
     }
     stopConnection(tr("Modbus 数据格式错误，数据失效"));
@@ -694,6 +794,15 @@ void ModbusUptimeWidget::finishRestart()
     if (m_restartRequestId)
         m_restartButton->finishRestartRequest(m_restartRequestId);
     m_restartRequestId = 0;
+}
+
+void ModbusUptimeWidget::finishFactoryRestore()
+{
+    m_factoryCapable = false;
+    m_factoryRestoreButton->setFactoryRestoreAvailable(false);
+    if (m_factoryRestoreRequestId)
+        m_factoryRestoreButton->finishFactoryRestoreRequest(m_factoryRestoreRequestId);
+    m_factoryRestoreRequestId = 0;
 }
 
 void ModbusUptimeWidget::invalidateDetectors(const QString &reason, bool disconnected)

@@ -15,6 +15,7 @@
 
 - `applications/boot_ota_policy.c` / `applications/boot_ota_policy.h`：Bootloader 端纯 C11 OTA 策略与校验模块（IEEE CRC-32、QuickLZ 无加密 RBL 头校验、`part_name == "app"` 与 `raw_size <= app_part->len - 96` 边界校验、`align8(file_size) + 4` 擦除长度计算、`download` 分区释放前审计、`.rbl` 确定性文件名选择与 `.done` 路径格式化），支持主机端单元测试。
 - `applications/app_ota.c`：外置 NOR (`W25Q01`) 不可用时跳过 OTA 并调用 `jump_to_app_or_reset()`；USB 挂载同时兼容 `ud0-0` 与 `udisk0` 并校验挂载点设备归属（含启动重试与超时日志）；按字典序依次尝试 `.rbl` 候选（被拒候选跳过且不修改文件，达到 16 候选上限输出告警）；擦写 `download` 前完成完整 RBL 头 + 载荷 CRC-32 校验，失败清理擦除检查返回值并重试一次；擦除长度覆盖 QBoot 释放标记；成功后重命名为 `.done` 防止重复刷写；退出前以失败关闭（fail-closed）策略审计 `download` 分区头部，读/擦除均重试 3 次，无法清除非法镜像时调用 `jump_to_app_or_reset()`（若 `qbt_jump_to_app()` 因应用向量无效返回，则延时 3000 ms 并执行 `rt_hw_cpu_reset()` 及兜底死循环），确保 `qboot.c:1237` 释放路径不可达。
+- `applications/boot_state.c` / `applications/boot_state.h`：在 `system` 分区前两个 4 KB 槽保存启动确认/试运行/恢复出厂状态（布局见仓库根 `shared/boot_state.h`）。在 QBoot 释放 `download` 前处理待恢复请求和 3 次试运行失败后的自动回滚：校验并复制 `factory` 分区 RBL 到 `download`；USB 扫描后识别尚未释放的合法 `download` 镜像并开始试运行。应用侧 `applications/boot_state.c` 在启动运行满 10 秒后写入确认。
 
 ### 第三方目录就地改动清单
 
