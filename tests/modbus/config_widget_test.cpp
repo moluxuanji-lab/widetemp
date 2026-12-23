@@ -41,6 +41,10 @@ ConfigStoreResult saveFull(const ConfigStore *c)
 
 int main(int argc, char **argv)
 {
+    /* Keep automated dialog handling deterministic on headless CI runners:
+     * never let Windows choose a native file dialog while the test drives it. */
+    qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication app(argc, argv);
     {
         using namespace DeviceConfigDraft;
