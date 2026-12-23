@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Run only the read-only dispatch / counter cases in memory. No board or socket."""
+"""Run the MCU's serve_client request loop against in-memory I/O. No board or socket."""
 from pathlib import Path
 import re
 import subprocess
@@ -23,8 +23,8 @@ if server.count(signature) != 1:
     raise ValueError("serve_client signature changed; update the host fixture")
 start = server.index(signature)
 body = server[start:server.index("\n}\n", start) + 3]
-if body.count("wd_restart_reply(") != 1:
-    raise ValueError("expected one capability handler in serve_client")
+if body.count("wd_restart_reply(") != 1 or body.count("wd_factory_restore_reply(") != 1:
+    raise ValueError("expected restart and factory handlers in serve_client")
 
 front = r"""
 #include <stdbool.h>
@@ -38,21 +38,33 @@ front = r"""
 #include "modbus_restart.h"
 #include "modbus_factory_restore.h"
 #include "config_store.h"
+#include "boot_state.h"
 struct timeval { long tv_sec; long tv_usec; };
 #define MODBUS_IO_TIMEOUT_SECONDS 3
+#define SOL_SOCKET 0
+#define SO_RCVTIMEO 1
+#define SO_SNDTIMEO 2
 #define RT_NULL NULL
 #define SW_REVISION """ + sw_revision_macro + r"""
-#define is_maintenance_socket(fd) true
-static bool test_factory_restore(void) { return true; }
+static int maintenance_mode;
+#define is_maintenance_socket(fd) ((void)(fd), maintenance_mode)
+static int factory_calls;
+static int factory_result;
+static bool test_factory_restore(void) { ++factory_calls; return factory_result != 0; }
 #define boot_state_request_factory_restore test_factory_restore
 #define paras_production_config_read NULL
 #define paras_production_config_write NULL
-#define rt_hw_cpu_reset() abort()
-#define rt_kprintf(...) abort()
-#define rt_thread_mdelay(...) abort()
-#define lwip_setsockopt(fd,level,option,t,n) ((void)(t),0)
-static struct modbus_boot_version boot_version;
-static int boot_version_valid;
+static int reset_calls;
+#define rt_hw_cpu_reset() (++reset_calls)
+#define rt_kprintf(...) ((void)0)
+#define rt_thread_mdelay(...) ((void)0)
+static int lwip_setsockopt(int fd, int level, int option, const void *value, unsigned len)
+{
+    (void)fd; (void)level; (void)option; (void)value; (void)len;
+    return 0;
+}
+static struct modbus_boot_version boot_version = {1, 1, 0};
+static int boot_version_valid = 1;
 void Detector_getModbusSnapshot(ModbusDetectorSnapshot *s) { (void)s; abort(); }
 static uint32_t status_modbus_diagnostic_state(void) { return 0; }
 static uint32_t uptime_seconds(void) { return 42; }
@@ -62,6 +74,9 @@ static int fail_send, sent;
 static uint32_t visible;
 static uint16_t ver_regs[6];
 static int ver_regs_seen;
+static int last_len;
+static uint8_t last_func, last_exc;
+static int last_exc_set;
 static int read_exact(int fd, uint8_t *out, size_t n)
 {
     assert(fd == -1);
@@ -70,7 +85,11 @@ static int read_exact(int fd, uint8_t *out, size_t n)
 }
 static int send_exact(int fd, const uint8_t *out, size_t n)
 {
-    assert(fd == -1 && n >= 9 && (out[7] == 3 || out[7] == 0x83));
+    assert(fd == -1 && n >= 9);
+    last_len = (int)n;
+    last_func = out[7];
+    last_exc_set = (n == 9 && (out[7] & 0x80) != 0);
+    last_exc = out[8];
     if (fail_send) return 0;
     if (n == 17) {
         visible = ((uint32_t)out[9] << 24) | ((uint32_t)out[10] << 16) |
@@ -85,40 +104,104 @@ static int send_exact(int fd, const uint8_t *out, size_t n)
     ++sent; return 1;
 }
 """
+
 tail = r"""
-static int check(const char *name, const void *data, size_t n, int fail, uint32_t initial,
-                 uint32_t expected, uint32_t errors, int expected_sent, uint32_t reported)
+static int run_case(const char *name, const void *data, size_t n, int fail,
+                    uint32_t initial, int maintenance,
+                    struct modbus_boot_version bv, int bv_valid, int restore_result,
+                    uint32_t expected, uint32_t errors, int expected_sent,
+                    int expected_factory_calls, int expected_resets,
+                    uint32_t reported, int expected_func, int expected_exc)
 {
     struct modbus_uptime_counters c = { .accepted_requests = initial };
     input = data; remaining = n; fail_send = fail; sent = 0; visible = UINT32_MAX;
+    maintenance_mode = maintenance;
+    boot_version = bv; boot_version_valid = bv_valid;
+    factory_calls = 0; factory_result = restore_result; reset_calls = 0;
+    last_len = 0; last_func = 0; last_exc = 0; last_exc_set = 0;
     serve_client(-1, &c);
-    const bool pass = c.accepted_requests == expected && c.exception_responses == errors &&
-                      sent == expected_sent && visible == reported;
-    printf("%s: %s accepted=%u exceptions=%u sent=%d", name, pass ? "PASS" : "FAIL",
-           (unsigned)c.accepted_requests, (unsigned)c.exception_responses, sent);
-    if (reported != UINT32_MAX) printf(" diagnostic=%u", (unsigned)visible);
-    putchar('\n');
+    bool pass = c.accepted_requests == expected && c.exception_responses == errors &&
+                sent == expected_sent && visible == reported &&
+                factory_calls == expected_factory_calls && reset_calls == expected_resets;
+    if (expected_func >= 0)
+        pass = pass && last_func == (uint8_t)expected_func;
+    if (expected_exc >= 0)
+        pass = pass && last_exc_set && last_exc == (uint8_t)expected_exc;
+    printf("%s: %s accepted=%u exceptions=%u sent=%d factory=%d reset=%d last=0x%02X/exc=%d\n",
+           name, pass ? "PASS" : "FAIL", (unsigned)c.accepted_requests,
+           (unsigned)c.exception_responses, sent, factory_calls, reset_calls,
+           (unsigned)last_func, last_exc_set ? (int)last_exc : -1);
+    if (reported != UINT32_MAX)
+        printf("  diagnostic=%u\n", (unsigned)visible);
     return pass ? 0 : 1;
 }
+
 int main(void)
 {
+    const struct modbus_boot_version modern = {1, 1, 0};
+    const struct modbus_boot_version legacy = {1, 0, 0};
     const uint8_t good[3][12] = {
         {0,1,0,0,0,6,1,3,0,0x42,0,2},  /* uptime */
-        {0,2,0,0,0,6,1,3,3,0x10,0,1},  /* read capability */
+        {0,2,0,0,0,6,1,3,3,0x10,0,1},  /* restart/UART capability read */
         {0,3,0,0,0,6,1,3,3,0x00,0,4}   /* counters */
     };
     const uint8_t invalid_count[] = {0,4,0,0,0,6,1,3,3,0x10,0,2};
+    const uint8_t factory_read[] = {0,5,0,0,0,6,1,3,3,0x11,0,1};
+    const uint8_t factory_write[] = {0,6,0,0,0,6,1,6,3,0x11,0,1};
+    const uint8_t factory_bad_value[] = {0,7,0,0,0,6,1,6,3,0x11,0,2};
+    const uint8_t restart_write[] = {0,8,0,0,0,6,1,6,3,0x10,0,1};
     int failed = 0;
-    failed += check("three reads", good, sizeof good, 0, 0, 3, 0, 3, 3);
-    failed += check("read rejected", invalid_count, sizeof invalid_count, 0, 0, 1, 1, 1, UINT32_MAX);
-    failed += check("exception send fails", invalid_count, sizeof invalid_count, 1, 0, 1, 0, 0, UINT32_MAX);
-    failed += check("normal send fails", good[1], 12, 1, 0, 1, 0, 0, UINT32_MAX);
-    failed += check("short read", good[1], 11, 0, 0, 0, 0, 0, UINT32_MAX);
-    failed += check("counter wraps", good[1], 12, 0, UINT32_MAX, 0, 0, 1, UINT32_MAX);
+
+    failed += run_case("three reads", good, sizeof good, 0, 0, 1, modern, 1, 1,
+                       3, 0, 3, 0, 0, 3, -1, -1);
+    failed += run_case("read rejected", invalid_count, sizeof invalid_count, 0, 0, 1,
+                       modern, 1, 1, 1, 1, 1, 0, 0, UINT32_MAX, 0x83, 3);
+    failed += run_case("exception send fails", invalid_count, sizeof invalid_count, 1, 0, 1,
+                       modern, 1, 1, 1, 0, 0, 0, 0, UINT32_MAX, 0x83, 3);
+    failed += run_case("normal send fails", good[1], 12, 1, 0, 1, modern, 1, 1,
+                       1, 0, 0, 0, 0, UINT32_MAX, 3, -1);
+    failed += run_case("short read", good[1], 11, 0, 0, 1, modern, 1, 1,
+                       0, 0, 0, 0, 0, UINT32_MAX, -1, -1);
+    failed += run_case("counter wraps", good[1], 12, 0, UINT32_MAX, 1, modern, 1, 1,
+                       0, 0, 1, 0, 0, UINT32_MAX, 3, -1);
+
+    /* 0x0311 capability and write dispatch on supported and legacy bootloaders. */
+    failed += run_case("factory capability modern", factory_read, 12, 0, 0, 1,
+                       modern, 1, 1, 1, 0, 1, 0, 0, UINT32_MAX, 3, -1);
+    failed += run_case("factory capability old", factory_read, 12, 0, 0, 1,
+                       legacy, 1, 1, 1, 1, 1, 0, 0, UINT32_MAX, 0x83, 2);
+    failed += run_case("factory capability invalid header", factory_read, 12, 0, 0, 1,
+                       modern, 0, 1, 1, 1, 1, 0, 0, UINT32_MAX, 0x83, 2);
+    failed += run_case("factory write modern", factory_write, 12, 0, 0, 1,
+                       modern, 1, 1, 1, 0, 1, 1, 1, UINT32_MAX, 6, -1);
+    failed += run_case("factory write old", factory_write, 12, 0, 0, 1,
+                       legacy, 1, 1, 1, 1, 1, 0, 0, UINT32_MAX, 0x86, 2);
+    failed += run_case("factory write invalid header", factory_write, 12, 0, 0, 1,
+                       modern, 0, 1, 1, 1, 1, 0, 0, UINT32_MAX, 0x86, 2);
+    failed += run_case("factory write bad value", factory_bad_value, 12, 0, 0, 1,
+                       modern, 1, 1, 1, 1, 1, 0, 0, UINT32_MAX, 0x86, 3);
+    failed += run_case("factory write persistence fail", factory_write, 12, 0, 0, 1,
+                       modern, 1, 0, 1, 1, 1, 1, 0, UINT32_MAX, 0x86, 4);
+    failed += run_case("factory write send fails still resets", factory_write, 12, 1, 0, 1,
+                       modern, 1, 1, 1, 0, 0, 1, 1, UINT32_MAX, 6, -1);
+
+    /* P3-2 destructive commands require the maintenance socket gate. */
+    failed += run_case("factory read non-maintenance", factory_read, 12, 0, 0, 0,
+                       modern, 1, 1, 1, 1, 1, 0, 0, UINT32_MAX, 0x83, 2);
+    failed += run_case("factory write non-maintenance", factory_write, 12, 0, 0, 0,
+                       modern, 1, 1, 1, 1, 1, 0, 0, UINT32_MAX, 0x86, 1);
+    failed += run_case("restart write non-maintenance", restart_write, 12, 0, 0, 0,
+                       modern, 1, 1, 1, 1, 1, 0, 0, UINT32_MAX, 0x86, 1);
+    failed += run_case("restart write maintenance", restart_write, 12, 0, 0, 1,
+                       modern, 1, 1, 1, 0, 1, 0, 1, UINT32_MAX, 6, -1);
+    failed += run_case("restart send fails no reset", restart_write, 12, 1, 0, 1,
+                       modern, 1, 1, 1, 0, 0, 0, 0, UINT32_MAX, 6, -1);
+
     const uint8_t version_req[] = {0,5,0,0,0,6,1,3,0,0x04,0,6};
     ver_regs_seen = 0;
     memset(ver_regs, 0, sizeof ver_regs);
-    const int ver_bad = check("version block", version_req, 12, 0, 0, 1, 0, 1, UINT32_MAX);
+    const int ver_bad = run_case("version block", version_req, 12, 0, 0, 1,
+                                 modern, 0, 1, 1, 0, 1, 0, 0, UINT32_MAX, 3, -1);
     const bool ver_ok = ver_bad == 0 && ver_regs_seen &&
                         ver_regs[0] == 1 && ver_regs[1] == (uint16_t)SW_REVISION &&
                         ver_regs[2] == 0 && ver_regs[3] == 0 &&

@@ -447,9 +447,24 @@ static void test_config_and_versions_on_one_responder(void)
     assert(response[7] == 0x86 && response[8] == 1 && counters.accepted_requests == 4);
 }
 
+static void test_boot_version_threshold(void)
+{
+    const struct modbus_boot_version v100 = {1, 0, 0};
+    const struct modbus_boot_version v109 = {1, 0, 9};
+    const struct modbus_boot_version v110 = {1, 1, 0};
+    const struct modbus_boot_version v200 = {2, 0, 0};
+    assert(!modbus_boot_version_at_least(NULL, 1, 1, 0));
+    assert(!modbus_boot_version_at_least(&v100, 1, 1, 0));
+    assert(!modbus_boot_version_at_least(&v109, 1, 1, 0));
+    assert(modbus_boot_version_at_least(&v110, 1, 1, 0));
+    assert(modbus_boot_version_at_least(&v200, 1, 1, 0));
+    assert(!modbus_boot_version_at_least(&v110, 1, 1, 1));
+}
+
 int main(void)
 {
     test_installed_bootloader_record();
+    test_boot_version_threshold();
     test_version_block();
     test_read_only_config();
     test_bench_config_writer();

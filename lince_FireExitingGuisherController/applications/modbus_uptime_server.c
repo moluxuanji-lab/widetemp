@@ -127,7 +127,11 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
         if (length == 0 ||
             !read_exact(fd, request + MODBUS_TCP_HEADER_SIZE, length - MODBUS_TCP_HEADER_SIZE))
             return;
-        {
+        if (maintenance) {
+            const bool factory_supported = boot_version_valid &&
+                modbus_boot_version_at_least(&boot_version,
+                    BOOT_STATE_MIN_BOOTLOADER_MAJOR, BOOT_STATE_MIN_BOOTLOADER_MINOR,
+                    BOOT_STATE_MIN_BOOTLOADER_PATCH);
             int restart;
             reply_length = wd_restart_reply(request, length, response, &restart);
             if (reply_length != 0) {
@@ -143,22 +147,25 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
                 }
                 continue;
             }
-        }
-        {
             int factory_restore;
             reply_length = wd_factory_restore_reply(request, length, response,
-                boot_state_request_factory_restore, &factory_restore);
+                factory_supported, boot_state_request_factory_restore, &factory_restore);
             if (reply_length != 0) {
+                bool sent;
                 ++counters->accepted_requests;
-                if (!send_exact(fd, response, reply_length))
-                    return;
-                modbus_uptime_response_sent(counters, response, reply_length);
+                sent = send_exact(fd, response, reply_length) != 0;
+                if (sent)
+                    modbus_uptime_response_sent(counters, response, reply_length);
                 if (factory_restore) {
+                    /* The request is already persisted; reset even if the
+                     * response could not be delivered, never leave a stale flag. */
                     rt_kprintf("Factory firmware restore requested by Modbus\n");
                     rt_thread_mdelay(100);
                     rt_hw_cpu_reset();
                     return;
                 }
+                if (!sent)
+                    return;
                 continue;
             }
         }
@@ -221,6 +228,16 @@ static int modbus_uptime_start(void)
     rt_thread_t worker;
     boot_version_valid = modbus_read_boot_version(
         (const uint8_t *)(uintptr_t)0x08000000u, 0x00020000u, &boot_version);
+    if (!boot_version_valid ||
+        !modbus_boot_version_at_least(&boot_version,
+            BOOT_STATE_MIN_BOOTLOADER_MAJOR, BOOT_STATE_MIN_BOOTLOADER_MINOR,
+            BOOT_STATE_MIN_BOOTLOADER_PATCH)) {
+        rt_kprintf("Bootloader version %s; OTA rollback and factory restore require >= v%u.%u.%u\n",
+                   boot_version_valid ? "below minimum" : "unavailable",
+                   (unsigned)BOOT_STATE_MIN_BOOTLOADER_MAJOR,
+                   (unsigned)BOOT_STATE_MIN_BOOTLOADER_MINOR,
+                   (unsigned)BOOT_STATE_MIN_BOOTLOADER_PATCH);
+    }
     last_tick = rt_tick_get();
     elapsed_ticks = last_tick;
     rt_timer_init(&uptime_timer, "mbtime", uptime_sample, RT_NULL, RT_TICK_PER_SECOND,

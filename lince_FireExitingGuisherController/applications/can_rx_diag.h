@@ -19,15 +19,21 @@ static inline bool can_rx_log_due(CanRxDrops *d, rt_tick_t now)
     return false;
 }
 
+static inline void can_rx_drop_increment(uint32_t *counter)
+{
+    if (*counter != UINT32_MAX)
+        ++*counter;
+}
+
 static inline void can_rx_reject(CanRxDrops drops[CAN_PORT_NUM + 1], const CanRxEvt *e)
 {
     unsigned port = (unsigned)e->port;
     const bool known = port < CAN_PORT_NUM;
     CanRxDrops *d = &drops[known ? port : CAN_PORT_NUM];
     if (e->msg.ide != RT_CAN_EXTID || e->msg.rtr != RT_CAN_DTR)
-        ++d->type;
+        can_rx_drop_increment(&d->type);
     else
-        ++d->length;
+        can_rx_drop_increment(&d->length);
     if (can_rx_log_due(d, rt_tick_get())) {
         LOG_W("CAN%u RX reject len=%u ide=%u rtr=%u type=%u length=%u",
               known ? port + 1U : 0U, (unsigned)e->msg.len,
@@ -39,7 +45,7 @@ static inline void can_rx_reject(CanRxDrops drops[CAN_PORT_NUM + 1], const CanRx
 static inline void can_rx_reject_port(CanRxDrops drops[CAN_PORT_NUM + 1], const CanRxEvt *e)
 {
     CanRxDrops *d = &drops[CAN_PORT_NUM];
-    ++d->unknown_port;
+    can_rx_drop_increment(&d->unknown_port);
     if (can_rx_log_due(d, rt_tick_get())) {
         LOG_W("CAN RX reject unknown port=%u len=%u ide=%u rtr=%u unknown=%u",
               (unsigned)e->port, (unsigned)e->msg.len,

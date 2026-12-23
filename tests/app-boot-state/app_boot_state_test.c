@@ -1,0 +1,335 @@
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "boot_state.h"
+#include "fal.h"
+#include "rtthread.h"
+#include "config.h"
+
+#define SYSTEM_SIZE (1024U * 1024U)
+#define HOST_FLASH_SIZE 0x00020000U
+
+static uint8_t system_mem[SYSTEM_SIZE];
+static uint8_t host_flash[HOST_FLASH_SIZE];
+const uint8_t *boot_state_host_flash = host_flash;
+static const struct fal_partition system_part = { "system", SYSTEM_SIZE };
+
+static int fault_op = -1;
+static int fault_slot = -1;
+static int fault_remaining;
+
+static int mutex_fail;
+static int mutex_takes;
+static int mutex_init_fail;
+static int erase_calls;
+static int write_calls;
+static int delay_calls;
+static uint32_t delay_values[8];
+static void (*delay_hook)(uint32_t ms);
+
+static struct rt_thread thread_obj;
+
+rt_err_t rt_mutex_init(struct rt_mutex *mutex, const char *name, rt_uint8_t flag)
+{
+    (void)name;
+    (void)flag;
+    if (mutex_init_fail)
+        return -RT_ERROR;
+    mutex->initialized = 1;
+    mutex->locked = 0;
+    return RT_EOK;
+}
+
+rt_err_t rt_mutex_take(struct rt_mutex *mutex, int32_t timeout)
+{
+    (void)timeout;
+    ++mutex_takes;
+    if (mutex_fail || !mutex->initialized)
+        return -RT_ERROR;
+    assert(!mutex->locked);
+    mutex->locked = 1;
+    return RT_EOK;
+}
+
+rt_err_t rt_mutex_release(struct rt_mutex *mutex)
+{
+    assert(mutex->locked);
+    mutex->locked = 0;
+    return RT_EOK;
+}
+
+rt_thread_t rt_thread_create(const char *name, void (*entry)(void *), void *parameter,
+                             uint32_t stack_size, rt_uint8_t priority, uint32_t tick)
+{
+    (void)name;
+    (void)stack_size;
+    (void)priority;
+    (void)tick;
+    thread_obj.entry = (void *)entry;
+    thread_obj.parameter = parameter;
+    return &thread_obj;
+}
+
+rt_err_t rt_thread_startup(rt_thread_t thread)
+{
+    return thread == &thread_obj ? RT_EOK : -RT_ERROR;
+}
+
+void rt_thread_mdelay(uint32_t ms)
+{
+    if (delay_calls < (int)(sizeof(delay_values) / sizeof(delay_values[0])))
+        delay_values[delay_calls] = ms;
+    ++delay_calls;
+    if (delay_hook != NULL)
+        delay_hook(ms);
+}
+
+static void set_boot_version(const char *version)
+{
+    static const uint8_t anchor[] = {0x56, 0x42, 0x54, 0x57, 0x37, 0x1c, 0xa0, 0xd4,
+                                     0x00, 0x02, 0x00, 0x08};
+    memset(host_flash, 0, sizeof(host_flash));
+    memcpy(host_flash + 392U, anchor, sizeof(anchor));
+    snprintf((char *)host_flash + 512U, 40U, "WTBOOT1:%s", version);
+}
+
+static void reset_env(void)
+{
+    memset(system_mem, 0xFF, sizeof(system_mem));
+    set_boot_version("v1.1.0 2026.12.24");
+    fault_op = -1;
+    fault_slot = -1;
+    fault_remaining = 0;
+    mutex_fail = 0;
+    mutex_init_fail = 0;
+    erase_calls = 0;
+    write_calls = 0;
+    delay_calls = 0;
+    memset(delay_values, 0, sizeof(delay_values));
+    delay_hook = NULL;
+}
+
+static bool fault_hit(int op, uint32_t addr)
+{
+    if (fault_remaining == 0)
+        return false;
+    if (fault_op != -1 && fault_op != op)
+        return false;
+    if (fault_slot >= 0 && (int)(addr / BOOT_STATE_SLOT_SIZE) != fault_slot)
+        return false;
+    if (fault_remaining > 0)
+        --fault_remaining;
+    return true;
+}
+
+const struct fal_partition *fal_partition_find(const char *name)
+{
+    return strcmp(name, "system") == 0 ? &system_part : NULL;
+}
+
+int fal_partition_read(const struct fal_partition *part, uint32_t addr,
+                       uint8_t *buf, size_t size)
+{
+    assert(part == &system_part && addr <= SYSTEM_SIZE && size <= SYSTEM_SIZE - addr);
+    memcpy(buf, system_mem + addr, size);
+    return (int)size;
+}
+
+int fal_partition_write(const struct fal_partition *part, uint32_t addr,
+                        const uint8_t *buf, size_t size)
+{
+    assert(part == &system_part && addr <= SYSTEM_SIZE && size <= SYSTEM_SIZE - addr);
+    if (fault_hit(1, addr))
+        return -1;
+    ++write_calls;
+    memcpy(system_mem + addr, buf, size);
+    return (int)size;
+}
+
+int fal_partition_erase(const struct fal_partition *part, uint32_t addr, size_t size)
+{
+    assert(part == &system_part && addr <= SYSTEM_SIZE && size <= SYSTEM_SIZE - addr);
+    ++erase_calls;
+    if (fault_hit(2, addr))
+        return -1;
+    memset(system_mem + addr, 0xFF, size);
+    return (int)size;
+}
+
+static bool read_current_state(BootState *out)
+{
+    BootState first, second;
+    bool ok_first = boot_state_decode(system_mem, BOOT_STATE_RECORD_SIZE, &first);
+    bool ok_second = boot_state_decode(system_mem + BOOT_STATE_SLOT_SIZE,
+                                       BOOT_STATE_RECORD_SIZE, &second);
+    return boot_state_select_slot(&first, ok_first, &second, ok_second, out, NULL);
+}
+
+static void seed_slot(unsigned slot, const BootState *state)
+{
+    uint8_t record[BOOT_STATE_RECORD_SIZE];
+    boot_state_encode(record, state);
+    memset(system_mem + slot * BOOT_STATE_SLOT_SIZE, 0xFF, BOOT_STATE_SLOT_SIZE);
+    memcpy(system_mem + slot * BOOT_STATE_SLOT_SIZE, record, sizeof(record));
+}
+
+extern const char boot_state_confirm_marker[];
+extern int (*boot_state_init_env_export_ref)(void);
+extern int (*boot_state_confirm_start_app_export_ref)(void);
+
+static void test_marker_and_confirm_flow(void)
+{
+    BootState state;
+
+    reset_env();
+    assert(strcmp(boot_state_confirm_marker, BOOT_STATE_CONFIRM_MARKER) == 0);
+    assert(boot_state_init_env_export_ref() == RT_EOK);
+    assert(boot_state_confirm());
+    assert(read_current_state(&state));
+    assert(state.mode == BOOT_STATE_CONFIRMED && state.trial_count == 0U &&
+           state.generation == 1U);
+    {
+        int writes = write_calls;
+        assert(boot_state_confirm());
+        assert(write_calls == writes);
+        assert(read_current_state(&state) && state.generation == 1U);
+    }
+
+    assert(boot_state_request_factory_restore());
+    assert(read_current_state(&state));
+    assert(state.mode == BOOT_STATE_FACTORY_RESTORE && state.trial_count == 0U);
+    uint32_t restore_gen = state.generation;
+
+    /* A supporting bootloader may have retained the request after I/O failure:
+     * the app must leave it intact and must not confirm over it. */
+    {
+        int writes = write_calls;
+        assert(boot_state_confirm());
+        assert(write_calls == writes);
+        assert(read_current_state(&state));
+        assert(state.mode == BOOT_STATE_FACTORY_RESTORE &&
+               state.generation == restore_gen);
+    }
+
+    /* A stale FACTORY_RESTORE left by an old bootloader is cleared on confirm. */
+    set_boot_version("v1.00 2025.04.28");
+    assert(boot_state_confirm());
+    assert(read_current_state(&state));
+    assert(state.mode == BOOT_STATE_CONFIRMED && state.generation == restore_gen + 1U);
+    set_boot_version("v1.1.0 2026.12.24");
+
+    /* Trial state is confirmed by the application. */
+    reset_env();
+    boot_state_default(&state);
+    boot_state_mark_trial(&state, 0x12345678U, 77U, 2U);
+    state.generation = 9U;
+    seed_slot(0U, &state);
+    assert(boot_state_confirm());
+    assert(read_current_state(&state));
+    assert(state.mode == BOOT_STATE_CONFIRMED && state.trial_count == 0U &&
+           state.image_timestamp == 77U && state.image_crc == 0x12345678U &&
+           state.generation == 10U);
+}
+
+static void test_confirm_retry_fallback_and_errors(void)
+{
+    BootState state;
+
+    /* Transient erase failure is retried once in the same slot. */
+    reset_env();
+    fault_op = 2;
+    fault_slot = 0;
+    fault_remaining = 1;
+    assert(boot_state_confirm());
+    assert(read_current_state(&state) && state.generation == 1U);
+    assert(erase_calls == 2);
+
+    /* Persistent target slot erase failure falls back to the current slot. */
+    reset_env();
+    assert(boot_state_confirm());
+    assert(read_current_state(&state) && state.generation == 1U);
+    fault_op = 2;
+    fault_slot = 1;
+    fault_remaining = -1;
+    assert(boot_state_request_factory_restore());
+    assert(read_current_state(&state));
+    assert(state.mode == BOOT_STATE_FACTORY_RESTORE && state.generation == 2U);
+
+    /* Both slots failing leaves state untouched and reports failure. */
+    set_boot_version("v1.00 2025.04.28");
+    fault_op = 2;
+    fault_slot = -1;
+    fault_remaining = -1;
+    assert(!boot_state_confirm());
+    assert(read_current_state(&state));
+    assert(state.mode == BOOT_STATE_FACTORY_RESTORE && state.generation == 2U);
+    fault_remaining = 0;
+
+    /* Lock failure fails closed without touching storage. */
+    reset_env();
+    mutex_fail = 1;
+    int writes = write_calls;
+    assert(!boot_state_confirm());
+    assert(!boot_state_request_factory_restore());
+    assert(write_calls == writes);
+    mutex_fail = 0;
+    assert(boot_state_confirm());
+}
+
+static void clear_faults_on_retry_delay(uint32_t ms)
+{
+    if (ms == 5000U)
+        fault_remaining = 0;
+}
+
+static void test_thread_retry_loop(void)
+{
+    BootState state;
+
+    reset_env();
+    fault_op = 2;
+    fault_slot = -1;
+    fault_remaining = -1;
+    delay_hook = clear_faults_on_retry_delay;
+    assert(boot_state_confirm_start_app_export_ref() == RT_EOK);
+    assert(thread_obj.entry != NULL);
+    ((void (*)(void *))thread_obj.entry)(thread_obj.parameter);
+    assert(read_current_state(&state));
+    assert(state.mode == BOOT_STATE_CONFIRMED);
+    assert(delay_calls == 2);
+    assert(delay_values[0] == OTA_CONFIRM_DELAY_MS);
+    assert(delay_values[1] == OTA_CONFIRM_RETRY_DELAY_MS);
+}
+
+static void test_corrupt_newest_slot_falls_back(void)
+{
+    BootState state, older;
+
+    reset_env();
+    boot_state_default(&older);
+    boot_state_mark_confirmed_image(&older, 1U, 1U);
+    older.generation = 3U;
+    seed_slot(0U, &older);
+    boot_state_default(&state);
+    boot_state_mark_trial(&state, 2U, 2U, 1U);
+    state.generation = 4U;
+    seed_slot(1U, &state);
+    system_mem[BOOT_STATE_SLOT_SIZE + 20U] ^= 0xFFU;
+    int writes = write_calls;
+    assert(boot_state_confirm());
+    assert(write_calls == writes);
+    assert(read_current_state(&state) && state.generation == 3U &&
+           state.mode == BOOT_STATE_CONFIRMED);
+}
+
+int main(void)
+{
+    test_marker_and_confirm_flow();
+    test_confirm_retry_fallback_and_errors();
+    test_thread_retry_loop();
+    test_corrupt_newest_slot_falls_back();
+    puts("app boot_state passed");
+    return 0;
+}

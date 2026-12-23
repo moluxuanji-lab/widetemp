@@ -195,6 +195,23 @@ static void check_frames(void)
     memcpy(e.msg.data, (uint8_t[]){7, 234, 12, 1, 12, 0, 0, 10}, 8);
     BMS_processRx(&b, &e);
     assert(b.lastRxTick == now && !b.hasChecksumErr && b.unixTime);
+
+    /* Saturation: malformed-frame drop counters never wrap back to zero. */
+    detector_drops[1].length = UINT32_MAX;
+    detector_drops[1].type = UINT32_MAX;
+    detector_drops[CAN_PORT_NUM].unknown_port = UINT32_MAX;
+    e.port = CAN_PORT_2;
+    e.msg.ide = RT_CAN_EXTID;
+    e.msg.rtr = RT_CAN_DTR;
+    e.msg.len = 8;
+    can_rx_reject(detector_drops, &e);
+    assert(detector_drops[1].length == UINT32_MAX);
+    e.msg.ide = 0;
+    can_rx_reject(detector_drops, &e);
+    assert(detector_drops[1].type == UINT32_MAX);
+    e.port = CAN_PORT_ALL;
+    can_rx_reject_port(detector_drops, &e);
+    assert(detector_drops[CAN_PORT_NUM].unknown_port == UINT32_MAX);
 }
 
 int main(void)

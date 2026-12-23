@@ -370,6 +370,7 @@ void ModbusUptimeWidget::startConnection()
     m_detectorPanel->resetReadoutCache();
     m_sessionAddress = target;
     m_restartButton->setTargetAddress(m_sessionAddress.toString());
+    m_factoryRestoreButton->setTargetAddress(m_sessionAddress.toString());
     m_hadConnection = false;
     // One budget per click, including retry waits and the first valid read.
     m_startupDeadline.start(StartupWindowMs);

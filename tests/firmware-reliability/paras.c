@@ -366,6 +366,32 @@ static void check_recover_lock_busy(void)
     assert(boot() == RT_EOK && me->running.reboot_times == 5);
 }
 
+static void check_recover_database_unavailable(void)
+{
+    skip_read = true;
+    assert(boot() != RT_EOK && !me->running_ready);
+    struct running prior = {.run_time = 810, .fault_time = 21, .reboot_times = 7};
+    save(KV_RUNNING_BLOB_NAME, &prior, sizeof(prior));
+    ++me->running.reboot_times;
+    paras_flash_post_running(me);
+    assert(wr_running_dirty && !wr_running_ready);
+
+    test_tick += 10 * RT_TICK_PER_SECOND;
+    bool saved_init = me->db.parent.init_ok;
+    me->db.parent.init_ok = false;
+    reset_logs();
+    assert(!recover_running(me));
+    assert(!wr_running_ready && wr_running_dirty && wr_running.reboot_times == 1);
+    assert(log_count == 1 && strstr(last_log, "database unavailable"));
+    me->db.parent.init_ok = saved_init;
+    skip_read = false;
+    assert(recover_running(me));
+    assert(wr_running_ready && wr_running_dirty);
+    assert(wr_running.reboot_times == 8 && wr_running.run_time == 810);
+    assert(me->running.reboot_times == 1);
+    assert(boot() == RT_EOK && me->running.reboot_times == 7);
+}
+
 static void check_maintenance(void)
 {
     struct setting saved = me->setting, bad;
@@ -659,6 +685,7 @@ int main(void)
     check_boot();
     check_retry();
     check_recover_lock_busy();
+    check_recover_database_unavailable();
     check_replacement();
     check_maintenance();
     check_production();

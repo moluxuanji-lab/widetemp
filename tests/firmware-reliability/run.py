@@ -1,6 +1,7 @@
 """Run the firmware handlers on a host, with no device or network access."""
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -77,3 +78,22 @@ if __name__ == "__main__":
         + section("bms.c", "static inline void BMS_parseTemp(BMS * const me, const uint8_t * const data) {",
                   "\n/*===="),
         [APP / "modbus_detector_telemetry.c", APP / "bms_codec.c"])
+
+    # P3-8: shell configuration persistence must rely on the static shell
+    # priority instead of mutating current_priority at runtime.
+    rtconfig = (FW / "rtconfig.h").read_text(encoding="utf-8", errors="replace")
+    match = re.search(r"^#define\s+FINSH_THREAD_PRIORITY\s+(\d+)", rtconfig, re.M)
+    assert match and int(match.group(1)) == 25, "FINSH_THREAD_PRIORITY must be 25"
+    shell_src = (APP / "paras_shell.c").read_text(encoding="utf-8", errors="replace")
+    for forbidden in ("current_priority", "RT_THREAD_CTRL_CHANGE_PRIORITY", "rt_thread_control"):
+        assert forbidden not in shell_src, f"paras_shell.c must not use {forbidden}"
+    print("shell_priority_config passed", flush=True)
+
+    for base in ("lince_FireExitingGuisherController",
+                 "lince_FireExitingGuisherController-bootloader"):
+        project_dir = HERE.parents[1] / base
+        manifest = (project_dir / "project.uvprojx").read_text(encoding="utf-8", errors="replace")
+        for source in sorted((project_dir / "applications").glob("*.c")):
+            entry = "applications\\" + source.name
+            assert entry in manifest, f"{base}/project.uvprojx missing {entry}"
+    print("keil_project_manifest passed", flush=True)

@@ -3,8 +3,8 @@
 本文记录 `lince_FireExitingGuisherController` 接收路径实际使用的 CAN 帧格式，供
 现场抓包、上位机/工具解析和故障排查对照。控制板 CAN1/CAN2 默认 250 kbps
 （`CAN_DEF_BAUD`），业务帧均使用 29 位扩展帧、数据帧（`RT_CAN_EXTID`、
-`RT_CAN_DTR`）。协议没有在帧内区分总线类型；同一帧可从冗余的 CAN1 或 CAN2
-到达。
+`RT_CAN_DTR`）。协议没有在帧内区分总线类型；探测器应答过滤器注册在 CAN1/CAN2
+两侧（支持冗余接收），BMS 上行过滤器仅注册在 CAN2（见下文）。
 
 ## 探测器（Detector）
 
@@ -36,7 +36,9 @@ ID 定义见 `applications/detector.h`：
 ## BMS（电池管理系统）
 
 ID 定义见 `applications/bms.h`。`BMS_processRx()` 只接收下列两个 ID 的上行帧；
-控制器另有发往 BMS 的状态上传帧。
+BMS 过滤器仅在 CAN2 注册（`BMS_registerCan()` 中 `port = CAN_PORT_2`），因此 CAN1
+上的 BMS 帧不会进入 `BMS_processRx()`，也不会增加 `bms_drops`；控制器另有发往
+BMS 的状态上传帧，同样通过 CAN2 发送。
 
 ### BMS 上行（BMS → 控制器）
 

@@ -4,6 +4,7 @@
 #include "modbusuptimewidget.h"
 #include "../network_settings/readonly_ini_fixture.h"
 #include <QTemporaryDir>
+#include <functional>
 #include <memory>
 
 #include <QLabel>
@@ -36,6 +37,44 @@ QMessageBox *confirmation(DeviceRestartButton &button)
 QMessageBox *confirmation(DeviceFactoryRestoreButton &button)
 {
     return button.findChild<QMessageBox *>(QStringLiteral("deviceFactoryRestoreConfirmation"));
+}
+
+void startFactoryServer(QTcpServer &server, int &writes,
+                        std::function<void(QTcpSocket *, const QByteArray &)> onFactoryWrite)
+{
+    QObject::connect(&server, &QTcpServer::newConnection, &server,
+                     [&server, &writes, onFactoryWrite] {
+        auto *socket = server.nextPendingConnection();
+        auto pending = std::make_shared<QByteArray>();
+        QObject::connect(socket, &QTcpSocket::readyRead, socket,
+                         [socket, pending, &writes, onFactoryWrite] {
+            pending->append(socket->readAll());
+            while (pending->size() >= 12) {
+                const QByteArray frame = pending->left(12);
+                pending->remove(0, 12);
+                const auto operation = frame.mid(7, 5).toHex();
+                if (operation == "0300420002")
+                    socket->write(frame.left(2) + QByteArray::fromHex("000000070103040000002a"));
+                else if (operation == "0300400004")
+                    socket->write(frame.left(2) + QByteArray::fromHex("0000000b010308800080000000002a"));
+                else if (operation == "0300040006")
+                    socket->write(frame.left(2) + QByteArray::fromHex("00000003018302"));
+                else if (operation == "030080002a") {
+                    QByteArray payload(DetectorTelemetry::PayloadBytes, '\0');
+                    payload[1] = 1;
+                    payload[3] = 8;
+                    socket->write(frame.left(2) + QByteArray::fromHex("00000057010354") + payload);
+                } else if (operation == "0303100001") {
+                    socket->write(frame.left(2) + QByteArray::fromHex("000000050103020001"));
+                } else if (operation == "0303110001") {
+                    socket->write(frame.left(2) + QByteArray::fromHex("000000050103020001"));
+                } else if (operation == "0603110001") {
+                    ++writes;
+                    onFactoryWrite(socket, frame);
+                }
+            }
+        });
+    });
 }
 }
 
@@ -421,6 +460,7 @@ private slots:
         factory->click();
         QPointer<QMessageBox> dialog = confirmation(*factory);
         QVERIFY(dialog && dialog->isVisible());
+        QVERIFY(dialog->text().contains(QStringLiteral("127.0.0.1")));
         QCOMPARE(dialog->defaultButton(), qobject_cast<QPushButton *>(dialog->button(QMessageBox::Cancel)));
         dialog->button(QMessageBox::Cancel)->click();
         QTRY_VERIFY(!dialog);
@@ -483,6 +523,83 @@ private slots:
         QVERIFY(!factory->isEnabled());
         factory->click();
         QVERIFY(confirmation(*factory) == nullptr);
+    }
+
+    void factoryRestoreRejectionRestoresIdleState()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        int writes = 0;
+        startFactoryServer(server, writes, [](QTcpSocket *socket, const QByteArray &frame) {
+            socket->write(frame.left(2) + QByteArray::fromHex("00000003018604"));
+        });
+        ModbusUptimeWidget page(nullptr, QHostAddress::LocalHost, server.serverPort());
+        page.show();
+        auto *factory = page.findChild<DeviceFactoryRestoreButton *>();
+        auto *connectButton = page.findChild<QPushButton *>("modbusUptimeConnect");
+        auto *state = page.findChild<QLabel *>("modbusUptimeState");
+        QVERIFY(factory && connectButton && state);
+        connectButton->click();
+        QTRY_VERIFY(factory->isEnabled());
+        factory->click();
+        auto *dialog = confirmation(*factory);
+        QVERIFY(dialog && dialog->text().contains(QStringLiteral("127.0.0.1")));
+        dialog->button(QMessageBox::Ok)->click();
+        QTRY_COMPARE(writes, 1);
+        QTRY_VERIFY(state->text().contains(QStringLiteral("设备拒绝恢复出厂固件请求")));
+        QVERIFY(!connectButton->isEnabled()); /* rejection keeps the active session */
+        QVERIFY(!factory->isEnabled());
+    }
+
+    void factoryRestoreDisconnectReportsUncertainResult()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        int writes = 0;
+        startFactoryServer(server, writes, [](QTcpSocket *socket, const QByteArray &) {
+            socket->disconnectFromHost();
+        });
+        ModbusUptimeWidget page(nullptr, QHostAddress::LocalHost, server.serverPort());
+        page.show();
+        auto *factory = page.findChild<DeviceFactoryRestoreButton *>();
+        auto *connectButton = page.findChild<QPushButton *>("modbusUptimeConnect");
+        auto *state = page.findChild<QLabel *>("modbusUptimeState");
+        QVERIFY(factory && connectButton && state);
+        connectButton->click();
+        QTRY_VERIFY(factory->isEnabled());
+        factory->click();
+        auto *dialog = confirmation(*factory);
+        QVERIFY(dialog);
+        dialog->button(QMessageBox::Ok)->click();
+        QTRY_COMPARE(writes, 1);
+        QTRY_VERIFY(state->text().contains(QStringLiteral("恢复出厂固件结果未确认")));
+        QVERIFY(connectButton->isEnabled());
+        QVERIFY(!factory->isEnabled());
+    }
+
+    void factoryRestoreTimeoutReportsUncertainResult()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        int writes = 0;
+        startFactoryServer(server, writes, [](QTcpSocket *, const QByteArray &) {});
+        ModbusUptimeWidget page(nullptr, QHostAddress::LocalHost, server.serverPort());
+        page.show();
+        auto *factory = page.findChild<DeviceFactoryRestoreButton *>();
+        auto *connectButton = page.findChild<QPushButton *>("modbusUptimeConnect");
+        auto *state = page.findChild<QLabel *>("modbusUptimeState");
+        QVERIFY(factory && connectButton && state);
+        connectButton->click();
+        QTRY_VERIFY(factory->isEnabled());
+        factory->click();
+        auto *dialog = confirmation(*factory);
+        QVERIFY(dialog);
+        dialog->button(QMessageBox::Ok)->click();
+        QTRY_COMPARE(writes, 1);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            state->text().contains(QStringLiteral("未收到恢复出厂固件应答")), 6000);
+        QVERIFY(connectButton->isEnabled());
+        QVERIFY(!factory->isEnabled());
     }
 };
 

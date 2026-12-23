@@ -120,18 +120,10 @@ static void paras(int argc, char **argv)
     const char *cmd = argv[1];
     const bool reset = !rt_strcmp(cmd, "reset");
     if ((reset && argc == 2) || (!rt_strcmp(cmd, "set") && argc == 4)) {
-        /* FlashDB compaction can take many seconds. Run it at the storage
-         * thread priority so lower-priority AOs keep draining their queues
-         * instead of overflowing while the shell thread is busy. */
-        rt_thread_t self = rt_thread_self();
-        rt_uint8_t saved_prio = self != RT_NULL ? self->current_priority : 0U;
-        rt_uint8_t storage_prio = (rt_uint8_t)FLASH_MODBUS_THREAD_PRIORITY;
-        if (self != RT_NULL && saved_prio < storage_prio)
-            rt_thread_control(self, RT_THREAD_CTRL_CHANGE_PRIORITY, &storage_prio);
+        /* tshell runs at FINSH_THREAD_PRIORITY (25) in rtconfig.h so long
+         * FlashDB compaction cannot starve lower-priority AOs. */
         const ConfigStoreResult result = reset ? shell_update(true, RT_NULL, RT_NULL)
                                                : shell_update(false, argv[2], argv[3]);
-        if (self != RT_NULL && saved_prio < storage_prio)
-            rt_thread_control(self, RT_THREAD_CTRL_CHANGE_PRIORITY, &saved_prio);
         if (result == CONFIG_STORE_OK)
             rt_kprintf(reset ? "Defaults saved; record and history reset posted.\n"
                              : "Configuration saved; live update posted.\n");

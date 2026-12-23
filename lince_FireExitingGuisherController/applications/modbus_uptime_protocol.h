@@ -80,6 +80,10 @@ struct modbus_boot_version {
 int modbus_read_boot_version(const uint8_t *flash, size_t size,
                              struct modbus_boot_version *version);
 
+/* Compare a decoded Bootloader version against a minimum requirement. */
+int modbus_boot_version_at_least(const struct modbus_boot_version *version,
+                                 uint16_t major, uint16_t minor, uint16_t patch);
+
 size_t modbus_versioned_reply(const uint8_t *request, size_t request_size,
                               uint32_t uptime_seconds, uint16_t application_version,
                               const struct modbus_boot_version *boot,

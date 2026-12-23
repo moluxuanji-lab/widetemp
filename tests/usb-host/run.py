@@ -35,6 +35,8 @@ def extract_boot_rtconfig(rtconfig_path):
         if not m:
             raise RuntimeError(f"Missing {name} in {rtconfig_path}")
         lines.append(f'#define {name} "{m.group(1)}"')
+    m = re.search(r"^#define\s+QLZ_COMPRESSION_LEVEL\s+([123])\b", text, re.M)
+    lines.append(f"#define QLZ_COMPRESSION_LEVEL {m.group(1) if m else 1}")
     return "\n".join(lines) + "\n"
 
 
@@ -57,6 +59,9 @@ with tempfile.TemporaryDirectory() as tmp:
         extract_boot_rtconfig(BOOT / "rtconfig.h"), encoding="utf-8")
     (work / "boot_macros.inc").write_text(
         extract_app_ota_macros(BOOT / "applications/app_ota.c"), encoding="utf-8")
+    # Minimal host stubs required by the vendored qboot/QuickLZ headers.
+    (work / "rtconfig.h").write_text("/* host stub for package headers */\n", encoding="utf-8")
+    (work / "fal_cfg.h").write_text("/* host stub for qboot.h */\n", encoding="utf-8")
     (work / "storage.inc").write_text(
         section(BOOT / "applications/app_ota.c", "static rt_err_t fw_load(", "static void jump_to_app_or_reset(")
         + section(APP / "applications/logxfer.c", "static ml_bool check_is_mounted(", "static int write_all("),
@@ -67,14 +72,30 @@ with tempfile.TemporaryDirectory() as tmp:
         encoding="utf-8")
 
     policy_src = BOOT / "applications/boot_ota_policy.c"
+    qboot_inc = BOOT / "packages/qboot-latest/inc"
+    quicklz_inc = BOOT / "packages/quicklz-latest"
     builds = (
         ("driver", [HERE / "driver.c"], []),
         ("storage", [HERE / "storage.c", policy_src], ["-DBOOT_OTA_HOST_TEST"]),
         ("boot_ota", [HERE / "boot_ota.c", policy_src], ["-DBOOT_OTA_HOST_TEST"]),
         ("boot_ota_nonroot", [HERE / "boot_ota.c", policy_src],
          ["-DBOOT_OTA_HOST_TEST", '-DUDISK_MOUNTPOINT="/usb"']),
-        ("boot_state", [HERE / "boot_state.c", BOOT / "applications/boot_state.c", policy_src],
-         ["-DBOOT_STATE_HOST_TEST", "-include", str(work / "boot_rtconfig_host.h"), "-I", str(HERE)]),
+        ("boot_state",
+         [HERE / "boot_state.c", BOOT / "applications/boot_state.c",
+          BOOT / "applications/boot_image_check.c", policy_src,
+          BOOT / "packages/qboot-latest/src/qboot_quicklz.c",
+          BOOT / "packages/quicklz-latest/quicklz.c"],
+         ["-DBOOT_STATE_HOST_TEST", "-DQBOOT_USING_QUICKLZ",
+          "-include", str(work / "boot_rtconfig_host.h"), "-I", str(HERE),
+          "-I", str(qboot_inc), "-I", str(quicklz_inc)]),
+        ("app_boot_state",
+         [HERE.parent / "app-boot-state/app_boot_state_test.c",
+          APP / "applications/boot_state.c",
+          APP / "applications/modbus_uptime_protocol.c",
+          APP / "applications/modbus_detector_telemetry.c"],
+         ["-DBOOT_STATE_HOST_TEST",
+          "-I", str(HERE.parent / "app-boot-state/stub"),
+          "-I", str(APP / "applications")]),
     )
     for name, sources, extra_flags in builds:
         exe = work / (name + ".exe")

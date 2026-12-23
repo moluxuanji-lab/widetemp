@@ -325,4 +325,12 @@ typedef uint8_t ml_enum;            /* 枚举类型 */
 #define OTA_CONFIRM_THREAD_TICK         10U
 #endif
 
+#ifndef OTA_CONFIRM_RETRY_ATTEMPTS
+#define OTA_CONFIRM_RETRY_ATTEMPTS      3U          /* 确认写入失败后的总尝试次数 */
+#endif
+
+#ifndef OTA_CONFIRM_RETRY_DELAY_MS
+#define OTA_CONFIRM_RETRY_DELAY_MS      5000U       /* 两次确认写入尝试间隔（ms） */
+#endif
+
 #endif /* __CONFIG_H */

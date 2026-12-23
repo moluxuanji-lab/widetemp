@@ -528,7 +528,14 @@ int fw_from_udisk(void)
         return -RT_ERROR;
     }
 
-    const bool restore_queued = boot_state_prepare_boot();
+    const boot_prepare_result_t prepare = boot_state_prepare_boot();
+    if (prepare == BOOT_PREPARE_FAIL_CLOSED)
+    {
+        LOG_E("Boot state preparation failed closed; blocking firmware release");
+        jump_to_app_or_reset("Boot state preparation failed closed");
+        return -RT_ERROR;
+    }
+    const bool restore_queued = prepare == BOOT_PREPARE_RESTORE_QUEUED;
     if (!restore_queued)
     {
         if (wait_for_udisk_mount() == RT_EOK)
@@ -580,7 +587,12 @@ int fw_from_udisk(void)
                   UDISK_MOUNTPOINT,
                   (unsigned long)UDISK_MOUNT_RETRY_MAX * UDISK_MOUNT_RETRY_DELAY_MS);
         }
-        boot_state_note_download();
+        if (!boot_state_note_download())
+        {
+            LOG_E("Cannot persist pending firmware trial; blocking firmware release");
+            jump_to_app_or_reset("Boot state persistence failed");
+            return -RT_ERROR;
+        }
     }
     else
     {
