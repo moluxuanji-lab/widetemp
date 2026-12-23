@@ -151,6 +151,31 @@ ConfigStoreResult config_store_load_present(const ConfigStoreSlots *slots, Confi
 
 ConfigStoreResult config_store_save(const ConfigStoreSlots *slots, const ConfigStore *next)
 {
+    return config_store_save_guarded(slots, next, NULL);
+}
+
+bool config_store_record_generation(const uint8_t record[CONFIG_STORE_RECORD_SIZE], uint32_t *generation)
+{
+    if (!record || !generation || !valid_record(record))
+        return false;
+    *generation = get32(record + 2);
+    return true;
+}
+
+bool config_store_record_matches(const uint8_t record[CONFIG_STORE_RECORD_SIZE],
+                                 uint32_t generation, const ConfigStore *expected)
+{
+    uint32_t actual;
+    if (!expected || !config_store_record_generation(record, &actual) || actual != generation)
+        return false;
+    uint8_t words[2 * CONFIG_STORE_FIELDS];
+    encode_words(words, expected);
+    return memcmp(record + 6, words, sizeof(words)) == 0;
+}
+
+ConfigStoreResult config_store_save_guarded(const ConfigStoreSlots *slots, const ConfigStore *next,
+                                            ConfigStoreCache *cache)
+{
     if (!config_store_valid(next))
         return CONFIG_STORE_INVALID;
     uint8_t records[2][CONFIG_STORE_RECORD_SIZE];
@@ -159,12 +184,26 @@ ConfigStoreResult config_store_save(const ConfigStoreSlots *slots, const ConfigS
         return CONFIG_STORE_IO_ERROR;
 
     uint8_t encoded[CONFIG_STORE_RECORD_SIZE];
+    if (cache) {
+        /* Check the SAME snapshot used to select a target and take the no-op
+         * fast path. A temporarily missing active key must not make an older
+         * slot look current or allow the active key to be overwritten. */
+        if (cache->result != CONFIG_STORE_OK || cache->persisted != (active != 2))
+            return CONFIG_STORE_IO_ERROR;
+        if (cache->persisted) {
+            encode_words(encoded + 6, &cache->value);
+            if (memcmp(encoded + 6, records[active] + 6, 18) != 0)
+                return CONFIG_STORE_IO_ERROR;
+        }
+    }
     encode_words(encoded + 6, next);
     if (active != 2 && memcmp(encoded + 6, records[active] + 6, 18) == 0)
         return CONFIG_STORE_OK;
     put16(encoded, SCHEMA);
     put32(encoded + 2, active == 2 ? 0 : get32(records[active] + 2) + 1);
     put32(encoded + PAYLOAD_END, checksum(encoded, PAYLOAD_END));
+    if (cache)
+        cache->next_generation = get32(encoded + 2);
     const unsigned target = active == 2 ? 0 : 1 - (unsigned)active;
     if (!slots->write(slots->context, target, encoded) ||
         slots->read(slots->context, target, records[target]) != 1 ||
@@ -212,10 +251,41 @@ size_t config_store_reply(const uint8_t *r, size_t n, ConfigStoreRead read,
     return 9;
 }
 
+bool config_store_double_read(ConfigStoreRawRead reader, void *context,
+                              void *out, void *scratch, size_t length)
+{
+    if (!reader || !out || !scratch || out == scratch || length == 0)
+        return false;
+    memset(out, 0xa5, length);
+    memset(scratch, 0x5a, length);
+    if (!reader(context, out, length) || !reader(context, scratch, length))
+        return false;
+    return memcmp(out, scratch, length) == 0;
+}
+
+bool config_store_is_all_ff(const void *buffer, size_t length)
+{
+    if (!buffer || length == 0)
+        return false;
+    const uint8_t *bytes = buffer;
+    for (size_t i = 0; i < length; ++i) {
+        if (bytes[i] != 0xffu)
+            return false;
+    }
+    return true;
+}
+
 void config_store_cache_seed(ConfigStoreCache *cache, ConfigStoreResult result, bool present,
                              const ConfigStore *stored, const ConfigStore *fallback)
 {
     const ConfigStore *candidate = present ? stored : fallback;
+    cache->verify_pending = false;
+    memset(&cache->pending_value, 0, sizeof(cache->pending_value));
+    cache->storage_suspect = false;
+    cache->verify_mask = 0;
+    cache->persisted = present;
+    cache->peer_conflict = false;
+    cache->next_generation = 0;
     cache->result = result;
     if (result == CONFIG_STORE_OK && config_store_valid(candidate))
         cache->value = *candidate;
@@ -232,8 +302,20 @@ ConfigStoreResult config_store_cache_read(const ConfigStoreCache *cache, ConfigS
 
 void config_store_cache_commit(ConfigStoreCache *cache, ConfigStoreResult result, const ConfigStore *value)
 {
-    if (result == CONFIG_STORE_OK && config_store_valid(value)) {
+    if (result == CONFIG_STORE_IO_ERROR) {
+        /* The write may already be durable even if its verification read failed. */
+        cache->result = CONFIG_STORE_IO_ERROR;
+        cache->verify_pending = config_store_valid(value);
+        if (cache->verify_pending)
+            cache->pending_value = *value;
+        cache->verify_mask = 0;
+        cache->storage_suspect = false;
+    } else if (result == CONFIG_STORE_OK && config_store_valid(value)) {
         cache->value = *value;
+        cache->persisted = true;
         cache->result = CONFIG_STORE_OK;
+        cache->verify_pending = false;
+        cache->storage_suspect = false;
+        cache->verify_mask = 0;
     }
 }

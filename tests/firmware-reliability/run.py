@@ -23,13 +23,14 @@ def section(file, start, end):
     return f'#line {line} "{file}"\n'.encode() + src[first:last] + b"\n"
 
 
-def run(name, source, dependencies):
+def run(name, source, dependencies, extra_flags=()):
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp)
         (work / (name + ".inc")).write_bytes(source)
         exe = work / (name + ".exe")
         subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-Wall", "-Wextra",
                         "-Werror=implicit-function-declaration", "-Wno-unused-parameter",
+                        *extra_flags,
                         "-I", work, "-I", HERE, "-I", APP, "-I", FDB / "inc",
                         HERE / (name + ".c"), *dependencies, "-o", exe], check=True)
         subprocess.run([exe], cwd=work, check=True, timeout=20)
@@ -37,6 +38,17 @@ def run(name, source, dependencies):
 
 
 if __name__ == "__main__":
+    sfud = "../rt-thread/components/drivers/spi/sfud/"
+    storage_src = (
+        section("../board/ports/drv_sram.c", "#ifdef RT_USING_MEMHEAP_AS_HEAP\nstatic struct rt_memheap",
+                "static SRAM_HandleTypeDef")
+        + section("../board/ports/spi_flash_init.c", "static sfud_err (*bus_wr)", "static int rt_hw_spi_flash_init")
+        + section(sfud + "inc/sfud_def.h", "#define SFUD_RETRY_PROCESS", "/* software version")
+        + section(sfud + "src/sfud.c", "static sfud_err wait_busy(const sfud_flash *flash) {",
+                  "static void make_address_byte_array")
+    )
+    run("storage", storage_src, [], ["-DBSP_SRAM_HEAP_RESERVE=8192", "-DRT_ALIGN_SIZE=8"])
+    run("storage", storage_src, [], ["-DBSP_SRAM_HEAP_RESERVE=0", "-DRT_ALIGN_SIZE=8"])
     run("pvd", section("../board/ports/drv_sram.c", "void PVD_IRQHandler(", "\n#endif"), [])
     run("paras",
         section("paras.c", "static enum { SETTING_LEGACY", "static rt_thread_t paras_flash_th")
@@ -45,9 +57,10 @@ if __name__ == "__main__":
         + section("paras.c", "static QState paras_active(Paras *me, QEvt const * const e) {",
                   "void Paras_ctor(")
         + section("paras.c", "static rt_err_t read_legacy_at_boot", "INIT_ENV_EXPORT")
-        + section("paras.c", "static bool parse_setting_word(", "static void paras(int argc"),
+        + section("paras_shell.c", "static bool parse_setting_word(", "static void paras(int argc"),
         [APP / "config_store.c", APP / "config_store_flashdb.c",
-         *(FDB / "src" / f"fdb{part}.c" for part in ("", "_kvdb", "_utils", "_file"))])
+         *(FDB / "src" / f"fdb{part}.c" for part in ("", "_kvdb", "_utils", "_file"))],
+        ["-Wl,--wrap=fdb_kv_set_blob", "-Wl,--wrap=fdb_blob_read"])
     run("can",
         section("canbus.c", "typedef struct {\n    rt_device_t dev;", "static const char *can_dev_names")
         + section("canbus.c", "static CanCbEvt const can_cb_evt", "static QState Canbus_initial")

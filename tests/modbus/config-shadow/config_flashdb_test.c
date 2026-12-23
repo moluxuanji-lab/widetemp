@@ -1,22 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#define _POSIX_C_SOURCE 200809L
-#include "config_store_flashdb.h"
-#undef NDEBUG
-#include <assert.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
-static void open_db(struct fdb_kvdb *db, const char *path)
-{
-    bool file = true;
-    uint32_t sector = 4096, size = 16384;
-    memset(db, 0, sizeof(*db));
-    fdb_kvdb_control(db, FDB_KVDB_CTRL_SET_SEC_SIZE, &sector);
-    fdb_kvdb_control(db, FDB_KVDB_CTRL_SET_MAX_SIZE, &size);
-    fdb_kvdb_control(db, FDB_KVDB_CTRL_SET_FILE_MODE, &file);
-    assert(fdb_kvdb_init(db, "params", path, NULL, NULL) == FDB_NO_ERR);
-}
+#include "config_flashdb_test_common.h"
 
 static fdb_kvdb_t protocol_db;
 static ConfigStoreResult read_production(ConfigStore *out)
@@ -29,10 +12,65 @@ static ConfigStoreResult write_production(const ConfigStore *next)
     return config_store_flashdb_save_domain(protocol_db, CONFIG_STORE_FLASHDB_PRODUCTION, next);
 }
 
+static void test_production_cache_recheck(void)
+{
+    char dir[] = "widetemp-cache-XXXXXX";
+    assert(make_test_dir(dir));
+    struct fdb_kvdb db;
+    open_db(&db, dir);
+    ConfigStore a = config_store_default, b = a, out;
+    b.brightness = 15;
+    ConfigStoreCache cache;
+    config_store_cache_seed(&cache, CONFIG_STORE_OK, false, NULL, &a);
+    config_store_cache_commit(&cache, CONFIG_STORE_IO_ERROR, &b);
+    out = b;
+    assert(config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_IO_ERROR);
+    assert(cache.verify_pending && out.brightness == 15); /* No target: no boot fallback. */
+
+    /* A write reached the inactive slot, then its verification read failed. */
+    assert(config_store_flashdb_save_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &a) == CONFIG_STORE_OK);
+    config_store_cache_seed(&cache, CONFIG_STORE_OK, true, &a, NULL);
+    config_store_cache_commit(&cache, CONFIG_STORE_IO_ERROR, &b);
+    cache.verify_mask = 2;
+    cache.next_generation = 1;
+    assert(config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_IO_ERROR);
+    assert(config_store_flashdb_write_production(&db, &cache, &b) == CONFIG_STORE_IO_ERROR);
+    assert(cache.verify_pending); /* Only old A visible: never confirm it as the new result. */
+    assert(config_store_flashdb_save_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &b) == CONFIG_STORE_OK);
+    out = a;
+    assert(config_store_flashdb_read_production(NULL, &cache, &out) == CONFIG_STORE_IO_ERROR);
+    assert(cache.verify_pending && out.brightness == a.brightness);
+    assert(config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_OK);
+    assert(!cache.verify_pending && out.brightness == 15);
+    assert(config_store_flashdb_read_production(NULL, &cache, &out) == CONFIG_STORE_OK);
+    assert(out.brightness == 15); /* Confirmed reads do not need storage. */
+
+    struct fdb_blob blob;
+    uint8_t corrupt[CONFIG_STORE_RECORD_SIZE] = {0};
+    assert(fdb_kv_set_blob(&db, "cfg_v1_1", fdb_blob_make(&blob, corrupt, sizeof(corrupt))) == FDB_NO_ERR);
+    config_store_cache_commit(&cache, CONFIG_STORE_IO_ERROR, &b);
+    cache.verify_mask = 2;
+    assert(config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_IO_ERROR);
+    assert(cache.verify_pending && out.brightness == b.brightness);
+    /* A separate boot-time load may still recover the older slot. */
+    assert(config_store_flashdb_load_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out, NULL)
+           == CONFIG_STORE_OK && out.brightness == a.brightness);
+    assert(fdb_kv_set_blob(&db, "cfg_v1_0", fdb_blob_make(&blob, corrupt, sizeof(corrupt))) == FDB_NO_ERR);
+    out = b;
+    assert(config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_IO_ERROR);
+    assert(cache.verify_pending && out.brightness == 15); /* Neither slot is valid. */
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+    remove_db(dir);
+}
+
 int main(void)
 {
-    char dir[] = "/tmp/widetemp-fdb-XXXXXX";
-    assert(mkdtemp(dir));
+#ifdef _WIN32
+    assert(_set_fmode(_O_BINARY) == 0);
+#endif
+    test_production_cache_recheck();
+    char dir[] = "widetemp-fdb-XXXXXX";
+    assert(make_test_dir(dir));
     struct fdb_kvdb db = {0};
     ConfigStore a = config_store_default, b = a, out = {0};
     struct fdb_blob legacy;
@@ -123,11 +161,6 @@ int main(void)
                                            &present, &both_invalid) == CONFIG_STORE_IO_ERROR);
     assert(!both_invalid);
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
-    for (unsigned i = 0; i < 4; ++i) {
-        char path[128];
-        snprintf(path, sizeof(path), "%s/params.fdb.%u", dir, i);
-        (void)unlink(path);
-    }
-    assert(rmdir(dir) == 0);
+    remove_db(dir);
     puts("whole configuration persisted through vendored FlashDB and reopened");
 }

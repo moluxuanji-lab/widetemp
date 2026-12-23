@@ -425,6 +425,11 @@
               <FilePath>applications\paras.c</FilePath>
             </File>
             <File>
+              <FileName>paras_shell.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>applications\paras_shell.c</FilePath>
+            </File>
+            <File>
               <FileName>config_store.c</FileName>
               <FileType>1</FileType>
               <FilePath>applications\config_store.c</FilePath>

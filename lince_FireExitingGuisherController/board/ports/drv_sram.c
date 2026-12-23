@@ -54,6 +54,30 @@ static void sram_arm_voltage_reset(void)
 
 #ifdef RT_USING_MEMHEAP_AS_HEAP
 static struct rt_memheap system_heap;
+#if defined(RT_USING_MEMHEAP_AUTO_BINDING) && BSP_SRAM_HEAP_RESERVE > 0
+static rt_bool_t sram_ready;
+#ifdef __ARMCC_VERSION
+#define __real__memheap_alloc $Super$$_memheap_alloc
+#define __wrap__memheap_alloc $Sub$$_memheap_alloc
+#endif
+void *__real__memheap_alloc(struct rt_memheap *heap, rt_size_t size);
+
+/* Called under the system allocator lock. Leave split/alignment slack.
+ * The original allocator retains fallback and in-place realloc semantics. */
+void *__wrap__memheap_alloc(struct rt_memheap *heap, rt_size_t size)
+{
+    const rt_size_t margin = BSP_SRAM_HEAP_RESERVE + RT_ALIGN(sizeof(struct rt_memheap_item), RT_ALIGN_SIZE)
+                           + 2 * RT_ALIGN(12, RT_ALIGN_SIZE) + RT_ALIGN_SIZE;
+    if (sram_ready && heap != &system_heap &&
+        (heap->available_size <= margin || size > heap->available_size - margin))
+    {
+        void *ptr = rt_memheap_alloc(&system_heap, size);
+        if (ptr)
+            return ptr;
+    }
+    return __real__memheap_alloc(heap, size);
+}
+#endif
 #endif
 
 static SRAM_HandleTypeDef hsram;
@@ -114,7 +138,10 @@ static int rt_hw_sram_init(void) {
         rt_kprintf("sram init success, mapped at 0x%X, size is %d bytes, data width is %d.\n", SRAM_BANK_ADDR, SRAM_SIZE, SRAM_DATA_WIDTH);
 #ifdef RT_USING_MEMHEAP_AS_HEAP
         /* If RT_USING_MEMHEAP_AS_HEAP is enabled, SRAM is initialized to the heap */
-        rt_memheap_init(&system_heap, "sram", (void *)SRAM_BANK_ADDR, SRAM_SIZE);
+        result = rt_memheap_init(&system_heap, "sram", (void *)SRAM_BANK_ADDR, SRAM_SIZE);
+#if defined(RT_USING_MEMHEAP_AUTO_BINDING) && BSP_SRAM_HEAP_RESERVE > 0
+        sram_ready = result == RT_EOK;
+#endif
 #endif
     }
 

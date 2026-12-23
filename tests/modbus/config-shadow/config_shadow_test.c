@@ -171,14 +171,66 @@ static void test_cached_config_reads(void)
         assert(READ_CACHED() == 27 && out[26] == active.brightness);
     ConfigStore pending = active;
     pending.brightness = 8;
-    config_store_cache_commit(&snapshot, CONFIG_STORE_IO_ERROR, &pending);
+    config_store_cache_commit(&snapshot, CONFIG_STORE_INVALID, &pending);
+    config_store_cache_commit(&snapshot, CONFIG_STORE_BUSY, &pending);
     assert(READ_CACHED() == 27 && out[26] == active.brightness);
+    config_store_cache_commit(&snapshot, CONFIG_STORE_IO_ERROR, &pending);
+    assert(READ_CACHED() == 9 && out[7] == 0x83 && out[8] == 4);
+    assert(snapshot.verify_pending);
     config_store_cache_commit(&snapshot, CONFIG_STORE_OK, &pending);
+    assert(!snapshot.verify_pending);
     assert(READ_CACHED() == 27 && out[26] == pending.brightness && active.brightness == 7);
     config_store_cache_seed(&snapshot, CONFIG_STORE_OK, true, &pending, &active);
     assert(READ_CACHED() == 27 && out[26] == pending.brightness);
     assert(unexpected_writes == 0);
 #undef READ_CACHED
+}
+
+static void test_guarded_cache_slot_mismatch(void)
+{
+    Storage s = { .write_count = CONFIG_STORE_RECORD_SIZE };
+    memset(s.slots, 0xff, sizeof(s.slots));
+    const ConfigStoreSlots storage = { &s, read_record, write_record };
+    ConfigStore a = config_store_default, b = a;
+    b.brightness = 15;
+    ConfigStoreCache cache;
+
+    /* Direction 1: cache claims persisted, but both storage slots are erased/invalid. */
+    config_store_cache_seed(&cache, CONFIG_STORE_OK, true, &a, NULL);
+    assert(config_store_save_guarded(&storage, &b, &cache) == CONFIG_STORE_IO_ERROR);
+    assert(s.writes == 0);
+
+    /* Direction 2: cache claims unpersisted, but one valid slot exists in storage. */
+    assert(config_store_save(&storage, &a) == CONFIG_STORE_OK);
+    const unsigned writes_before = s.writes;
+    config_store_cache_seed(&cache, CONFIG_STORE_OK, false, NULL, &a);
+    assert(config_store_save_guarded(&storage, &b, &cache) == CONFIG_STORE_IO_ERROR);
+    assert(s.writes == writes_before);
+}
+
+static unsigned raw_read_calls;
+static bool fake_raw_read(void *ctx, void *buf, size_t len)
+{
+    (void)ctx;
+    ++raw_read_calls;
+    memset(buf, 0x33, len);
+    return true;
+}
+
+static void test_double_read_and_seed_hygiene(void)
+{
+    uint8_t a[8], b[8];
+    raw_read_calls = 0;
+    assert(!config_store_double_read(fake_raw_read, NULL, a, a, sizeof(a)));
+    assert(raw_read_calls == 0); /* Aliasing out == scratch must be rejected before reading. */
+    assert(config_store_double_read(fake_raw_read, NULL, a, b, sizeof(a)));
+    assert(raw_read_calls == 2);
+
+    ConfigStoreCache cache;
+    memset(&cache, 0xaa, sizeof(cache));
+    config_store_cache_seed(&cache, CONFIG_STORE_OK, false, NULL, &config_store_default);
+    const ConfigStore zero = {0};
+    assert(memcmp(&cache.pending_value, &zero, sizeof(zero)) == 0);
 }
 
 int main(void)
@@ -187,5 +239,7 @@ int main(void)
     test_cached_config_reads();
     test_whole_bench_reply();
     test_storage();
+    test_guarded_cache_slot_mismatch();
+    test_double_read_and_seed_hygiene();
     puts("whole configuration host model passed");
 }

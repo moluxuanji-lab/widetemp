@@ -14,6 +14,16 @@ menu "Onboard Peripheral Drivers"
         select BSP_USING_FMC
         default n
 		
+    config BSP_SRAM_HEAP_RESERVE
+        int "Prefer external SRAM below this internal free space (bytes)"
+        depends on BSP_USING_SRAM && RT_USING_MEMHEAP_AUTO_BINDING && RT_USING_MEMHEAP_AS_HEAP
+        range 0 32768
+        default 8192
+        help
+            Soft reserve for ordinary allocations. Internal memory remains
+            available before SRAM init or if external allocation fails.
+            Set to zero for the original internal-first policy.
+
     config BSP_SRAM_PVD_RESET
         bool "Reset on low VDD before continuing with external SRAM"
         depends on BSP_USING_SRAM && SOC_STM32F407ZE

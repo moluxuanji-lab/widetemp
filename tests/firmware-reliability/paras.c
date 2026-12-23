@@ -4,18 +4,22 @@
 #include "host.h"
 #include "led.h"
 #include "config_store_flashdb.h"
+#include "paras_internal.h"
 
 struct rt_mutex { bool held; };
 typedef struct rt_mutex *rt_mutex_t;
 static struct rt_mutex snapshots;
-static unsigned posts, publications;
-static bool fail_setting_write, skip_read;
+static unsigned posts, publications, live_requests;
+static bool fail_setting_write, skip_read, skip_read_after_write;
+static unsigned blob_reads;
 static unsigned fail_running, attempts;
 static void (*during_failure)(void);
 static jmp_buf idle;
 typedef int32_t rt_int32_t;
 enum { RT_TICK_PER_SECOND = 1000, RT_ETIMEOUT = 20 };
-#define rt_tick_get() 42U
+static uint32_t test_tick = 10000U;
+#define rt_tick_get() test_tick
+#define rt_tick_from_millisecond(ms) ((uint32_t)(ms))
 static int receive(int wait, unsigned *flags)
 {
     if (posts) {
@@ -39,7 +43,10 @@ static int take(rt_mutex_t lock, int wait)
     return RT_EOK;
 }
 
-static fdb_err_t write_blob(fdb_kvdb_t db, const char *key, fdb_blob_t blob)
+extern fdb_err_t __real_fdb_kv_set_blob(fdb_kvdb_t db, const char *key, fdb_blob_t blob);
+extern size_t __real_fdb_blob_read(fdb_db_t db, fdb_blob_t blob);
+
+fdb_err_t __wrap_fdb_kv_set_blob(fdb_kvdb_t db, const char *key, fdb_blob_t blob)
 {
     assert(!snapshots.held);
     if (!strcmp(key, "kv_blob_running")) {
@@ -53,7 +60,19 @@ static fdb_err_t write_blob(fdb_kvdb_t db, const char *key, fdb_blob_t blob)
     }
     if (fail_setting_write && strcmp(key, "kv_blob_setting") == 0)
         return FDB_WRITE_ERR;
-    return fdb_kv_set_blob(db, key, blob);
+    const fdb_err_t err = __real_fdb_kv_set_blob(db, key, blob);
+    if (err == FDB_NO_ERR && skip_read_after_write &&
+        (!strcmp(key, "cfg_v1_0") || !strcmp(key, "cfg_v1_1"))) {
+        skip_read = true;
+        skip_read_after_write = false;
+    }
+    return err;
+}
+
+size_t __wrap_fdb_blob_read(fdb_db_t db, fdb_blob_t blob)
+{
+    ++blob_reads;
+    return skip_read ? blob->size : __real_fdb_blob_read(db, blob);
 }
 
 #define RT_WAITING_FOREVER (-1)
@@ -76,9 +95,6 @@ static fdb_err_t write_blob(fdb_kvdb_t db, const char *key, fdb_blob_t blob)
 static void dispatch_live(QActive *ao, QEvt const *e);
 #define QACTIVE_POST(ao, e, sender) dispatch_live(ao, e)
 #define PARAS_PART_NAME "."
-#define fdb_kv_set_blob write_blob
-/* Simulate a port reporting success without transferring any bytes. */
-#define fdb_blob_read(db, blob) (skip_read ? (blob)->size : fdb_blob_read(db, blob))
 #include "paras.inc"
 
 static Paras *const me = &paras_inst;
@@ -86,6 +102,7 @@ static void dispatch_live(QActive *ao, QEvt const *e)
 {
     assert(ao == AO_Paras && (e->sig == PARAS_SET_REQ_SIG || e->sig == PARAS_RESET_SIG));
     assert(production_db_lock.held);
+    ++live_requests;
     paras_active(me, e);
 }
 
@@ -99,7 +116,7 @@ static int boot(void)
     fdb_kvdb_control(&me->db, FDB_KVDB_CTRL_SET_SEC_SIZE, &sector);
     fdb_kvdb_control(&me->db, FDB_KVDB_CTRL_SET_MAX_SIZE, &size);
     fdb_kvdb_control(&me->db, FDB_KVDB_CTRL_SET_FILE_MODE, &file);
-    posts = publications = 0;
+    posts = publications = live_requests = 0;
     int status = db_paras_init();
     if (!me->db.parent.init_ok) {
         fputs("FlashDB was not initialized with RT_ASSERT disabled\n", stderr);
@@ -314,6 +331,189 @@ static void check_production(void)
     assert(!posts && !publications && me->setting.node == 'A');
 }
 
+/* Start in recovery with both slots damaged, as left by check_production.
+ * Model an uncertain first save whose committed record becomes visible later. */
+static void check_delayed_confirmation(void)
+{
+    ConfigStore next = config_store_default, out;
+    next.brightness = 8;
+    me->super.prio = 1;
+    me->running.run_time = 456;
+    assert(setting_source == SETTING_RECOVERY && !production_config_cache.persisted);
+    config_store_cache_commit(&production_config_cache, CONFIG_STORE_IO_ERROR, &next);
+    production_config_cache.verify_mask = 1;
+    assert(paras_production_config_read(&out) == CONFIG_STORE_IO_ERROR);
+    assert(paras_production_config_write(&next) == CONFIG_STORE_IO_ERROR);
+    assert(!live_requests && !posts && !publications && setting_source == SETTING_RECOVERY);
+
+    assert(config_store_flashdb_save_domain(&me->db, CONFIG_STORE_FLASHDB_PRODUCTION, &next)
+           == CONFIG_STORE_OK);
+    test_tick += 1000U;
+    assert(paras_production_config_read(&out) == CONFIG_STORE_OK && out.brightness == 8);
+    assert(setting_source == SETTING_PRODUCTION && me->setting.bright == 8);
+    assert(paras_production_config_read(&out) == CONFIG_STORE_OK && out.brightness == 8);
+    assert(live_requests == 1 && publications == 1 && !posts && me->running.run_time == 456);
+    assert(shell_update(false, "bright", "9") == CONFIG_STORE_OK);
+    assert(boot() == RT_EOK && me->setting.bright == 9);
+}
+
+/* Gaps #1, #6, #9, #22 & Residual Risk #15 cooldown. */
+static void check_pending_end_to_end_and_cooldown(void)
+{
+    assert(boot() == RT_EOK && setting_source == SETTING_PRODUCTION);
+    me->super.prio = 1;
+    me->running.run_time = 777;
+    ConfigStore out;
+
+    /* Gap #6 & Risk #15: uncertain FC16 -> cooldown skips SPI -> late FC03 confirms once. */
+    const uint8_t fc16[] = {
+        0, 1, 0, 0, 0, 25, 1, 16, 1, 0x10, 0, 9, 18,
+        0, 'A', 1, 44, 0, 80, 0, 120, 0, 0, 0, 0, 0, 0, 0, 1, 0, 21
+    };
+    const uint8_t fc03[] = {0, 2, 0, 0, 0, 6, 1, 3, 1, 0x10, 0, 9};
+    uint8_t reply[CONFIG_STORE_REPLY_CAPACITY];
+    test_tick = 20000U;
+    skip_read_after_write = true;
+    live_requests = posts = publications = 0;
+    assert(config_store_reply(fc16, sizeof(fc16), paras_production_config_read,
+                              paras_production_config_write, reply) == 9);
+    assert(reply[7] == 0x90 && reply[8] == 4);
+    assert(production_config_cache.verify_pending && !live_requests && !posts);
+
+    /* Gap #9: shell_update set/reset must reject while verify_pending is true. */
+    assert(shell_update(false, "bright", "30") == CONFIG_STORE_IO_ERROR);
+    assert(shell_update(true, NULL, NULL) == CONFIG_STORE_IO_ERROR);
+
+    /* Risk #15: first FC03 after failed FC16 checks FlashDB immediately and arms
+     * cooldown; immediate repeated FC03 within 1000 ms skips FlashDB read. */
+    blob_reads = 0;
+    assert(config_store_reply(fc03, sizeof(fc03), paras_production_config_read,
+                              paras_production_config_write, reply) == 9);
+    assert(reply[7] == 0x83 && reply[8] == 4 && blob_reads > 0);
+    blob_reads = 0;
+    assert(config_store_reply(fc03, sizeof(fc03), paras_production_config_read,
+                              paras_production_config_write, reply) == 9);
+    assert(reply[7] == 0x83 && reply[8] == 4 && blob_reads == 0);
+
+    /* After cooldown expires and fault clears, FC03 confirms and publishes once. */
+    skip_read = false;
+    test_tick += 1000U;
+    assert(config_store_reply(fc03, sizeof(fc03), paras_production_config_read,
+                              paras_production_config_write, reply) == sizeof(reply));
+    assert(blob_reads > 0 && reply[26] == 21 && !production_config_cache.verify_pending);
+    assert(live_requests == 1 && publications == 1 && !posts && me->setting.bright == 21);
+
+    /* Gap #1: pending paras reset must apply defaults once WITHOUT replaying reset event. */
+    skip_read_after_write = true;
+    live_requests = posts = publications = 0;
+    assert(shell_update(true, NULL, NULL) == CONFIG_STORE_IO_ERROR);
+    assert(production_config_cache.verify_pending && !live_requests && !posts);
+    skip_read = false;
+    assert(paras_production_config_read(&out) == CONFIG_STORE_OK && out.brightness == 7);
+    assert(live_requests == 1 && publications == 1 && posts == 0 && me->running.run_time == 777);
+
+    /* Gap #22: uncertain legacy-replacement write revokes allow_full_replacement. */
+    struct setting bad;
+    memset(&bad, 0xff, sizeof(bad));
+    save(KV_SETTING_BLOB_NAME, &bad, sizeof(bad));
+    assert(fdb_kv_del(&me->db, "cfg_v1_0") == FDB_NO_ERR);
+    assert(fdb_kv_del(&me->db, "cfg_v1_1") == FDB_NO_ERR);
+    save(KV_FIRST_NAME, "1", 1);
+    assert(boot() != RT_EOK && allow_full_replacement);
+    ConfigStore rep = config_store_default;
+    rep.brightness = 13;
+    test_tick += 1000U;
+    skip_read_after_write = true;
+    assert(paras_production_config_write(&rep) == CONFIG_STORE_IO_ERROR);
+    assert(production_config_cache.verify_pending && !allow_full_replacement);
+    assert(paras_production_config_write(&rep) == CONFIG_STORE_IO_ERROR);
+    skip_read = false;
+    assert(boot() != RT_EOK && setting_source == SETTING_PRODUCTION && me->setting.bright == 13);
+}
+
+/* B7 host part: verify paras_get_status_snapshot() NULL guard, lock-busy guard,
+ * and full field copy without changing production lock semantics. */
+static void check_status_snapshot(void)
+{
+    ParasStatusSnapshot snap;
+    assert(!paras_get_status_snapshot(NULL));
+    snapshots.held = true;
+    assert(!paras_get_status_snapshot(&snap));
+    snapshots.held = false;
+
+    strncpy(me->record.name, "UnitCtrl", sizeof(me->record.name));
+    strncpy(me->record.local, "Rack-B", sizeof(me->record.local));
+    wr_running.run_time = 12345;
+    wr_running.fault_time = 678;
+    wr_running.reboot_times = 99;
+    wr_running_ready = true;
+    me->setting.node = 'B';
+    me->setting.cabinet_id = 2;
+    me->setting.bright = 44;
+    me->setting.smokepre = 350;
+    me->setting.tempWarn = 75;
+    me->setting.tempAlarm = 115;
+    me->setting.detector_mask = 0x55;
+    me->setting.bms_mask = 1;
+
+    memset(&snap, 0, sizeof(snap));
+    assert(paras_get_status_snapshot(&snap));
+    assert(strcmp(snap.name, "UnitCtrl") == 0 && strcmp(snap.local, "Rack-B") == 0);
+    assert(snap.run_time == 12345 && snap.fault_time == 678 && snap.reboot_times == 99);
+    assert(snap.running_ready && snap.node == 'B' && snap.cabinet_id == 2 && snap.bright == 44);
+    assert(snap.smokepre == 350 && snap.tempWarn == 75 && snap.tempAlarm == 115);
+    assert(snap.detector_mask == 0x55 && snap.bms_mask == 1);
+}
+
+/* B8: cover storage_suspect cooldown branch in paras_production_config_read(). */
+static void check_storage_suspect_cooldown(void)
+{
+    assert(boot() != RT_EOK && setting_source == SETTING_PRODUCTION);
+    ConfigStore out;
+    ConfigStore next = config_store_default;
+    next.brightness = 27;
+    test_tick = 30000U;
+    live_requests = 0;
+
+    /* Put cache in storage_suspect state via a rejected write precondition
+     * (verify_mask == 0) while active storage is temporarily inconsistent. */
+    uint8_t saved_rec[CONFIG_STORE_RECORD_SIZE];
+    struct fdb_blob blob;
+    assert(fdb_kv_get_blob(&me->db, "cfg_v1_0",
+                           fdb_blob_make(&blob, saved_rec, sizeof(saved_rec))) == sizeof(saved_rec));
+    assert(fdb_kv_del(&me->db, "cfg_v1_0") == FDB_NO_ERR);
+    assert(paras_production_config_write(&next) == CONFIG_STORE_IO_ERROR);
+    assert(!production_config_cache.verify_pending && production_config_cache.storage_suspect);
+
+    /* 1st FC03 hits FlashDB, fails, and arms the 1000 ms cooldown. */
+    blob_reads = 0;
+    assert(paras_production_config_read(&out) == CONFIG_STORE_IO_ERROR);
+    assert(blob_reads == 0 || production_config_cache.storage_suspect);
+    /* Re-read immediately after setting suspect with a corrupt slot present so
+     * FlashDB actually calls fdb_blob_read on the first recheck. */
+    uint8_t corrupt[CONFIG_STORE_RECORD_SIZE] = {0};
+    assert(__real_fdb_kv_set_blob(&me->db, "cfg_v1_0",
+                                  fdb_blob_make(&blob, corrupt, sizeof(corrupt))) == FDB_NO_ERR);
+    test_tick += 1000U;
+    blob_reads = 0;
+    assert(paras_production_config_read(&out) == CONFIG_STORE_IO_ERROR);
+    assert(blob_reads > 0 && production_config_cache.storage_suspect);
+
+    /* Immediate 2nd read at the same tick must skip FlashDB completely. */
+    blob_reads = 0;
+    assert(paras_production_config_read(&out) == CONFIG_STORE_IO_ERROR);
+    assert(blob_reads == 0 && production_config_cache.storage_suspect);
+
+    /* Restore original record; after cooldown expires, read clears suspect
+     * without publishing a new live apply event. */
+    assert(__real_fdb_kv_set_blob(&me->db, "cfg_v1_0",
+                                  fdb_blob_make(&blob, saved_rec, sizeof(saved_rec))) == FDB_NO_ERR);
+    test_tick += 1000U;
+    blob_reads = 0;
+    assert(paras_production_config_read(&out) == CONFIG_STORE_OK && out.brightness == 13);
+    assert(blob_reads > 0 && !production_config_cache.storage_suspect && live_requests == 0);
+}
+
 int main(void)
 {
 #ifdef _WIN32
@@ -325,6 +525,10 @@ int main(void)
     check_replacement();
     check_maintenance();
     check_production();
+    check_delayed_confirmation();
+    check_pending_end_to_end_and_cooldown();
+    check_status_snapshot();
+    check_storage_suspect_cooldown();
     assert(!snapshots.held && !production_db_lock.held);
     assert(fdb_kvdb_deinit(&me->db) == FDB_NO_ERR);
 }

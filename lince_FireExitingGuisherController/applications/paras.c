@@ -23,6 +23,7 @@ Q_DEFINE_THIS_FILE
 #define DBG_LVL     DBG_INFO
 #include <rtdbg.h>
 #include "config_store_flashdb.h"
+#include "paras_internal.h"
 /* Startup selects SETTING_LEGACY, SETTING_PRODUCTION, or SETTING_RECOVERY;
  * a successful maintenance write switches to SETTING_PRODUCTION for live apply. */
 static enum { SETTING_LEGACY, SETTING_PRODUCTION, SETTING_RECOVERY } setting_source;
@@ -31,6 +32,9 @@ static bool production_config_ready;
 /* Only a verified empty production domain may replace damaged legacy settings. */
 static bool allow_full_replacement;
 static ConfigStoreCache production_config_cache = { .result = CONFIG_STORE_IO_ERROR };
+#define PRODUCTION_RECHECK_COOLDOWN_MS 1000
+static rt_tick_t recheck_fail_tick;
+static bool recheck_cooldown_active;
 
 /* ========================= KV keys ========================= */
 #define KV_FIRST_NAME                   "kv_first"
@@ -89,10 +93,23 @@ static rt_err_t fdb_write_kv_blob(Paras *me, const char *key, const void *buf, s
    return RT_EOK;
 }
 
+typedef struct {
+    fdb_db_t db;
+    const struct fdb_kv *kv;
+} LegacyBlobReadCtx;
+
+static bool read_legacy_blob_raw(void *ctx, void *buf, size_t len)
+{
+    const LegacyBlobReadCtx *r = ctx;
+    struct fdb_blob blob;
+    fdb_blob_make(&blob, buf, len);
+    fdb_kv_to_blob((fdb_kv_t)r->kv, &blob);
+    return fdb_blob_read(r->db, &blob) == len;
+}
+
 static rt_err_t fdb_read_kv_blob(Paras *me, const char *key, void *buf, size_t len)
 {
     struct fdb_kv kv = {0};
-    struct fdb_blob blob;
     union { struct record record; struct running running; struct setting setting; } check;
 
     if (!fdb_kv_get_obj(&me->db, key, &kv))
@@ -106,22 +123,13 @@ static rt_err_t fdb_read_kv_blob(Paras *me, const char *key, void *buf, size_t l
     /* The SFUD port can report the requested length without filling buf.
      * Two independent fills disagree on untouched bytes. Never turn them
      * into a running baseline or authorize a default replacement. */
-    rt_memset(buf, 0xA5, len);
-    rt_memset(&check, 0x5A, len);
-    fdb_blob_make(&blob, buf, len);
-    fdb_kv_to_blob(&kv, &blob);
-    if (fdb_blob_read((fdb_db_t)&me->db, &blob) != len)
-        return -RT_EIO;
-    fdb_blob_make(&blob, &check, len);
-    fdb_kv_to_blob(&kv, &blob);
-    if (fdb_blob_read((fdb_db_t)&me->db, &blob) != len || rt_memcmp(buf, &check, len) != 0)
+    LegacyBlobReadCtx ctx = { (fdb_db_t)&me->db, &kv };
+    if (!config_store_double_read(read_legacy_blob_raw, &ctx, buf, &check, len))
         return -RT_EIO;
     /* A failed SPI transfer may also have pre-filled BOTH copies with FF. */
-    for (size_t i = 0; i < len; ++i) {
-        if (((const unsigned char *)buf)[i] != 0xFFu)
-            return RT_EOK;
-    }
-    return -RT_EINVAL; /* all FF, never a usable baseline */
+    if (config_store_is_all_ff(buf, len))
+        return -RT_EINVAL; /* all FF, never a usable baseline */
+    return RT_EOK;
 }
 
 static rt_err_t fdb_write_verified(Paras *me, const char *key, const void *buf,
@@ -136,17 +144,6 @@ static rt_err_t fdb_write_verified(Paras *me, const char *key, const void *buf,
     return RT_EOK;
 }
 
-
-ConfigStoreResult paras_production_config_read(ConfigStore *out)
-{
-    if (!production_config_ready)
-        return CONFIG_STORE_IO_ERROR;
-    if (rt_mutex_take(&production_db_lock, 0) != RT_EOK)
-        return CONFIG_STORE_BUSY;
-    const ConfigStoreResult result = config_store_cache_read(&production_config_cache, out);
-    rt_mutex_release(&production_db_lock);
-    return result;
-}
 
 static void setting_from_config_store(struct setting *dst, const ConfigStore *src)
 {
@@ -173,21 +170,8 @@ static void config_store_from_setting(ConfigStore *dst, const struct setting *sr
     dst->brightness = src->bright;
 }
 
-/* Both writers serialize persistence, cache publication and event order.
- * The AO never performs database I/O on its 1 KiB stack. */
-static ConfigStoreResult save_config_locked(const ConfigStore *next, bool reset)
+static void publish_config_locked(const ConfigStore *next, bool reset)
 {
-    if (!config_store_valid(next))
-        return CONFIG_STORE_INVALID;
-    if (production_config_cache.result != CONFIG_STORE_OK && !allow_full_replacement)
-        return production_config_cache.result;
-
-    const ConfigStoreResult result = config_store_flashdb_save_domain(
-        &paras_inst.db, CONFIG_STORE_FLASHDB_PRODUCTION, next);
-    if (result != CONFIG_STORE_OK)
-        return result;
-    config_store_cache_commit(&production_config_cache, result, next);
-    allow_full_replacement = false;
     setting_source = SETTING_PRODUCTION;
 
     if (!AO_Paras->prio) {
@@ -202,6 +186,67 @@ static ConfigStoreResult save_config_locked(const ConfigStore *next, bool reset)
         evt->reply_to = RT_NULL;
         QACTIVE_POST(AO_Paras, &evt->super, RT_NULL);
     }
+}
+
+ConfigStoreResult paras_production_config_read(ConfigStore *out)
+{
+    if (!production_config_ready)
+        return CONFIG_STORE_IO_ERROR;
+    if (rt_mutex_take(&production_db_lock, 0) != RT_EOK)
+        return CONFIG_STORE_BUSY;
+    const bool pending = production_config_cache.verify_pending;
+    const bool suspect = production_config_cache.storage_suspect;
+    if ((pending || suspect) && recheck_cooldown_active &&
+        (rt_tick_t)(rt_tick_get() - recheck_fail_tick) <
+            rt_tick_from_millisecond(PRODUCTION_RECHECK_COOLDOWN_MS)) {
+        rt_mutex_release(&production_db_lock);
+        return CONFIG_STORE_IO_ERROR;
+    }
+    const ConfigStoreResult result = config_store_flashdb_read_production(
+        &paras_inst.db, &production_config_cache, out);
+    if (pending || suspect) {
+        if (result == CONFIG_STORE_OK) {
+            recheck_cooldown_active = false;
+        } else if (result == CONFIG_STORE_IO_ERROR) {
+            recheck_fail_tick = rt_tick_get();
+            recheck_cooldown_active = true;
+        }
+    }
+    /* A late confirmation applies the settings once. Never replay a
+     * maintenance reset of records and running statistics from FC03. */
+    if (pending && result == CONFIG_STORE_OK)
+        publish_config_locked(out, false);
+    rt_mutex_release(&production_db_lock);
+    return result;
+}
+
+/* Both writers serialize persistence, cache publication and event order.
+ * The AO never performs database I/O on its 1 KiB stack. */
+static ConfigStoreResult save_config_locked(const ConfigStore *next, bool reset)
+{
+    if (!config_store_valid(next))
+        return CONFIG_STORE_INVALID;
+    if (production_config_cache.result != CONFIG_STORE_OK && !allow_full_replacement)
+        return production_config_cache.result;
+
+    recheck_cooldown_active = false;
+    /* Legacy recovery may replace an empty database. Do not publish the
+     * temporary seed, and revoke replacement on an uncertain write. */
+    ConfigStoreCache replacement;
+    ConfigStoreCache *cache = &production_config_cache;
+    if (allow_full_replacement) {
+        config_store_cache_seed(&replacement, CONFIG_STORE_OK, false, NULL, next);
+        cache = &replacement;
+    }
+    const ConfigStoreResult result = config_store_flashdb_write_production(
+        &paras_inst.db, cache, next);
+    if (allow_full_replacement && (result == CONFIG_STORE_OK || cache->verify_pending)) {
+        production_config_cache = replacement;
+        allow_full_replacement = false;
+    }
+    if (result != CONFIG_STORE_OK)
+        return result;
+    publish_config_locked(next, reset);
     return CONFIG_STORE_OK;
 }
 
@@ -829,6 +874,8 @@ int db_paras_init(void) {
     const ConfigStoreResult cache_status = status == CONFIG_STORE_OK && !present && !both_invalid && legacy_status != RT_EOK
         ? CONFIG_STORE_IO_ERROR : status;
     config_store_cache_seed(&production_config_cache, cache_status, present, &stored, &active);
+    recheck_cooldown_active = false;
+    recheck_fail_tick = 0;
     production_config_ready = true;
     wr_record   = me->record;
     wr_running  = me->running;
@@ -837,108 +884,33 @@ int db_paras_init(void) {
     
     return legacy_status;
 }
-INIT_ENV_EXPORT(db_paras_init);
 
-/*==========================================================================*/
-/* MSH 调试命令 */
-/*==========================================================================*/
-#define PARAS_USING_MSH
-#if defined(FINSH_USING_MSH) && defined(PARAS_USING_MSH)
-
-/* 格式化时间：分钟 -> "Xd HH:MM" */
-static void fmt_time(rt_uint64_t mins, char *buf, size_t len) {
-    rt_uint32_t d = (rt_uint32_t)(mins / 1440);
-    rt_uint32_t h = (rt_uint32_t)((mins % 1440) / 60);
-    rt_uint32_t m = (rt_uint32_t)(mins % 60);
-    rt_snprintf(buf, len, "%ud%02u:%02u", (unsigned)d, (unsigned)h, (unsigned)m);
-}
-
-static void paras_cmd_status(Paras *me) {
-   char run_str[16], flt_str[16];
-   if (paras_wlock == RT_NULL || rt_mutex_take(paras_wlock, 0) != RT_EOK) {
-       rt_kprintf("Paras snapshot unavailable\n");
-       return;
-   }
-   const struct running snapshot = wr_running;
-   const bool ready = wr_running_ready;
-   rt_mutex_release(paras_wlock);
-   if (!ready)
-       rt_kprintf("Running history unavailable; counters are this boot only.\n");
-   fmt_time(snapshot.run_time, run_str, sizeof(run_str));
-   fmt_time(snapshot.fault_time, flt_str, sizeof(flt_str));
-   
-   rt_uint32_t rate = (snapshot.run_time > 0) ?
-       (rt_uint32_t)((snapshot.fault_time * 10000ULL) / snapshot.run_time) : 0;
-   
-   rt_kprintf("\n[Paras] %s @ %s\n", me->record.name, me->record.local);
-   rt_kprintf("Node:%c Cab:%u Reboot:%u Bright:%u%%\n",
-              me->setting.node ? (char)me->setting.node : '?',
-              (unsigned)me->setting.cabinet_id,
-              (unsigned)snapshot.reboot_times,
-              (unsigned)me->setting.bright);
-   rt_kprintf("Run:%-10s Flt:%-10s Rate:%u.%02u%%\n",
-              run_str, flt_str,
-              (unsigned)(rate/100), (unsigned)(rate%100));
-   rt_kprintf("Smoke:%-4u Warn:%-3uC Alarm:%-3uC\n",
-              (unsigned)me->setting.smokepre,
-              (unsigned)me->setting.tempWarn,
-              (unsigned)me->setting.tempAlarm);
-   rt_kprintf("Det:0x%08X Bms:0x%08X\n",
-              (unsigned)me->setting.detector_mask,
-              (unsigned)me->setting.bms_mask);
-}
-
-/* Accept decimal and 0x-prefixed values. Reject overflow before narrowing. */
-static bool parse_setting_word(const char *text, uint16_t *out)
+bool paras_get_status_snapshot(ParasStatusSnapshot *out)
 {
-    unsigned base = 10, value = 0;
-    if (text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
-        base = 16;
-        text += 2;
-    }
-    if (!*text)
+    if (!out || paras_wlock == RT_NULL || rt_mutex_take(paras_wlock, 0) != RT_EOK)
         return false;
-    for (; *text; ++text) {
-        unsigned digit;
-        if (*text >= '0' && *text <= '9')
-            digit = *text - '0';
-        else if (*text >= 'A' && *text <= 'F')
-            digit = *text - 'A' + 10;
-        else if (*text >= 'a' && *text <= 'f')
-            digit = *text - 'a' + 10;
-        else
-            return false;
-        if (digit >= base || value > (UINT16_MAX - digit) / base)
-            return false;
-        value = value * base + digit;
-    }
-    *out = (uint16_t)value;
+    const struct running snapshot = wr_running;
+    const bool ready = wr_running_ready;
+    rt_mutex_release(paras_wlock);
+    rt_memcpy(out->name, paras_inst.record.name, sizeof(out->name));
+    rt_memcpy(out->local, paras_inst.record.local, sizeof(out->local));
+    out->run_time = snapshot.run_time;
+    out->fault_time = snapshot.fault_time;
+    out->reboot_times = snapshot.reboot_times;
+    out->running_ready = ready;
+    out->node = paras_inst.setting.node;
+    out->cabinet_id = paras_inst.setting.cabinet_id;
+    out->bright = paras_inst.setting.bright;
+    out->smokepre = paras_inst.setting.smokepre;
+    out->tempWarn = paras_inst.setting.tempWarn;
+    out->tempAlarm = paras_inst.setting.tempAlarm;
+    out->detector_mask = paras_inst.setting.detector_mask;
+    out->bms_mask = paras_inst.setting.bms_mask;
     return true;
 }
 
-static bool edit_setting(ConfigStore *cfg, const char *key, const char *text)
-{
-    if (!rt_strcmp(key, "node")) {
-        if (!*text || text[1])
-            return false;
-        cfg->node = *text == 'a' ? 'A' : *text == 'b' ? 'B' : (uint8_t)*text;
-        return cfg->node == 'A' || cfg->node == 'B';
-    }
-    uint16_t value;
-    if (!parse_setting_word(text, &value))
-        return false;
-    if (!rt_strcmp(key, "smoke"))        cfg->smoke = value;
-    else if (!rt_strcmp(key, "warn"))    cfg->warn = value;
-    else if (!rt_strcmp(key, "alarm"))   cfg->alarm = value;
-    else if (!rt_strcmp(key, "dmask"))   cfg->mask_lo = value;
-    else if (!rt_strcmp(key, "bmask"))   cfg->bms_mask = value;
-    else if (!rt_strcmp(key, "bright"))  cfg->brightness = value;
-    else if (!rt_strcmp(key, "cabinet")) cfg->cabinet = value;
-    else return false;
-    return true;
-}
-
-static ConfigStoreResult shell_update(bool reset, const char *key, const char *text)
+ConfigStoreResult paras_shell_commit(bool reset, ParasConfigEditFn edit,
+                                     const char *key, const char *text)
 {
     if (!production_config_ready || !AO_Paras->prio)
         return CONFIG_STORE_IO_ERROR;
@@ -953,7 +925,7 @@ static ConfigStoreResult shell_update(bool reset, const char *key, const char *t
         result = CONFIG_STORE_IO_ERROR;
     else if (!reset) {
         result = config_store_cache_read(&production_config_cache, &next);
-        if (result == CONFIG_STORE_OK && !edit_setting(&next, key, text))
+        if (result == CONFIG_STORE_OK && (!edit || !edit(&next, key, text)))
             result = CONFIG_STORE_INVALID;
     }
     if (result == CONFIG_STORE_OK)
@@ -961,40 +933,4 @@ static ConfigStoreResult shell_update(bool reset, const char *key, const char *t
     rt_mutex_release(&production_db_lock);
     return result;
 }
-
-static void paras(int argc, char **argv) {
-    Paras *me = &paras_inst;
-
-    if (argc < 2) {
-        paras_cmd_status(me);
-        return;
-    }
-
-    const char *cmd = argv[1];
-
-    const bool reset = !rt_strcmp(cmd, "reset");
-    if ((reset && argc == 2) || (!rt_strcmp(cmd, "set") && argc == 4)) {
-        const ConfigStoreResult result = reset ? shell_update(true, RT_NULL, RT_NULL)
-                                               : shell_update(false, argv[2], argv[3]);
-        if (result == CONFIG_STORE_OK)
-            rt_kprintf(reset ? "Defaults saved; record and history reset posted.\n"
-                             : "Configuration saved; live update posted.\n");
-        else if (result == CONFIG_STORE_BUSY)
-            rt_kprintf("Database busy; retry later.\n");
-        else if (result == CONFIG_STORE_INVALID)
-            rt_kprintf("Invalid key, value or parameter combination.\n");
-        else
-            rt_kprintf("No trusted config or save failed; check maintenance readback.\n");
-    } else if (!rt_strcmp(cmd, "help") || !rt_strcmp(cmd, "?") ||
-               !rt_strcmp(cmd, "set") || reset) {
-        rt_kprintf("paras                 - status\n");
-        rt_kprintf("paras set <key> <val> - smoke warn alarm dmask bmask bright cabinet node\n");
-        rt_kprintf("paras reset           - factory defaults, reset record and running history\n");
-    }
-    else {
-        rt_kprintf("Unknown: %s (paras help)\n", cmd);
-    }
-}
-MSH_CMD_EXPORT(paras, Paras <help>);
-
-#endif /* FINSH_USING_MSH && PARAS_USING_MSH */
+INIT_ENV_EXPORT(db_paras_init);
