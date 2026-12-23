@@ -10,6 +10,7 @@ extern "C" {
 #include <QFile>
 #include <QComboBox>
 #include <QElapsedTimer>
+#include <QFileDialog>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
@@ -427,4 +428,52 @@ int main(int argc, char **argv)
     assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 2500));
     assert(fullWrites == beforeWrites + 1);
     assert(full.node == 'A' && full.cabinet == 1 && full.smoke == 300);
+
+    // Loaded drafts keep hidden fields and show their changes before writing.
+    QTemporaryDir draftDir;
+    assert(draftDir.isValid());
+    const auto draftPath = draftDir.filePath("loaded.wdcfg.json");
+    const DeviceConfigDraft::FullConfig loadedDraft{'B', 444, 90, 130, 0, 0, 0, 3, 12};
+    QString draftError;
+    assert(DeviceConfigDraft::saveFull(draftPath, loadedDraft, draftError));
+    auto *loadDraftButton = view.findChild<QPushButton *>("configLoadDraft");
+    assert(loadDraftButton && loadDraftButton->isEnabled());
+    QTimer picker;
+    picker.setInterval(10);
+    bool pickedDraft = false;
+    QObject::connect(&picker, &QTimer::timeout, &view, [&] {
+        auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        picker.stop();
+        dialog->setDirectory(draftDir.path());
+        dialog->selectFile(QStringLiteral("loaded.wdcfg.json"));
+        static_cast<QDialog *>(dialog)->accept();
+        pickedDraft = true;
+    });
+    picker.start();
+    loadDraftButton->click();
+    assert(pickedDraft);
+    assert(smoke->value() == 444 && brightness->value() == 12);
+    assert(write->isEnabled() && saveDraft->isEnabled());
+    smoke->setValue(445);
+    QString hiddenPrompt;
+    QTimer writeLoaded;
+    writeLoaded.setSingleShot(true);
+    QObject::connect(&writeLoaded, &QTimer::timeout, &writeLoaded, [&] {
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        assert(box != nullptr);
+        hiddenPrompt = box->text();
+        box->button(QMessageBox::Yes)->click();
+    });
+    beforeWrites = fullWrites;
+    writeLoaded.start(0);
+    write->click();
+    assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 2500));
+    assert(fullWrites == beforeWrites + 1);
+    assert(hiddenPrompt.contains(QStringLiteral("业务以太网位置（隐藏）：A → B")));
+    assert(hiddenPrompt.contains(QStringLiteral("电池柜编号（隐藏）：1 → 3")));
+    assert(hiddenPrompt.contains(QStringLiteral("烟雾阈值：300 → 445")));
+    assert(full.node == 'B' && full.cabinet == 3 && full.smoke == 445
+           && full.brightness == 12);
 }
