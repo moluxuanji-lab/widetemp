@@ -251,7 +251,9 @@ void etherconfigwidget::onSocketReadyRead()
         logLine(tr("接收 RX：%1").arg(toHexSpaced(frame)));
 
         // 第 1、2 步需要 13 字节原样回显 ACK；第 3 步（重启）不等回显，按 kRebootWaitMs 结束。
-        if (m_sequenceActive && (m_sequenceIndex == 0 || m_sequenceIndex == 1)) {
+        // 仅在确实等待回显时处理 ACK，避免两步之间 200 ms 延迟内的重复帧推进到下一步。
+        if (m_sequenceActive && m_ackTimer.isActive()
+            && (m_sequenceIndex == 0 || m_sequenceIndex == 1)) {
             if (!m_lastSent.isEmpty() && frame == m_lastSent) {
                 m_ackTimer.stop();
                 logLine(tr("应答 ACK：回显与上次发送一致，准备进入下一步。"));

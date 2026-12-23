@@ -98,6 +98,41 @@ private slots:
         QTRY_COMPARE(btnConnect->text(), QStringLiteral("连接"));
     }
 
+    void etherConfigIgnoresDuplicateEcho()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+
+        etherconfigwidget widget;
+        widget.setAckTimeoutMs(1000);
+        widget.findChild<QLineEdit *>(QStringLiteral("lineEditIp"))->setText(QStringLiteral("127.0.0.1"));
+        widget.findChild<QSpinBox *>(QStringLiteral("spinBoxPort"))->setValue(server.serverPort());
+        auto *btnConnect = widget.findChild<QPushButton *>(QStringLiteral("btnConnect"));
+        auto *btnSend = widget.findChild<QPushButton *>(QStringLiteral("btnSendAll"));
+        btnConnect->click();
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *peer = server.nextPendingConnection();
+        QVERIFY(peer);
+        QTRY_COMPARE(btnConnect->text(), QStringLiteral("断开"));
+        QVERIFY(btnSend->isEnabled());
+
+        btnSend->click();
+        const auto readFrame = [peer] {
+            if (!QTest::qWaitFor([peer] { return peer->bytesAvailable() >= 13; }, 2000))
+                return QByteArray();
+            return peer->read(13);
+        };
+        const QByteArray first = readFrame();
+        QCOMPARE(QString::fromLatin1(first.toHex()), QStringLiteral("100000080102050100c0a83c0b"));
+
+        // Duplicate echo within the 200 ms inter-step delay must not skip saving to EEPROM.
+        peer->write(first + first);
+        QVERIFY(peer->flush());
+        const QByteArray second = readFrame();
+        QCOMPARE(QString::fromLatin1(second.toHex()), QStringLiteral("10000008010301000000000000"));
+        btnConnect->click();
+    }
+
     void canSenderSafetyBindFailureAndLoopbackSend()
     {
         QTemporaryDir settingsDir;
