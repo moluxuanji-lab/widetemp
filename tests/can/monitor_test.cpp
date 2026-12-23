@@ -77,8 +77,10 @@ private slots:
     void widgetPartialTimeoutAndTones();
     void commonBooleanFieldsTable();
     void confirmedOfflinePreservesFaults();
+    void sysAlarmConfirmedAndPrecedence();
     void endToEndUdpFilteringAndSourceSwitch();
     void dualInstanceConflictRetryAndSocketError();
+    void controllerSocketErrorResetsSessionWithoutWidget();
 };
 
 void CanMonitorTest::canRotationAtMinimumTimeout()
@@ -171,6 +173,8 @@ void CanMonitorTest::defaultThreeSecondTimeout()
 
     ControlledReceiver rx;
     CanMonitorSnapshot snap;
+    int offline = 0;
+    connect(&rx, &CanReceiver::signalCanOffline, this, [&]{ ++offline; });
     connect(&rx, &CanReceiver::signalUpdateCanUi, this,
             [&](const CanMonitorSnapshot &s) { snap = s; });
 
@@ -205,6 +209,22 @@ void CanMonitorTest::defaultThreeSecondTimeout()
     QCOMPARE(snap.receivedMask, quint8(0xfe));
     QCOMPARE(snap.expiredMask, quint8(1));
     QVERIFY(!snap.commonConfirmed);
+    QCOMPARE(offline, 0);
+    // Probe 2 last seen at 200 ms -> expires at 3200 ms (200 ms from now).
+    QCOMPARE(rx.scheduledTimerMs(), 200);
+
+    // Probe 8 was updated at 2200 ms -> default 3 s link timeout expires at 5200 ms.
+    rx.now = 5199;
+    QVERIFY(QMetaObject::invokeMethod(&rx, "checkCanLink", Qt::DirectConnection));
+    QCOMPARE(snap.receivedMask, quint8(0x80));
+    QCOMPARE(snap.expiredMask, quint8(0x7f));
+    QCOMPARE(offline, 0);
+    QCOMPARE(rx.scheduledTimerMs(), 1);
+
+    rx.now = 5200;
+    QVERIFY(QMetaObject::invokeMethod(&rx, "checkCanLink", Qt::DirectConnection));
+    QCOMPARE(offline, 1);
+    QCOMPARE(rx.scheduledTimerMs(), -1);
 }
 
 void CanMonitorTest::widgetPartialTimeoutAndTones()
@@ -376,37 +396,128 @@ void CanMonitorTest::confirmedOfflinePreservesFaults()
     auto *rx = controller.m_canReceiver;
     const QString src = QStringLiteral("192.0.2.2");
 
-    for (int i = 1; i <= 8; ++i) {
+    auto assertProbe2OfflinePreservesFaults = [&]() {
+        QCOMPARE(labelText(page, "lblProbeOffline_2"), QStringLiteral("离线"));
+        QCOMPARE(labelTone(page, "lblProbeOffline_2"), QStringLiteral("danger"));
+        QCOMPARE(labelText(page, "lblTemp_2"), QStringLiteral("——"));
+        QCOMPARE(labelTone(page, "lblTemp_2"), QStringLiteral("muted"));
+        QCOMPARE(labelText(page, "lblCO_2"), QStringLiteral("——"));
+        QCOMPARE(labelTone(page, "lblCO_2"), QStringLiteral("muted"));
+        QCOMPARE(labelText(page, "lblProbeFire_2"), QStringLiteral("火警"));
+        QCOMPARE(labelTone(page, "lblProbeFire_2"), QStringLiteral("danger"));
+        QCOMPARE(labelText(page, "lblProbeTempFault_2"), QStringLiteral("故障"));
+        QCOMPARE(labelTone(page, "lblProbeTempFault_2"), QStringLiteral("danger"));
+        QCOMPARE(labelText(page, "lblProbeSmokeFault_2"), QStringLiteral("故障"));
+        QCOMPARE(labelTone(page, "lblProbeSmokeFault_2"), QStringLiteral("danger"));
+        QCOMPARE(labelText(page, "lblProbeCoFault_2"), QStringLiteral("故障"));
+        QCOMPARE(labelTone(page, "lblProbeCoFault_2"), QStringLiteral("danger"));
+    };
+
+    auto makeOfflineFrame = [](int i, quint8 b1, bool withProbe2Faults) {
         auto f = frame(i);
-        f[7] = 0x20; // probeOfflineCommon consistent across all 8 frames
-        if (i == 2) {
+        f[7] = char(b1);
+        if (withProbe2Faults) {
             f[8] = 69;    // cached temp 29 -> must be hidden when offline
             f[9] = 5;     // cached CO 50 -> must be hidden when offline
             f[12] = 0x3e; // fire + offline + temp/co/smoke faults
         }
-        rx->handleCanUdp(f, src);
-    }
+        return f;
+    };
 
+    // Unconfirmed partial (2/8): explicit probe offline must hide temp/CO and preserve faults.
+    rx->handleCanUdp(makeOfflineFrame(1, 0x20, false), src);
+    rx->handleCanUdp(makeOfflineFrame(2, 0x20, true), src);
+    QCOMPARE(labelText(page, "lblProbeOfflineCommon"), QStringLiteral("离线（未收齐）"));
+    QCOMPARE(labelTone(page, "lblProbeOfflineCommon"), QStringLiteral("danger"));
+    QCOMPARE(labelText(page, "lblSysAlarmState1"), QStringLiteral("未收齐"));
+    QCOMPARE(labelTone(page, "lblSysAlarmState1"), QStringLiteral("warning"));
+    assertProbe2OfflinePreservesFaults();
+
+    // Unconfirmed disagree (8/8 待一致): probe 8 disagrees on probeOfflineCommon.
+    for (int i = 3; i <= 7; ++i)
+        rx->handleCanUdp(makeOfflineFrame(i, 0x20, false), src);
+    rx->handleCanUdp(makeOfflineFrame(8, 0x00, false), src);
+    QCOMPARE(labelText(page, "lblProbeOfflineCommon"), QStringLiteral("离线（待一致）"));
+    QCOMPARE(labelTone(page, "lblProbeOfflineCommon"), QStringLiteral("danger"));
+    QCOMPARE(labelText(page, "lblSysAlarmState1"), QStringLiteral("待一致"));
+    QCOMPARE(labelTone(page, "lblSysAlarmState1"), QStringLiteral("warning"));
+    assertProbe2OfflinePreservesFaults();
+
+    // Confirmed (8/8 consistent): probeOfflineCommon agrees across all 8 frames.
+    rx->handleCanUdp(makeOfflineFrame(8, 0x20, false), src);
     QCOMPARE(labelText(page, "lblProbeOfflineCommon"), QStringLiteral("离线"));
     QCOMPARE(labelTone(page, "lblProbeOfflineCommon"), QStringLiteral("danger"));
     QCOMPARE(labelText(page, "lblSysAlarmState1"), QStringLiteral("正常"));
     QCOMPARE(labelTone(page, "lblSysAlarmState1"), QStringLiteral("normal"));
     QCOMPARE(labelText(page, "lblProbeOffline_1"), QStringLiteral("正常"));
     QCOMPARE(labelText(page, "lblTemp_1"), QStringLiteral("0"));
-    QCOMPARE(labelText(page, "lblProbeOffline_2"), QStringLiteral("离线"));
-    QCOMPARE(labelTone(page, "lblProbeOffline_2"), QStringLiteral("danger"));
-    QCOMPARE(labelText(page, "lblTemp_2"), QStringLiteral("——"));
-    QCOMPARE(labelTone(page, "lblTemp_2"), QStringLiteral("muted"));
-    QCOMPARE(labelText(page, "lblCO_2"), QStringLiteral("——"));
-    QCOMPARE(labelTone(page, "lblCO_2"), QStringLiteral("muted"));
-    QCOMPARE(labelText(page, "lblProbeFire_2"), QStringLiteral("火警"));
-    QCOMPARE(labelTone(page, "lblProbeFire_2"), QStringLiteral("danger"));
-    QCOMPARE(labelText(page, "lblProbeTempFault_2"), QStringLiteral("故障"));
-    QCOMPARE(labelTone(page, "lblProbeTempFault_2"), QStringLiteral("danger"));
-    QCOMPARE(labelText(page, "lblProbeSmokeFault_2"), QStringLiteral("故障"));
-    QCOMPARE(labelTone(page, "lblProbeSmokeFault_2"), QStringLiteral("danger"));
-    QCOMPARE(labelText(page, "lblProbeCoFault_2"), QStringLiteral("故障"));
-    QCOMPARE(labelTone(page, "lblProbeCoFault_2"), QStringLiteral("danger"));
+    assertProbe2OfflinePreservesFaults();
+}
+
+void CanMonitorTest::sysAlarmConfirmedAndPrecedence()
+{
+    MainController controller;
+    canreceiverwidget page(controller);
+    auto *rx = controller.m_canReceiver;
+
+    // Order A: L1 first, then L2, then remaining L1 -> L2 must win regardless of arrival order.
+    const QString srcA = QStringLiteral("192.0.2.3");
+    auto l1 = frame(1);
+    l1[7] = 0x40;
+    rx->handleCanUdp(l1, srcA);
+    QCOMPARE(labelText(page, "lblSysAlarmState2"), QStringLiteral("1级火警（未收齐）"));
+    QCOMPARE(labelTone(page, "lblSysAlarmState2"), QStringLiteral("danger"));
+
+    auto l2 = frame(2);
+    l2[7] = char(0x80);
+    rx->handleCanUdp(l2, srcA);
+    QCOMPARE(labelText(page, "lblSysAlarmState2"), QStringLiteral("2级火警（未收齐）"));
+    QCOMPARE(labelTone(page, "lblSysAlarmState2"), QStringLiteral("danger"));
+
+    for (int i = 3; i <= 8; ++i) {
+        auto f = frame(i);
+        f[7] = 0x40;
+        rx->handleCanUdp(f, srcA);
+    }
+    QCOMPARE(labelText(page, "lblSysAlarmState2"), QStringLiteral("2级火警（待一致）"));
+    QCOMPARE(labelTone(page, "lblSysAlarmState2"), QStringLiteral("danger"));
+
+    // Order B: L2 first, then L1 on a new source -> L2 still wins over L1.
+    const QString srcB = QStringLiteral("192.0.2.4");
+    auto b1 = frame(1);
+    b1[7] = char(0x80);
+    rx->handleCanUdp(b1, srcB);
+    for (int i = 2; i <= 8; ++i) {
+        auto f = frame(i);
+        f[7] = 0x40;
+        rx->handleCanUdp(f, srcB);
+    }
+    QCOMPARE(labelText(page, "lblSysAlarmState2"), QStringLiteral("2级火警（待一致）"));
+    QCOMPARE(labelTone(page, "lblSysAlarmState2"), QStringLiteral("danger"));
+
+    // Confirmed non-zero sysAlarmState1=1 ("火警") and sysAlarmState2=1 ("1级火警").
+    for (int i = 1; i <= 8; ++i) {
+        auto f = frame(i);
+        f[6] = 0x40;
+        f[7] = 0x40;
+        rx->handleCanUdp(f, srcB);
+    }
+    QCOMPARE(labelText(page, "lblSysAlarmState1"), QStringLiteral("火警"));
+    QCOMPARE(labelTone(page, "lblSysAlarmState1"), QStringLiteral("danger"));
+    QCOMPARE(labelText(page, "lblSysAlarmState2"), QStringLiteral("1级火警"));
+    QCOMPARE(labelTone(page, "lblSysAlarmState2"), QStringLiteral("danger"));
+
+    // Confirmed sysAlarmState1=0 ("正常") and sysAlarmState2=2 ("2级火警").
+    for (int i = 1; i <= 8; ++i) {
+        auto f = frame(i);
+        f[6] = 0x00;
+        f[7] = char(0x80);
+        rx->handleCanUdp(f, srcB);
+    }
+    QCOMPARE(labelText(page, "lblSysAlarmState1"), QStringLiteral("正常"));
+    QCOMPARE(labelTone(page, "lblSysAlarmState1"), QStringLiteral("normal"));
+    QCOMPARE(labelText(page, "lblSysAlarmState2"), QStringLiteral("2级火警"));
+    QCOMPARE(labelTone(page, "lblSysAlarmState2"), QStringLiteral("danger"));
 }
 
 void CanMonitorTest::endToEndUdpFilteringAndSourceSwitch()
@@ -444,25 +555,44 @@ void CanMonitorTest::endToEndUdpFilteringAndSourceSwitch()
     applyNetworkSettings(settings);
     start->click();
     QVERIFY(controller.networkManager()->isListeningCan());
-    QCOMPARE(sender.writeDatagram(frame(1), QHostAddress::LocalHost, port), qint64(13));
+    auto src1 = frame(1);
+    src1[6] = 0x60; // sysAlarmState1=1 ("火警") + agentLeak=true
+    QCOMPARE(sender.writeDatagram(src1, QHostAddress::LocalHost, port), qint64(13));
     QTRY_COMPARE(labelText(page, "lblTemp_1"), QStringLiteral("0"));
     QCOMPARE(labelText(page, "lblSourceIP"), QStringLiteral("127.0.0.1"));
     QCOMPARE(labelText(page, "lblSwVersion"), QStringLiteral("1.0"));
+    QCOMPARE(labelText(page, "lblSysAlarmState1"), QStringLiteral("火警（未收齐）"));
+    QCOMPARE(labelTone(page, "lblSysAlarmState1"), QStringLiteral("danger"));
+    QCOMPARE(labelText(page, "lblAgentLeak"), QStringLiteral("泄漏（未收齐）"));
+    QCOMPARE(labelTone(page, "lblAgentLeak"), QStringLiteral("danger"));
 
     // Send truncated 12-byte frame and out-of-range probe 0 frame over real UDP.
     QCOMPARE(sender.writeDatagram(frame(2).left(12), QHostAddress::LocalHost, port), qint64(12));
     QCOMPARE(sender.writeDatagram(frame(0), QHostAddress::LocalHost, port), qint64(13));
     QTest::qWait(120);
+    // Invalid frames from a different source must not reset the active source or readings.
+    auto badId = frame(2);
+    badId[1] = 0x19;
+    controller.m_canReceiver->handleCanUdp(frame(2).left(12), QStringLiteral("192.0.2.99"));
+    controller.m_canReceiver->handleCanUdp(frame(0), QStringLiteral("192.0.2.99"));
+    controller.m_canReceiver->handleCanUdp(badId, QStringLiteral("192.0.2.99"));
+    QCOMPARE(labelText(page, "lblSourceIP"), QStringLiteral("127.0.0.1"));
     QCOMPARE(labelText(page, "lblTemp_1"), QStringLiteral("0"));
     QCOMPARE(labelText(page, "lblProbeOffline_1"), QStringLiteral("正常"));
     QCOMPARE(labelText(page, "lblProbeOffline_2"), QStringLiteral("未收到"));
+    QCOMPARE(labelText(page, "lblSysAlarmState1"), QStringLiteral("火警（未收齐）"));
+    QCOMPARE(labelText(page, "lblAgentLeak"), QStringLiteral("泄漏（未收齐）"));
 
-    // Switching source clears old probe 1 reading immediately (verified at receiver entry).
+    // Switching source clears old probe 1 reading and prior common alarm labels immediately (at receiver entry).
     controller.m_canReceiver->handleCanUdp(frame(2), QStringLiteral("192.0.2.2"));
     QCOMPARE(labelText(page, "lblSourceIP"), QStringLiteral("192.0.2.2"));
     QCOMPARE(labelText(page, "lblTemp_1"), QStringLiteral("——"));
     QCOMPARE(labelText(page, "lblProbeOffline_1"), QStringLiteral("未收到"));
     QCOMPARE(labelText(page, "lblTemp_2"), QStringLiteral("0"));
+    QCOMPARE(labelText(page, "lblSysAlarmState1"), QStringLiteral("未收齐"));
+    QCOMPARE(labelTone(page, "lblSysAlarmState1"), QStringLiteral("warning"));
+    QCOMPARE(labelText(page, "lblAgentLeak"), QStringLiteral("未收齐"));
+    QCOMPARE(labelTone(page, "lblAgentLeak"), QStringLiteral("warning"));
     stop->click();
 }
 
@@ -572,6 +702,64 @@ void CanMonitorTest::dualInstanceConflictRetryAndSocketError()
     QCOMPARE(labelText(page, "label_lifesignal"), QStringLiteral("——"));
     QCOMPARE(labelText(page, "lblSwVersion"), QStringLiteral("——"));
     QCOMPARE(labelText(page, "lblTemp_1"), QStringLiteral("——"));
+}
+
+void CanMonitorTest::controllerSocketErrorResetsSessionWithoutWidget()
+{
+    QUdpSocket probe;
+    QVERIFY(probe.bind(QHostAddress::Any, 0, QUdpSocket::DontShareAddress));
+    const quint16 port = probe.localPort();
+    probe.close();
+
+    LocalNetworkSettings settings;
+    settings.canRxAddress = QStringLiteral("127.0.0.1");
+    settings.canRxPort = port;
+    settings.canTimeoutSec = 1;
+    applyNetworkSettings(settings);
+
+    MainController controller;
+    CanMonitorSnapshot snap;
+    int offline = 0;
+    int listenErrors = 0;
+    connect(controller.m_canReceiver, &CanReceiver::signalUpdateCanUi, this,
+            [&](const CanMonitorSnapshot &s) { snap = s; });
+    connect(controller.m_canReceiver, &CanReceiver::signalCanOffline, this,
+            [&] { ++offline; });
+    connect(&controller, &MainController::signalCanListenError, this,
+            [&](const QString &) { ++listenErrors; });
+
+    // Proof 1: onCanListenError clears CanReceiver session state immediately before any restart.
+    QVERIFY(controller.startCanMonitoring());
+    QUdpSocket sender;
+    QVERIFY(sender.bind(QHostAddress::LocalHost, 0));
+    QCOMPARE(sender.writeDatagram(frame(1), QHostAddress::LocalHost, port), qint64(13));
+    QTRY_COMPARE(snap.receivedMask, quint8(0x01));
+    QCOMPARE(snap.sourceIp, QStringLiteral("127.0.0.1"));
+
+    auto *activeSock = controller.networkManager()->findChild<QUdpSocket *>();
+    QVERIFY(activeSock);
+    emit activeSock->errorOccurred(QAbstractSocket::NetworkError);
+    QVERIFY(!controller.networkManager()->isListeningCan());
+    QCOMPARE(listenErrors, 1);
+
+    controller.m_canReceiver->handleCanUdp(frame(2), QStringLiteral("127.0.0.1"));
+    QCOMPARE(snap.receivedMask, quint8(0x02));
+
+    // Proof 2: onCanListenError stops m_canTimer so no stale signalCanOffline fires after timeout.
+    QVERIFY(controller.startCanMonitoring());
+    QCOMPARE(sender.writeDatagram(frame(1), QHostAddress::LocalHost, port), qint64(13));
+    QTRY_COMPARE(snap.receivedMask, quint8(0x01));
+
+    activeSock = controller.networkManager()->findChild<QUdpSocket *>();
+    QVERIFY(activeSock);
+    emit activeSock->errorOccurred(QAbstractSocket::NetworkError);
+    QVERIFY(!controller.networkManager()->isListeningCan());
+    QCOMPARE(listenErrors, 2);
+
+    QTest::qWait(1150);
+    QCOMPARE(offline, 0);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QVERIFY(controller.networkManager()->findChildren<QUdpSocket *>().isEmpty());
 }
 
 QTEST_MAIN(CanMonitorTest)
