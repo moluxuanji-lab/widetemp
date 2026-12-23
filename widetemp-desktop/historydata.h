@@ -44,6 +44,7 @@ public:
     bool isOpen() const;
     QString openError() const;
     bool append(const LocalSample &sample, QString &error);
+    bool appendBatch(const QVector<LocalSample> &samples, QString &error);
     QVector<LocalSample> recent(QString &error) const;
     bool exportCsv(const QString &filename, QString &error) const;
     QString filePath() const;
@@ -89,6 +90,7 @@ PlotSeries plotLocal(const QVector<LocalSample> &rows, int detector, PlotField f
 // MCU times are wall-clock values, not points on the local UTC timeline.
 PlotSeries plotMcu(const QVector<McuRecord> &rows, int detector, PlotField field);
 
+bool isValidLocalSample(const LocalSample &sample);
 McuImport importMcuLogs(const QStringList &filenames);
 bool exportMcuCsv(const QString &filename, const QVector<McuRecord> &records, QString &error);
 QStringList localHeaders();

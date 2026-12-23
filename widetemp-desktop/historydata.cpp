@@ -1,5 +1,6 @@
 #include "historydata.h"
 
+#include <QDebug>
 #include <QFile>
 #include <QFileInfo>
 #include <QDir>
@@ -142,11 +143,13 @@ LocalStore::LocalStore(const QString &path)
     : m_connection(QUuid::createUuid().toString()), m_path(path)
 {
     if (!QSqlDatabase::isDriverAvailable(QStringLiteral("QSQLITE"))) {
-        m_openError = QStringLiteral("Qt SQLite driver (QSQLITE) is unavailable.");
+        qWarning() << "[History] Qt SQLite driver (QSQLITE) is unavailable.";
+        m_openError = QStringLiteral("本机历史数据库驱动不可用。");
         return;
     }
     if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
-        m_openError = QStringLiteral("Cannot create the local history directory.");
+        qWarning() << "[History] Cannot create local history directory:" << path;
+        m_openError = QStringLiteral("无法创建本机历史目录。");
         return;
     }
     // Even an existing, readable SQLite database needs a writable directory
@@ -154,25 +157,30 @@ LocalStore::LocalStore(const QString &path)
     const QFileInfo file(path);
     QTemporaryFile probe(file.absoluteDir().filePath(QStringLiteral(".history-write-XXXXXX")));
     if ((file.exists() && !file.isWritable()) || !probe.open()) {
-        m_openError = QStringLiteral("Write access to the local history file or directory is required.");
+        qWarning() << "[History] Directory/file not writable:" << path;
+        m_openError = QStringLiteral("本机历史目录或文件没有写入权限。");
         return;
     }
     const bool fresh = file.size() == 0;
     m_db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_connection);
     m_db.setDatabaseName(path);
     if (!m_db.open()) {
-        m_openError = m_db.lastError().text();
+        qWarning() << "[History] Failed to open SQLite DB:" << m_db.lastError().text();
+        m_openError = QStringLiteral("无法打开本机历史数据库，详情已写入日志。");
         return;
     }
     QSqlQuery q(m_db);
     // Incremental mode has to be selected before creating the first table.
-    if (fresh && !q.exec(QStringLiteral("PRAGMA auto_vacuum=INCREMENTAL")))
-        m_maintenanceError = q.lastError().text();
+    if (fresh && !q.exec(QStringLiteral("PRAGMA auto_vacuum=INCREMENTAL"))) {
+        qWarning() << "[History] Failed to set auto_vacuum=INCREMENTAL:" << q.lastError().text();
+        m_maintenanceError = QStringLiteral("数据库空间回收模式初始化失败，详情已写入日志。");
+    }
     if (!q.exec(QStringLiteral(
             "CREATE TABLE IF NOT EXISTS sample_v1 (id INTEGER PRIMARY KEY, observed_utc TEXT NOT NULL,"
             " detector INTEGER NOT NULL, temperature REAL, smoke REAL, co REAL, status_code INTEGER,"
             " status_text TEXT NOT NULL)"))) {
-        m_openError = q.lastError().text();
+        qWarning() << "[History] Failed to create sample_v1 table:" << q.lastError().text();
+        m_openError = QStringLiteral("本机历史数据表初始化失败，详情已写入日志。");
         m_db.close();
         return;
     }
@@ -195,41 +203,78 @@ bool LocalStore::isOpen() const { return m_db.isOpen(); }
 QString LocalStore::openError() const { return m_openError; }
 QString LocalStore::filePath() const { return m_path; }
 
-bool LocalStore::append(const LocalSample &s, QString &error)
+bool isValidLocalSample(const LocalSample &s)
 {
-    error.clear();
-    if (!isOpen()) {
-        error = m_openError;
-        return false;
-    }
     const bool validGap = s.detector == 0 && !s.temperature && !s.smoke && !s.co &&
         !s.statusCode && !s.statusText.trimmed().isEmpty();
     const bool validSample = s.detector >= 1 && s.detector <= DetectorCount &&
         validNumber(s.temperature) && validNumber(s.smoke) && validNumber(s.co) &&
         (s.temperature || s.smoke || s.co || s.statusCode) &&
         (s.statusCode.has_value() != s.statusText.trimmed().isEmpty());
-    if (!s.observedAt.isValid() || !(s.streamGap ? validGap : validSample) ||
-        s.statusText.size() > 256) {
-        error = QStringLiteral("Invalid local sample (missing value, time or status pair).");
+    return s.observedAt.isValid() && (s.streamGap ? validGap : validSample) &&
+        s.statusText.size() <= 256;
+}
+
+bool LocalStore::append(const LocalSample &s, QString &error)
+{
+    return appendBatch({s}, error);
+}
+
+bool LocalStore::appendBatch(const QVector<LocalSample> &samples, QString &error)
+{
+    error.clear();
+    if (!isOpen()) {
+        error = m_openError;
+        return false;
+    }
+    if (samples.isEmpty())
+        return true;
+    for (const auto &s : samples) {
+        if (!isValidLocalSample(s)) {
+            qWarning() << "[History] Invalid local sample rejected: detector=" << s.detector
+                       << "validTime=" << s.observedAt.isValid();
+            error = QStringLiteral("本机采样记录无效（缺少时间、数值或状态配对）。");
+            return false;
+        }
+    }
+    if (!m_db.transaction()) {
+        qWarning() << "[History] Failed to begin transaction:" << m_db.lastError().text();
+        error = QStringLiteral("写入本机历史失败，数据库正忙或不可写。");
         return false;
     }
     QSqlQuery q(m_db);
     if (!q.prepare(QStringLiteral(
             "INSERT INTO sample_v1 (observed_utc,detector,temperature,smoke,co,status_code,status_text)"
             " VALUES (?,?,?,?,?,?,?)"))) {
-        error = q.lastError().text();
+        qWarning() << "[History] Failed to prepare INSERT:" << q.lastError().text();
+        m_db.rollback();
+        error = QStringLiteral("写入本机历史失败，详情已写入日志。");
         return false;
     }
-    q.addBindValue(s.observedAt.toUTC().toString(Qt::ISODateWithMs));
-    q.addBindValue(s.detector);
-    auto bindDouble = [&](const std::optional<double> &v) { q.addBindValue(v ? QVariant(*v) : QVariant()); };
-    bindDouble(s.temperature);
-    bindDouble(s.smoke);
-    bindDouble(s.co);
-    q.addBindValue(s.statusCode ? QVariant(*s.statusCode) : QVariant());
-    q.addBindValue(s.statusText.isNull() ? QStringLiteral("") : s.statusText);
-    if (!q.exec()) {
-        error = q.lastError().text();
+    const auto bindDouble = [&](const std::optional<double> &v) {
+        q.addBindValue(v ? QVariant(*v) : QVariant());
+    };
+    for (const auto &s : samples) {
+        q.addBindValue(s.observedAt.toUTC().toString(Qt::ISODateWithMs));
+        q.addBindValue(s.detector);
+        bindDouble(s.temperature);
+        bindDouble(s.smoke);
+        bindDouble(s.co);
+        q.addBindValue(s.statusCode ? QVariant(*s.statusCode) : QVariant());
+        q.addBindValue(s.statusText.isNull() ? QStringLiteral("") : s.statusText);
+        if (!q.exec()) {
+            qWarning() << "[History] INSERT failed:" << q.lastError().text();
+            q.finish();
+            m_db.rollback();
+            error = QStringLiteral("写入本机历史失败，请检查权限或磁盘空间。");
+            return false;
+        }
+        q.finish();
+    }
+    if (!m_db.commit()) {
+        qWarning() << "[History] COMMIT failed:" << m_db.lastError().text();
+        m_db.rollback();
+        error = QStringLiteral("提交本机历史事务失败，请检查权限或磁盘空间。");
         return false;
     }
     return true;
@@ -288,7 +333,7 @@ bool LocalStore::pruneBatch(const QDateTime &now, int &removed, QString &error)
     error.clear();
     if (!isOpen() || !m_maintenanceError.isEmpty() || !now.isValid()) {
         error = !isOpen() ? m_openError : !m_maintenanceError.isEmpty()
-            ? m_maintenanceError : QStringLiteral("Invalid cleanup time.");
+            ? m_maintenanceError : QStringLiteral("清理时间无效。");
         return false;
     }
     // Retry failed setup once per sweep, never prune with an unindexed scan.
@@ -347,7 +392,7 @@ bool LocalStore::clearBatch(ClearProgress &progress, QString &error)
     q.finish();
     if (progress.through && version != progress.dataVersion) {
         fail();
-        error = QStringLiteral("History changed in another session. Please confirm again.");
+        error = QStringLiteral("其他会话已修改本机历史，请重新确认后再清空。");
         return false;
     }
     if (!progress.through) {
@@ -457,7 +502,8 @@ bool LocalStore::releasePages(bool &more, QString &error)
     }
     const int remaining = q.value(0).toInt();
     if (remaining >= pages) {
-        error = QStringLiteral("SQLite did not release pages.");
+        qWarning() << "[History] SQLite incremental_vacuum made no progress; remaining=" << remaining;
+        error = QStringLiteral("数据库未能释放空闲页，请稍后重试。");
         return false;
     }
     more = remaining > 0;
@@ -504,14 +550,17 @@ QVector<LocalSample> LocalStore::recent(QString &error) const
     QSqlQuery q(m_db);
     q.setForwardOnly(true);
     if (!q.exec(selectLocalRows() + QStringLiteral(" ORDER BY id DESC LIMIT %1").arg(LatestLocalRows))) {
-        error = q.lastError().text();
+        qWarning() << "[History] recent() query failed:" << q.lastError().text();
+        error = QStringLiteral("读取本机历史失败，详情已写入日志。");
         return {};
     }
     QVector<LocalSample> out;
     while (q.next())
         out.push_back(readLocalRow(q));
-    if (q.lastError().isValid())
-        error = q.lastError().text();
+    if (q.lastError().isValid()) {
+        qWarning() << "[History] recent() fetch failed:" << q.lastError().text();
+        error = QStringLiteral("读取本机历史失败，详情已写入日志。");
+    }
     return out;
 }
 
@@ -523,38 +572,43 @@ bool LocalStore::exportCsv(const QString &filename, QString &error) const
         return false;
     }
     if (!safeCsvDestination(filename)) {
-        error = QStringLiteral("Select a regular CSV export path (symbolic links are not accepted).");
+        error = QStringLiteral("请选择常规的 CSV 文件路径（不支持符号链接）。");
         return false;
     }
     const QFileInfo dest(filename), source(filePath());
     if (dest.absoluteFilePath() == source.absoluteFilePath() ||
         (!dest.canonicalFilePath().isEmpty() && dest.canonicalFilePath() == source.canonicalFilePath())) {
-        error = QStringLiteral("The history database cannot be used as the export file.");
+        error = QStringLiteral("不能将本机历史数据库本身作为导出文件。");
         return false;
     }
     QSqlQuery q(m_db);
     q.setForwardOnly(true);
     if (!q.exec(selectLocalRows() + QStringLiteral(" ORDER BY id"))) {
-        error = q.lastError().text();
+        qWarning() << "[History] exportCsv query failed:" << q.lastError().text();
+        error = QStringLiteral("读取本机历史数据失败，无法导出 CSV。");
         return false;
     }
     QSaveFile file(filename);
     if (!file.open(QIODevice::WriteOnly) || !writeBom(file) || !writeCsvLine(file, localHeaders())) {
-        error = file.errorString();
+        qWarning() << "[History] exportCsv open/header failed:" << file.errorString();
+        error = QStringLiteral("无法写入 CSV 文件，请检查路径与权限。");
         return false;
     }
     while (q.next()) {
         if (!writeCsvLine(file, localFields(readLocalRow(q)))) {
-            error = file.errorString();
+            qWarning() << "[History] exportCsv write failed:" << file.errorString();
+            error = QStringLiteral("写入 CSV 数据失败，请检查磁盘空间。");
             return false;
         }
     }
     if (q.lastError().isValid()) {
-        error = q.lastError().text();
+        qWarning() << "[History] exportCsv fetch failed:" << q.lastError().text();
+        error = QStringLiteral("读取本机历史数据失败，导出已中止。");
         return false;
     }
     if (!file.commit()) {
-        error = file.errorString();
+        qWarning() << "[History] exportCsv commit failed:" << file.errorString();
+        error = QStringLiteral("保存 CSV 文件失败，请检查路径与权限。");
         return false;
     }
     return true;
@@ -665,7 +719,7 @@ McuImport importMcuLogs(const QStringList &filenames)
     constexpr qint64 MaxLineBytes = 256; // Firmware's line buffer is 256 bytes.
     McuImport out;
     if (filenames.size() > MaxFiles) {
-        out.fatalError = QStringLiteral("Choose at most 96 MCU files per import.");
+        out.fatalError = QStringLiteral("单次最多导入 96 个 MCU 日志文件。");
         return out;
     }
     qint64 bytes = 0;
@@ -690,7 +744,7 @@ McuImport importMcuLogs(const QStringList &filenames)
             }
             bytes += line.size();
             if (bytes > MaxTotalBytes) {
-                out.fatalError = QStringLiteral("The selected MCU files exceed the 16 MiB import limit.");
+                out.fatalError = QStringLiteral("所选 MCU 日志总大小超过 16 MiB 上限。");
                 return out;
             }
             if (!droppingLongLine)
@@ -722,7 +776,7 @@ McuImport importMcuLogs(const QStringList &filenames)
                 continue;
             }
             if (out.records.size() >= MaxRecords) {
-                out.fatalError = QStringLiteral("The MCU import exceeds 50,000 records.");
+                out.fatalError = QStringLiteral("MCU 日志记录数超过 50,000 条上限。");
                 return out;
             }
             out.records.push_back(row);
@@ -735,22 +789,25 @@ bool exportMcuCsv(const QString &filename, const QVector<McuRecord> &records, QS
 {
     error.clear();
     if (!safeCsvDestination(filename)) {
-        error = QStringLiteral("Select a regular CSV export path (symbolic links are not accepted).");
+        error = QStringLiteral("请选择常规的 CSV 文件路径（不支持符号链接）。");
         return false;
     }
     QSaveFile file(filename);
     if (!file.open(QIODevice::WriteOnly) || !writeBom(file) || !writeCsvLine(file, mcuHeaders())) {
-        error = file.errorString();
+        qWarning() << "[History] exportMcuCsv open/header failed:" << file.errorString();
+        error = QStringLiteral("无法写入 CSV 文件，请检查路径与权限。");
         return false;
     }
     for (const auto &record : records) {
         if (!writeCsvLine(file, mcuFields(record))) {
-            error = file.errorString();
+            qWarning() << "[History] exportMcuCsv write failed:" << file.errorString();
+            error = QStringLiteral("写入 CSV 数据失败，请检查磁盘空间。");
             return false;
         }
     }
     if (!file.commit()) {
-        error = file.errorString();
+        qWarning() << "[History] exportMcuCsv commit failed:" << file.errorString();
+        error = QStringLiteral("保存 CSV 文件失败，请检查路径与权限。");
         return false;
     }
     return true;

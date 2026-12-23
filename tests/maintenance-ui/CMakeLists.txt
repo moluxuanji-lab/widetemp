@@ -22,6 +22,20 @@ target_include_directories(combo_style_test PRIVATE "${APP}")
 target_link_libraries(combo_style_test PRIVATE Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Test)
 add_test(NAME combo_style COMMAND combo_style_test)
 
+add_executable(desktop_ux_test desktop_ux_test.cpp
+    "${APP}/etherconfigwidget.cpp" "${APP}/etherconfigwidget.h" "${APP}/etherconfigwidget.ui"
+    "${APP}/cansenderwidget.cpp" "${APP}/cansenderwidget.h" "${APP}/cansenderwidget.ui"
+    "${APP}/cansender.cpp" "${APP}/cansender.h"
+    "${APP}/networkmanager.cpp" "${APP}/networkmanager.h"
+    "${APP}/configmanager.cpp" "${APP}/configmanager.h"
+    "${APP}/stylehelper.cpp" "${APP}/stylehelper.h"
+    "${APP}/fluent-icons.qrc")
+set_target_properties(desktop_ux_test PROPERTIES AUTOUIC ON AUTORCC ON)
+target_include_directories(desktop_ux_test PRIVATE "${APP}")
+target_link_libraries(desktop_ux_test PRIVATE
+    Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Test)
+add_test(NAME desktop_ux COMMAND desktop_ux_test)
+
 set(MAINTENANCE_UI_TEST_ENV "QT_QPA_PLATFORM=offscreen")
 set(WIDETEMP_OFFSCREEN_FONTDIR "$ENV{QT_QPA_FONTDIR}" CACHE PATH
     "Directory containing .ttf/.otf font(s) for Windows Qt offscreen tests")
@@ -77,4 +91,4 @@ if(WIN32)
         endif()
     endif()
 endif()
-set_tests_properties(maintenance_ui combo_style PROPERTIES ENVIRONMENT "${MAINTENANCE_UI_TEST_ENV}")
+set_tests_properties(maintenance_ui combo_style desktop_ux PROPERTIES ENVIRONMENT "${MAINTENANCE_UI_TEST_ENV}")

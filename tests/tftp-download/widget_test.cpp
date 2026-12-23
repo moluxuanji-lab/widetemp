@@ -7,11 +7,13 @@
 #include <QNetworkDatagram>
 #include "udp_test_helpers.h"
 
+#include <QComboBox>
 #include <QDataStream>
 #include <QDir>
 #include <QFile>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QNetworkProxy>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -121,6 +123,11 @@ private slots:
         auto *upload = widget.findChild<QPushButton *>("btnSend");
         QVERIFY(stop && upload);
         QVERIFY(!stop->isEnabled());
+        QTimer::singleShot(10, &widget, [] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                if (auto *yes = box->button(QMessageBox::Yes)) yes->click();
+            }
+        });
         upload->click();
         QVERIFY(stop->isEnabled());
         QTRY_VERIFY(server.hasPendingDatagrams());
@@ -134,7 +141,7 @@ private slots:
         QVERIFY(widget.findChild<QLabel *>("label_5")->text().contains(QStringLiteral("无法创建日志目录")));
         QVERIFY(!stop->isEnabled());
         QVERIFY(upload->isEnabled());
-        QCOMPARE(widget.findChild<QLabel *>("label_result")->text(), QStringLiteral("已取消传输"));
+        QCOMPARE(widget.findChild<QLabel *>("label_result")->text(), QStringLiteral("■ 已取消传输"));
 
         QVERIFY(server.writeDatagram(QByteArray::fromHex("00040001"), QHostAddress::LocalHost, port) > 0);
         // Wait past the 2 s per-packet timer: no next block or stale retry should arrive.
@@ -176,6 +183,11 @@ private slots:
         auto *upload = widget.findChild<QPushButton *>("btnSend");
         auto *result = widget.findChild<QLabel *>("label_result");
         QVERIFY(stop && upload && result);
+        QTimer::singleShot(10, &widget, [] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                if (auto *yes = box->button(QMessageBox::Yes)) yes->click();
+            }
+        });
         upload->click();
         QTRY_VERIFY(server.hasPendingDatagrams());
         quint16 port = 0;
@@ -287,6 +299,94 @@ private slots:
     void retryAfterDirectoryRestored() { exerciseDownload(Download::BlockRetry); }
     void failedReselectionClearsBatch() { exerciseDownload(Download::BlockReselect); }
 
+    void uploadSafetyButtonsAndLogRotation()
+    {
+        QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const CurrentDirectoryGuard cwd;
+        QVERIFY(QDir::setCurrent(temp.path()));
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, temp.path());
+        QVERIFY(WidetempMaintenance::saveAddress(QStringLiteral("127.0.0.1")).isEmpty());
+
+        QUdpSocket server;
+        QVERIFY(server.bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
+        TftpClientWidget widget(nullptr, server.localPort(), temp.path());
+        widget.setLogRotationLimit(200, 2);
+
+        auto *combo = widget.findChild<QComboBox *>("cmbProgramType");
+        auto *upload = widget.findChild<QPushButton *>("btnSend");
+        auto *selectLog = widget.findChild<QPushButton *>("btnSelectFile_2");
+        auto *result = widget.findChild<QLabel *>("label_result");
+        auto *log = widget.findChild<QTextEdit *>("logText");
+        QVERIFY(combo && upload && selectLog && result && log);
+
+        // No PUT/GET labels and no raw object name in user-facing hints.
+        for (auto *btn : widget.findChildren<QPushButton *>()) {
+            QVERIFY(!btn->text().contains(QStringLiteral("PUT")));
+            QVERIFY(!btn->text().contains(QStringLiteral("GET")));
+        }
+        QCOMPARE(combo->currentData().toString(), QStringLiteral("download"));
+
+        // Oversized upload is rejected before any UDP traffic.
+        QFile bigFile(temp.filePath("too_big.rbl"));
+        QVERIFY(bigFile.open(QIODevice::WriteOnly));
+        QVERIFY(bigFile.resize(TftpClientWidget::MaxUploadBytes + 1));
+        bigFile.close();
+        widget.findChild<QLabel *>("lblFilePath")->setText(bigFile.fileName());
+        upload->click();
+        QVERIFY(result->text().contains(QStringLiteral("超出允许范围")));
+        QVERIFY(noUdpPayload(server));
+
+        // Cancelling confirmation sends no UDP traffic.
+        QFile okFile(temp.filePath("small.rbl"));
+        QVERIFY(okFile.open(QIODevice::WriteOnly));
+        QCOMPARE(okFile.write(QByteArray(200, 'a')), qint64(200));
+        okFile.close();
+        widget.findChild<QLabel *>("lblFilePath")->setText(okFile.fileName());
+        QTimer::singleShot(10, &widget, [] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                if (auto *cancel = box->button(QMessageBox::Cancel)) cancel->click();
+            }
+        });
+        upload->click();
+        QTest::qWait(60);
+        QVERIFY(noUdpPayload(server));
+
+        // Factory backup target shows non-installing, non-rebooting completion tip.
+        const int factoryIdx = combo->findData(QStringLiteral("factory"));
+        QVERIFY(factoryIdx >= 0);
+        combo->setCurrentIndex(factoryIdx);
+        QTimer::singleShot(10, &widget, [] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                if (auto *yes = box->button(QMessageBox::Yes)) yes->click();
+            }
+        });
+        upload->click();
+        QTRY_VERIFY(server.hasPendingDatagrams());
+        quint16 port = 0;
+        const auto wrq = take(server, &port);
+        QVERIFY(wrq.startsWith(QByteArray("\0\2factory/small.rbl\0", 20)));
+        QVERIFY(server.writeDatagram(QByteArray::fromHex("00040000"), QHostAddress::LocalHost, port) > 0);
+        QTRY_VERIFY(server.hasPendingDatagrams());
+        QCOMPARE(take(server), QByteArray::fromHex("00030001") + QByteArray(200, 'a'));
+        QVERIFY(server.writeDatagram(QByteArray::fromHex("00040001"), QHostAddress::LocalHost, port) > 0);
+        QTRY_VERIFY(result->text().contains(QStringLiteral("未安装，未重启")));
+        QVERIFY(result->text().startsWith(QStringLiteral("● ")));
+
+        // Download empty selection hint uses Chinese button label, not btnSelectFile_2.
+        widget.findChild<QPushButton *>("btnDownloadSelectedLog")->click();
+        QVERIFY(!log->toPlainText().contains(QStringLiteral("btnSelectFile_2")));
+
+        // Log rotation creates widetemp-desktop.log.1 and never writes logs/data.log.
+        widget.findChild<QLabel *>("lblFilePath")->setText(bigFile.fileName());
+        for (int i = 0; i < 6; ++i)
+            upload->click(); // triggers oversized rejection log lines quickly
+        QVERIFY(QFile::exists(temp.filePath("logs/widetemp-desktop.log")));
+        QVERIFY(QFile::exists(temp.filePath("logs/widetemp-desktop.log.1")));
+        QVERIFY(!QFile::exists(temp.filePath("logs/data.log")));
+    }
+
 private:
     enum class Download { CancelIndex, Repeat, RetrySecond, CancelSecond,
                           BlockDialog, BlockRetry, BlockReselect };
@@ -310,7 +410,7 @@ private:
         const auto error = QStringLiteral("无法创建日志目录：") + path;
         QCOMPARE(location->text(), error);
         QVERIFY(!result->isHidden());
-        QCOMPARE(result->text(), error);
+        QCOMPARE(result->text(), QStringLiteral("▲ ") + error);
         QVERIFY(log->toPlainText().contains(error));
         QVERIFY(!stop->isEnabled());
         QTest::qWait(100); // Allow the worker's 20 ms timer to send any unexpected request.
@@ -386,21 +486,22 @@ private:
         QVERIFY(choose->isEnabled());
         QVERIFY(download->isEnabled());
         QVERIFY(upload->isEnabled());
-        QCOMPARE(result->text(), QStringLiteral("已取消传输"));
+        QCOMPARE(result->text(), QStringLiteral("■ 已取消传输"));
         QVERIFY(oldIndex.open(QIODevice::ReadOnly));
         QCOMPARE(oldIndex.readAll(), QByteArray("keep old contents"));
         oldIndex.close();
 
         download->click();
         QTest::qWait(30);
-        QFile activity(QDir(appDir).filePath("logs/data.log"));
+        QFile activity(QDir(appDir).filePath("logs/widetemp-desktop.log"));
         QVERIFY(activity.open(QIODevice::ReadOnly));
         QVERIFY(activity.readAll().contains(QStringLiteral("已取消传输").toUtf8()));
         QVERIFY(!QFile::exists(temp.filePath("data.log")));
         QVERIFY(!QFile::exists(temp.filePath("downloaded_logs")));
         QVERIFY(!QFile::exists(QDir(appDir).filePath("data.log")));
+        QVERIFY(!QFile::exists(QDir(appDir).filePath("logs/data.log")));
         QVERIFY(!server.hasPendingDatagrams());
-        QCOMPARE(result->text(), QStringLiteral("已取消传输"));
+        QCOMPARE(result->text(), QStringLiteral("■ 已取消传输"));
         QVERIFY(!widget.findChild<QTextEdit *>("logText")->toPlainText().contains("传输失败"));
     }
 
@@ -464,7 +565,7 @@ private:
                     QCOMPARE(take(transfer), ack);
                     if (mode == Download::CancelSecond) {
                         stop->click();
-                        QCOMPARE(result->text(), QStringLiteral("已取消传输"));
+                        QCOMPARE(result->text(), QStringLiteral("■ 已取消传输"));
                     } else {
                         QVERIFY(transfer.writeDatagram(QByteArray("\0\5\0\1missing\0", 12), local, port) > 0);
                         QTRY_VERIFY(download->isEnabled());
@@ -507,7 +608,7 @@ private:
             }
             QTRY_VERIFY(download->isEnabled());
             QVERIFY(!result->isHidden());
-            QCOMPARE(result->text(), QStringLiteral("日志下载完成，共2个，保存到：") + dir.path());
+            QCOMPARE(result->text(), QStringLiteral("● 日志下载完成，共2个，保存到：") + dir.path());
         }
     }
 };

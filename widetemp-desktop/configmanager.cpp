@@ -28,6 +28,9 @@ QString validate(LocalNetworkSettings &value)
     };
     if (!normalizeIpv4(value.canRxAddress) || !normalizeIpv4(value.canTxAddress))
         return QCoreApplication::translate("LocalNetworkSettings", "CAN 接收来源和发送目标必须填写有效的 IPv4 地址。");
+    value.canTxBindAddress = value.canTxBindAddress.trimmed();
+    if (!value.canTxBindAddress.isEmpty() && !normalizeIpv4(value.canTxBindAddress))
+        return QCoreApplication::translate("LocalNetworkSettings", "CAN 发送本机网卡必须是有效的 IPv4 地址，或留空以自动选择。");
     return {};
 }
 }
@@ -50,6 +53,7 @@ LocalNetworkSettings ConfigManager::savedNetworkSettings()
     value.canTimeoutSec = values.value(QStringLiteral("canTimeoutSec")).toInt();
     value.canRxAddress = values.value(QStringLiteral("canRxAddress")).toString();
     value.canTxAddress = values.value(QStringLiteral("canTxAddress")).toString();
+    value.canTxBindAddress = values.value(QStringLiteral("canTxBindAddress")).toString();
     if (const auto error = validate(value); !error.isEmpty()) {
         qWarning() << "Invalid local network settings; using defaults:" << error;
         return {};
@@ -68,7 +72,8 @@ QString ConfigManager::saveNetworkSettings(const LocalNetworkSettings &input)
         {QStringLiteral("canTxPort"), value.canTxPort},
         {QStringLiteral("canTimeoutSec"), value.canTimeoutSec},
         {QStringLiteral("canRxAddress"), value.canRxAddress},
-        {QStringLiteral("canTxAddress"), value.canTxAddress}
+        {QStringLiteral("canTxAddress"), value.canTxAddress},
+        {QStringLiteral("canTxBindAddress"), value.canTxBindAddress}
     };
     if (!LocalPreferences::saveValues({{networkKey,payload}}))
         return QCoreApplication::translate("LocalNetworkSettings", "无法保存本机通信设置。");

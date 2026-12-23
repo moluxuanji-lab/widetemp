@@ -2,12 +2,20 @@
 #include "configmanager.h"
 #include <QApplication>
 #include <QCursor>
+#include <QLibraryInfo>
 #include <QScreen>
+#include <QTranslator>
 #include "fluentui.h"
 
 int main(int argc, char *argv[])
 {
     QApplication a(argc, argv);
+    QTranslator qtTranslator;
+    const QString translationsPath = QLibraryInfo::path(QLibraryInfo::TranslationsPath);
+    if (qtTranslator.load(QStringLiteral("qtbase_zh_CN"), translationsPath)
+        || qtTranslator.load(QStringLiteral("qt_zh_CN"), translationsPath)) {
+        a.installTranslator(&qtTranslator);
+    }
     // Keep per-user settings stable. Local history now lives beside the executable.
     QCoreApplication::setApplicationName(QStringLiteral("20260201_czxmhxt"));
     QApplication::setApplicationDisplayName(QStringLiteral("\u5bbd\u6e29\u706d\u706b\u4e0a\u4f4d\u673a"));

@@ -54,6 +54,7 @@ void NetworkSettingsTest::persistenceAndInvalidInput()
     changed.canTimeoutSec = 19;
     changed.canRxAddress = QStringLiteral("192.0.2.11");
     changed.canTxAddress = QStringLiteral("192.0.2.12");
+    changed.canTxBindAddress = QStringLiteral("127.0.0.1");
     QVERIFY(ConfigManager::saveNetworkSettings(changed).isEmpty());
     QCOMPARE(cfg->mcuToBmsList().first().port, quint16(17224)); // no hot application
     cfg->loadSettings();
@@ -63,6 +64,7 @@ void NetworkSettingsTest::persistenceAndInvalidInput()
     QCOMPARE(cfg->mcuToBmsList().first().port, quint16(19001));
     QCOMPARE(cfg->canSendTargets().first().address, changed.canTxAddress);
     QCOMPARE(cfg->canSendTargets().first().port, quint16(19002));
+    QCOMPARE(cfg->canTxBindAddress(), QStringLiteral("127.0.0.1"));
 
     auto invalid = changed;
     invalid.canRxPort = 0;
@@ -71,10 +73,14 @@ void NetworkSettingsTest::persistenceAndInvalidInput()
     invalid.canTxAddress = QStringLiteral("not-an-address");
     QVERIFY(!ConfigManager::saveNetworkSettings(invalid).isEmpty());
     invalid = changed;
+    invalid.canTxBindAddress = QStringLiteral("bad-nic-ip");
+    QVERIFY(!ConfigManager::saveNetworkSettings(invalid).isEmpty());
+    invalid = changed;
     invalid.canTimeoutSec = ConfigManager::maxTimeoutSec + 1;
     QVERIFY(!ConfigManager::saveNetworkSettings(invalid).isEmpty());
     QCOMPARE(ConfigManager::savedNetworkSettings().canRxPort, 19001);
     QCOMPARE(ConfigManager::savedNetworkSettings().canTxAddress, changed.canTxAddress);
+    QCOMPARE(ConfigManager::savedNetworkSettings().canTxBindAddress, QStringLiteral("127.0.0.1"));
 }
 
 void NetworkSettingsTest::badStoredData()

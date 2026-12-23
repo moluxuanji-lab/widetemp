@@ -18,6 +18,7 @@ struct LocalNetworkSettings
     int canTimeoutSec = 3;
     QString canRxAddress = QStringLiteral("192.168.60.100");
     QString canTxAddress = QStringLiteral("192.168.60.100");
+    QString canTxBindAddress; // Empty = system default route
 };
 
 class ConfigManager
@@ -33,6 +34,7 @@ public:
 
     bool isLittleEndian() const { return true; }
     int canTimeoutSec() const { return m_network.canTimeoutSec; }
+    QString canTxBindAddress() const { return m_network.canTxBindAddress; }
     const QVector<DeviceConfig>& mcuToBmsList() const { return m_mcuToBms; }
     const QVector<DeviceConfig>& canSendTargets() const { return m_canSendTargets; }
 

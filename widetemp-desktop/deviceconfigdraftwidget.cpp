@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "deviceconfigdraftwidget.h"
 #include "deviceconfigdraft.h"
+#include "dialoghelper.h"
 #include "fluentui.h"
 
 #include <QByteArray>
@@ -18,6 +19,7 @@
 #include <QSpinBox>
 #include <array>
 #include <memory>
+#include <optional>
 
 namespace {
 constexpr quint16 ConfigStartRegister = 0x0110;
@@ -79,6 +81,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
     for (size_t i = 0; i < fields.size(); ++i) {
         fields[i] = new QSpinBox(full);
         fields[i]->setRange(lo[i], hi[i]);
+        fields[i]->setMaximumWidth(160);
         fields[i]->setObjectName(QStringLiteral("configField%1").arg(static_cast<int>(i)));
         fullLayout->addRow(names[i], fields[i]);
     }
@@ -129,6 +132,17 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
     const auto valid = DeviceConfigDraft::validFull;
     auto verifiedTarget = std::make_shared<QHostAddress>();
     auto loadingValues = std::make_shared<bool>(false);
+    auto lastDeviceValues = std::make_shared<std::optional<Batch>>();
+    auto draftDirty = std::make_shared<bool>(false);
+    const auto syncSave = [=] {
+        save->setEnabled(read->isEnabled() && !full->isHidden());
+    };
+    const auto currentValues = [=] {
+        Batch values = DeviceConfigDraft::Defaults;
+        for (size_t i = 0; i < fields.size(); ++i)
+            values[offsets[i]] = static_cast<quint16>(fields[i]->value());
+        return values;
+    };
     auto transact = [=](bool writing, Batch values) {
         const auto target = address.isNull() ? WidetempMaintenance::savedAddress() : address;
         if (writing && *verifiedTarget != target) {
@@ -163,12 +177,14 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             m_session.release();
             sock->deleteLater();
             *verifiedTarget = supported ? target : QHostAddress{};
+            if (!supported)
+                lastDeviceValues->reset();
             full->setVisible(supported);
             full->setEnabled(supported);
             read->setEnabled(true);
             write->setEnabled(supported);
             restore->setEnabled(supported);
-            save->setEnabled(supported);
+            syncSave();
             snapshot->setText(message);
         };
         const auto fail = [=] {
@@ -247,12 +263,29 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             for (size_t i = 0; i < info.size(); ++i)
                 info[i] = word(bytes, 9 + 2 * static_cast<int>(i));
             if (!valid(info) || (writing && info != values)) { fail(); return; }
-            *loadingValues = true;
-            for (size_t i = 0; i < fields.size(); ++i)
-                fields[i]->setValue(info[offsets[i]]);
-            *loadingValues = false;
+            *lastDeviceValues = info;
+            bool overwriteFields = true;
+            if (!writing && !full->isHidden() && *draftDirty && info != currentValues()) {
+                overwriteFields = UiDialogs::confirm(
+                    this,
+                    tr("覆盖当前草稿？"),
+                    tr("已读取设备当前配置，但编辑区存在尚未写入的草稿。\n是否用设备当前值覆盖编辑区？"),
+                    tr("覆盖为设备值"),
+                    tr("保留草稿"),
+                    QMessageBox::Question);
+            }
+            if (overwriteFields) {
+                *loadingValues = true;
+                for (size_t i = 0; i < fields.size(); ++i)
+                    fields[i]->setValue(info[offsets[i]]);
+                *loadingValues = false;
+                *draftDirty = false;
+            }
             finish(writing ? tr("整组配置已保存并读回确认。")
-                           : tr("已读取当前整组配置，尚未验证是否已保存。"), true);
+                           : (overwriteFields
+                                  ? tr("已读取当前整组配置，尚未验证是否已保存。")
+                                  : tr("已读取设备配置并保留当前草稿，尚未写入设备。")),
+                   true);
         });
         // Use the normal connection deadline. Only a sent FC16 is given more
         // time to complete FlashDB work; never retry a write automatically.
@@ -260,20 +293,43 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
         sock->connectToHost(target, port);
     };
     connect(read, &QPushButton::clicked, this, [=] { transact(false, {}); });
-    const auto currentValues = [=] {
-        Batch values = DeviceConfigDraft::Defaults;
-        for (size_t i = 0; i < fields.size(); ++i)
-            values[offsets[i]] = static_cast<quint16>(fields[i]->value());
-        return values;
-    };
     connect(write, &QPushButton::clicked, this, [=] {
         if (verifiedTarget->isNull()) return;
-        const auto values = currentValues();
-        if (!valid(values)) {
-            QMessageBox::warning(this, tr("配置无效"), tr("二级温度阈值必须高于一级。"));
+        const auto target = address.isNull() ? WidetempMaintenance::savedAddress() : address;
+        if (target != *verifiedTarget) {
+            *verifiedTarget = QHostAddress{};
+            write->setEnabled(false);
+            restore->setEnabled(false);
+            snapshot->setText(tr("维护目标 IP 已更改。请先读取新设备，再写入配置。"));
             return;
         }
-        transact(true, values);
+        const auto values = currentValues();
+        if (!valid(values)) {
+            UiDialogs::warning(this, tr("配置无效"), tr("二级温度阈值必须高于一级。"));
+            return;
+        }
+        if (ModbusSession::busy(target, port)) {
+            showBusy();
+            return;
+        }
+        QStringList changes;
+        if (lastDeviceValues->has_value()) {
+            const Batch &oldValues = **lastDeviceValues;
+            for (size_t i = 0; i < fields.size(); ++i) {
+                const quint16 oldVal = oldValues[offsets[i]];
+                const quint16 newVal = values[offsets[i]];
+                if (oldVal != newVal)
+                    changes.append(tr("%1：%2 → %3").arg(names[i]).arg(oldVal).arg(newVal));
+            }
+        }
+        QString prompt = changes.isEmpty()
+            ? tr("当前编辑值与设备读回值一致，确认重新写入整组配置？")
+            : tr("即将写入以下变更：\n%1").arg(changes.join(QLatin1Char('\n')));
+        prompt += tr("\n\n说明：阈值和亮度参数需设备重启后生效；屏蔽参数即时生效。");
+        if (UiDialogs::confirm(this, tr("确认写入设备配置"), prompt,
+                               tr("确认写入"), tr("取消"), QMessageBox::Warning)) {
+            transact(true, values);
+        }
     });
     connect(restore, &QPushButton::clicked, this, [=] {
         if (verifiedTarget->isNull()) return;
@@ -282,16 +338,18 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             showBusy();
             return;
         }
-        if (QMessageBox::question(this, tr("恢复默认"), tr("将整组配置恢复为默认值？"),
-                                  QMessageBox::Yes | QMessageBox::Cancel,
-                                  QMessageBox::Cancel) == QMessageBox::Yes)
+        if (UiDialogs::confirm(this, tr("恢复默认"), tr("将整组配置恢复为默认值？"),
+                               tr("恢复默认"), tr("取消"), QMessageBox::Question)) {
             transact(true, DeviceConfigDraft::Defaults);
+        }
     });
 
     for (auto *field : fields) {
-        connect(field, qOverload<int>(&QSpinBox::valueChanged), this, [loadingValues, status](int) {
-            if (!*loadingValues)
+        connect(field, qOverload<int>(&QSpinBox::valueChanged), this, [loadingValues, draftDirty, status](int) {
+            if (!*loadingValues) {
+                *draftDirty = true;
                 status->setText(tr("本机草稿未保存。"));
+            }
         });
     }
     connect(load, &QPushButton::clicked, this, [=] {
@@ -303,21 +361,24 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
         QString error;
         Batch values{};
         if (!DeviceConfigDraft::loadFull(path, values, error)) {
-            QMessageBox::warning(this, tr("载入失败"), error);
+            UiDialogs::warning(this, tr("载入失败"), error);
             return;
         }
         full->show();
         full->setEnabled(true);
-        save->setEnabled(true);
         *loadingValues = true;
         for (size_t i = 0; i < fields.size(); ++i)
             fields[i]->setValue(values[offsets[i]]);
         *loadingValues = false;
+        *draftDirty = true;
+        syncSave();
         status->setText(tr("已载入整组配置，未写入设备。"));
     });
     connect(save, &QPushButton::clicked, this, [=] {
-        if (!read->isEnabled() || full->isHidden())
+        if (!read->isEnabled() || full->isHidden()) {
+            UiDialogs::warning(this, tr("无法保存"), tr("请先读取设备或载入草稿后再保存。"));
             return;
+        }
         QFileDialog dialog(this, tr("保存本机配置草稿"), {}, tr("Widetemp 草稿 (*.wdcfg.json)"));
         dialog.setAcceptMode(QFileDialog::AcceptSave);
         dialog.setDefaultSuffix(QStringLiteral("wdcfg.json"));
@@ -325,9 +386,10 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             return;
         QString error;
         if (!DeviceConfigDraft::saveFull(dialog.selectedFiles().constFirst(), currentValues(), error)) {
-            QMessageBox::warning(this, tr("保存失败"), error);
+            UiDialogs::warning(this, tr("保存失败"), error);
             return;
         }
+        *draftDirty = false;
         status->setText(tr("已保存本机草稿，未写入设备。"));
     });
 }

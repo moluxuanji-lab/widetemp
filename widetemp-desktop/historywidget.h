@@ -7,10 +7,12 @@ namespace DetectorTelemetry { struct Snapshot; }
 
 class QLabel;
 class QTableView;
+class QThread;
 class QTimer;
 class QPushButton;
 class HistoryLocalTable;
 class HistoryMcuTable;
+class HistoryWriterWorker;
 
 class HistoryWidget final : public QWidget
 {
@@ -23,8 +25,11 @@ public:
     bool appendLocalSample(const History::LocalSample &sample);
     void recordDetectorSnapshot(const DetectorTelemetry::Snapshot &snapshot);
     void recordDetectorGap(const QDateTime &atUtc);
+    bool flushPendingWrites(int timeoutMs = 5000);
 
 private:
+    bool enqueueBatch(QVector<History::LocalSample> batch);
+    void onBatchWritten(bool ok, bool hadDataSample, const QString &error);
     bool refreshLocal();
     void confirmClear();
     void cleanupStep();
@@ -47,6 +52,8 @@ private:
     bool m_removedOldRows = false;
     bool m_maintenanceWarning = false;
     std::unique_ptr<History::LocalStore> m_localStore;
+    QThread *m_writerThread = nullptr;
+    HistoryWriterWorker *m_writer = nullptr;
     bool m_gotLocalSample = false;
     bool m_detectorStreamRecorded = false;
     bool m_appendError = false;

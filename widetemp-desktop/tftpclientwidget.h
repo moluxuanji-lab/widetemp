@@ -17,6 +17,9 @@ public:
                               const QString &applicationDirectory = {});
     ~TftpClientWidget();
 
+    void setLogRotationLimit(qint64 maxBytes, int maxBackups = 3);
+    static constexpr qint64 MaxUploadBytes = 384 * 1024 - 96; // app partition minus 96-byte QBoot footer
+
 private slots:
     void on_btnSelectFile_clicked();
     void on_btnSend_clicked();
@@ -53,6 +56,9 @@ private:
     void setTransferActive(bool active);
     bool m_transferActive = false;
     bool m_downloadingIndex = false;
+    qint64 m_logMaxBytes = 1024 * 1024;
+    int m_logMaxBackups = 3;
+    QString m_lastUploadType;
     QString indexLocalPath() const;   //downloaded_logs/index.txt
 
 

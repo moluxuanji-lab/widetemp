@@ -17,6 +17,9 @@ public:
     explicit etherconfigwidget(QWidget *parent = nullptr);
     ~etherconfigwidget();
 
+    void setAckTimeoutMs(int timeoutMs);
+    int ackTimeoutMs() const { return m_ackTimeoutMs; }
+
 protected:
     void showEvent(QShowEvent *e) override;
 
@@ -31,33 +34,35 @@ private slots:
     void onSocketErrorOccurred(QAbstractSocket::SocketError);
 
     void sendNextInSequence();
-
-public slots:
-    void startAutoOnAppStart();
+    void onAckTimeout();
 
 private:
     void logLine(const QString &s);
+    void logLineBlue(const QString &s);
+    void logLineError(const QString &s);
     void connectToServer();
     void disconnectFromServer();
+    void syncButtons();
+    void abortSequence(const QString &reason);
 
     QByteArray cmdSetCan1TargetIp(const QHostAddress &ip) const;
     QHostAddress selectedBmsIp() const;
     QByteArray cmdSaveToEeprom() const;
     QByteArray cmdReboot() const;
 
-    void startSequence(bool autoTriggered);
-    void logLineBlue(const QString &s);
+    void startSequence();
 
 private:
     Ui::etherconfigwidget *ui;
     QTcpSocket *m_sock = nullptr;
 
-    bool m_firstShow = true;
-    bool m_sequenceAuto = false;
-    int  m_sequenceIndex = 0;
+    bool m_sequenceActive = false;
+    int m_sequenceIndex = 0;
+    int m_ackTimeoutMs = 3000;
 
     QByteArray m_lastSent;
     QTimer m_stepTimer;
+    QTimer m_ackTimer;
     QByteArray m_rxBuffer;
 };
 

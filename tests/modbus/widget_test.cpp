@@ -164,6 +164,11 @@ private slots:
         serveConfigRead(server);
         QTRY_VERIFY(write->isEnabled());
 
+        QTimer::singleShot(10, &config, [] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                if (auto *yes = box->button(QMessageBox::Yes)) yes->click();
+            }
+        });
         write->click();
         QTRY_VERIFY(server.hasPendingConnections());
         auto *peer = server.nextPendingConnection();

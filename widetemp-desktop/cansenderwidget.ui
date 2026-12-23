@@ -85,7 +85,7 @@
     <item>
      <widget class="QLabel" name="label_2">
       <property name="text">
-       <string>电磁柜编号</string>
+       <string>电池柜编号</string>
       </property>
      </widget>
     </item>

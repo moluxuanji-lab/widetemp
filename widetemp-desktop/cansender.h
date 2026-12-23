@@ -13,8 +13,12 @@ class CanSender : public QObject {
 public:
     explicit CanSender(NetworkManager* nm, QObject* parent=nullptr);
 
-    void sendTemperature(quint8 tempRaw, quint8 cabinetNo);
-    void sendTime(int year, int month, int day, int hour, int minute, int second);
+    bool sendTemperature(quint8 tempRaw, quint8 cabinetNo);
+    bool sendTime(int year, int month, int day, int hour, int minute, int second);
+    void setBindAddress(const QHostAddress &addr);
+    QHostAddress bindAddress() const;
+    QString lastError() const;
+    void setTarget(const QHostAddress &addr, quint16 port);
 
 private:
     NetworkManager* m_nm;

@@ -27,8 +27,9 @@ bool MainController::startCanMonitoring()
     if (!wasListening || !okCan)
         m_canReceiver->resetSession();
     emit signalStatusChanged(okCan
-                                 ? QString("CAN监听已启动 port=%1").arg(canPort)
-                                 : "CAN监听启动失败");
+                                 ? QStringLiteral("CAN 监听已启动")
+                                 : QStringLiteral("CAN 监听启动失败"));
+    emit signalCanMonitoringChanged(okCan);
     return okCan;
 }
 
@@ -36,14 +37,16 @@ void MainController::stopCanMonitoring()
 {
     m_networkManager->stopListeningCan();
     m_canReceiver->resetSession();
-    emit signalStatusChanged("CAN监听已停止");
+    emit signalStatusChanged(QStringLiteral("CAN 监听已停止"));
+    emit signalCanMonitoringChanged(false);
 }
 
 void MainController::onCanListenError(const QString &reason)
 {
     m_canReceiver->resetSession();
-    emit signalStatusChanged(QStringLiteral("CAN监听异常: %1").arg(reason));
+    emit signalStatusChanged(QStringLiteral("CAN 监听异常：%1").arg(reason));
     emit signalCanListenError(reason);
+    emit signalCanMonitoringChanged(false);
 }
 
 void MainController::onCanUdpReceived(const QByteArray &data, const QHostAddress &sender)

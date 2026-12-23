@@ -17,13 +17,38 @@ CanSender::CanSender(NetworkManager* nm, QObject* parent)
         m_targetAddr = QHostAddress("192.168.60.100");
         m_targetPort = 4001;
     }
+    if (m_nm && !cfg->canTxBindAddress().isEmpty()) {
+        m_nm->setTxBindAddress(QHostAddress(cfg->canTxBindAddress()));
+    }
     //qDebug() << "[CanSender] 发送目标:" << m_targetAddr.toString() << ":" << m_targetPort;
+}
+
+void CanSender::setBindAddress(const QHostAddress &addr)
+{
+    if (m_nm)
+        m_nm->setTxBindAddress(addr);
+}
+
+QHostAddress CanSender::bindAddress() const
+{
+    return m_nm ? m_nm->txBindAddress() : QHostAddress();
+}
+
+QString CanSender::lastError() const
+{
+    return m_nm ? m_nm->lastTxError() : tr("网络管理器未初始化");
+}
+
+void CanSender::setTarget(const QHostAddress &addr, quint16 port)
+{
+    m_targetAddr = addr;
+    m_targetPort = port;
 }
 
 //生命信号
 static quint8 s_lifeSignal = 0;
 
-void CanSender::sendTemperature(quint8 tempRaw, quint8 cabinetNo) {
+bool CanSender::sendTemperature(quint8 tempRaw, quint8 cabinetNo) {
     QByteArray buf;
     buf.resize(1 + 4 + 8);
     quint8* p = reinterpret_cast<quint8*>(buf.data());
@@ -46,10 +71,10 @@ void CanSender::sendTemperature(quint8 tempRaw, quint8 cabinetNo) {
     for (int i = 5; i <= 11; ++i) sum += p[i];
     p[12] = sum;             // Byte8 校验
 
-    m_nm->sendUdp(buf, m_targetAddr, m_targetPort);
+    return m_nm && m_nm->sendUdp(buf, m_targetAddr, m_targetPort);
 }
 
-void CanSender::sendTime(int year, int month, int day, int hour, int minute, int second) {
+bool CanSender::sendTime(int year, int month, int day, int hour, int minute, int second) {
     QByteArray buf;
     buf.resize(1 + 4 + 8);
     quint8* p = reinterpret_cast<quint8*>(buf.data());
@@ -73,5 +98,5 @@ void CanSender::sendTime(int year, int month, int day, int hour, int minute, int
     quint8 sum = 0;
     for (int i = 5; i <= 11; ++i) sum += p[i];
     p[12] = sum;
-    m_nm->sendUdp(buf, m_targetAddr, m_targetPort);
+    return m_nm && m_nm->sendUdp(buf, m_targetAddr, m_targetPort);
 }

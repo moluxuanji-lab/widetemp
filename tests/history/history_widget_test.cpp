@@ -3,6 +3,7 @@
 #include "detectortelemetry.h"
 #endif
 #include <QComboBox>
+#include <QHeaderView>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSqlQuery>
@@ -62,6 +63,50 @@ private slots:
         QVERIFY(message);
         QVERIFY(!widget.appendLocalSample({}));
         QVERIFY(!QFileInfo::exists(path));
+    }
+
+    void asyncBatchWriteAndChineseErrors()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("async.sqlite");
+        HistoryWidget widget(nullptr, path);
+        auto local = widget.findChild<QTabWidget *>()->widget(0);
+        auto table = local->findChild<QTableView *>();
+        QVERIFY(table);
+        QCOMPARE(table->horizontalHeader()->sectionResizeMode(6), QHeaderView::Stretch);
+        for (auto *lbl : widget.findChildren<QLabel *>())
+            QVERIFY(!lbl->text().contains(QStringLiteral("卡片")));
+
+#if __has_include("detectortelemetry.h")
+        using namespace DetectorTelemetry;
+        QElapsedTimer elapsed;
+        elapsed.start();
+        const auto base = QDateTime::currentDateTimeUtc().addSecs(-120);
+        for (int s = 0; s < 60; ++s) {
+            Snapshot snap;
+            snap.receivedUtc = base.addSecs(s);
+            snap.detectorCount = 8;
+            for (int d = 0; d < 8; ++d)
+                snap.detectors[static_cast<size_t>(d)] = {
+                    LinkState::Online, true,
+                    static_cast<qint16>(20 + d), quint16(10), static_cast<quint16>(d), quint16(0)};
+            widget.recordDetectorSnapshot(snap);
+        }
+        // Enqueue must stay lightweight on the GUI thread.
+        QVERIFY(elapsed.elapsed() < 2000);
+        QVERIFY(widget.flushPendingWrites(5000));
+        History::LocalStore reader(path);
+        QString error;
+        const auto rows = reader.recent(error);
+        QVERIFY(error.isEmpty());
+        QCOMPARE(rows.size(), 480);
+#endif
+        // User-facing error string for invalid database path must be Chinese.
+        QString badErr;
+        History::LocalStore badStore(dir.path());
+        QVERIFY(!badStore.isOpen());
+        QVERIFY(badStore.openError().contains(QStringLiteral("无法")));
     }
 
     void manualClearRequiresConfirmationAndRefreshesPlot()
@@ -317,6 +362,10 @@ private slots:
         widget.recordDetectorGap(snap.receivedUtc); // no recorded stream yet
         widget.recordDetectorSnapshot(snap);
         QTRY_COMPARE(local->model()->rowCount(), 1);
+        QVERIFY(local->model()->headerData(0, Qt::Horizontal).toString().contains(QStringLiteral("本地时间")));
+        QCOMPARE(local->model()->headerData(2, Qt::Horizontal).toString(), QStringLiteral("温度 (℃)"));
+        QCOMPARE(local->model()->index(0, 0).data().toString(),
+                 snap.receivedUtc.toLocalTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
         QCOMPARE(local->model()->index(0, 1).data().toString(), QString("1"));
         QCOMPARE(local->model()->index(0, 2).data().toString(), QString("-5"));
         QVERIFY(local->model()->index(0, 3).data().toString().isEmpty());

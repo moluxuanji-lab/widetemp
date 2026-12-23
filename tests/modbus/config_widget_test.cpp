@@ -173,11 +173,17 @@ int main(int argc, char **argv)
     assert(status->text() == QStringLiteral("已读取当前整组配置，尚未验证是否已保存。"));
     auto *smoke = view.findChild<QSpinBox *>("configField0");
     auto *brightness = view.findChild<QSpinBox *>("configField5");
-    assert(smoke && smoke->value() == 300);
-    assert(brightness && brightness->value() == 7);
+    assert(smoke && smoke->value() == 300 && smoke->maximumWidth() <= 160);
+    assert(brightness && brightness->value() == 7 && brightness->maximumWidth() <= 160);
     smoke->setValue(520);
     brightness->setValue(45);
+    // Cancel write confirmation -> no FC16 sent.
+    select(QMessageBox::Cancel);
+    write->click();
+    assert(fullWrites == 0);
+    // Confirm write -> FC16 sent and read back.
     wholeAckDelay = 16000;
+    select(QMessageBox::Yes);
     write->click();
     assert(QTest::qWaitFor([]{ return fullWrites == 1; }, 2500));
     assert(status->text().contains(QStringLiteral("等待设备确认")));
@@ -193,6 +199,7 @@ int main(int argc, char **argv)
     restore->click();
     assert(done() && fullWrites == 2 && full.node == 'A' && full.cabinet == 1 && full.smoke == 300 && full.brightness == 7);
     dropWholeAck = true;
+    select(QMessageBox::Yes);
     write->click();
     assert(done() && fullWrites == 3 && !write->isEnabled() && !restore->isEnabled());
     assert(status->text().contains(QStringLiteral("写入结果未知")));
@@ -201,6 +208,7 @@ int main(int argc, char **argv)
     read->click();
     assert(done() && fullWrites == 3 && write->isEnabled());
     mismatch = true;
+    select(QMessageBox::Yes);
     write->click();
     assert(done() && fullWrites == 4 && !write->isEnabled());
     assert(!status->text().contains(QStringLiteral("已保存并读回确认")));
@@ -208,6 +216,7 @@ int main(int argc, char **argv)
     read->click();
     assert(done() && write->isEnabled());
     fullWriteResult = CONFIG_STORE_IO_ERROR;
+    select(QMessageBox::Yes);
     write->click();
     assert(done() && fullWrites == 5 && !write->isEnabled());
     assert(status->text().contains(QStringLiteral("未能确认持久化")));
@@ -241,8 +250,37 @@ int main(int argc, char **argv)
     read->click();
     assert(done() && write->isEnabled());
     fullReadResult = CONFIG_STORE_BUSY;
+    select(QMessageBox::Yes);
     write->click();
     assert(done() && fullWrites == 6 && !write->isEnabled() && !restore->isEnabled());
     assert(status->text().contains(QStringLiteral("读回时设备忙")));
     assert(status->text().contains(QStringLiteral("勿直接重写")));
+    assert(!saveDraft->isEnabled());
+
+    // Draft overwrite confirmation: keeping draft preserves edits; accepting overwrites.
+    auto selectAsync = [](QMessageBox::StandardButton button) {
+        auto *timer = new QTimer;
+        QObject::connect(timer, &QTimer::timeout, timer, [timer, button] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                assert(box->button(button) != nullptr);
+                timer->stop();
+                timer->deleteLater();
+                box->button(button)->click();
+            }
+        });
+        timer->start(5);
+    };
+    fullReadResult = CONFIG_STORE_OK;
+    full.smoke = 300;
+    read->click();
+    assert(done() && write->isEnabled() && saveDraft->isEnabled());
+    smoke->setValue(410);
+    full.smoke = 333;
+    selectAsync(QMessageBox::Cancel); // 保留草稿
+    read->click();
+    assert(done() && smoke->value() == 410);
+    assert(status->text().contains(QStringLiteral("保留当前草稿")));
+    selectAsync(QMessageBox::Yes); // 覆盖为设备值
+    read->click();
+    assert(done() && smoke->value() == 333);
 }
