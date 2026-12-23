@@ -1,13 +1,19 @@
 #include "mainwindow.h"
 #include "configmanager.h"
+#include "qtlocalization.h"
 #include <QApplication>
 #include <QCursor>
 #include <QScreen>
+#include <QTranslator>
 #include "fluentui.h"
 
 int main(int argc, char *argv[])
 {
     QApplication a(argc, argv);
+    QTranslator qtTranslator;
+    WidetempLocalization::installQtChineseTranslations(
+        a, qtTranslator,
+        WidetempLocalization::qtTranslationSearchPaths(QCoreApplication::applicationDirPath()));
     // Keep per-user settings stable. Local history now lives beside the executable.
     QCoreApplication::setApplicationName(QStringLiteral("20260201_czxmhxt"));
     QApplication::setApplicationDisplayName(QStringLiteral("\u5bbd\u6e29\u706d\u706b\u4e0a\u4f4d\u673a"));

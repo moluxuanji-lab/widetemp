@@ -43,7 +43,7 @@
     </rect>
    </property>
    <property name="text">
-    <string>连接/断开</string>
+    <string>连接</string>
    </property>
   </widget>
   <widget class="QPushButton" name="btnSendAll">
@@ -72,22 +72,6 @@
     <string>清空日志</string>
    </property>
   </widget>
-  <widget class="QCheckBox" name="checkAutoOnStart">
-   <property name="geometry">
-    <rect>
-     <x>20</x>
-     <y>470</y>
-     <width>187</width>
-     <height>51</height>
-    </rect>
-   </property>
-   <property name="text">
-    <string>勾选启动后自动发送</string>
-   </property>
-   <property name="checkable">
-    <bool>false</bool>
-   </property>
-  </widget>
   <widget class="QTextEdit" name="textEditLog">
    <property name="geometry">
     <rect>
@@ -108,7 +92,7 @@
     </rect>
    </property>
    <property name="text">
-    <string>服务器IP:</string>
+    <string>网关 IP:</string>
    </property>
   </widget>
   <widget class="QLabel" name="label_2">
@@ -121,7 +105,7 @@
     </rect>
    </property>
    <property name="text">
-    <string>服务器端口号:</string>
+    <string>网关端口:</string>
    </property>
   </widget>
   <widget class="QComboBox" name="cmbBMSip">
@@ -144,7 +128,7 @@
     </rect>
    </property>
    <property name="text">
-    <string>BMS_IP设置</string>
+    <string>目标 BMS IP:</string>
    </property>
   </widget>
  </widget>

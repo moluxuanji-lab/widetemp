@@ -138,7 +138,7 @@ MainWindow::MainWindow(QWidget *parent)
         {history, tr("历史记录"), 6, true},
         {canRxWidget, tr("CAN接收"), 1, true},
         {canTxWidget, tr("CAN发送"), 2, true},
-        {etherPage, tr("控制器配置"), 5, true},
+        {etherPage, tr("网关配置"), 5, true},
     };
     for (const auto &entry : navPages) {
         QWidget *tabWidgetPage = entry.widget;
@@ -174,18 +174,18 @@ MainWindow::MainWindow(QWidget *parent)
     settings->addWidget(FluentUI::title(tr("这些设置只保存在本机，不会写入控制器。"), "bodyQuiet", settingsPage));
 
     auto *appearance = FluentUI::card(tr("外观"), settingsPage);
+    auto *appearanceForm = new QFormLayout;
+    appearanceForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
     auto *theme = new QComboBox;
     theme->setObjectName(QStringLiteral("workbenchTheme"));
     theme->addItems({tr("浅色"), tr("深色"), tr("跟随系统")});
     theme->setMinimumWidth(120);
+    theme->setMaximumWidth(260);
     theme->setCurrentIndex(FluentUI::choice());
-    auto *themeRow = new QHBoxLayout;
     auto *themeLabel = new QLabel(tr("应用主题"), settingsPage);
     themeLabel->setBuddy(theme);
-    themeRow->addWidget(themeLabel);
-    themeRow->addStretch();
-    themeRow->addWidget(theme);
-    appearance->addLayout(themeRow);
+    appearanceForm->addRow(themeLabel, theme);
+    appearance->addLayout(appearanceForm);
     settings->addWidget(appearance->parentWidget());
 
     auto *endpoint = FluentUI::card(tr("维护连接"), settingsPage);
@@ -193,6 +193,7 @@ MainWindow::MainWindow(QWidget *parent)
     endpointForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
     auto *targetIp = new QLineEdit(WidetempMaintenance::savedAddress().toString());
     targetIp->setObjectName(QStringLiteral("maintenanceTargetIp"));
+    targetIp->setMaximumWidth(260);
     auto *targetLabel = new QLabel(tr("控制器维护口 IP"));
     targetLabel->setBuddy(targetIp);
     targetIp->setAccessibleName(targetLabel->text());
@@ -220,21 +221,20 @@ MainWindow::MainWindow(QWidget *parent)
     settings->addWidget(endpoint->parentWidget());
 
     auto *display = FluentUI::card(tr("探测器显示"), settingsPage);
+    auto *displayForm = new QFormLayout;
+    displayForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
     auto *count = new QSpinBox;
     count->setObjectName(QStringLiteral("modbusDetectorDisplayCount"));
     count->setRange(1, DetectorTelemetry::MaxDetectors);
     count->setValue(qMin(modbus->displayCount(), DetectorTelemetry::MaxDetectors));
-    auto *countRow = new QHBoxLayout;
     auto *countLabel = new QLabel(tr("本机显示数量"), settingsPage);
-    countRow->addWidget(countLabel);
-    countRow->addStretch();
     auto *countBox = FluentUI::numberBox(count, tr("减少探测器显示数量"), tr("增加探测器显示数量"),
                                          QStringLiteral("detectorDisplay"));
     countLabel->setBuddy(countBox->focusProxy());
     countBox->focusProxy()->setAccessibleName(countLabel->text());
     countBox->setMaximumWidth(160);
-    countRow->addWidget(countBox);
-    display->addLayout(countRow);
+    displayForm->addRow(countLabel, countBox);
+    display->addLayout(displayForm);
     auto *countSummary = FluentUI::title(QString(), "bodyQuiet", settingsPage);
     countSummary->setObjectName(QStringLiteral("detectorDisplaySummary"));
     const auto describeCount = [this, countSummary](int value) {
@@ -326,6 +326,7 @@ MainWindow::MainWindow(QWidget *parent)
         input->setRange(1, maximum);
         input->setValue(value);
         auto *box = FluentUI::numberBox(input, tr("减小%1").arg(label), tr("增大%1").arg(label), name);
+        box->setMaximumWidth(160);
         auto *caption = new QLabel(label);
         caption->setBuddy(box->focusProxy());
         box->focusProxy()->setAccessibleName(label);
@@ -336,6 +337,7 @@ MainWindow::MainWindow(QWidget *parent)
         auto *input = new QLineEdit(value);
         input->setObjectName(name);
         input->setAccessibleName(label);
+        input->setMaximumWidth(260);
         networkForm->addRow(label, input);
         return input;
     };
@@ -343,6 +345,22 @@ MainWindow::MainWindow(QWidget *parent)
     auto *canRxPort = addNumber(tr("CAN 监听端口"), saved.canRxPort, 65535, QStringLiteral("localCanRxPort"));
     auto *canTxIp = addText(tr("CAN 发送目标 IP"), saved.canTxAddress, QStringLiteral("localCanTxIp"));
     auto *canTxPort = addNumber(tr("CAN 发送目标端口"), saved.canTxPort, 65535, QStringLiteral("localCanTxPort"));
+    auto *canTxInterface = new QComboBox(settingsPage);
+    canTxInterface->setObjectName(QStringLiteral("localCanTxInterface"));
+    canTxInterface->setAccessibleName(tr("CAN 发送本机网卡"));
+    canTxInterface->setMaximumWidth(260);
+    canTxInterface->addItem(tr("自动（系统默认路由）"), QString());
+    bool savedIfaceFound = saved.canTxBindAddress.isEmpty();
+    for (const auto &opt : NetworkManager::availableIpv4Interfaces()) {
+        canTxInterface->addItem(opt.label, opt.address);
+        if (opt.address == saved.canTxBindAddress)
+            savedIfaceFound = true;
+    }
+    if (!saved.canTxBindAddress.isEmpty() && !savedIfaceFound)
+        canTxInterface->addItem(tr("%1（当前未检测到）").arg(saved.canTxBindAddress), saved.canTxBindAddress);
+    const int savedIfaceIdx = canTxInterface->findData(saved.canTxBindAddress);
+    canTxInterface->setCurrentIndex(savedIfaceIdx >= 0 ? savedIfaceIdx : 0);
+    networkForm->addRow(tr("CAN 发送本机网卡"), canTxInterface);
     auto *canTimeout = addNumber(tr("CAN 离线超时（秒）"), saved.canTimeoutSec,
                                  ConfigManager::maxTimeoutSec, QStringLiteral("localCanTimeout"));
     network->addLayout(networkForm);
@@ -358,6 +376,7 @@ MainWindow::MainWindow(QWidget *parent)
         input.canRxPort = canRxPort->value();
         input.canTxAddress = canTxIp->text();
         input.canTxPort = canTxPort->value();
+        input.canTxBindAddress = canTxInterface->currentData().toString();
         input.canTimeoutSec = canTimeout->value();
         const auto error = ConfigManager::saveNetworkSettings(input);
         networkMessage->setText(error.isEmpty() ? tr("已保存。重新打开上位机后生效，控制器不受影响。") : error);
@@ -498,7 +517,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(QGuiApplication::styleHints()->accessibility(), &QAccessibilityHints::contrastPreferenceChanged,
             this, [theme, updateTheme] { updateTheme(theme->currentIndex()); }, Qt::QueuedConnection);
 #endif
-#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6,0,0)
+#if defined(Q_OS_WIN)
     m_lastSystemContrast = FluentUI::highContrast();
     connect(this, &MainWindow::systemContrastChanged, this, [theme, updateTheme] {
         updateTheme(theme->currentIndex());
@@ -507,7 +526,7 @@ MainWindow::MainWindow(QWidget *parent)
     nav->setCurrentRow(0);
 }
 
-#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6,0,0)
+#if defined(Q_OS_WIN)
 bool MainWindow::nativeEvent(const QByteArray &type, void *message, qintptr *result)
 {
     auto *msg = static_cast<MSG *>(message);

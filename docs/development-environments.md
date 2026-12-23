@@ -50,7 +50,7 @@ VS Code 的单目标任务采用 `<Target> (<Toolchain>): Build / Rebuild / Clea
 
 在 VS Code 按 `Ctrl+Shift+B` 选择 `release`，或在仓库根目录执行 `py -3 -u tools/release.py`。需要本机安装 Arm GCC、SCons、Keil、Qt MinGW、CMake 和 Ninja。首次准备 curl 时可能需要联网，已有匹配的编译器记录和完整安装缓存（含 `build/curl/install/LICENSE-libcurl.txt`）时可离线构建，无需保留 curl 源码归档。无需 GitHub、标签或推送。
 
-每次均从当前工作区复制固件源码到临时目录，用 GCC 的 `RTT_BUILD=release` 和 Keil 的 `rt-thread` 目标分别全量构建应用和 Bootloader。上位机在独立目录全量构建一次 Release，打包 Qt、MinGW 运行库和 SQLite 插件。构建不会替换当前工程根目录的调试文件。
+每次均从当前工作区复制固件源码到临时目录，用 GCC 的 `RTT_BUILD=release` 和 Keil 的 `rt-thread` 目标分别全量构建应用和 Bootloader。上位机在独立目录全量构建一次 Release，打包 Qt、MinGW 运行库、SQLite 插件及 Qt 中文翻译（`translations/qtbase_zh_CN.qm`、`translations/qt_zh_CN.qm`）。构建不会替换当前工程根目录的调试文件。
 
 成功后整体替换 `dist/gcc/` 和 `dist/keil/`，这两个目录中的旧文件会被删除。构建失败保留上一次成功的结果。每套包含应用和 Bootloader 的 BIN、HEX、符号文件（GCC 为 ELF，Keil 为 AXF）、`application.rbl`、`widetemp-windows-x64.zip` 和 `SHA256SUMS.txt`。OTA 版本由工具链名称和构建时间戳组成。交付上位机时解压整个 ZIP 到可写目录。
 

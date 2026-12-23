@@ -56,12 +56,16 @@ EXPECTED_RUNTIME_DLLS = (
     "libgcc_s_seh-1.dll",
     "libwinpthread-1.dll",
 )
+EXPECTED_TRANSLATIONS = (
+    "translations/qtbase_zh_CN.qm",
+    "translations/qt_zh_CN.qm",
+)
 EXPECTED_ZIP_ENTRIES = (
     "Widetemp.exe",
     "README.md",
     "LICENSE",
     "LICENSE-libcurl.txt",
-) + EXPECTED_RUNTIME_DLLS
+) + EXPECTED_RUNTIME_DLLS + EXPECTED_TRANSLATIONS
 
 ACTION_REF_RE = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}\s+#\s+v\d\S*$")
 LOCAL_REUSABLE_RE = re.compile(r"^\./\.github/workflows/([\w.-]+\.ya?ml)$")

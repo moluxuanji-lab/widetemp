@@ -1,30 +1,142 @@
-#include <QHBoxLayout>
-#include <QFormLayout>
-#include "fluentui.h"
-#include "stylehelper.h"
 #include "tftpclientwidget.h"
 #include "ui_tftpclientwidget.h"
+#include "dialoghelper.h"
+#include "fluentui.h"
 #include "maintenanceendpoint.h"
+#include "stylehelper.h"
 
-#include <QFileDialog>
 #include <QCoreApplication>
-#include <QFileInfo>
-#include <QHostAddress>
+#include <QCryptographicHash>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
-#include <QTextStream>
-#include <QTextCursor>
-#include <QTextCharFormat>
-#include <QDialog>
-#include <QVBoxLayout>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFontDatabase>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QHostAddress>
 #include <QListWidget>
-#include <QDialogButtonBox>
 #include <QScrollArea>
 #include <QSizePolicy>
+#include <QTextCharFormat>
+#include <QTextCursor>
+#include <QTextStream>
+#include <QVBoxLayout>
+#include <QtEndian>
+#include <limits>
 #include <stdexcept>
 
-static constexpr qint64 MAX_UPLOAD_BYTES   = 1 * 1024 * 1024; // 2MB
+static constexpr qint64 MAX_RAW_BYTES      = TftpClientWidget::MaxRawBytes;
+static constexpr qint64 MAX_RBL_FILE_BYTES = TftpClientWidget::MaxRblFileBytes;
+static constexpr qint64 TARGET_PART_BYTES = 1024 * 1024;
+static constexpr qint64 RBL_RELEASE_SIGN_ALIGN = 8;
+static constexpr qint64 RBL_RELEASE_SIGN_SIZE = 4;
 static constexpr qint64 MAX_DOWNLOAD_BYTES = 1 * 1024 * 1024 * 1024; // 1GB
+static constexpr int RBL_HEADER_BYTES      = 96;
+static constexpr quint16 RBL_ALGO_QUICKLZ  = 0x0200;
+static constexpr quint16 RBL_ALGO2_CRC     = 0x0001;
+static constexpr char RBL_PRODUCT_CODE[]   = "00010000000020250428";
+
+static bool rblFitsTargetPartition(qint64 fileSize)
+{
+    if (fileSize < RBL_HEADER_BYTES)
+        return false;
+    if (fileSize > std::numeric_limits<qint64>::max() - (RBL_RELEASE_SIGN_ALIGN - 1)
+        - RBL_RELEASE_SIGN_SIZE) {
+        return false;
+    }
+    const qint64 aligned = (fileSize + (RBL_RELEASE_SIGN_ALIGN - 1))
+                           & ~(RBL_RELEASE_SIGN_ALIGN - 1);
+    return aligned + RBL_RELEASE_SIGN_SIZE <= TARGET_PART_BYTES;
+}
+
+static quint32 rblCrc32(const QByteArray &data)
+{
+    quint32 crc = 0xFFFFFFFFU;
+    for (const char ch : data) {
+        crc ^= static_cast<quint8>(ch);
+        for (int bit = 0; bit < 8; ++bit)
+            crc = (crc >> 1) ^ (0xEDB88320U & (0U - (crc & 1U)));
+    }
+    return ~crc;
+}
+
+static bool rblHeaderString(const QByteArray &hdr, int offset, int length, QByteArray *value)
+{
+    const QByteArray field = hdr.mid(offset, length);
+    const int nul = field.indexOf('\0');
+    if (nul < 0)
+        return false;
+    if (value)
+        *value = field.left(nul);
+    return true;
+}
+
+static QString validateRblPackage(const QByteArray &data)
+{
+    if (data.size() <= RBL_HEADER_BYTES || data.size() > MAX_RBL_FILE_BYTES
+        || !rblFitsTargetPartition(data.size())) {
+        return QObject::tr("文件大小超出允许范围（需在 %1–%2 字节之间，当前 %3 字节）。")
+            .arg(RBL_HEADER_BYTES + 1).arg(MAX_RBL_FILE_BYTES).arg(data.size());
+    }
+    if (!data.startsWith(QByteArray("RBL\0", 4)))
+        return QObject::tr("文件不是有效的 RBL 固件（缺少 RBL 魔数）。");
+    const QByteArray hdr = data.left(RBL_HEADER_BYTES);
+    const auto le16 = [&](int offset) {
+        return qFromLittleEndian<quint16>(reinterpret_cast<const uchar *>(hdr.constData() + offset));
+    };
+    const auto le32 = [&](int offset) {
+        return qFromLittleEndian<quint32>(reinterpret_cast<const uchar *>(hdr.constData() + offset));
+    };
+    if (rblCrc32(hdr.left(92)) != le32(92))
+        return QObject::tr("RBL 包头 CRC-32 校验失败。");
+    if (le16(4) != RBL_ALGO_QUICKLZ || le16(6) != RBL_ALGO2_CRC)
+        return QObject::tr("RBL 包头压缩或校验算法不受支持。");
+    QByteArray partName, productCode;
+    if (!rblHeaderString(hdr, 12, 16, &partName) || partName != QByteArrayLiteral("app"))
+        return QObject::tr("RBL 包头目标分区无效（必须为 app）。");
+    if (!rblHeaderString(hdr, 52, 24, &productCode)
+        || productCode != QByteArray(RBL_PRODUCT_CODE))
+        return QObject::tr("RBL 产品码不匹配（应为 %1）。").arg(QString::fromLatin1(RBL_PRODUCT_CODE));
+    const quint32 rawSize = le32(84);
+    const quint32 pkgSize = le32(88);
+    if (rawSize == 0 || rawSize > quint32(MAX_RAW_BYTES))
+        return QObject::tr("RBL 解压大小无效：%1 字节（上限 %2 字节）。")
+            .arg(rawSize).arg(MAX_RAW_BYTES);
+    if (pkgSize == 0 || qint64(RBL_HEADER_BYTES) + qint64(pkgSize) != data.size())
+        return QObject::tr("RBL 包长度与文件大小不一致：包=%1 字节，文件=%2 字节。")
+            .arg(pkgSize).arg(data.size());
+    if (rblCrc32(data.mid(RBL_HEADER_BYTES)) != le32(76))
+        return QObject::tr("RBL 载荷 CRC-32 校验失败。");
+    return {};
+}
+
+static bool rotateLogFileIfNeeded(const QDir &logsDir, const QString &baseName,
+                                  qint64 incomingBytes, qint64 maxBytes, int maxBackups)
+{
+    if (maxBytes <= 0 || maxBackups < 1)
+        return true;
+    const QString activePath = logsDir.filePath(baseName);
+    const QFileInfo info(activePath);
+    if (!info.exists() || info.size() + incomingBytes <= maxBytes)
+        return true;
+    for (int i = maxBackups; i >= 2; --i) {
+        const QString src = logsDir.filePath(QStringLiteral("%1.%2").arg(baseName).arg(i - 1));
+        const QString dst = logsDir.filePath(QStringLiteral("%1.%2").arg(baseName).arg(i));
+        if (QFile::exists(src)) {
+            if (QFile::exists(dst) && !QFile::remove(dst))
+                return false;
+            if (!QFile::rename(src, dst))
+                return false;
+        }
+    }
+    const QString firstBackup = logsDir.filePath(QStringLiteral("%1.1").arg(baseName));
+    if (QFile::exists(firstBackup) && !QFile::remove(firstBackup))
+        return false;
+    return QFile::rename(activePath, firstBackup);
+}
 
 static QString transferDirectory(const QString &directory)
 {
@@ -42,50 +154,57 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
     , m_serverPort(serverPort)
 {
     ui->setupUi(this);
-    auto *outer=new QVBoxLayout(this);
-    outer->setContentsMargins(24,20,24,24);
+    auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(24, 20, 24, 24);
     outer->setSpacing(12);
-    outer->addWidget(FluentUI::title(tr("文件传输"),"page",this));
+    outer->addWidget(FluentUI::title(tr("文件传输"), "page", this));
+
     // Old groups used fixed geometry; reparent actual controls into flow layouts.
-    auto *upload=FluentUI::card(tr("上传"),this);
-    auto *uploadForm=new QFormLayout;
+    auto *upload = FluentUI::card(tr("上传"), this);
+    auto *uploadForm = new QFormLayout;
     uploadForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
-    uploadForm->addRow(tr("程序类型"),ui->cmbProgramType);
-    uploadForm->addRow(tr("已选文件"),ui->lblFilePath);
+    uploadForm->addRow(tr("程序类型"), ui->cmbProgramType);
+    uploadForm->addRow(tr("已选文件"), ui->lblFilePath);
     ui->lblFilePath->setWordWrap(true);
     upload->addLayout(uploadForm);
-    auto *upActions=new QHBoxLayout;
+    auto *upActions = new QHBoxLayout;
     upActions->addWidget(ui->btnSelectFile);
     upActions->addWidget(ui->btnSend);
     upActions->addStretch();
     upload->addLayout(upActions);
     outer->addWidget(upload->parentWidget());
-    auto *download=FluentUI::card(tr("日志下载"),this);
+
+    auto *download = FluentUI::card(tr("日志下载"), this);
     download->addWidget(ui->label_5);
     ui->label_5->setWordWrap(true);
-    auto *downActions=new QHBoxLayout;
+    auto *downActions = new QHBoxLayout;
     downActions->addWidget(ui->btnSelectFile_2);
     downActions->addWidget(ui->btnDownloadSelectedLog);
     downActions->addStretch();
     download->addLayout(downActions);
     outer->addWidget(download->parentWidget());
+
     ui->groupBox->hide();
     ui->groupBox_2->hide();
-    auto *state=FluentUI::card(tr("任务状态"),this);
-    auto *progressRow=new QHBoxLayout;
+
+    auto *state = FluentUI::card(tr("任务状态"), this);
+    auto *progressRow = new QHBoxLayout;
     progressRow->addWidget(ui->label_6);
-    progressRow->addWidget(ui->progressBar,1);
+    progressRow->addWidget(ui->progressBar, 1);
     progressRow->addWidget(ui->btnStop);
     state->addLayout(progressRow);
     state->addWidget(ui->label_result);
     outer->addWidget(state->parentWidget());
-    auto *logs=FluentUI::card(tr("传输日志"),this);
-    logs->addWidget(ui->btnStop_2,0,Qt::AlignRight);
+
+    auto *logs = FluentUI::card(tr("传输日志"), this);
+    logs->addWidget(ui->btnStop_2, 0, Qt::AlignRight);
     ui->logText->setMinimumHeight(100);
     ui->logText->setMaximumHeight(220);
+    ui->logText->setAcceptRichText(false);
     logs->addWidget(ui->logText);
     outer->addWidget(logs->parentWidget());
     outer->addStretch();
+
     ui->progressBar->reset();
     ui->label_result->setTextFormat(Qt::PlainText);
     ui->label_result->setWordWrap(true);
@@ -93,76 +212,90 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
     setTransferActive(false);
 
     m_resultTimer.setSingleShot(true);
-    connect(&m_resultTimer, &QTimer::timeout, this, [this](){
+    connect(&m_resultTimer, &QTimer::timeout, this, [this]() {
         ui->label_result->clear();
         ui->label_result->setVisible(false);
     });
     ui->label_result->setVisible(false);
 
-    QFont f = ui->logText->font();
-    f.setBold(true);
+    ui->btnSelectFile->setText(tr("选择固件文件"));
+    ui->btnSend->setText(tr("开始上传"));
+    ui->btnSend->setProperty("primary", true);
+    ui->btnSelectFile_2->setText(tr("获取并选择日志"));
+    ui->btnDownloadSelectedLog->setText(tr("下载选中日志"));
+    ui->btnStop->setText(tr("取消传输"));
+    ui->btnStop_2->setText(tr("清空日志"));
+    ui->label_6->setText(tr("传输进度"));
+
+    QFont f = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    f.setBold(false);
+    f.setWeight(QFont::Normal);
     ui->logText->setFont(f);
 
-    //连接 worker 信号
+    // 连接 worker 信号
     connect(m_worker, &TftpClientWorker::logMessage, this, &TftpClientWidget::onLogMessage);
     connect(m_worker, &TftpClientWorker::progressChanged, this, &TftpClientWidget::onProgressChanged);
     connect(m_worker, &TftpClientWorker::transferFinished, this, &TftpClientWidget::onTransferFinished);
 
     ui->cmbProgramType->clear();
-    ui->cmbProgramType->addItem("出厂程序", "factory");
-    ui->cmbProgramType->addItem("应用程序", "download");
+    ui->cmbProgramType->addItem(tr("应用程序（上传后将自动重启并升级）"), QStringLiteral("download"));
+    ui->cmbProgramType->addItem(tr("出厂恢复备份（仅写入 factory 分区，不生效、不重启）"), QStringLiteral("factory"));
+    ui->cmbProgramType->setCurrentIndex(0);
     ui->label_5->setTextFormat(Qt::PlainText);
     updateDownloadLocation();
-
-
 }
 
-static bool isSafeLogFileName(const QString& name)
+void TftpClientWidget::setLogRotationLimit(qint64 maxBytes, int maxBackups)
 {
-    QString n = name.trimmed();
-    if (n.isEmpty()) return false;
-    //禁止路径/目录穿越
-    if (n.contains('/') || n.contains('\\')) return false;
-    if (n.contains("..")) return false;
-    //只允许 .log / .txt
-    QString lower = n.toLower();
-    if (!(lower.endsWith(".log") || lower.endsWith(".txt"))) return false;
-    return true;
+    m_logMaxBytes = maxBytes;
+    m_logMaxBackups = maxBackups;
 }
 
-static QStringList showLogPickDialog(QWidget* parent, const QStringList& items)
+static bool isSafeLogFileName(const QString &name)
+{
+    const QString n = name.trimmed();
+    if (n.isEmpty())
+        return false;
+    if (n.contains(QLatin1Char('/')) || n.contains(QLatin1Char('\\')))
+        return false;
+    if (n.contains(QStringLiteral("..")))
+        return false;
+    const QString lower = n.toLower();
+    return lower.endsWith(QStringLiteral(".log")) || lower.endsWith(QStringLiteral(".txt"));
+}
+
+static QStringList showLogPickDialog(QWidget *parent, const QStringList &items)
 {
     QDialog dlg(parent);
-    dlg.setWindowTitle("选择要下载的日志（可多选）");
+    dlg.setWindowTitle(QObject::tr("选择要下载的日志（可多选）"));
     dlg.resize(500, 400);
-    auto* layout = new QVBoxLayout(&dlg);
-    auto* list = new QListWidget;
+    auto *layout = new QVBoxLayout(&dlg);
+    auto *list = new QListWidget;
     list->setSelectionMode(QAbstractItemView::MultiSelection);
-    //让list尽量扩展（否则可能只显示几行）
     list->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    //最多显示200个
     const int maxShow = 200;
     const int n = qMin(items.size(), maxShow);
     for (int i = 0; i < n; ++i)
         list->addItem(items[i]);
 
     if (items.size() > maxShow) {
-        list->addItem(QString("... 共 %1 个文件，仅显示前 %2 个").arg(items.size()).arg(maxShow));
-        list->item(list->count()-1)->setFlags(Qt::NoItemFlags); // 不可选提示行
+        list->addItem(QObject::tr("... 共 %1 个文件，仅显示前 %2 个").arg(items.size()).arg(maxShow));
+        list->item(list->count() - 1)->setFlags(Qt::NoItemFlags);
     }
-    //放进滚动区（保证一定能滚动）
-    auto* scroll = new QScrollArea(&dlg);
+    auto *scroll = new QScrollArea(&dlg);
     scroll->setWidgetResizable(true);
     scroll->setWidget(list);
     layout->addWidget(scroll);
-    auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    UiDialogs::localizeButtonBox(bb);
     layout->addWidget(bb);
     QObject::connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     QObject::connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
 
-    if (dlg.exec() != QDialog::Accepted) return {};
+    if (dlg.exec() != QDialog::Accepted)
+        return {};
     QStringList selected;
-    for (auto* it : list->selectedItems())
+    for (auto *it : list->selectedItems())
         selected << it->text();
     selected.removeDuplicates();
     return selected;
@@ -170,17 +303,23 @@ static QStringList showLogPickDialog(QWidget* parent, const QStringList& items)
 
 QString TftpClientWidget::indexLocalPath() const
 {
-    return QDir(downloadDir()).filePath("index.txt");
+    return QDir(downloadDir()).filePath(QStringLiteral("index.txt"));
 }
 
-void TftpClientWidget::showResultTip(const QString& text, bool ok, bool cancelled)
+void TftpClientWidget::showResultTip(const QString &text, bool ok, bool cancelled)
 {
-    ui->label_result->setText(text);
+    const QString prefix = cancelled ? QStringLiteral("■ ")
+                         : ok ? QStringLiteral("● ")
+                              : QStringLiteral("▲ ");
+    const QString display = text.startsWith(QStringLiteral("● "))
+        || text.startsWith(QStringLiteral("■ "))
+        || text.startsWith(QStringLiteral("▲ "))
+        ? text : (prefix + text);
     ui->label_result->setVisible(true);
-    //红色醒目字体
-    StyleHelper::setLabelTextColor(ui->label_result,text,
+    StyleHelper::setLabelTextColor(
+        ui->label_result,
+        display,
         cancelled ? QStringLiteral("orange") : ok ? QStringLiteral("green") : QStringLiteral("red"));
-    //5秒后隐藏
     m_resultTimer.start(5000);
 }
 
@@ -191,47 +330,104 @@ TftpClientWidget::~TftpClientWidget()
 
 QString TftpClientWidget::downloadDir() const
 {
-    const auto root=QDir(m_applicationDirectory).filePath(QStringLiteral("downloaded_logs"));
-    const auto target=m_logSelectionTarget.isNull() ? WidetempMaintenance::savedAddress() : m_logSelectionTarget;
+    const auto root = QDir(m_applicationDirectory).filePath(QStringLiteral("downloaded_logs"));
+    const auto target = m_logSelectionTarget.isNull() ? WidetempMaintenance::savedAddress() : m_logSelectionTarget;
     const QHostAddress legacy(QString::fromLatin1(WidetempMaintenance::Address));
-    return target==legacy ? root : QDir(root).filePath(target.toString());
+    return target == legacy ? root : QDir(root).filePath(target.toString());
 }
 
 void TftpClientWidget::on_btnSelectFile_clicked()
 {
-    QString fn = QFileDialog::getOpenFileName(
+    const QString fn = QFileDialog::getOpenFileName(
         this,
-        "选择要上传的文件",
+        tr("选择要上传的固件文件"),
         QDir::rootPath(),
-        "RBL Files (*.rbl)"
-        );
-    if (fn.isEmpty()) return;
+        tr("RBL 固件文件 (*.rbl)"));
+    if (fn.isEmpty())
+        return;
     ui->lblFilePath->setText(fn);
 }
 
 void TftpClientWidget::on_btnSend_clicked()
 {
-    if (m_transferActive) return;
-    QString localFile = ui->lblFilePath->text().trimmed();
+    if (m_transferActive)
+        return;
+    const QString localFile = ui->lblFilePath->text().trimmed();
     if (localFile.isEmpty()) {
-        onLogMessage("请选择要上传的文件");
+        onLogMessage(tr("请先点击“选择固件文件”选择 .rbl 文件。"));
+        showResultTip(tr("请先选择要上传的固件文件。"), false);
+        return;
+    }
+    const QFileInfo fi(localFile);
+    if (!fi.exists() || !fi.isFile()) {
+        const QString msg = tr("文件不存在或不是常规文件：%1").arg(localFile);
+        onLogMessage(msg);
+        showResultTip(msg, false);
+        return;
+    }
+    QFile sourceFile(localFile);
+    if (!sourceFile.open(QIODevice::ReadOnly)) {
+        const QString msg = tr("无法打开固件文件：%1（%2）。").arg(localFile, sourceFile.errorString());
+        onLogMessage(msg);
+        showResultTip(msg, false);
+        return;
+    }
+    const qint64 fileSize = sourceFile.size();
+    if (fileSize <= RBL_HEADER_BYTES || fileSize > MAX_RBL_FILE_BYTES
+        || !rblFitsTargetPartition(fileSize)) {
+        const QString msg = tr("文件大小超出允许范围（需在 %1–%2 字节之间，当前 %3 字节）。")
+            .arg(RBL_HEADER_BYTES + 1).arg(MAX_RBL_FILE_BYTES).arg(fileSize);
+        onLogMessage(msg);
+        showResultTip(msg, false);
+        return;
+    }
+    // Read and validate one immutable snapshot: the bytes shown in the
+    // confirmation and later uploaded are never reopened from the path.
+    const QByteArray uploadBytes = sourceFile.read(fileSize + 1);
+    const bool completeRead = uploadBytes.size() == fileSize && sourceFile.atEnd();
+    sourceFile.close();
+    if (!completeRead) {
+        const QString msg = tr("读取固件文件失败或文件大小已变化：%1。").arg(localFile);
+        onLogMessage(msg);
+        showResultTip(msg, false);
+        return;
+    }
+    if (const QString error = validateRblPackage(uploadBytes); !error.isEmpty()) {
+        onLogMessage(error);
+        showResultTip(error, false);
+        return;
+    }
+    const QByteArray sha256 = QCryptographicHash::hash(uploadBytes, QCryptographicHash::Sha256).toHex();
+
+    const QString type = ui->cmbProgramType->currentData().toString();
+    if (type != QLatin1String("factory") && type != QLatin1String("download")) {
+        onLogMessage(tr("请选择上传目标分区。"));
+        return;
+    }
+    const QString targetDesc = type == QLatin1String("download")
+        ? tr("应用程序（download 分区）")
+        : tr("出厂恢复备份（factory 分区）");
+    const QString consequence = type == QLatin1String("download")
+        ? tr("控制器校验通过后将在约 1 秒后自动重启并安装新固件；校验失败则不会安装或重启。")
+        : tr("仅写入备份分区，不会立即生效，也不会重启控制器；校验失败会被设备拒绝。");
+    const QString confirmText = tr("目标分区：%1\n文件：%2\n大小：%3 字节\nSHA-256：%4\n\n%5")
+        .arg(targetDesc, fi.fileName()).arg(fileSize).arg(QString::fromLatin1(sha256), consequence);
+    if (!UiDialogs::confirm(this, tr("确认上传固件"), confirmText,
+                            tr("确认上传"), tr("取消"), QMessageBox::Warning)) {
+        onLogMessage(tr("已取消上传操作。"));
         return;
     }
 
-    QString type = ui->cmbProgramType->currentData().toString();
-    if (type != "factory" && type != "download") {
-        onLogMessage("请选择程序类型");
-        return;
-    }
     m_lastKind = UiTransferKind::UploadProgram;
-    m_lastUploadTypeText = type == "factory" ? "出厂程序" : "应用程序";
-    const QString remotePath = type + "/" + QFileInfo(localFile).fileName();
+    m_lastUploadType = type;
+    m_lastUploadTypeText = type == QLatin1String("factory") ? tr("出厂恢复备份") : tr("应用程序");
+    const QString remotePath = type + QLatin1Char('/') + fi.fileName();
 
-    m_worker->setServer(WidetempMaintenance::savedAddress(),m_serverPort);
-    m_worker->setMaxUploadBytes(MAX_UPLOAD_BYTES);
+    m_worker->setServer(WidetempMaintenance::savedAddress(), m_serverPort);
+    m_worker->setMaxUploadBytes(MAX_RBL_FILE_BYTES);
     setTransferActive(true);
-    m_worker->startUpload(localFile, remotePath);
-    onLogMessage(QString("开始PUT: %1 -> %2").arg(localFile, remotePath));
+    onLogMessage(tr("开始上传（已校验 RBL）：%1 -> %2").arg(localFile, remotePath));
+    m_worker->startUploadData(uploadBytes, remotePath);
 }
 
 void TftpClientWidget::setTransferActive(bool active)
@@ -261,14 +457,16 @@ bool TftpClientWidget::updateDownloadLocation(qsizetype count)
 
 void TftpClientWidget::on_btnStop_clicked()
 {
-    if (!m_transferActive) return;
+    if (!m_transferActive)
+        return;
     m_worker->stop();
     m_downloadingIndex = false;
     m_selectedLogFileNames.clear();
-    m_logSelectionTarget=QHostAddress{};
+    m_logSelectionTarget = QHostAddress{};
     m_downloadIndex = 0;
     m_lastKind = UiTransferKind::None;
     m_lastUploadTypeText.clear();
+    m_lastUploadType.clear();
     updateDownloadLocation();
     ui->progressBar->setValue(0);
     setTransferActive(false);
@@ -278,18 +476,19 @@ void TftpClientWidget::on_btnStop_clicked()
 
 void TftpClientWidget::on_btnDownloadSelectedLog_clicked()
 {
-    if (m_transferActive) return;
+    if (m_transferActive)
+        return;
     if (m_selectedLogFileNames.isEmpty()) {
-        onLogMessage("请先点击“选择日志文件”(btnSelectFile_2) 获取索引并选择文件");
+        onLogMessage(tr("请先点击“获取并选择日志”获取索引并选择文件。"));
         return;
     }
-    const auto target=WidetempMaintenance::savedAddress();
-    if (target!=m_logSelectionTarget) {
+    const auto target = WidetempMaintenance::savedAddress();
+    if (target != m_logSelectionTarget) {
         m_selectedLogFileNames.clear();
-        m_logSelectionTarget=QHostAddress{};
-        m_downloadIndex=0;
+        m_logSelectionTarget = QHostAddress{};
+        m_downloadIndex = 0;
         updateDownloadLocation();
-        showResultTip(tr("维护目标 IP 已更改，请重新选择新设备的日志文件。"),false);
+        showResultTip(tr("维护目标 IP 已更改，请重新选择新设备的日志文件。"), false);
         return;
     }
     if (!updateDownloadLocation(m_selectedLogFileNames.size())) {
@@ -299,32 +498,46 @@ void TftpClientWidget::on_btnDownloadSelectedLog_clicked()
     }
     if (m_downloadIndex < 0 || m_downloadIndex >= m_selectedLogFileNames.size())
         m_downloadIndex = 0;
-    m_worker->setServer(target,m_serverPort);
+    m_worker->setServer(target, m_serverPort);
     m_worker->setMaxDownloadBytes(MAX_DOWNLOAD_BYTES);
-    QString fileName = m_selectedLogFileNames[m_downloadIndex];
-    QString remote = "log/" + fileName;
-    QString local  = QDir(downloadDir()).filePath(fileName);
+    const QString fileName = m_selectedLogFileNames[m_downloadIndex];
+    const QString remote = QStringLiteral("log/") + fileName;
+    const QString local = QDir(downloadDir()).filePath(fileName);
     m_lastKind = UiTransferKind::DownloadLog;
     setTransferActive(true);
-    m_worker->startDownload(remote, local);
-    onLogMessage(QString("开始GET(%1/%2): %3 -> %4")
+    onLogMessage(tr("开始下载(%1/%2)：%3 -> %4")
                      .arg(m_downloadIndex + 1)
                      .arg(m_selectedLogFileNames.size())
                      .arg(remote, local));
+    m_worker->startDownload(remote, local);
 }
 
+void TftpClientWidget::appendLogText(const QString &line)
+{
+    ui->logText->moveCursor(QTextCursor::End);
+    if (!ui->logText->document()->isEmpty())
+        ui->logText->insertPlainText(QStringLiteral("\n"));
+    ui->logText->insertPlainText(line);
+    ui->logText->ensureCursorVisible();
+}
 
 void TftpClientWidget::onLogMessage(const QString &msg)
 {
-    const QString line = QString("%1) %2").arg(++m_logLineNo).arg(msg);
-    ui->logText->append(line);
+    const QString line = QStringLiteral("%1) %2").arg(++m_logLineNo).arg(msg);
+    appendLogText(line);
 
     const QDir logs(QDir(m_applicationDirectory).filePath(QStringLiteral("logs")));
-    QFile logFile(logs.filePath(QStringLiteral("data.log")));
-    const auto bytes = (line + "\n").toUtf8();
-    if (!logs.mkpath(QStringLiteral(".")) || !logFile.open(QIODevice::Append | QIODevice::Text)
-        || logFile.write(bytes) != bytes.size() || !logFile.flush()) {
-        ui->logText->append(tr("无法写入上位机日志：%1").arg(logFile.fileName()));
+    const QString logName = QStringLiteral("widetemp-desktop.log");
+    QFile logFile(logs.filePath(logName));
+    const auto bytes = (line + QLatin1Char('\n')).toUtf8();
+    if (!logs.mkpath(QStringLiteral("."))) {
+        appendLogText(tr("无法写入上位机日志：%1").arg(logFile.fileName()));
+    } else {
+        if (!rotateLogFileIfNeeded(logs, logName, bytes.size(), m_logMaxBytes, m_logMaxBackups))
+            appendLogText(tr("日志轮转失败，将继续追加当前上位机日志：%1").arg(logFile.fileName()));
+        if (!logFile.open(QIODevice::Append | QIODevice::Text)
+            || logFile.write(bytes) != bytes.size() || !logFile.flush())
+            appendLogText(tr("无法写入上位机日志：%1").arg(logFile.fileName()));
     }
 }
 
@@ -335,8 +548,9 @@ void TftpClientWidget::onProgressChanged(int percent)
 
 void TftpClientWidget::onTransferFinished(bool ok, const QString &reason)
 {
-    if (!m_transferActive) return;
-    ui->logText->append(ok ? "传输完成" : "传输失败");
+    if (!m_transferActive)
+        return;
+    appendLogText(ok ? tr("传输完成") : tr("传输失败"));
 
     if (!ok) {
         m_downloadingIndex = false;
@@ -348,26 +562,29 @@ void TftpClientWidget::onTransferFinished(bool ok, const QString &reason)
 
     if (m_lastKind == UiTransferKind::UploadProgram) {
         setTransferActive(false);
-        showResultTip(QString("%1 传输完成").arg(m_lastUploadTypeText), true);
+        const QString tip = m_lastUploadType == QLatin1String("factory")
+            ? tr("出厂恢复备份文件传输完成，等待控制器校验；校验通过后写入 factory 备份分区（未安装、未重启）")
+            : tr("应用程序文件传输完成，等待控制器校验；校验通过后约 1 秒自动重启并安装");
+        showResultTip(tip, true);
         return;
     }
 
     if (m_lastKind == UiTransferKind::DownloadLog) {
-        //如果刚刚下载的是 index.txt：解析它，得到文件名列表，然后开始下载第一个
         if (m_downloadingIndex) {
             m_downloadingIndex = false;
             setTransferActive(false);
             QFile f(indexLocalPath());
             if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
-                showResultTip("index.txt 下载成功但无法打开解析", false);
+                showResultTip(tr("index.txt 下载成功但无法打开解析"), false);
                 return;
             }
             QStringList allNames;
             while (!f.atEnd()) {
-                QString line = QString::fromUtf8(f.readLine()).trimmed();
-                if (line.isEmpty()) continue;
+                const QString line = QString::fromUtf8(f.readLine()).trimmed();
+                if (line.isEmpty())
+                    continue;
                 if (!isSafeLogFileName(line)) {
-                    onLogMessage("index.txt 内文件名不合法（跳过）：" + line);
+                    onLogMessage(tr("index.txt 内文件名不合法（跳过）：") + line);
                     continue;
                 }
                 allNames.append(line);
@@ -375,18 +592,16 @@ void TftpClientWidget::onTransferFinished(bool ok, const QString &reason)
             f.close();
             allNames.removeDuplicates();
             if (allNames.isEmpty()) {
-                showResultTip("index.txt 解析后没有任何合法日志文件名", false);
+                showResultTip(tr("index.txt 解析后没有任何合法日志文件名"), false);
                 return;
             }
-            //弹窗让用户选择（可多选）
-            QStringList picked = showLogPickDialog(this, allNames);
+            const QStringList picked = showLogPickDialog(this, allNames);
             if (picked.isEmpty()) {
-                onLogMessage("未选择任何日志文件");
+                onLogMessage(tr("未选择任何日志文件"));
                 updateDownloadLocation();
                 return;
             }
 
-            // The directory can become unavailable while the modal picker is open.
             if (!updateDownloadLocation(picked.size())) {
                 m_logSelectionTarget = QHostAddress{};
                 onLogMessage(ui->label_5->text());
@@ -395,22 +610,19 @@ void TftpClientWidget::onTransferFinished(bool ok, const QString &reason)
             }
             m_selectedLogFileNames = picked;
             m_downloadIndex = 0;
-            onLogMessage(QString("已选择日志：%1").arg(m_selectedLogFileNames.join(", ")));
-            showResultTip("索引读取完成，请点击“下载”开始", true);
+            onLogMessage(tr("已选择日志：%1").arg(m_selectedLogFileNames.join(QStringLiteral(", "))));
+            showResultTip(tr("索引读取完成，请点击“下载选中日志”开始"), true);
             return;
         }
 
         if (m_downloadIndex + 1 < m_selectedLogFileNames.size()) {
             m_downloadIndex++;
-
             m_worker->setMaxDownloadBytes(MAX_DOWNLOAD_BYTES);
-
-            QString nextName = m_selectedLogFileNames[m_downloadIndex];
-            QString remote = "log/" + nextName;
-            QString local  = QDir(downloadDir()).filePath(nextName);
-
+            const QString nextName = m_selectedLogFileNames[m_downloadIndex];
+            const QString remote = QStringLiteral("log/") + nextName;
+            const QString local = QDir(downloadDir()).filePath(nextName);
             m_worker->startDownload(remote, local);
-            onLogMessage(QString("继续GET(%1/%2): %3 -> %4")
+            onLogMessage(tr("继续下载(%1/%2)：%3 -> %4")
                              .arg(m_downloadIndex + 1)
                              .arg(m_selectedLogFileNames.size())
                              .arg(remote, local));
@@ -418,20 +630,21 @@ void TftpClientWidget::onTransferFinished(bool ok, const QString &reason)
         }
         setTransferActive(false);
         m_downloadIndex = 0;
-        showResultTip(QString("日志下载完成，共%1个，保存到：%2")
+        showResultTip(tr("日志下载完成，共%1个，保存到：%2")
                           .arg(m_selectedLogFileNames.size())
                           .arg(downloadDir()), true);
         return;
     }
     setTransferActive(false);
-    showResultTip("传输完成", true);
+    showResultTip(tr("传输完成"), true);
 }
 
 void TftpClientWidget::on_btnSelectFile_2_clicked()
 {
-    if (m_transferActive) return;
+    if (m_transferActive)
+        return;
 
-    m_logSelectionTarget=WidetempMaintenance::savedAddress();
+    m_logSelectionTarget = WidetempMaintenance::savedAddress();
     if (!updateDownloadLocation()) {
         m_selectedLogFileNames.clear();
         m_downloadIndex = 0;
@@ -440,28 +653,26 @@ void TftpClientWidget::on_btnSelectFile_2_clicked()
         showResultTip(ui->label_5->text(), false);
         return;
     }
-    m_worker->setServer(m_logSelectionTarget,m_serverPort);
+    m_worker->setServer(m_logSelectionTarget, m_serverPort);
     m_worker->setMaxDownloadBytes(MAX_DOWNLOAD_BYTES);
-    //先下载 index.txt
     m_downloadingIndex = true;
-    m_lastKind = UiTransferKind::DownloadLog; // 复用 DownloadLog 分支
+    m_lastKind = UiTransferKind::DownloadLog;
     m_selectedLogFileNames.clear();
     m_downloadIndex = 0;
 
-    QString remote = "log/index.txt";
-    QString local  = indexLocalPath();
+    const QString remote = QStringLiteral("log/index.txt");
+    const QString local = indexLocalPath();
     setTransferActive(true);
+    onLogMessage(tr("开始下载：%1 -> %2（索引文件）").arg(remote, local));
     m_worker->startDownload(remote, local);
-    onLogMessage(QString("开始GET: %1 -> %2 (索引文件)").arg(remote, local));
 }
-
 
 void TftpClientWidget::on_btnStop_2_clicked()
 {
     ui->logText->clear();
 }
 
-void TftpClientWidget::appendAlertRed(const QString& text)
+void TftpClientWidget::appendAlertRed(const QString &text)
 {
     QTextCharFormat fmt;
     fmt.setForeground(QBrush(Qt::red));

@@ -15,7 +15,7 @@ Qt 定时推进 libcurl multi，取消时移除传输并关闭句柄。下载临
 
 交付时请将程序放在当前用户可写的目录。以下路径均相对于 `Widetemp.exe` 所在目录，启动时的工作目录不影响保存位置。
 
-- `logs/data.log` 记录上位机的文件传输操作。
+- `logs/widetemp-desktop.log` 记录上位机的文件传输操作；超过 1 MiB 时按 `.1`–`.3` 轮转，保留 3 个备份。
 - `downloaded_logs/` 保存默认设备的索引和下载文件，其他设备按 IPv4 地址分子目录保存。
 - `data/history/history-v1.sqlite` 保存上位机本地历史数据。
 

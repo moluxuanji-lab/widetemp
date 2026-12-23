@@ -9,27 +9,47 @@ NetworkManager::NetworkManager(QObject *parent)
 NetworkManager::~NetworkManager()
 {
     stopListeningCan();
+    if (m_udpSocketTx) {
+        m_udpSocketTx->close();
+        m_udpSocketTx->deleteLater();
+        m_udpSocketTx = nullptr;
+    }
 }
 
-QHostAddress NetworkManager::findPreferredIPv4()
+QVector<NetworkManager::LocalIpv4Option> NetworkManager::availableIpv4Interfaces()
 {
+    QVector<LocalIpv4Option> options;
     const auto ifaces = QNetworkInterface::allInterfaces();
-    for (const auto& iface : ifaces) {
-        if (!(iface.flags() & QNetworkInterface::IsUp) ||
-            !(iface.flags() & QNetworkInterface::IsRunning))
+    for (const auto &iface : ifaces) {
+        const auto flags = iface.flags();
+        if (!(flags & QNetworkInterface::IsUp)
+            || !(flags & QNetworkInterface::IsRunning)
+            || (flags & QNetworkInterface::IsLoopBack)) {
             continue;
-
-        for (const auto& entry : iface.addressEntries()) {
-            QHostAddress addr = entry.ip();
+        }
+        const QString name = iface.humanReadableName().isEmpty() ? iface.name() : iface.humanReadableName();
+        for (const auto &entry : iface.addressEntries()) {
+            const QHostAddress addr = entry.ip();
             if (addr.protocol() == QAbstractSocket::IPv4Protocol) {
-                QString ipStr = addr.toString();
-                if (ipStr.startsWith("10.0.")) {
-                    return addr; // 找到匹配的 10.0.x.x 就返回
-                }
+                const QString ip = addr.toString();
+                options.push_back({QStringLiteral("%1 (%2)").arg(name, ip), ip});
             }
         }
     }
-    return QHostAddress(); // 空表示没找到
+    return options;
+}
+
+void NetworkManager::setTxBindAddress(const QHostAddress &addr)
+{
+    if (m_txBindAddr == addr)
+        return;
+    m_txBindAddr = addr;
+    m_lastTxError.clear();
+    if (m_udpSocketTx) {
+        m_udpSocketTx->close();
+        m_udpSocketTx->deleteLater();
+        m_udpSocketTx = nullptr;
+    }
 }
 
 bool NetworkManager::startListeningCan(const QHostAddress& bindAddr, quint16 port)
@@ -93,17 +113,27 @@ bool NetworkManager::sendUdp(const QByteArray &data,
                              const QHostAddress &targetAddr,
                              quint16 targetPort)
 {
+    m_lastTxError.clear();
     if (!m_udpSocketTx) {
-        m_udpSocketTx = new QUdpSocket(this);
-
-        QHostAddress preferred = findPreferredIPv4();
-        if (!preferred.isNull()) {
-            m_udpSocketTx->bind(preferred, 0);
-        } else {
-            m_udpSocketTx->bind(QHostAddress::AnyIPv4, 0);
+        auto *sock = new QUdpSocket(this);
+        const QHostAddress bindAddr = m_txBindAddr.isNull() ? QHostAddress(QHostAddress::AnyIPv4) : m_txBindAddr;
+        if (!sock->bind(bindAddr, 0)) {
+            m_lastTxError = m_txBindAddr.isNull()
+                ? tr("无法创建发送套接字：%1").arg(sock->errorString())
+                : tr("无法绑定本机发送网卡 %1：%2").arg(m_txBindAddr.toString(), sock->errorString());
+            qWarning() << "[NetworkManager] UDP TX bind failed:" << bindAddr.toString() << sock->errorString();
+            delete sock;
+            return false;
         }
+        m_udpSocketTx = sock;
     }
 
-    qint64 sent = m_udpSocketTx->writeDatagram(data, targetAddr, targetPort);
-    return sent == data.size();
+    const qint64 sent = m_udpSocketTx->writeDatagram(data, targetAddr, targetPort);
+    if (sent != data.size()) {
+        m_lastTxError = tr("UDP 发送失败（目标 %1:%2）：%3")
+            .arg(targetAddr.toString()).arg(targetPort).arg(m_udpSocketTx->errorString());
+        qWarning() << "[NetworkManager] UDP TX write failed:" << m_lastTxError;
+        return false;
+    }
+    return true;
 }

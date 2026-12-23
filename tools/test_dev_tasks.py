@@ -293,11 +293,12 @@ class FirmwareArtifacts(unittest.TestCase):
                 self.assertEqual((out / "SHA256SUMS.txt").read_bytes(), sums.encode())
 
     def test_release_main(self):
-        tools = dict(armBin="arm", scons="scons", keil="UV4", qt="qt",
-                     mingw="mingw", ninja="ninja", cmake="cmake")
         with TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
-            for name in ("README.md", "LICENSE", "build/curl/install/LICENSE-libcurl.txt"):
+            tools = dict(armBin="arm", scons="scons", keil="UV4", qt=str(root / "qt"),
+                         mingw="mingw", ninja="ninja", cmake="cmake")
+            for name in ("README.md", "LICENSE", "build/curl/install/LICENSE-libcurl.txt",
+                         "qt/translations/qtbase_zh_CN.qm", "qt/translations/qt_zh_CN.qm"):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(b"data")
@@ -313,8 +314,9 @@ class FirmwareArtifacts(unittest.TestCase):
                         (args[2] / "Widetemp.exe").write_bytes(b"exe")
                     else:
                         self.assertIn(f"-DCURL_DIR={root / 'build/curl/install/lib/cmake/CURL'}", args)
-                elif args[0] == Path("qt/bin/windeployqt.exe"):
+                elif args[0] == root / "qt/bin/windeployqt.exe":
                     self.assertIn("--compiler-runtime", args)
+                    self.assertIn("--translations", args)
                     for name in ("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll",
                                  "Qt6Sql.dll", "platforms/qwindows.dll", "sqldrivers/qsqlite.dll",
                                  "libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll"):
@@ -362,6 +364,8 @@ class FirmwareArtifacts(unittest.TestCase):
                 with ZipFile(out / release.DESKTOP) as archive:
                     self.assertEqual(archive.read("Widetemp.exe"), b"exe")
                     self.assertIn("LICENSE-libcurl.txt", archive.namelist())
+                    self.assertEqual(archive.read("translations/qtbase_zh_CN.qm"), b"data")
+                    self.assertEqual(archive.read("translations/qt_zh_CN.qm"), b"data")
 
     def test_release_keil_failure(self):
         tools = dict(armBin="arm", scons="scons", keil="UV4")
@@ -392,13 +396,14 @@ class FirmwareArtifacts(unittest.TestCase):
                         patch.object(release.dev, "prepare_curl"):
                     work = Path(tmp)
                     for name in ("README.md", "LICENSE", "qt/Widetemp.exe",
-                                 "build/curl/install/LICENSE-libcurl.txt"):
+                                 "build/curl/install/LICENSE-libcurl.txt",
+                                 "qt/translations/qtbase_zh_CN.qm", "qt/translations/qt_zh_CN.qm"):
                         path = work / name
                         path.parent.mkdir(exist_ok=True, parents=True)
                         path.write_bytes(b"data")
 
                     def fake_run(*args, _omit=omit, _mode=mode, **kwargs):
-                        if args[0] == Path("qt/bin/windeployqt.exe"):
+                        if args[0] == work / "qt/bin/windeployqt.exe":
                             out_dir = args[-1].parent
                             for name in required_dlls:
                                 if name == _omit and _mode == "missing":
@@ -409,8 +414,47 @@ class FirmwareArtifacts(unittest.TestCase):
 
                     with patch.object(release, "run", side_effect=fake_run):
                         with self.assertRaisesRegex(RuntimeError, re.escape(omit)):
-                            release.desktop(work, dict(qt="qt", mingw="mingw", cmake="cmake"), {})
+                            release.desktop(work, dict(qt=str(work / "qt"), mingw="mingw", cmake="cmake"), {})
                     self.assertEqual((work / "windows/LICENSE-libcurl.txt").read_bytes(), b"data")
+                    self.assertFalse((work / release.DESKTOP).exists())
+
+    def test_release_desktop_requires_chinese_translations(self):
+        for omit in ("qtbase_zh_CN.qm", "qt_zh_CN.qm"):
+            for mode in ("missing", "empty"):
+                with self.subTest(omit=omit, mode=mode), TemporaryDirectory() as tmp, \
+                        patch.object(release, "ROOT", Path(tmp)), \
+                        patch.object(release.dev, "prepare_curl"):
+                    work = Path(tmp)
+                    for name in ("README.md", "LICENSE", "qt/Widetemp.exe",
+                                 "build/curl/install/LICENSE-libcurl.txt"):
+                        path = work / name
+                        path.parent.mkdir(exist_ok=True, parents=True)
+                        path.write_bytes(b"data")
+                    for catalog in ("qtbase_zh_CN.qm", "qt_zh_CN.qm"):
+                        if catalog == omit:
+                            continue
+                        path = work / "qt/translations" / catalog
+                        path.parent.mkdir(exist_ok=True, parents=True)
+                        path.write_bytes(b"qm")
+                    if mode == "empty":
+                        source = work / "qt/translations" / omit
+                        source.write_bytes(b"")
+
+                    def fake_run(*args, **kwargs):
+                        if args[0] == work / "qt/bin/windeployqt.exe":
+                            out_dir = args[-1].parent
+                            for name in ("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll",
+                                         "Qt6Network.dll", "Qt6Sql.dll",
+                                         "platforms/qwindows.dll", "sqldrivers/qsqlite.dll",
+                                         "libstdc++-6.dll", "libgcc_s_seh-1.dll",
+                                         "libwinpthread-1.dll"):
+                                dll = out_dir / name
+                                dll.parent.mkdir(exist_ok=True, parents=True)
+                                dll.write_bytes(b"dll")
+
+                    with patch.object(release, "run", side_effect=fake_run):
+                        with self.assertRaisesRegex(RuntimeError, re.escape(omit)):
+                            release.desktop(work, dict(qt=str(work / "qt"), mingw="mingw", cmake="cmake"), {})
                     self.assertFalse((work / release.DESKTOP).exists())
 
     def test_redirected_outputs(self):

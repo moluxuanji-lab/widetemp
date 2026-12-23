@@ -614,7 +614,7 @@
         </sizepolicy>
        </property>
        <property name="text">
-        <string>停止监控</string>
+        <string>停止监听</string>
        </property>
       </widget>
      </item>
@@ -633,7 +633,7 @@
         </size>
        </property>
        <property name="text">
-        <string>开始</string>
+        <string>开始监听</string>
        </property>
       </widget>
      </item>

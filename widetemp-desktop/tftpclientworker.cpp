@@ -52,9 +52,15 @@ struct TftpClientWorker::CurlTransfer {
             t.madeProgress();
         }
         const qint64 want = std::min<qint64>(qint64(size * nmemb), t.uploadSize - t.supplied);
-        const qint64 n = t.worker.m_file.read(data, want);
+        const bool fromFile = t.worker.m_file.isOpen();
+        QIODevice *source = fromFile
+            ? static_cast<QIODevice *>(&t.worker.m_file)
+            : static_cast<QIODevice *>(&t.worker.m_uploadBuffer);
+        const qint64 n = source->read(data, want);
         if (n != want) {
-            t.localError = t.worker.tr("读取上传文件失败，文件可能在传输过程中更改");
+            t.localError = fromFile
+                ? t.worker.tr("读取上传文件失败，文件可能在传输过程中更改")
+                : t.worker.tr("读取上传数据快照失败");
             return CURL_READFUNC_ABORT;
         }
         t.supplied += n;
@@ -118,6 +124,26 @@ void TftpClientWorker::startUpload(const QString &localFile, const QString &remo
     startCurlTransfer();
 }
 
+void TftpClientWorker::startUploadData(const QByteArray &data, const QString &remoteFile) {
+    stop();
+
+    m_currentJob.localPath.clear();
+    m_currentJob.remotePath = remoteFile;
+    m_currentJob.op = TftpOperation::WriteFile;
+
+    if (m_maxUploadBytes >= 0 && data.size() > m_maxUploadBytes) {
+        finishCurlTransfer(false, tr("上传文件过大：%1 bytes，最大允许：%2 bytes")
+                           .arg(data.size()).arg(m_maxUploadBytes));
+        return;
+    }
+    m_uploadBuffer.setData(data);
+    if (!m_uploadBuffer.open(QIODevice::ReadOnly)) {
+        finishCurlTransfer(false, tr("无法打开上传数据缓存"));
+        return;
+    }
+    startCurlTransfer();
+}
+
 void TftpClientWorker::startDownload(const QString &remoteFile, const QString &localSavePath) {
     stop();
 
@@ -138,6 +164,8 @@ void TftpClientWorker::startDownload(const QString &remoteFile, const QString &l
 void TftpClientWorker::stop() {
     m_curlTimer.stop();
     m_curl.reset(); // destroy curl handles before closing callback files
+    m_uploadBuffer.close();
+    m_uploadBuffer.setData(QByteArray());
     m_downloadFile.reset();
     m_file.close();
     m_downloadedBytes = 0;
@@ -197,7 +225,7 @@ void TftpClientWorker::startCurlTransfer()
         set(CURLOPT_WRITEFUNCTION, &CurlTransfer::receive);
         set(CURLOPT_WRITEDATA, &t);
     } else {
-        t.uploadSize = m_file.size();
+        t.uploadSize = m_file.isOpen() ? m_file.size() : m_uploadBuffer.size();
         set(CURLOPT_UPLOAD, 1L);
         set(CURLOPT_INFILESIZE_LARGE, curl_off_t(t.uploadSize));
         set(CURLOPT_READFUNCTION, &CurlTransfer::supply);

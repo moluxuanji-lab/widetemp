@@ -142,11 +142,13 @@ inline QLabel *title(const QString &value, const char *role, QWidget *parent)
     auto *label = new QLabel(value, parent);
     label->setProperty("typeRole", role);
     const QByteArray kind(role);
-    const qreal scale=kind=="page" ? 1.9 : kind=="section" ? 1.2 : kind=="brand" ? 1.08 : 1;
-    if (scale!=1) {
+    const qreal scale=kind=="page" ? 1.9 : kind=="card" ? 1.24 : kind=="brand" ? 1.08 : 1;
+    if (scale!=1 || kind=="section") {
         auto f=label->font();
-        if (f.pointSizeF()>0) f.setPointSizeF(f.pointSizeF()*scale);
-        else if (f.pixelSize()>0) f.setPixelSize(qRound(f.pixelSize()*scale));
+        if (scale!=1) {
+            if (f.pointSizeF()>0) f.setPointSizeF(f.pointSizeF()*scale);
+            else if (f.pixelSize()>0) f.setPixelSize(qRound(f.pixelSize()*scale));
+        }
         f.setWeight(QFont::DemiBold);
         label->setFont(f);
     }
@@ -160,7 +162,7 @@ inline QVBoxLayout *card(const QString &caption, QWidget *parent)
     auto *layout = new QVBoxLayout(frame);
     layout->setContentsMargins(16, 16, 16, 16);
     layout->setSpacing(8);
-    layout->addWidget(title(caption, "section", frame));
+    layout->addWidget(title(caption, "card", frame));
     return layout;
 }
 inline QIcon gear(const QColor &color)
@@ -430,6 +432,7 @@ QFrame[card="true"], QFrame[maintenanceCard="true"], QGroupBox { background:%3; 
 QGroupBox { margin-top:12px; padding:12px 8px 8px; }
 QGroupBox::title { subcontrol-origin:margin; left:10px; padding:0 4px; font-weight:600; }
 QLabel[typeRole="bodyQuiet"], QLabel[tone="muted"] { color:%5; }
+QLabel[typeRole="section"] { color:%5; padding-top:4px; }
 QLabel[tone="danger"] { color:%9; font-weight:600; }
 QLabel[tone="ok"] { color:%10; font-weight:600; }
 QLabel[tone="warning"] { color:%11; font-weight:600; }
@@ -457,10 +460,18 @@ QPushButton[maintenanceEntry="true"] { min-height:40px; border-radius:8px; borde
 QPushButton#settingsNav { text-align:left; }
 QPushButton#settingsNav[compact="true"] { text-align:center; padding:3px; }
 QPushButton#settingsNav:checked { border:1px solid %7; background:%3; }
-QLineEdit,QSpinBox,QTextEdit,QPlainTextEdit,QDateTimeEdit { border:1px solid %12; border-radius:5px; padding:4px 6px; background:%3; }
+QLineEdit,QTextEdit,QPlainTextEdit,QDateTimeEdit { border:1px solid %12; border-radius:5px; padding:4px 6px; background:%3; }
+QSpinBox { border:1px solid %12; border-radius:5px; padding:4px 24px 4px 6px; background:%3; }
 QAbstractSpinBox { min-height:20px; color:%4; selection-background-color:%7; selection-color:%8; }
 QAbstractSpinBox QLineEdit { margin:0; border:0; padding:0; background:transparent; color:%4; selection-background-color:%7; selection-color:%8; }
 QAbstractSpinBox QLineEdit:disabled { color:%5; }
+QAbstractSpinBox::up-button { subcontrol-origin:border; subcontrol-position:top right; width:22px; border-left:1px solid %6; border-bottom:1px solid %6; border-top-right-radius:4px; background:transparent; }
+QAbstractSpinBox::down-button { subcontrol-origin:border; subcontrol-position:bottom right; width:22px; border-left:1px solid %6; border-bottom-right-radius:4px; background:transparent; }
+QAbstractSpinBox::up-button:hover,QAbstractSpinBox::down-button:hover { background:%2; }
+QAbstractSpinBox::up-button:pressed,QAbstractSpinBox::down-button:pressed { background:%1; }
+QAbstractSpinBox::up-button:disabled,QAbstractSpinBox::down-button:disabled { background:transparent; }
+QAbstractSpinBox::up-arrow { image:url(:/fluent/fluent-icons/arrow-up-%14.xpm); width:10px; height:6px; }
+QAbstractSpinBox::down-arrow { image:url(:/fluent/fluent-icons/arrow-%14.xpm); width:10px; height:6px; }
 QPushButton:focus,QToolButton:focus,QLineEdit:focus,QSpinBox:focus,QTextEdit:focus,QPlainTextEdit:focus,QDateTimeEdit:focus,QTableView:focus { border-color:%7; }
 QCheckBox { spacing:8px; border:1px solid transparent; border-radius:4px; padding:2px; }
 QCheckBox:focus { border-color:%7; }
@@ -490,7 +501,9 @@ QPushButton:disabled { border-style:dashed; }
     const auto glyphTone = [](const QColor &background) {
         return qGray(background.rgb()) > 130 ? QStringLiteral("ink") : QStringLiteral("paper");
     };
-    css=css.arg(glyphTone(accent));
+    const auto spinArrow = contrast ? glyphTone(surface)
+        : (text.lightness() > 128 ? QStringLiteral("accent-dark") : QStringLiteral("accent-light"));
+    css=css.arg(glyphTone(accent)).arg(spinArrow);
     qApp->setStyleSheet(css + comboStyleSheet());
 }
 }

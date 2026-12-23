@@ -29,6 +29,8 @@ private slots:
     void onCanListenError(const QString &reason);
 
 private:
+    void syncMonitorButtons();
+
     Ui::canreceiverwidget *ui;
     MainController &m_controller;
     bool m_monitoring = false;//标志是否正在监控

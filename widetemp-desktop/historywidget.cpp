@@ -1,3 +1,4 @@
+#include "dialoghelper.h"
 #include "fluentui.h"
 #include "historywidget.h"
 
@@ -8,6 +9,8 @@
 #include <QAbstractTableModel>
 #include <QComboBox>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -15,6 +18,8 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QItemSelectionModel>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QScrollBar>
 #include <QSet>
 #include <QPushButton>
@@ -23,12 +28,202 @@
 #include <QCoreApplication>
 #include <QTabWidget>
 #include <QTableView>
+#include <QThread>
 #include <QTimer>
 #include <QTimeZone>
 #include <QVBoxLayout>
+#include <QWaitCondition>
 #include <algorithm>
 #include <cmath>
 #include <utility>
+
+class HistoryWriterWorker final : public QObject
+{
+    Q_OBJECT
+    struct PendingBatch {
+        QVector<History::LocalSample> rows;
+        bool hasData = false;
+        bool hasGap = false;
+    };
+public:
+    explicit HistoryWriterWorker(QString path) : m_path(std::move(path)) {}
+
+    void enqueue(QVector<History::LocalSample> batch)
+    {
+        if (batch.isEmpty())
+            return;
+        bool hasData = false;
+        bool hasGap = false;
+        for (const auto &row : batch) {
+            if (row.streamGap)
+                hasGap = true;
+            else
+                hasData = true;
+        }
+        bool schedule = false;
+        {
+            QMutexLocker lock(&m_mutex);
+            m_pending.append(PendingBatch{std::move(batch), hasData, hasGap});
+            if (!m_scheduled && !m_paused && !m_stopping) {
+                m_scheduled = true;
+                schedule = true;
+            }
+        }
+        if (schedule)
+            QMetaObject::invokeMethod(this, &HistoryWriterWorker::drain, Qt::QueuedConnection);
+    }
+
+    bool waitIdle(int timeoutMs)
+    {
+        QMutexLocker lock(&m_mutex);
+        const auto deadline = QDateTime::currentMSecsSinceEpoch() + qMax(0, timeoutMs);
+        while (!m_pending.isEmpty() || m_busy) {
+            const qint64 remaining = deadline - QDateTime::currentMSecsSinceEpoch();
+            if (remaining <= 0)
+                return false;
+            m_idle.wait(&m_mutex, static_cast<unsigned long>(remaining));
+        }
+        return true;
+    }
+
+    bool pause(int timeoutMs)
+    {
+        bool schedule = false;
+        bool timedOut = false;
+        {
+            QMutexLocker lock(&m_mutex);
+            m_paused = true;
+            const auto deadline = QDateTime::currentMSecsSinceEpoch() + qMax(0, timeoutMs);
+            while (m_busy) {
+                const qint64 remaining = deadline - QDateTime::currentMSecsSinceEpoch();
+                if (remaining <= 0) {
+                    timedOut = true;
+                    m_paused = false;
+                    if (!m_pending.isEmpty() && !m_scheduled && !m_stopping) {
+                        m_scheduled = true;
+                        schedule = true;
+                    }
+                    break;
+                }
+                m_idle.wait(&m_mutex, static_cast<unsigned long>(remaining));
+            }
+        }
+        if (schedule)
+            QMetaObject::invokeMethod(this, &HistoryWriterWorker::drain, Qt::QueuedConnection);
+        return !timedOut;
+    }
+
+    void resume()
+    {
+        bool schedule = false;
+        {
+            QMutexLocker lock(&m_mutex);
+            if (!m_paused)
+                return;
+            m_paused = false;
+            if (!m_pending.isEmpty() && !m_scheduled && !m_stopping) {
+                m_scheduled = true;
+                schedule = true;
+            }
+        }
+        if (schedule)
+            QMetaObject::invokeMethod(this, &HistoryWriterWorker::drain, Qt::QueuedConnection);
+    }
+
+    void requestStop()
+    {
+        QMutexLocker lock(&m_mutex);
+        m_stopping = true;
+        m_paused = false;
+        m_idle.wakeAll();
+    }
+
+signals:
+    void batchWritten(bool ok, int dataBatches, int gapBatches, bool lastEventWasGap,
+                      const QString &error, quint64 lostRows);
+
+private:
+    void ensureStore()
+    {
+        if (!m_store)
+            m_store = std::make_unique<History::LocalStore>(m_path);
+    }
+
+    void drain()
+    {
+        ensureStore();
+        for (;;) {
+            QVector<PendingBatch> groups;
+            {
+                QMutexLocker lock(&m_mutex);
+                if (m_stopping || m_paused || m_pending.isEmpty()) {
+                    m_busy = false;
+                    m_scheduled = false;
+                    m_idle.wakeAll();
+                    return;
+                }
+                groups.swap(m_pending);
+                m_busy = true;
+            }
+            QVector<History::LocalSample> batch;
+            qsizetype rowCount = 0;
+            for (const auto &group : std::as_const(groups))
+                rowCount += group.rows.size();
+            batch.reserve(rowCount);
+            int dataBatches = 0;
+            int gapBatches = 0;
+            bool lastEventWasGap = false;
+            for (auto &group : groups) {
+                if (group.hasData)
+                    ++dataBatches;
+                if (group.hasGap)
+                    ++gapBatches;
+                for (auto &row : group.rows) {
+                    lastEventWasGap = row.streamGap;
+                    batch.push_back(std::move(row));
+                }
+            }
+            QString error;
+            bool ok = false;
+            for (int attempt = 0; ; ++attempt) {
+                error.clear();
+                ok = m_store->isOpen() && m_store->appendBatch(batch, error);
+                if (!m_store->isOpen())
+                    error = m_store->openError();
+                if (ok || !m_store->isOpen() || attempt >= 2)
+                    break;
+                QThread::msleep(100U << attempt);
+            }
+            if (!ok)
+                m_lostRows += static_cast<quint64>(batch.size());
+            emit batchWritten(ok, dataBatches, gapBatches, lastEventWasGap, error, m_lostRows);
+        }
+    }
+
+    QString m_path;
+    std::unique_ptr<History::LocalStore> m_store;
+    QMutex m_mutex;
+    QWaitCondition m_idle;
+    QVector<PendingBatch> m_pending;
+    quint64 m_lostRows = 0;
+    bool m_scheduled = false;
+    bool m_busy = false;
+    bool m_paused = false;
+    bool m_stopping = false;
+};
+
+namespace {
+QString localOffsetLabel()
+{
+    const int offsetSec = QDateTime::currentDateTime().offsetFromUtc();
+    const char sign = offsetSec < 0 ? '-' : '+';
+    const int absSec = std::abs(offsetSec);
+    return QStringLiteral("UTC%1%2:%3")
+        .arg(sign)
+        .arg(absSec / 3600, 2, 10, QLatin1Char('0'))
+        .arg((absSec % 3600) / 60, 2, 10, QLatin1Char('0'));
+}
+} // namespace
 
 class HistoryLocalTable final : public QAbstractTableModel {
 public:
@@ -37,13 +232,17 @@ public:
     int columnCount(const QModelIndex &parent) const override { return parent.isValid() ? 0 : 7; }
     QVariant data(const QModelIndex &idx, int role) const override
     {
-        return idx.isValid() && role == Qt::DisplayRole
-            ? QVariant(History::localFields(rows.at(idx.row())).at(idx.column())) : QVariant();
+        if (!idx.isValid() || role != Qt::DisplayRole)
+            return QVariant();
+        const auto &row = rows.at(idx.row());
+        if (idx.column() == 0)
+            return row.observedAt.toLocalTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+        return QVariant(History::localFields(row).at(idx.column()));
     }
     QVariant headerData(int section, Qt::Orientation orientation, int role) const override
     {
         if (orientation == Qt::Horizontal && role == Qt::DisplayRole) {
-            const QStringList names{tr("时间 (UTC)"), tr("探测器"), tr("温度 (°C)"),
+            const QStringList names{tr("本地时间 (%1)").arg(localOffsetLabel()), tr("探测器"), tr("温度 (℃)"),
                 tr("烟雾 (mg/m³)"), tr("CO (ppm)"), tr("状态码"), tr("状态说明")};
             return names.value(section);
         }
@@ -144,13 +343,16 @@ protected:
             return QPointF(area.left() + area.width() * double(point.atMs - begin) / double(end - begin),
                            area.bottom() - area.height() * (point.value - low) / (high - low));
         };
-        const auto timeLabel = [](qint64 epoch) {
+        const auto timeLabel = [this](qint64 epoch) {
             // MCU timestamps are encoded using UTC only to preserve the raw
-            // wall-clock digits; the MCU axis is explicitly not labelled UTC.
-            return QDateTime::fromMSecsSinceEpoch(epoch, QTimeZone::utc()).toString(QStringLiteral("MM-dd HH:mm:ss"));
+            // wall-clock digits; local history displays host local time.
+            const auto dt = m_utc
+                ? QDateTime::fromMSecsSinceEpoch(epoch, QTimeZone::utc()).toLocalTime()
+                : QDateTime::fromMSecsSinceEpoch(epoch, QTimeZone::utc());
+            return dt.toString(QStringLiteral("MM-dd HH:mm:ss"));
         };
         p.drawText(QPointF(area.left(), 16), QObject::tr("%1 · %2").arg(
-            m_fieldLabel, m_utc ? QObject::tr("UTC") : QObject::tr("MCU 时间（无时区）")));
+            m_fieldLabel, m_utc ? QObject::tr("本地时间") : QObject::tr("MCU 时间（无时区）")));
         p.drawText(QRectF(0, area.top(), 60, 17), Qt::AlignRight, QString::number(high, 'g', 6));
         p.drawText(QRectF(0, area.bottom() - 17, 60, 17), Qt::AlignRight, QString::number(low, 'g', 6));
         p.drawText(QRectF(area.left(), area.bottom() + 4, area.width(), 20), Qt::AlignLeft, timeLabel(begin));
@@ -189,7 +391,7 @@ void addPlot(QWidget *page, QVBoxLayout *layout, HistoryLocalTable *local, Histo
     for (int slot = 1; slot <= History::DetectorCount; ++slot)
         detector->addItem(QObject::tr("探测器 %1").arg(slot), slot);
     auto add = [&](const QString &label, History::PlotField value) { field->addItem(label, int(value)); };
-    add(local ? QObject::tr("温度 (°C)") : QObject::tr("温度原值"), History::PlotField::Temperature);
+    add(local ? QObject::tr("温度 (℃)") : QObject::tr("温度原值"), History::PlotField::Temperature);
     add(local ? QObject::tr("烟雾 (mg/m³)") : QObject::tr("烟雾原值"), History::PlotField::Smoke);
     if (local)
         add(QObject::tr("CO (ppm)"), History::PlotField::Co);
@@ -232,8 +434,9 @@ QString pickCsv(QWidget *parent, const QString &caption, const QString &name)
     QString file = QFileDialog::getSaveFileName(parent, caption, name, QObject::tr("CSV (*.csv)"));
     if (!file.isEmpty() && !file.endsWith(QStringLiteral(".csv"), Qt::CaseInsensitive)) {
         const QString withSuffix = file + QStringLiteral(".csv");
-        if (QFileInfo::exists(withSuffix) && QMessageBox::question(parent, caption,
-            QObject::tr("%1 已存在。要覆盖这个 CSV 文件吗？").arg(withSuffix)) != QMessageBox::Yes)
+        if (QFileInfo::exists(withSuffix) && !UiDialogs::confirm(
+                parent, caption, QObject::tr("%1 已存在。要覆盖这个 CSV 文件吗？").arg(withSuffix),
+                QObject::tr("覆盖"), QObject::tr("取消"), QMessageBox::Question))
             return {};
         file = withSuffix;
     }
@@ -282,6 +485,12 @@ HistoryWidget::HistoryWidget(QWidget *parent, const QString &databasePath)
     localLayout->addWidget(m_cleanupHint);
     addPlot(local, localLayout, m_localTable, nullptr);
     m_localView = tableFor(local, m_localTable);
+    auto *localHeader = m_localView->horizontalHeader();
+    localHeader->setMinimumSectionSize(56);
+    for (int col = 0; col < 6; ++col)
+        localHeader->setSectionResizeMode(col, QHeaderView::ResizeToContents);
+    localHeader->setSectionResizeMode(6, QHeaderView::Stretch);
+    localHeader->setStretchLastSection(true);
     localLayout->addWidget(m_localView);
     tabs->addTab(local, tr("本机历史"));
 
@@ -311,6 +520,14 @@ HistoryWidget::HistoryWidget(QWidget *parent, const QString &databasePath)
     m_localHint->setToolTip(QDir::toNativeSeparators(path));
     if (!path.isEmpty())
         m_localStore = std::make_unique<History::LocalStore>(path);
+    if (m_localStore && m_localStore->isOpen()) {
+        m_writerThread = new QThread(this);
+        m_writer = new HistoryWriterWorker(path);
+        m_writer->moveToThread(m_writerThread);
+        connect(m_writerThread, &QThread::finished, m_writer, &QObject::deleteLater);
+        connect(m_writer, &HistoryWriterWorker::batchWritten, this, &HistoryWidget::onBatchWritten, Qt::QueuedConnection);
+        m_writerThread->start();
+    }
     exportLocalButton->setEnabled(m_localStore && m_localStore->isOpen());
     m_clearButton->setEnabled(exportLocalButton->isEnabled());
     m_cleanupTimer->setObjectName(QStringLiteral("localCleanupTimer"));
@@ -333,24 +550,132 @@ HistoryWidget::HistoryWidget(QWidget *parent, const QString &databasePath)
     refreshLocal();
 }
 
-HistoryWidget::~HistoryWidget() = default;
+HistoryWidget::~HistoryWidget()
+{
+    if (!m_writer || !m_writerThread)
+        return;
+    if (m_maintenancePaused) {
+        m_writer->resume();
+        m_maintenancePaused = false;
+    }
+    if (!m_writer->waitIdle(5000))
+        qWarning() << "[History] Writer did not drain before widget destruction";
+    m_writer->requestStop();
+    m_writerThread->quit();
+    if (!m_writerThread->wait(5000)) {
+        qWarning() << "[History] Writer thread did not stop within timeout; detaching for safe teardown";
+        // Never destroy a running QThread as a child of this widget. Let it
+        // finish on its own and dispose of itself once it eventually exits.
+        m_writerThread->setParent(nullptr);
+        connect(m_writerThread, &QThread::finished, m_writerThread, &QObject::deleteLater);
+    }
+}
+
+bool HistoryWidget::flushPendingWrites(int timeoutMs)
+{
+    if (!m_writer)
+        return true;
+    QElapsedTimer elapsed;
+    elapsed.start();
+    for (;;) {
+        const qint64 remaining = qMax<qint64>(0, timeoutMs - elapsed.elapsed());
+        const bool idle = m_writer->waitIdle(static_cast<int>(remaining));
+        // Deliver queued batchWritten notifications before checking again: a
+        // committed data batch may enqueue a deferred gap marker that still
+        // needs to be written. Excluding user input avoids re-entrant clicks.
+        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+        if (idle && m_writer->waitIdle(0))
+            return true;
+        if (elapsed.elapsed() >= timeoutMs)
+            return false;
+    }
+}
+
+bool HistoryWidget::pauseWriterForMaintenance(int timeoutMs)
+{
+    if (!m_writer)
+        return true;
+    if (m_maintenancePaused)
+        return true;
+    if (!m_writer->pause(timeoutMs))
+        return false;
+    m_maintenancePaused = true;
+    return true;
+}
+
+void HistoryWidget::resumeWriterAfterMaintenance()
+{
+    if (!m_writer || !m_maintenancePaused)
+        return;
+    m_maintenancePaused = false;
+    m_writer->resume();
+}
+
+bool HistoryWidget::enqueueBatch(QVector<History::LocalSample> batch)
+{
+    if (!m_localStore || !m_localStore->isOpen() || !m_writer || batch.isEmpty())
+        return false;
+    bool hasData = false;
+    for (const auto &sample : batch) {
+        if (!History::isValidLocalSample(sample)) {
+            m_appendError = true;
+            m_localHint->setText(tr("本机记录未保存：%1。采样记录无效。")
+                                 .arg(QDir::toNativeSeparators(m_localStore->filePath())));
+            return false;
+        }
+        if (!sample.streamGap)
+            hasData = true;
+    }
+    m_writer->enqueue(std::move(batch));
+    if (hasData)
+        ++m_pendingDataBatches;
+    return true;
+}
+
+void HistoryWidget::onBatchWritten(bool ok, int dataBatches, int gapBatches, bool lastEventWasGap,
+                                   const QString &error, quint64 lostRows)
+{
+    m_lostLocalRows = lostRows;
+    m_pendingDataBatches = qMax(0, m_pendingDataBatches - qMax(0, dataBatches));
+    m_pendingGapEvents = qMax(0, m_pendingGapEvents - qMax(0, gapBatches));
+    if (!ok) {
+        m_appendError = true;
+        m_localHint->setText(tr("本机记录未保存：%1。请检查写入权限和剩余空间。%2 已累计丢失 %3 行。")
+                             .arg(QDir::toNativeSeparators(m_localStore->filePath()), error)
+                             .arg(lostRows));
+    } else {
+        if (lostRows > 0) {
+            m_appendError = true;
+            m_localHint->setText(tr("本机历史写入曾失败，已累计丢失 %1 行；后续记录仍在继续保存。")
+                                 .arg(lostRows));
+        } else {
+            m_appendError = false;
+        }
+        if (dataBatches > 0)
+            m_gotLocalSample = true;
+        if (dataBatches > 0 || gapBatches > 0)
+            m_detectorStreamRecorded = !lastEventWasGap;
+    }
+    if (m_deferredDetectorGap && m_pendingDataBatches == 0) {
+        const QDateTime gapAt = m_deferredGapAt;
+        m_deferredDetectorGap = false;
+        m_deferredGapAt = {};
+        if (m_detectorStreamRecorded && gapAt.isValid() && m_pendingGapEvents == 0) {
+            History::LocalSample event;
+            event.observedAt = gapAt;
+            event.streamGap = true;
+            event.statusText = tr("采样流中断（本机标记）");
+            if (enqueueBatch({std::move(event)}))
+                ++m_pendingGapEvents;
+        }
+    }
+    if (!m_refreshTimer->isActive())
+        m_refreshTimer->start();
+}
 
 bool HistoryWidget::appendLocalSample(const History::LocalSample &sample)
 {
-    if (!m_localStore || !m_localStore->isOpen())
-        return false;
-    QString error;
-    if (!m_localStore->append(sample, error)) {
-        m_appendError = true;
-        m_localHint->setText(tr("本机记录未保存：%1。请检查写入权限和剩余空间。%2")
-                             .arg(QDir::toNativeSeparators(m_localStore->filePath()), error));
-        return false;
-    }
-    m_appendError = false;
-    m_gotLocalSample = m_gotLocalSample || !sample.streamGap;
-    if (!m_refreshTimer->isActive())
-        m_refreshTimer->start();
-    return true;
+    return enqueueBatch({sample});
 }
 
 #if __has_include("detectortelemetry.h")
@@ -361,7 +686,8 @@ void HistoryWidget::recordDetectorSnapshot(const DetectorTelemetry::Snapshot &sn
     if (!snapshot.receivedUtc.isValid() || snapshot.detectorCount < 1 ||
         snapshot.detectorCount > DetectorTelemetry::MaxDetectors)
         return;
-    bool savedAny = false;
+    QVector<History::LocalSample> batch;
+    batch.reserve(snapshot.detectorCount);
     for (int i = 0; i < snapshot.detectorCount; ++i) {
         const auto &reading = snapshot.detectors[static_cast<size_t>(i)];
         const auto code = reading.value(Field::Fault);
@@ -375,25 +701,37 @@ void HistoryWidget::recordDetectorSnapshot(const DetectorTelemetry::Snapshot &sn
         row.co = reading.value(Field::Co);
         row.statusCode = quint16(*code);
         row.statusText = *code == 0 ? tr("无自报故障") : tr("探测器自报故障（保留原码）");
-        if (!appendLocalSample(row))
-            return;
-        m_detectorStreamRecorded = true;
-        savedAny = true;
+        if (History::isValidLocalSample(row))
+            batch.push_back(std::move(row));
     }
-    if (!savedAny)
+    if (batch.isEmpty()) {
         recordDetectorGap(snapshot.receivedUtc);
+        return;
+    }
+    enqueueBatch(std::move(batch));
 }
 
 void HistoryWidget::recordDetectorGap(const QDateTime &atUtc)
 {
-    if (!m_detectorStreamRecorded || !atUtc.isValid())
+    if (!atUtc.isValid())
         return;
-    m_detectorStreamRecorded = false;
+    // Keep the first interruption time and avoid queueing a second marker for
+    // the same pending stream transition.
+    if (m_pendingGapEvents > 0 || m_deferredDetectorGap)
+        return;
+    if (m_pendingDataBatches > 0) {
+        m_deferredDetectorGap = true;
+        m_deferredGapAt = atUtc;
+        return;
+    }
+    if (!m_detectorStreamRecorded)
+        return;
     History::LocalSample event;
     event.observedAt = atUtc;
     event.streamGap = true;
     event.statusText = tr("采样流中断（本机标记）");
-    appendLocalSample(event);
+    if (enqueueBatch({std::move(event)}))
+        ++m_pendingGapEvents;
 }
 #endif
 
@@ -459,8 +797,8 @@ bool HistoryWidget::refreshLocal()
     }
     if (!m_appendError) {
         m_localHint->setText((m_gotLocalSample
-            ? tr("仅记录通过校验的卡片数据；缺测留空。")
-            : tr("本次会话尚未收到有效探测器卡片样本，不记录旧 UDP 或运行时间。")) +
+            ? tr("仅记录通过校验的探测器数据；缺测留空。")
+            : tr("本次会话尚未收到有效探测器样本，不记录旧 UDP 或运行时间。")) +
             tr(" 显示最近 %1 行（共显示 %2 行），CSV 导出包含全部已保存记录。")
                 .arg(History::LatestLocalRows).arg(m_localTable->rows.size()));
     }
@@ -483,10 +821,24 @@ void HistoryWidget::confirmClear()
                               "其他窗口写入时将停止清理；已完成的批次不会撤销。")
                            .arg(QDir::toNativeSeparators(m_localStore->filePath())));
     auto confirm = box.addButton(tr("清空本机历史"), QMessageBox::DestructiveRole);
+    if (auto *cancelBtn = box.button(QMessageBox::Cancel))
+        cancelBtn->setText(tr("取消"));
     box.setDefaultButton(QMessageBox::Cancel);
     box.setEscapeButton(QMessageBox::Cancel);
     box.exec();
     if (box.clickedButton() != confirm) {
+        m_cleanupTimer->start(qMax(0, remaining));
+        return;
+    }
+    if (!flushPendingWrites(5000)) {
+        m_cleanupHint->setText(tr("本机历史尚未保存完成，暂时无法开始清空，请稍后重试。"));
+        m_cleanupHint->show();
+        m_cleanupTimer->start(qMax(0, remaining));
+        return;
+    }
+    if (!pauseWriterForMaintenance(5000)) {
+        m_cleanupHint->setText(tr("本机历史正在写入，暂时无法开始清空，请稍后重试。"));
+        m_cleanupHint->show();
         m_cleanupTimer->start(qMax(0, remaining));
         return;
     }
@@ -509,11 +861,17 @@ void HistoryWidget::cleanupStep()
         m_cleanupHint->setText(text);
         m_cleanupHint->show();
     };
+    if (!m_maintenancePaused && !pauseWriterForMaintenance(5000)) {
+        status(tr("本机历史维护稍后重试：数据库正在写入。"), true);
+        m_cleanupTimer->start(nextBatch);
+        return;
+    }
     if (m_reclaiming) {
         bool more = false;
         if (!m_localStore->releasePages(more, error))
             status(tr("记录清理已结束，磁盘空间暂未整理：%1").arg(error), true);
         m_reclaiming = more;
+        resumeWriterAfterMaintenance();
         m_cleanupTimer->start(more ? nextBatch : hourly);
         return;
     }
@@ -531,6 +889,7 @@ void HistoryWidget::cleanupStep()
         m_clear.reset();
         m_cleanupTimer->setTimerType(Qt::CoarseTimer);
         m_clearButton->setEnabled(true);
+        resumeWriterAfterMaintenance();
         if (ok || count > 0) {
             // On partial completion do not leave deleted rows painted.
             m_localTable->replace({});
@@ -546,6 +905,7 @@ void HistoryWidget::cleanupStep()
         const bool ok = m_localStore->pruneBatch(m_sweepTime, removed, error);
         m_removedOldRows |= removed > 0;
         if (ok && removed == History::CleanupRows) {
+            resumeWriterAfterMaintenance();
             m_cleanupTimer->start(nextBatch);
             return;
         }
@@ -562,6 +922,7 @@ void HistoryWidget::cleanupStep()
         m_sweepTime = {};
         m_removedOldRows = false;
         m_reclaiming = ok;
+        resumeWriterAfterMaintenance();
     }
     m_cleanupTimer->start(m_reclaiming ? nextBatch : hourly);
 }
@@ -594,12 +955,30 @@ void HistoryWidget::importMcuFiles()
 
 void HistoryWidget::exportLocal()
 {
+    if (!m_localStore) {
+        UiDialogs::warning(this, tr("导出失败"), tr("本机历史不可用。"));
+        return;
+    }
+    if (m_clear) {
+        UiDialogs::warning(this, tr("导出失败"), tr("正在清空本机历史，请等待清理完成后再导出。"));
+        return;
+    }
     const QString filename = pickCsv(this, tr("导出本机历史"), QStringLiteral("local-history.csv"));
     if (filename.isEmpty())
         return;
+    if (!flushPendingWrites(5000)) {
+        UiDialogs::warning(this, tr("导出失败"), tr("尚未等待本机历史保存完成，请稍后重试。"));
+        return;
+    }
+    if (!pauseWriterForMaintenance(5000)) {
+        UiDialogs::warning(this, tr("导出失败"), tr("本机历史正在写入，请稍后重试。"));
+        return;
+    }
     QString error;
-    if (!m_localStore || !m_localStore->exportCsv(filename, error))
-        QMessageBox::warning(this, tr("导出失败"), error);
+    const bool ok = m_localStore->exportCsv(filename, error);
+    resumeWriterAfterMaintenance();
+    if (!ok)
+        UiDialogs::warning(this, tr("导出失败"), error);
 }
 
 void HistoryWidget::exportMcu()
@@ -611,5 +990,7 @@ void HistoryWidget::exportMcu()
         return;
     QString error;
     if (!History::exportMcuCsv(filename, m_mcuTable->rows, error))
-        QMessageBox::warning(this, tr("导出失败"), error);
+        UiDialogs::warning(this, tr("导出失败"), error);
 }
+
+#include "historywidget.moc"

@@ -36,7 +36,7 @@
     </rect>
    </property>
    <property name="text">
-    <string>上传进度占比:</string>
+    <string>传输进度</string>
    </property>
   </widget>
   <widget class="QGroupBox" name="groupBox">
@@ -84,7 +84,7 @@
      </rect>
     </property>
     <property name="text">
-     <string>选择文件</string>
+     <string>选择固件文件</string>
     </property>
    </widget>
    <widget class="QLabel" name="label_3">
@@ -123,7 +123,7 @@
      </rect>
     </property>
     <property name="text">
-     <string>开始上传(PUT)</string>
+     <string>开始上传</string>
     </property>
    </widget>
   </widget>
@@ -149,7 +149,7 @@
      </rect>
     </property>
     <property name="text">
-     <string>选择文件</string>
+     <string>获取并选择日志</string>
     </property>
    </widget>
    <widget class="QLabel" name="label_5">
@@ -175,7 +175,7 @@
      </rect>
     </property>
     <property name="text">
-     <string>下载选中的日志(GET)</string>
+     <string>下载选中日志</string>
     </property>
    </widget>
    <widget class="QLabel" name="label_7">
@@ -212,7 +212,7 @@
     </rect>
    </property>
    <property name="text">
-    <string>清空</string>
+    <string>清空日志</string>
    </property>
   </widget>
   <widget class="QPushButton" name="btnStop">
@@ -225,7 +225,7 @@
     </rect>
    </property>
    <property name="text">
-    <string>停止传输</string>
+    <string>取消传输</string>
    </property>
   </widget>
   <widget class="QLabel" name="label_result">

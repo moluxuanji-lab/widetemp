@@ -77,7 +77,7 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
 
     auto *detectors=FluentUI::card(tr("探测器数据"),this);
     auto *grid=new QGridLayout;
-    const QStringList headers={tr("编号"),tr("温度"),tr("CO"),tr("火警"),tr("离线"),tr("温度故障"),tr("烟雾故障"),tr("CO 故障")};
+    const QStringList headers={tr("编号"),tr("温度 (℃)"),tr("CO (ppm)"),tr("火警"),tr("离线"),tr("温度故障"),tr("烟雾故障"),tr("CO 故障")};
     const QStringList prefixes={QStringLiteral("lblTemp_"),QStringLiteral("lblCO_"),
         QStringLiteral("lblProbeFire_"),QStringLiteral("lblProbeOffline_"),
         QStringLiteral("lblProbeTempFault_"),QStringLiteral("lblProbeSmokeFault_"),
@@ -110,10 +110,21 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
     ui->lblBmsOffline->setVisible(false);
     ui->label_11->setVisible(false);
 
-    StyleHelper::setLabelTextColor(ui->label_status, tr("尚未开始监控"), QStringLiteral("red"));
+    ui->pushButton_startMonitor->setText(tr("开始监听"));
+    ui->pushButton_startMonitor->setProperty("primary", true);
+    ui->pushButton_stopMonitor->setText(tr("停止监听"));
 
-    StyleHelper::setLabelTextColor(ui->label_CANtoUDP, tr("等待数据"), QStringLiteral("gray"));
+    StyleHelper::setLabelTextColor(ui->label_status, tr("■ 尚未开始监控"), QStringLiteral("gray"));
+
+    StyleHelper::setLabelTextColor(ui->label_CANtoUDP, tr("■ 等待数据"), QStringLiteral("gray"));
+    syncMonitorButtons();
     initCanStatusUi();
+}
+
+void canreceiverwidget::syncMonitorButtons()
+{
+    ui->pushButton_startMonitor->setEnabled(!m_monitoring);
+    ui->pushButton_stopMonitor->setEnabled(m_monitoring);
 }
 
 canreceiverwidget::~canreceiverwidget()
@@ -164,7 +175,7 @@ void canreceiverwidget::initCanStatusUi()
     }
 
     StyleHelper::setLabelTextColor(ui->label_CANtoUDP,
-                                   m_monitoring ? tr("等待CAN数据") : tr("未监控"),
+                                   m_monitoring ? tr("■ 等待 CAN 数据") : tr("■ 未监控"),
                                    QStringLiteral("gray"));
 }
 
@@ -216,14 +227,14 @@ void canreceiverwidget::updateUi(const CanMonitorSnapshot &snapshot)
     //系统报警状态1（Byte1 bit7-6）
     QString txtS1 = "——", colorS1 = "gray";
     if (pkt.sysAlarmState1 == 0) { txtS1 = "正常";          colorS1 = "white"; }
-    else if (pkt.sysAlarmState1 == 1) { txtS1 = "火警"; colorS1 = "red";   }
+    else if (pkt.sysAlarmState1 == 1) { txtS1 = "▲ 火警"; colorS1 = "red";   }
     showCommon(ui->lblSysAlarmState1, txtS1, colorS1, pkt.sysAlarmState1 == 1);
 
     //系统报警状态2（Byte2 bit7-6）
     QString txtS2 = "——", colorS2 = "gray";
     if (pkt.sysAlarmState2 == 0) { txtS2 = "正常";          colorS2 = "white"; }
-    else if (pkt.sysAlarmState2 == 1) { txtS2 = "1级火警"; colorS2 = "red";   }
-    else if (pkt.sysAlarmState2 == 2) { txtS2 = "2级火警"; colorS2 = "red";   }
+    else if (pkt.sysAlarmState2 == 1) { txtS2 = "▲ 1级火警"; colorS2 = "red";   }
+    else if (pkt.sysAlarmState2 == 2) { txtS2 = "▲ 2级火警"; colorS2 = "red";   }
     showCommon(ui->lblSysAlarmState2, txtS2, colorS2,
                pkt.sysAlarmState2 == 1 || pkt.sysAlarmState2 == 2);
 
@@ -231,7 +242,7 @@ void canreceiverwidget::updateUi(const CanMonitorSnapshot &snapshot)
     auto setFlag01Gray = [&](QLabel* lbl, bool val, const QString& txt0, const QString& txt1){
         QString color = "gray", txt = "——";
         if (!val) { color = "white"; txt = txt0; }
-        else { color = "red"; txt = txt1; }
+        else { color = "red"; txt = QStringLiteral("▲ ") + txt1; }
         showCommon(lbl, txt, color, val);
     };
     setFlag01Gray(ui->lblBmsOffline, pkt.bmsOffline, "正常", "离线");
@@ -244,7 +255,7 @@ void canreceiverwidget::updateUi(const CanMonitorSnapshot &snapshot)
     auto setFault = [&](QLabel* lbl, bool fault){
         QString color = "gray", txt = "——";
         if (!fault) { txt = "正常"; color = "white"; }
-        else { txt = "故障"; color = "red"; }
+        else { txt = "▲ 故障"; color = "red"; }
         showCommon(lbl, txt, color, fault);
     };
     setFault(ui->lblTempSensorFaultCommon, pkt.tempSensorFaultCommon);
@@ -257,7 +268,7 @@ void canreceiverwidget::updateUi(const CanMonitorSnapshot &snapshot)
     {
         QString color = "gray", txt = "——";
         if (!flag) { txt = txt0; color = "white"; }
-        else { txt = txt1; color = "red"; }
+        else { txt = QStringLiteral("▲ ") + txt1; color = "red"; }
         StyleHelper::setLabelTextColor(lbl, txt, QString(color));
     };
 
@@ -289,7 +300,7 @@ void canreceiverwidget::updateUi(const CanMonitorSnapshot &snapshot)
     if (m_monitoring)
     {
         StyleHelper::setLabelTextColor(ui->label_CANtoUDP,
-                                       commonConfirmed ? tr("已接收CAN数据") : tr("已接收，公共状态%1").arg(pending),
+                                       commonConfirmed ? tr("● 已接收 CAN 数据") : tr("▲ 已接收，公共状态%1").arg(pending),
                                        commonConfirmed ? QStringLiteral("green") : QStringLiteral("orange"));
     }
 }
@@ -300,22 +311,25 @@ void canreceiverwidget::on_pushButton_startMonitor_clicked()
 
     m_monitoring = m_controller.startCanMonitoring();
     initCanStatusUi();
+    syncMonitorButtons();
     if (!m_monitoring) {
-        StyleHelper::setLabelTextColor(ui->label_status, tr("监听启动失败，请检查端口后重试"), QStringLiteral("red"));
-        StyleHelper::setLabelTextColor(ui->label_CANtoUDP, tr("未监听"), QStringLiteral("gray"));
+        StyleHelper::setLabelTextColor(ui->label_status, tr("▲ 监听启动失败，请检查端口后重试"), QStringLiteral("red"));
+        StyleHelper::setLabelTextColor(ui->label_CANtoUDP, tr("■ 未监听"), QStringLiteral("gray"));
         return;
     }
 
-    StyleHelper::setLabelTextColor(ui->label_status, tr("已开始监控"), QStringLiteral("green"));
+    StyleHelper::setLabelTextColor(ui->label_status, tr("● 监听中"), QStringLiteral("green"));
 }
 
 void canreceiverwidget::on_pushButton_stopMonitor_clicked()
 {
+    if (!m_monitoring) return;
     m_controller.stopCanMonitoring();
 
     m_monitoring = false;
     initCanStatusUi();
-    StyleHelper::setLabelTextColor(ui->label_status, tr("已停止监控"), QStringLiteral("red"));
+    syncMonitorButtons();
+    StyleHelper::setLabelTextColor(ui->label_status, tr("■ 已停止监控"), QStringLiteral("gray"));
 }
 
 void canreceiverwidget::onCanListenError(const QString &reason)
@@ -323,6 +337,7 @@ void canreceiverwidget::onCanListenError(const QString &reason)
     Q_UNUSED(reason)
     m_monitoring = false;
     initCanStatusUi();
-    StyleHelper::setLabelTextColor(ui->label_status, tr("监听异常，请检查网络或端口后重试"), QStringLiteral("red"));
-    StyleHelper::setLabelTextColor(ui->label_CANtoUDP, tr("未监听"), QStringLiteral("gray"));
+    syncMonitorButtons();
+    StyleHelper::setLabelTextColor(ui->label_status, tr("▲ 监听异常，请检查网络或端口后重试"), QStringLiteral("red"));
+    StyleHelper::setLabelTextColor(ui->label_CANtoUDP, tr("■ 未监听"), QStringLiteral("gray"));
 }

@@ -55,6 +55,8 @@ REQUIRED_ZIP_ENTRIES = (
     "libstdc++-6.dll",
     "libgcc_s_seh-1.dll",
     "libwinpthread-1.dll",
+    "translations/qtbase_zh_CN.qm",
+    "translations/qt_zh_CN.qm",
 )
 
 

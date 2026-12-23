@@ -9,6 +9,8 @@ extern "C" {
 #include <QTemporaryDir>
 #include <QFile>
 #include <QComboBox>
+#include <QElapsedTimer>
+#include <QFileDialog>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
@@ -76,11 +78,15 @@ int main(int argc, char **argv)
     int wholeAckDelay = 0;
     bool dropWholeAck = false;
     bool mismatch = false;
+    int peerDisconnects = 0;
 
     QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
         auto *peer = server.nextPendingConnection();
         assert(peer != nullptr);
-        QObject::connect(peer, &QTcpSocket::disconnected, peer, &QObject::deleteLater);
+        QObject::connect(peer, &QTcpSocket::disconnected, peer, [&, peer] {
+            ++peerDisconnects;
+            peer->deleteLater();
+        });
         QObject::connect(peer, &QTcpSocket::readyRead, peer, [&, peer] {
             while (peer->bytesAvailable() >= 12) {
                 auto prefix = peer->peek(7);
@@ -173,11 +179,21 @@ int main(int argc, char **argv)
     assert(status->text() == QStringLiteral("已读取当前整组配置，尚未验证是否已保存。"));
     auto *smoke = view.findChild<QSpinBox *>("configField0");
     auto *brightness = view.findChild<QSpinBox *>("configField5");
-    assert(smoke && smoke->value() == 300);
-    assert(brightness && brightness->value() == 7);
+    assert(smoke && smoke->value() == 300 && smoke->maximumWidth() <= 160);
+    assert(brightness && brightness->value() == 7 && brightness->maximumWidth() <= 160);
+    for (int i = 0; i < 6; ++i) {
+        auto *field = view.findChild<QSpinBox *>(QStringLiteral("configField%1").arg(i));
+        assert(field && field->maximumWidth() <= 160);
+    }
     smoke->setValue(520);
     brightness->setValue(45);
+    // Cancel write confirmation -> no FC16 sent.
+    select(QMessageBox::Cancel);
+    write->click();
+    assert(fullWrites == 0);
+    // Confirm write -> FC16 sent and read back.
     wholeAckDelay = 16000;
+    select(QMessageBox::Yes);
     write->click();
     assert(QTest::qWaitFor([]{ return fullWrites == 1; }, 2500));
     assert(status->text().contains(QStringLiteral("等待设备确认")));
@@ -193,6 +209,7 @@ int main(int argc, char **argv)
     restore->click();
     assert(done() && fullWrites == 2 && full.node == 'A' && full.cabinet == 1 && full.smoke == 300 && full.brightness == 7);
     dropWholeAck = true;
+    select(QMessageBox::Yes);
     write->click();
     assert(done() && fullWrites == 3 && !write->isEnabled() && !restore->isEnabled());
     assert(status->text().contains(QStringLiteral("写入结果未知")));
@@ -201,6 +218,7 @@ int main(int argc, char **argv)
     read->click();
     assert(done() && fullWrites == 3 && write->isEnabled());
     mismatch = true;
+    select(QMessageBox::Yes);
     write->click();
     assert(done() && fullWrites == 4 && !write->isEnabled());
     assert(!status->text().contains(QStringLiteral("已保存并读回确认")));
@@ -208,6 +226,7 @@ int main(int argc, char **argv)
     read->click();
     assert(done() && write->isEnabled());
     fullWriteResult = CONFIG_STORE_IO_ERROR;
+    select(QMessageBox::Yes);
     write->click();
     assert(done() && fullWrites == 5 && !write->isEnabled());
     assert(status->text().contains(QStringLiteral("未能确认持久化")));
@@ -241,8 +260,282 @@ int main(int argc, char **argv)
     read->click();
     assert(done() && write->isEnabled());
     fullReadResult = CONFIG_STORE_BUSY;
+    select(QMessageBox::Yes);
     write->click();
     assert(done() && fullWrites == 6 && !write->isEnabled() && !restore->isEnabled());
     assert(status->text().contains(QStringLiteral("读回时设备忙")));
     assert(status->text().contains(QStringLiteral("勿直接重写")));
+    assert(!saveDraft->isEnabled());
+
+    // Draft overwrite confirmation: keeping draft preserves edits; accepting overwrites.
+    auto selectAsync = [](QMessageBox::StandardButton button) {
+        auto *timer = new QTimer;
+        QObject::connect(timer, &QTimer::timeout, timer, [timer, button] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                assert(box->button(button) != nullptr);
+                timer->stop();
+                timer->deleteLater();
+                box->button(button)->click();
+            }
+        });
+        timer->start(5);
+    };
+    fullReadResult = CONFIG_STORE_OK;
+    full.smoke = 300;
+    read->click();
+    assert(done() && write->isEnabled() && saveDraft->isEnabled());
+    smoke->setValue(410);
+    full.smoke = 333;
+    selectAsync(QMessageBox::Cancel); // 保留草稿
+    read->click();
+    assert(done() && smoke->value() == 410);
+    assert(status->text().contains(QStringLiteral("保留当前草稿")));
+    selectAsync(QMessageBox::Yes); // 覆盖为设备值
+    read->click();
+    assert(done() && smoke->value() == 333);
+
+    // P1-2: the network deadline/socket must be detached before the modal
+    // overwrite confirmation, so a 3-second timeout or disconnect while the
+    // modal is open cannot finish the transaction underneath it.
+    full = config_store_default;
+    full.node = 'B';
+    full.cabinet = 2;
+    full.smoke = 350;
+    read->click();
+    assert(done() && write->isEnabled() && smoke->value() == 350);
+    smoke->setValue(410);
+    const int disconnectsBeforeModal = peerDisconnects;
+    bool modalChecked = false;
+    bool socketDetachedBeforeModal = false;
+    QElapsedTimer modalElapsed;
+    QTimer modalHold;
+    modalHold.setInterval(25);
+    QObject::connect(&modalHold, &QTimer::timeout, &modalHold, [&] {
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        if (!box)
+            return;
+        if (!modalChecked) {
+            modalChecked = true;
+            modalElapsed.start();
+            auto *cancel = qobject_cast<QPushButton *>(box->button(QMessageBox::Cancel));
+            assert(cancel != nullptr && cancel->text() == QStringLiteral("保留草稿"));
+            assert(cancel->isDefault());
+            assert(!status->text().contains(QStringLiteral("读取失败")));
+        }
+        if (peerDisconnects > disconnectsBeforeModal)
+            socketDetachedBeforeModal = true;
+        if (modalElapsed.elapsed() >= 3200) {
+            modalHold.stop();
+            box->button(QMessageBox::Cancel)->click();
+        }
+    });
+    modalHold.start();
+    read->click();
+    assert(QTest::qWaitFor([&] {
+        return modalChecked && modalElapsed.elapsed() >= 3200 && read->isEnabled();
+    }, 6000));
+    assert(modalChecked && modalElapsed.elapsed() >= 3200);
+    assert(socketDetachedBeforeModal);
+    assert(done() && smoke->value() == 410 && write->isEnabled());
+    assert(status->text().contains(QStringLiteral("保留当前草稿")));
+    selectAsync(QMessageBox::Yes);
+    read->click();
+    assert(done() && smoke->value() == 350);
+
+    // P2-7: a failed write hides the editor but must retain the dirty draft,
+    // and a later conflicting read must still ask before overwriting it.
+    full = config_store_default;
+    full.smoke = 300;
+    read->click();
+    assert(done() && write->isEnabled());
+    smoke->setValue(420);
+    fullWriteResult = CONFIG_STORE_IO_ERROR;
+    int beforeWrites = fullWrites;
+    select(QMessageBox::Yes);
+    write->click();
+    assert(done() && fullWrites == beforeWrites + 1 && !write->isEnabled() && !restore->isEnabled());
+    assert(!smoke->isVisible());
+    fullWriteResult = CONFIG_STORE_OK;
+    full.smoke = 333;
+    selectAsync(QMessageBox::Cancel);
+    read->click();
+    assert(done() && smoke->value() == 420 && smoke->isVisible());
+    assert(status->text().contains(QStringLiteral("保留当前草稿")));
+    selectAsync(QMessageBox::Yes);
+    read->click();
+    assert(done() && smoke->value() == 333);
+
+    // P3-13/P3-17: hidden fields survive a read/write round-trip and are
+    // restored visibly with an immediate-effect warning; the dead save warning
+    // branch stays unreachable while the form is hidden.
+    full = config_store_default;
+    full.node = 'B';
+    full.cabinet = 2;
+    full.smoke = 300;
+    read->click();
+    assert(done() && write->isEnabled());
+    smoke->setValue(310);
+    QString writePrompt;
+    QTimer writeConfirm;
+    writeConfirm.setSingleShot(true);
+    QObject::connect(&writeConfirm, &QTimer::timeout, &writeConfirm, [&] {
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        assert(box != nullptr);
+        writePrompt = box->text();
+        auto *confirmButton = box->button(QMessageBox::Yes);
+        assert(confirmButton != nullptr && confirmButton->text() == QStringLiteral("确认写入"));
+        assert(qobject_cast<QPushButton *>(box->button(QMessageBox::Cancel))->isDefault());
+        confirmButton->click();
+    });
+    beforeWrites = fullWrites;
+    writeConfirm.start(0);
+    write->click();
+    assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 2500));
+    assert(fullWrites == beforeWrites + 1);
+    assert(full.node == 'B' && full.cabinet == 2 && full.smoke == 310);
+    assert(writePrompt.contains(QStringLiteral("立即生效")));
+    assert(writePrompt.contains(QStringLiteral("亮度立即应用")));
+    assert(writePrompt.contains(QStringLiteral("重启后保留")));
+    assert(!writePrompt.contains(QStringLiteral("重启后生效")));
+
+    QString restorePrompt;
+    QTimer restoreCancel;
+    restoreCancel.setSingleShot(true);
+    QObject::connect(&restoreCancel, &QTimer::timeout, &restoreCancel, [&] {
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        assert(box != nullptr);
+        restorePrompt = box->text();
+        assert(qobject_cast<QPushButton *>(box->button(QMessageBox::Cancel))->isDefault());
+        box->button(QMessageBox::Cancel)->click();
+    });
+    beforeWrites = fullWrites;
+    restoreCancel.start(0);
+    restore->click();
+    assert(fullWrites == beforeWrites && full.node == 'B' && full.cabinet == 2);
+    assert(restorePrompt.contains(QStringLiteral("隐藏")));
+    assert(restorePrompt.contains(QStringLiteral("立即生效")));
+    assert(restorePrompt.contains(QStringLiteral("重启后保留")));
+
+    QTimer restoreConfirm;
+    restoreConfirm.setSingleShot(true);
+    QObject::connect(&restoreConfirm, &QTimer::timeout, &restoreConfirm, [&] {
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        assert(box != nullptr);
+        box->button(QMessageBox::Yes)->click();
+    });
+    restoreConfirm.start(0);
+    restore->click();
+    assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 2500));
+    assert(fullWrites == beforeWrites + 1);
+    assert(full.node == 'A' && full.cabinet == 1 && full.smoke == 300);
+
+    // Loaded drafts keep hidden fields and show their changes before writing.
+    QTemporaryDir draftDir;
+    assert(draftDir.isValid());
+    const auto draftPath = draftDir.filePath("loaded.wdcfg.json");
+    const DeviceConfigDraft::FullConfig loadedDraft{'B', 444, 90, 130, 0, 0, 0, 3, 12};
+    QString draftError;
+    assert(DeviceConfigDraft::saveFull(draftPath, loadedDraft, draftError));
+    auto *loadDraftButton = view.findChild<QPushButton *>("configLoadDraft");
+    assert(loadDraftButton && loadDraftButton->isEnabled());
+    QTimer picker;
+    picker.setInterval(10);
+    bool pickedDraft = false;
+    QObject::connect(&picker, &QTimer::timeout, &view, [&] {
+        auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        picker.stop();
+        dialog->setDirectory(draftDir.path());
+        dialog->selectFile(QStringLiteral("loaded.wdcfg.json"));
+        static_cast<QDialog *>(dialog)->accept();
+        pickedDraft = true;
+    });
+    picker.start();
+    loadDraftButton->click();
+    assert(pickedDraft);
+    assert(smoke->value() == 444 && brightness->value() == 12);
+    assert(write->isEnabled() && saveDraft->isEnabled());
+    smoke->setValue(445);
+    QString hiddenPrompt;
+    QTimer writeLoaded;
+    writeLoaded.setSingleShot(true);
+    QObject::connect(&writeLoaded, &QTimer::timeout, &writeLoaded, [&] {
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        assert(box != nullptr);
+        hiddenPrompt = box->text();
+        box->button(QMessageBox::Yes)->click();
+    });
+    beforeWrites = fullWrites;
+    writeLoaded.start(0);
+    write->click();
+    assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 2500));
+    assert(fullWrites == beforeWrites + 1);
+    assert(hiddenPrompt.contains(QStringLiteral("业务以太网位置（隐藏）：A → B")));
+    assert(hiddenPrompt.contains(QStringLiteral("电池柜编号（隐藏）：1 → 3")));
+    assert(hiddenPrompt.contains(QStringLiteral("烟雾阈值：300 → 445")));
+    assert(full.node == 'B' && full.cabinet == 3 && full.smoke == 445
+           && full.brightness == 12);
+
+    // Saving a draft preserves hidden fields and clears the dirty state, so a
+    // later changed device read replaces fields without an overwrite prompt.
+    auto *saveDraftButton = view.findChild<QPushButton *>("configSaveDraft");
+    assert(saveDraftButton && saveDraftButton->isEnabled());
+    const auto savedPath = draftDir.filePath("saved.wdcfg.json");
+    QTimer savePicker;
+    savePicker.setInterval(10);
+    bool savedPicked = false;
+    QObject::connect(&savePicker, &QTimer::timeout, &view, [&] {
+        auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        savePicker.stop();
+        dialog->setDirectory(draftDir.path());
+        dialog->selectFile(QStringLiteral("saved.wdcfg.json"));
+        static_cast<QDialog *>(dialog)->accept();
+        savedPicked = true;
+    });
+    const auto loadDraftAgain = view.findChild<QPushButton *>("configLoadDraft");
+    assert(loadDraftAgain);
+    bool reloaded = false;
+    QTimer reloadPicker;
+    reloadPicker.setInterval(10);
+    QObject::connect(&reloadPicker, &QTimer::timeout, &view, [&] {
+        auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        reloadPicker.stop();
+        dialog->setDirectory(draftDir.path());
+        dialog->selectFile(QStringLiteral("loaded.wdcfg.json"));
+        static_cast<QDialog *>(dialog)->accept();
+        reloaded = true;
+    });
+    reloadPicker.start();
+    loadDraftAgain->click();
+    assert(reloaded && smoke->value() == 444 && brightness->value() == 12);
+    savePicker.start();
+    saveDraftButton->click();
+    assert(savedPicked);
+    bool savedMessage = false;
+    for (auto *label : view.findChildren<QLabel *>())
+        savedMessage |= label->text().contains(QStringLiteral("已保存本机草稿"));
+    assert(savedMessage);
+    DeviceConfigDraft::FullConfig savedValues{};
+    assert(DeviceConfigDraft::loadFull(savedPath, savedValues, draftError));
+    assert(savedValues[0] == 'B' && savedValues[1] == 444 && savedValues[7] == 3
+           && savedValues[8] == 12);
+    full.smoke = 333;
+    bool unexpectedModal = false;
+    QTimer modalGuard;
+    modalGuard.setInterval(10);
+    QObject::connect(&modalGuard, &QTimer::timeout, &view, [&] {
+        if (QApplication::activeModalWidget() != nullptr)
+            unexpectedModal = true;
+    });
+    modalGuard.start();
+    read->click();
+    assert(done() && smoke->value() == 333);
+    modalGuard.stop();
+    assert(!unexpectedModal);
+    assert(status->text().contains(QStringLiteral("已读取当前整组配置")));
 }
