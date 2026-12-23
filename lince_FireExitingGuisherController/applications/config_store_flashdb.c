@@ -40,6 +40,7 @@ typedef struct {
     fdb_kvdb_t db;
     const char *const *keys;
     uint8_t verify_mask;
+    uint8_t missing_mask;
 } FlashdbSlots;
 
 static const char *const *keys_for_domain(ConfigStoreFlashdbDomain domain)
@@ -53,33 +54,41 @@ static const char *const *keys_for_domain(ConfigStoreFlashdbDomain domain)
     return NULL;
 }
 
-/* Called only at boot. An invalid singleton looks like defaults in
- * load_state, and a failed key lookup alone does not establish absence. */
-bool config_store_flashdb_production_empty(fdb_kvdb_t db)
+/* Boot only, before other DB users start. A key lookup can miss a
+ * committed KV. Cross-check all misses in one independent traversal. */
+static bool production_keys_absent(fdb_kvdb_t db, unsigned mask, bool require_setting)
 {
-    if (!db || !db->parent.init_ok || fdb_kvdb_check(db) != FDB_NO_ERR)
-        return false;
     struct fdb_kv_iterator it;
     fdb_kv_iterator_init(db, &it);
     bool saw_setting = false;
     while (fdb_kv_iterate(db, &it)) {
         const char *name = it.curr_kv.name;
-        if (!strcmp(name, production_keys[0]) || !strcmp(name, production_keys[1]))
+        if (((mask & 1u) && !strcmp(name, production_keys[0])) ||
+            ((mask & 2u) && !strcmp(name, production_keys[1])))
             return false;
         if (!strcmp(name, "kv_blob_setting"))
             saw_setting = true;
     }
-    return saw_setting;
+    return !require_setting || saw_setting;
+}
+
+/* A malformed singleton is also unsuitable for full legacy replacement. */
+bool config_store_flashdb_production_empty(fdb_kvdb_t db)
+{
+    return db && db->parent.init_ok && fdb_kvdb_check(db) == FDB_NO_ERR &&
+        production_keys_absent(db, 3u, true);
 }
 
 static int read_slot(void *context, unsigned slot, uint8_t out[CONFIG_STORE_RECORD_SIZE])
 {
-    const FlashdbSlots *slots = context;
+    FlashdbSlots *slots = context;
     struct fdb_kv kv = {0};
     struct fdb_blob blob;
 
-    if (!fdb_kv_get_obj(slots->db, slots->keys[slot], &kv))
+    if (!fdb_kv_get_obj(slots->db, slots->keys[slot], &kv)) {
+        slots->missing_mask |= (uint8_t)(1u << slot);
         return 0;
+    }
     /* The FlashDB cache may point to a complete payload before the final
      * commit marker. A cache hit alone does not certify status or CRC. */
     if (kv.status != FDB_KV_WRITE || !kv.crc_is_ok)
@@ -130,9 +139,22 @@ ConfigStoreResult config_store_flashdb_load_state(fdb_kvdb_t db, ConfigStoreFlas
         return CONFIG_STORE_INVALID;
     if (!db || !db->parent.init_ok)
         return CONFIG_STORE_IO_ERROR;
-    FlashdbSlots context = { db, keys, 0 };
+    FlashdbSlots context = { db, keys, 0, 0 };
     const ConfigStoreSlots slots = { &context, read_slot, write_slot };
-    return config_store_load_state(&slots, out, present, both_invalid);
+    if (domain != CONFIG_STORE_FLASHDB_PRODUCTION || !out)
+        return config_store_load_state(&slots, out, present, both_invalid);
+
+    ConfigStore loaded;
+    bool found;
+    ConfigStoreResult result = config_store_load_state(&slots, &loaded, &found, both_invalid);
+    if (result != CONFIG_STORE_OK)
+        return result;
+    if (context.missing_mask && !production_keys_absent(db, context.missing_mask, false))
+        return CONFIG_STORE_IO_ERROR;
+    *out = loaded;
+    if (present)
+        *present = found;
+    return CONFIG_STORE_OK;
 }
 
 ConfigStoreResult config_store_flashdb_load_domain(fdb_kvdb_t db, ConfigStoreFlashdbDomain domain,
@@ -149,7 +171,7 @@ ConfigStoreResult config_store_flashdb_save_domain(fdb_kvdb_t db, ConfigStoreFla
         return CONFIG_STORE_INVALID;
     if (!db || !db->parent.init_ok)
         return CONFIG_STORE_IO_ERROR;
-    FlashdbSlots context = { db, keys, 0 };
+    FlashdbSlots context = { db, keys, 0, 0 };
     const ConfigStoreSlots slots = { &context, read_slot, write_slot };
     return config_store_save(&slots, next);
 }
@@ -187,7 +209,7 @@ ConfigStoreResult config_store_flashdb_read_production(fdb_kvdb_t db, ConfigStor
     if (!cache || !out)
         return CONFIG_STORE_INVALID;
     if (cache->verify_pending) {
-        FlashdbSlots slots = { db, production_keys, cache->verify_mask };
+        FlashdbSlots slots = { db, production_keys, cache->verify_mask, 0 };
         if (!db || !db->parent.init_ok || !verified_slots(&slots, cache))
             return CONFIG_STORE_IO_ERROR;
         config_store_cache_commit(cache, CONFIG_STORE_OK, &cache->pending_value);
@@ -204,7 +226,7 @@ ConfigStoreResult config_store_flashdb_write_production(fdb_kvdb_t db, ConfigSto
         return cache->result;
     if (!db || !db->parent.init_ok)
         return CONFIG_STORE_IO_ERROR;
-    FlashdbSlots context = { db, production_keys, 0 };
+    FlashdbSlots context = { db, production_keys, 0, 0 };
     const ConfigStoreSlots slots = { &context, read_slot, write_slot };
     ConfigStoreResult result = config_store_save_guarded(&slots, next, cache);
     /* An unchanged configuration skips the write and has no new target. */

@@ -304,8 +304,57 @@ static const uint8_t fc16[] = {
 };
 static const uint8_t fc03[] = {0, 2, 0, 0, 0, 6, 1, 3, 1, 0x10, 0, 9};
 
-/* Slot 1 holds a valid generation 1, but lookups miss it through the
- * pre-write scan. It becomes visible again as soon as slot 0 is written. */
+/* A missing lookup can hide the only record or make its predecessor
+ * appear current. Neither boot snapshot is safe for maintenance. */
+static void test_hidden_at_boot(unsigned slot, bool keep_other)
+{
+    char dir[] = "widetemp-boot-XXXXXX";
+    assert(make_test_dir(dir));
+    struct fdb_kvdb db;
+    open_db(&db, dir);
+    protocol_db = &db;
+    ConfigStore prior = config_store_default, out = prior;
+    /* Each save alternates slots, starting at 0. */
+    const unsigned previous = slot == 1 ? 1 : (keep_other ? 2 : 0);
+    for (unsigned i = 0; i < previous; ++i) {
+        prior.brightness = 7 + i;
+        assert(write_production(&prior) == CONFIG_STORE_OK);
+    }
+    prior.brightness = 9;
+    assert(write_production(&prior) == CONFIG_STORE_OK);
+    if (slot && !keep_other)
+        assert(fdb_kv_del(&db, "cfg_v1_0") == FDB_NO_ERR);
+
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+    open_db(&db, dir);
+    hidden_key = slot ? "cfg_v1_1" : "cfg_v1_0";
+    out.brightness = 42;
+    set_calls = 0;
+    bool present = false, both_invalid = true;
+    ConfigStoreResult result = config_store_flashdb_load_state(&db, CONFIG_STORE_FLASHDB_PRODUCTION,
+                                                               &out, &present, &both_invalid);
+    assert(result == CONFIG_STORE_IO_ERROR && !present && !both_invalid && out.brightness == 42);
+    config_store_cache_seed(&wire_cache, result, present, &out, &config_store_default);
+    uint8_t reply[CONFIG_STORE_REPLY_CAPACITY];
+    for (int pass = 0; pass < 2; ++pass) {
+        assert(config_store_reply(fc16, sizeof(fc16), guarded_read, guarded_write, reply) == 9);
+        assert(reply[7] == 0x90 && reply[8] == 4 && !set_calls && !wire_cache.verify_pending);
+        assert(config_store_reply(fc03, sizeof(fc03), guarded_read, guarded_write, reply) == 9);
+        assert(reply[7] == 0x83 && reply[8] == 4);
+        hidden_key = NULL;
+    }
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+    open_db(&db, dir);
+    assert(read_production(&out) == CONFIG_STORE_OK && out.brightness == 9);
+    printf("hidden at boot: slot=%u other=%d FC16=9004 FC03=8304 reopened=9 writes=%d\n",
+           slot, keep_other, set_calls);
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+    protocol_db = NULL;
+    remove_db(dir);
+}
+
+/* Simulate a peer missed by both boot checks that becomes visible only
+ * after the target write. Exercise the independent post-write guard. */
 static void test_reappearing_peer(bool delayed)
 {
     char dir[] = "widetemp-peer-XXXXXX";
@@ -319,10 +368,7 @@ static void test_reappearing_peer(bool delayed)
     assert(write_production(&prior) == CONFIG_STORE_OK);
     assert(fdb_kv_del(&db, "cfg_v1_0") == FDB_NO_ERR);
     hidden_key = "cfg_v1_1";
-    bool present = true;
-    assert(config_store_flashdb_load_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out, &present)
-           == CONFIG_STORE_OK && !present);
-    config_store_cache_seed(&wire_cache, CONFIG_STORE_OK, present, &out, &config_store_default);
+    config_store_cache_seed(&wire_cache, CONFIG_STORE_OK, false, NULL, &config_store_default);
     set_calls = 0;
     toggle_peer = hidden_key;
     fail_read = delayed ? 1 : 0;
@@ -538,6 +584,10 @@ int main(int argc, char **argv)
         return failures != 0;
     }
     if (argc == 2 && strcmp(argv[1], "--faults") == 0) {
+        for (unsigned slot = 0; slot < 2; ++slot) {
+            test_hidden_at_boot(slot, false);
+            test_hidden_at_boot(slot, true);
+        }
         test_reappearing_peer(false);
         test_reappearing_peer(true);
         test_missing_peer_after_write(0);
