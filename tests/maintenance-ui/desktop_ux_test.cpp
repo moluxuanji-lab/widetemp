@@ -133,6 +133,52 @@ private slots:
         btnConnect->click();
     }
 
+    void etherConfigPositiveAckSequence()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+
+        etherconfigwidget widget;
+        widget.setAckTimeoutMs(1500);
+        widget.findChild<QLineEdit *>(QStringLiteral("lineEditIp"))->setText(QStringLiteral("127.0.0.1"));
+        widget.findChild<QSpinBox *>(QStringLiteral("spinBoxPort"))->setValue(server.serverPort());
+        auto *btnConnect = widget.findChild<QPushButton *>(QStringLiteral("btnConnect"));
+        auto *btnSend = widget.findChild<QPushButton *>(QStringLiteral("btnSendAll"));
+        auto *log = widget.findChild<QTextEdit *>(QStringLiteral("textEditLog"));
+        QVERIFY(log);
+        btnConnect->click();
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *peer = server.nextPendingConnection();
+        QVERIFY(peer);
+        QTRY_COMPARE(btnConnect->text(), QStringLiteral("断开"));
+        QVERIFY(btnSend->isEnabled());
+
+        btnSend->click();
+        const auto readFrame = [peer] {
+            if (!QTest::qWaitFor([peer] { return peer->bytesAvailable() >= 13; }, 2500))
+                return QByteArray();
+            return peer->read(13);
+        };
+        const QByteArray step0 = readFrame();
+        QCOMPARE(QString::fromLatin1(step0.toHex()), QStringLiteral("100000080102050100c0a83c0b"));
+        peer->write(step0);
+        QVERIFY(peer->flush());
+
+        const QByteArray step1 = readFrame();
+        QCOMPARE(QString::fromLatin1(step1.toHex()), QStringLiteral("10000008010301000000000000"));
+        peer->write(step1);
+        QVERIFY(peer->flush());
+
+        const QByteArray step2 = readFrame();
+        QCOMPARE(QString::fromLatin1(step2.toHex()), QStringLiteral("10000008010302000000000000")); // reboot command
+        QVERIFY(!btnSend->isEnabled());
+        QTRY_VERIFY_WITH_TIMEOUT(btnSend->isEnabled(), 5000);
+        QVERIFY(log->toPlainText().contains(QStringLiteral("发送序列完成。")));
+        QVERIFY(log->toPlainText().contains(QStringLiteral("应答 ACK：回显与上次发送一致")));
+        btnConnect->click();
+        QTRY_COMPARE(btnConnect->text(), QStringLiteral("连接"));
+    }
+
     void canSenderSafetyBindFailureAndLoopbackSend()
     {
         QTemporaryDir settingsDir;
