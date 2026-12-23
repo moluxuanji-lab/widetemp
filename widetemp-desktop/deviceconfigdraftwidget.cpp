@@ -72,7 +72,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
     auto *full = new QWidget(device);
     auto *fullLayout = new QFormLayout(full);
     /* 业务以太网位置（offset 0）与电池柜编号（offset 7）已随 6A 退役，不再展示；
-     * 读写整组配置寄存器时保留固定默认值以维持协议与 FlashDB 存储布局兼容。 */
+     * 读取、载入和写入时保留其实际值，避免在只读界面中静默改写设备隐藏字段。 */
     const std::array<QString, 6> names{tr("烟雾阈值"), tr("一级温度阈值"), tr("二级温度阈值"),
         tr("探测器屏蔽位图"), tr("BMS 屏蔽"), tr("亮度")};
     const std::array<int, 6> lo{1, 1, 1, 0, 0, 0}, hi{520, 200, 200, 255, 1, 100};
@@ -134,11 +134,12 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
     auto loadingValues = std::make_shared<bool>(false);
     auto lastDeviceValues = std::make_shared<std::optional<Batch>>();
     auto draftDirty = std::make_shared<bool>(false);
+    auto hiddenBase = std::make_shared<Batch>(DeviceConfigDraft::Defaults);
     const auto syncSave = [=] {
         save->setEnabled(read->isEnabled() && !full->isHidden());
     };
     const auto currentValues = [=] {
-        Batch values = DeviceConfigDraft::Defaults;
+        Batch values = *hiddenBase;
         for (size_t i = 0; i < fields.size(); ++i)
             values[offsets[i]] = static_cast<quint16>(fields[i]->value());
         return values;
@@ -170,11 +171,26 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
         save->setEnabled(false);
         snapshot->setText(writing ? tr("正在保存整组配置，等待设备确认。")
                                   : tr("正在读取设备…"));
-        const auto finish = [=](const QString &message, bool supported = false) {
+        struct TxnState { bool networkClosed = false; bool finished = false; };
+        auto txn = std::make_shared<TxnState>();
+        const auto detachNetwork = [=] {
+            if (txn->networkClosed)
+                return;
+            txn->networkClosed = true;
+            QObject::disconnect(timer, nullptr, this, nullptr);
+            QObject::disconnect(sock, nullptr, this, nullptr);
             timer->stop();
-            sock->disconnect(this);
             sock->abort();
             m_session.release();
+        };
+        const auto finish = [=](const QString &message, bool supported = false) {
+            if (txn->finished)
+                return;
+            txn->finished = true;
+            detachNetwork();
+            // Delete only after any modal overwrite prompt has closed: the
+            // socket signal handler that owns this transaction is still on the
+            // stack, and a nested modal loop must never delete it underneath.
             sock->deleteLater();
             *verifiedTarget = supported ? target : QHostAddress{};
             if (!supported)
@@ -188,6 +204,8 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             snapshot->setText(message);
         };
         const auto fail = [=] {
+            if (txn->finished)
+                return;
             finish(writing ? tr("写入结果未知，设备可能已保存。请先读取设备，勿直接重写。")
                            : tr("读取失败，请检查维护连接后重试。"));
         };
@@ -203,6 +221,8 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
         };
         const auto wholeRead = configRequest(false);
         connect(sock, &QTcpSocket::connected, this, [=] {
+            if (txn->networkClosed || txn->finished)
+                return;
             auto request = wholeRead;
             if (writing) {
                 request = configRequest(true);
@@ -214,9 +234,19 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             else if (writing)
                 timer->start(wholeWriteDeadlineMs);
         });
-        connect(timer, &QTimer::timeout, this, fail);
-        connect(sock, &QTcpSocket::errorOccurred, this, [=](QAbstractSocket::SocketError) { fail(); });
+        connect(timer, &QTimer::timeout, this, [=] {
+            if (txn->networkClosed || txn->finished)
+                return;
+            fail();
+        });
+        connect(sock, &QTcpSocket::errorOccurred, this, [=](QAbstractSocket::SocketError) {
+            if (txn->networkClosed || txn->finished)
+                return;
+            fail();
+        });
         connect(sock, &QTcpSocket::readyRead, this, [=] {
+            if (txn->networkClosed || txn->finished)
+                return;
             frame->received += sock->read(32 - frame->received.size());
             const QByteArray &bytes = frame->received, &request = frame->request;
             if (bytes.size() < 7 || request.size() < 12)
@@ -263,9 +293,12 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             for (size_t i = 0; i < info.size(); ++i)
                 info[i] = word(bytes, 9 + 2 * static_cast<int>(i));
             if (!valid(info) || (writing && info != values)) { fail(); return; }
+            // The network exchange is complete. Stop the read deadline and detach
+            // socket callbacks before any modal confirmation can run a nested loop.
+            detachNetwork();
             *lastDeviceValues = info;
             bool overwriteFields = true;
-            if (!writing && !full->isHidden() && *draftDirty && info != currentValues()) {
+            if (!writing && *draftDirty && info != currentValues()) {
                 overwriteFields = UiDialogs::confirm(
                     this,
                     tr("覆盖当前草稿？"),
@@ -275,6 +308,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
                     QMessageBox::Question);
             }
             if (overwriteFields) {
+                *hiddenBase = info;
                 *loadingValues = true;
                 for (size_t i = 0; i < fields.size(); ++i)
                     fields[i]->setValue(info[offsets[i]]);
@@ -321,11 +355,19 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
                 if (oldVal != newVal)
                     changes.append(tr("%1：%2 → %3").arg(names[i]).arg(oldVal).arg(newVal));
             }
+            if (oldValues[0] != values[0]) {
+                changes.append(tr("业务以太网位置（隐藏）：%1 → %2")
+                                   .arg(QChar(oldValues[0])).arg(QChar(values[0])));
+            }
+            if (oldValues[7] != values[7]) {
+                changes.append(tr("电池柜编号（隐藏）：%1 → %2")
+                                   .arg(oldValues[7]).arg(values[7]));
+            }
         }
         QString prompt = changes.isEmpty()
             ? tr("当前编辑值与设备读回值一致，确认重新写入整组配置？")
             : tr("即将写入以下变更：\n%1").arg(changes.join(QLatin1Char('\n')));
-        prompt += tr("\n\n说明：阈值和亮度参数需设备重启后生效；屏蔽参数即时生效。");
+        prompt += tr("\n\n说明：保存并读回确认后立即生效；阈值和屏蔽会立即参与火警判定，亮度立即应用，并持久保存、重启后保留。");
         if (UiDialogs::confirm(this, tr("确认写入设备配置"), prompt,
                                tr("确认写入"), tr("取消"), QMessageBox::Warning)) {
             transact(true, values);
@@ -338,8 +380,12 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             showBusy();
             return;
         }
-        if (UiDialogs::confirm(this, tr("恢复默认"), tr("将整组配置恢复为默认值？"),
-                               tr("恢复默认"), tr("取消"), QMessageBox::Question)) {
+        if (UiDialogs::confirm(
+                this, tr("恢复默认"),
+                tr("将整组配置恢复为默认值（包括隐藏的业务以太网位置、电池柜编号）？\n\n"
+                   "恢复后会立即生效：阈值和屏蔽立即参与火警判定，亮度立即应用，并持久保存、重启后保留；"
+                   "隐藏字段也会恢复为默认值。"),
+                tr("恢复默认"), tr("取消"), QMessageBox::Question)) {
             transact(true, DeviceConfigDraft::Defaults);
         }
     });
@@ -366,6 +412,8 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
         }
         full->show();
         full->setEnabled(true);
+        (*hiddenBase)[0] = values[0];
+        (*hiddenBase)[7] = values[7];
         *loadingValues = true;
         for (size_t i = 0; i < fields.size(); ++i)
             fields[i]->setValue(values[offsets[i]]);
@@ -375,10 +423,8 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
         status->setText(tr("已载入整组配置，未写入设备。"));
     });
     connect(save, &QPushButton::clicked, this, [=] {
-        if (!read->isEnabled() || full->isHidden()) {
-            UiDialogs::warning(this, tr("无法保存"), tr("请先读取设备或载入草稿后再保存。"));
+        if (!read->isEnabled() || full->isHidden())
             return;
-        }
         QFileDialog dialog(this, tr("保存本机配置草稿"), {}, tr("Widetemp 草稿 (*.wdcfg.json)"));
         dialog.setAcceptMode(QFileDialog::AcceptSave);
         dialog.setDefaultSuffix(QStringLiteral("wdcfg.json"));

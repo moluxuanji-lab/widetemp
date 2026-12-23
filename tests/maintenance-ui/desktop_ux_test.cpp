@@ -8,6 +8,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QFontDatabase>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -36,7 +37,12 @@ private slots:
                 || cardLbl->font().pixelSize() > sectionLbl->font().pixelSize());
         QCOMPARE(cardLbl->font().weight(), QFont::DemiBold);
         QCOMPARE(sectionLbl->font().weight(), QFont::DemiBold);
+        QVERIFY(!cardLbl->font().family().isEmpty());
+        QVERIFY(QFontMetrics(cardLbl->font()).height() > 0);
+        QVERIFY(QFontMetrics(sectionLbl->font()).height() > 0);
+        QVERIFY(QFontMetrics(cardLbl->font()).horizontalAdvance(cardLbl->text()) > 0);
 
+        qApp->setStyle(new FluentUI::WidgetStyle);
         FluentUI::applyTheme(false);
         const QString light = qApp->styleSheet();
         FluentUI::applyTheme(true);
@@ -47,6 +53,28 @@ private slots:
             QVERIFY(qss.contains(QStringLiteral("arrow-up-")));
             QVERIFY(qss.contains(QStringLiteral("arrow-")));
         }
+        // Verify the spin arrow resource actually paints accent pixels in light theme.
+        FluentUI::applyTheme(false);
+        QWidget spinHost;
+        spinHost.resize(160, 56);
+        auto *spin = new QSpinBox(&spinHost);
+        spin->setRange(0, 100);
+        spin->setGeometry(20, 10, 120, 36);
+        spinHost.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&spinHost));
+        const QImage spinPixels = spin->grab().toImage();
+        bool arrowPainted = false;
+        for (int y = 2; y < qMin(18, spinPixels.height()) && !arrowPainted; ++y) {
+            for (int x = spinPixels.width() - 24; x < spinPixels.width() - 2; ++x) {
+                const QColor c = spinPixels.pixelColor(x, y);
+                if (qAbs(c.red() - 0x00) <= 6 && qAbs(c.green() - 0x5f) <= 6
+                    && qAbs(c.blue() - 0xb8) <= 6) {
+                    arrowPainted = true;
+                    break;
+                }
+            }
+        }
+        QVERIFY2(arrowPainted, "spin arrow accent glyph was not painted");
         qApp->setStyleSheet(QString());
     }
 
@@ -71,6 +99,8 @@ private slots:
         QVERIFY(log);
         QCOMPARE(log->font().weight(), QFont::Normal);
         QVERIFY(!log->font().bold());
+        QCOMPARE(log->font().family(), QFontDatabase::systemFont(QFontDatabase::FixedFont).family());
+        QVERIFY(log->fontMetrics().height() > 0);
 
         auto *btnConnect = widget.findChild<QPushButton *>(QStringLiteral("btnConnect"));
         auto *btnSend = widget.findChild<QPushButton *>(QStringLiteral("btnSendAll"));
@@ -90,12 +120,86 @@ private slots:
         // Server accepts TCP but sends no echo -> sequence must time out and abort.
         btnSend->click();
         QVERIFY(!btnSend->isEnabled());
+        QTRY_VERIFY_WITH_TIMEOUT(peer->bytesAvailable() >= 13, 1000);
+        QCOMPARE(QString::fromLatin1(peer->read(13).toHex()),
+                 QStringLiteral("100000080102050100c0a83c0b"));
         QTRY_VERIFY_WITH_TIMEOUT(btnSend->isEnabled(), 2000);
         const QString logText = log->toPlainText();
         QVERIFY(logText.contains(QStringLiteral("超时")));
         QVERIFY(logText.contains(QStringLiteral("配置序列已中止")));
+        QVERIFY(logText.contains(QStringLiteral("第 1 步回显超时")));
+        QTest::qWait(350); // No delayed next step may fire after timeout.
+        QVERIFY(peer->bytesAvailable() == 0);
         btnConnect->click();
         QTRY_COMPARE(btnConnect->text(), QStringLiteral("连接"));
+    }
+
+    void etherConfigIgnoresMismatchedEchoAndAllowsFreshSequence()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        etherconfigwidget widget;
+        widget.setAckTimeoutMs(1200);
+        auto *ip = widget.findChild<QLineEdit *>(QStringLiteral("lineEditIp"));
+        auto *port = widget.findChild<QSpinBox *>(QStringLiteral("spinBoxPort"));
+        auto *btnConnect = widget.findChild<QPushButton *>(QStringLiteral("btnConnect"));
+        auto *btnSend = widget.findChild<QPushButton *>(QStringLiteral("btnSendAll"));
+        auto *log = widget.findChild<QTextEdit *>(QStringLiteral("textEditLog"));
+        QVERIFY(ip && port && btnConnect && btnSend && log);
+        const auto readFrame = [](QTcpSocket *peer) {
+            if (!QTest::qWaitFor([peer] { return peer->bytesAvailable() >= 13; }, 2000))
+                return QByteArray();
+            return peer->read(13);
+        };
+
+        ip->setText(QStringLiteral("not-an-ip"));
+        btnConnect->click();
+        QVERIFY(log->toPlainText().contains(QStringLiteral("网关 IP 无效")));
+        QCOMPARE(btnConnect->text(), QStringLiteral("连接"));
+        QVERIFY(!btnSend->isEnabled());
+
+        ip->setText(QStringLiteral("127.0.0.1"));
+        port->setValue(server.serverPort());
+        btnConnect->click();
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *peer = server.nextPendingConnection();
+        QVERIFY(peer);
+        QTRY_COMPARE(btnConnect->text(), QStringLiteral("断开"));
+        QVERIFY(btnSend->isEnabled());
+
+        btnSend->click();
+        const QByteArray first = readFrame(peer);
+        QCOMPARE(QString::fromLatin1(first.toHex()), QStringLiteral("100000080102050100c0a83c0b"));
+        QByteArray wrong = first;
+        wrong[wrong.size() - 1] = static_cast<char>(wrong.at(wrong.size() - 1) ^ 0x01);
+        peer->write(wrong);
+        QVERIFY(peer->flush());
+        QTRY_VERIFY(log->toPlainText().contains(QStringLiteral("回显与上次发送不一致")));
+        QTest::qWait(280);
+        QVERIFY2(peer->bytesAvailable() == 0, "mismatched echo must not advance the sequence");
+        QVERIFY(!btnSend->isEnabled());
+        peer->write(first);
+        QVERIFY(peer->flush());
+        const QByteArray second = readFrame(peer);
+        QCOMPARE(QString::fromLatin1(second.toHex()), QStringLiteral("10000008010301000000000000"));
+        QVERIFY(log->toPlainText().contains(QStringLiteral("回显与上次发送一致")));
+
+        // Losing the connection mid-sequence aborts cleanly and permits reconnect.
+        peer->disconnectFromHost();
+        QTRY_VERIFY_WITH_TIMEOUT(btnConnect->text() == QStringLiteral("连接"), 2000);
+        QVERIFY(!btnSend->isEnabled());
+        QVERIFY(log->toPlainText().contains(QStringLiteral("TCP 已断开"))
+                || log->toPlainText().contains(QStringLiteral("套接字错误")));
+        QTest::qWait(280);
+        btnConnect->click();
+        QTRY_VERIFY(server.hasPendingConnections());
+        peer = server.nextPendingConnection();
+        QVERIFY(peer);
+        QTRY_COMPARE(btnConnect->text(), QStringLiteral("断开"));
+        QVERIFY(btnSend->isEnabled());
+        btnSend->click();
+        const QByteArray fresh = readFrame(peer);
+        QCOMPARE(QString::fromLatin1(fresh.toHex()), QStringLiteral("100000080102050100c0a83c0b"));
     }
 
     void etherConfigIgnoresDuplicateEcho()
@@ -245,6 +349,13 @@ private slots:
         QVERIFY(!chkSim->isChecked());
         QVERIFY(!btnStart->isEnabled());
 
+        // Cancelling high-temperature confirmation keeps the 0..79 ℃ range.
+        clickModal(QMessageBox::Cancel);
+        chkHigh->click();
+        QVERIFY(!chkHigh->isChecked());
+        QCOMPARE(spinTemp->maximum(), 79);
+        QCOMPARE(spinTemp->value(), 25);
+
         // Confirming high temp raises max to 200; unchecking clamps back to 79.
         clickModal(QMessageBox::Yes);
         chkHigh->click();
@@ -266,9 +377,40 @@ private slots:
         QVERIFY(!btnStart->isEnabled());
         QVERIFY(btnStop->isEnabled());
         QCOMPARE(status->text(), QStringLiteral("● 正在发送"));
-        btnStop->click();
-        QVERIFY(btnStart->isEnabled());
+
+        // Timer drives temperature/time frames; failure clears the per-frame
+        // status instead of leaving a stale successful frame description.
+        QTRY_VERIFY_WITH_TIMEOUT(status1->text().contains(QStringLiteral("发送温度")), 1800);
+        QTRY_VERIFY_WITH_TIMEOUT(status1->text().contains(QStringLiteral("发送时间")), 1800);
+        sender.setBindAddress(QHostAddress(QStringLiteral("192.0.2.254")));
+        QTRY_VERIFY_WITH_TIMEOUT(status->text().contains(QStringLiteral("发送失败")), 1800);
+        QCOMPARE(status1->text(), QStringLiteral("本帧未发送"));
+        sender.setBindAddress(QHostAddress());
+        QTRY_VERIFY_WITH_TIMEOUT(status1->text().contains(QStringLiteral("发送时间")), 1800);
+        QCOMPARE(status->text(), QStringLiteral("● 正在发送"));
+
+        // Turning simulation off while running cancels the timer and frees controls.
+        chkSim->click();
+        QVERIFY(!chkSim->isChecked());
+        QVERIFY(!btnStart->isEnabled());
         QVERIFY(!btnStop->isEnabled());
+        QCOMPARE(status->text(), QStringLiteral("■ 已停止发送"));
+
+        // Refreshing NICs keeps an unavailable saved selection visible and bound.
+        auto *comboIface = widget.findChild<QComboBox *>(QStringLiteral("comboCanTxInterface"));
+        auto *refreshIface = widget.findChild<QPushButton *>(QStringLiteral("btnRefreshCanTxInterfaces"));
+        QVERIFY(comboIface && refreshIface);
+        QVERIFY(comboIface->count() >= 1);
+        QVERIFY(comboIface->itemText(0).contains(QStringLiteral("自动")));
+        comboIface->addItem(QStringLiteral("离线测试网卡"), QStringLiteral("192.0.2.254"));
+        comboIface->setCurrentIndex(comboIface->count() - 1);
+        refreshIface->click();
+        QVERIFY(comboIface->findData(QStringLiteral("192.0.2.254")) >= 0);
+        QVERIFY(comboIface->currentText().contains(QStringLiteral("当前未检测到")));
+        QCOMPARE(sender.bindAddress(), QHostAddress(QStringLiteral("192.0.2.254")));
+        comboIface->setCurrentIndex(0);
+        QCOMPARE(sender.bindAddress(), QHostAddress());
+        btnStop->click(); // already stopped
         QCOMPARE(status->text(), QStringLiteral("■ 已停止发送"));
     }
 };

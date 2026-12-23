@@ -11,10 +11,19 @@ int main(int argc, char *argv[])
 {
     QApplication a(argc, argv);
     QTranslator qtTranslator;
-    const QString translationsPath = QLibraryInfo::path(QLibraryInfo::TranslationsPath);
-    if (qtTranslator.load(QStringLiteral("qtbase_zh_CN"), translationsPath)
-        || qtTranslator.load(QStringLiteral("qt_zh_CN"), translationsPath)) {
-        a.installTranslator(&qtTranslator);
+    QStringList translationDirs;
+    translationDirs << QCoreApplication::applicationDirPath() + QStringLiteral("/translations");
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    translationDirs << QLibraryInfo::path(QLibraryInfo::TranslationsPath);
+#else
+    translationDirs << QLibraryInfo::location(QLibraryInfo::TranslationsPath);
+#endif
+    for (const QString &translationsPath : translationDirs) {
+        if (qtTranslator.load(QStringLiteral("qtbase_zh_CN"), translationsPath)
+            || qtTranslator.load(QStringLiteral("qt_zh_CN"), translationsPath)) {
+            a.installTranslator(&qtTranslator);
+            break;
+        }
     }
     // Keep per-user settings stable. Local history now lives beside the executable.
     QCoreApplication::setApplicationName(QStringLiteral("20260201_czxmhxt"));

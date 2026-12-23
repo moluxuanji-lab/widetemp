@@ -39,6 +39,7 @@ private:
     TftpClientWorker *m_worker;
     const quint16 m_serverPort;
 
+    void appendLogText(const QString &line);
     QString downloadDir() const;
     bool updateDownloadLocation(qsizetype count = 0);
     int m_logLineNo = 0;

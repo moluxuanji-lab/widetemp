@@ -29,7 +29,6 @@ private slots:
 signals:
     void signalStatusChanged(const QString &msg);
     void signalCanListenError(const QString &reason);
-    void signalCanMonitoringChanged(bool active);
 
 private:
     NetworkManager *m_networkManager = nullptr;

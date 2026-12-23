@@ -289,13 +289,15 @@ public:
     explicit MaintenanceWindow(const QSqlDatabase &db) : query(db) {}
     bool enter(QString &error) {
         if (!query.exec(QStringLiteral("PRAGMA busy_timeout")) || !query.next()) {
-            error = query.lastError().text();
+            qWarning() << "[History] Failed to read SQLite busy_timeout:" << query.lastError().text();
+            error = QStringLiteral("无法读取数据库忙等待设置，详情已写入日志。");
             return false;
         }
         previous = query.value(0).toInt();
         query.finish();
         if (!query.exec(QStringLiteral("PRAGMA busy_timeout=0"))) {
-            error = query.lastError().text();
+            qWarning() << "[History] Failed to set SQLite busy_timeout=0:" << query.lastError().text();
+            error = QStringLiteral("无法调整数据库忙等待设置，详情已写入日志。");
             return false;
         }
         query.finish();
@@ -320,7 +322,8 @@ bool LocalStore::ensureRetentionIndex(QString &error)
         return false;
     QSqlQuery q(m_db);
     if (!q.exec(QStringLiteral("CREATE INDEX IF NOT EXISTS sample_v1_utc ON sample_v1(observed_utc)"))) {
-        error = q.lastError().text();
+        qWarning() << "[History] Failed to create retention index:" << q.lastError().text();
+        error = QStringLiteral("初始化本机历史维护索引失败，详情已写入日志。");
         return false;
     }
     m_indexReady = true;
@@ -348,13 +351,15 @@ bool LocalStore::pruneBatch(const QDateTime &now, int &removed, QString &error)
     if (!q.prepare(QStringLiteral(
           "DELETE FROM sample_v1 WHERE id IN (SELECT id FROM sample_v1 INDEXED BY sample_v1_utc"
           " WHERE observed_utc < ? ORDER BY observed_utc,id LIMIT ?)"))) {
-        error = q.lastError().text();
+        qWarning() << "[History] Failed to prepare retention cleanup:" << q.lastError().text();
+        error = QStringLiteral("准备本机历史自动清理失败，详情已写入日志。");
         return false;
     }
     q.addBindValue(now.toUTC().addDays(-RetentionDays).toString(Qt::ISODateWithMs));
     q.addBindValue(CleanupRows);
     if (!q.exec()) {
-        error = q.lastError().text();
+        qWarning() << "[History] Retention cleanup failed:" << q.lastError().text();
+        error = QStringLiteral("本机历史自动清理失败，详情已写入日志。");
         return false;
     }
     removed = q.numRowsAffected();
@@ -375,11 +380,13 @@ bool LocalStore::clearBatch(ClearProgress &progress, QString &error)
         return false;
     QSqlQuery q(m_db);
     if (!q.exec(QStringLiteral("BEGIN IMMEDIATE"))) {
-        error = q.lastError().text();
+        qWarning() << "[History] clearBatch BEGIN IMMEDIATE failed:" << q.lastError().text();
+        error = QStringLiteral("无法开始清空本机历史，数据库正忙或不可写，详情已写入日志。");
         return false;
     }
     const auto fail = [&] {
-        error = q.lastError().text();
+        qWarning() << "[History] clearBatch query failed:" << q.lastError().text();
+        error = QStringLiteral("清空本机历史失败，详情已写入日志。");
         q.finish();
         m_db.rollback();
         return false;
@@ -391,7 +398,8 @@ bool LocalStore::clearBatch(ClearProgress &progress, QString &error)
     const qint64 version = q.value(0).toLongLong();
     q.finish();
     if (progress.through && version != progress.dataVersion) {
-        fail();
+        q.finish();
+        m_db.rollback();
         error = QStringLiteral("其他会话已修改本机历史，请重新确认后再清空。");
         return false;
     }
@@ -442,7 +450,8 @@ bool LocalStore::releasePages(bool &more, QString &error)
         return false;
     QSqlQuery q(m_db);
     if (!q.exec(QStringLiteral("PRAGMA auto_vacuum")) || !q.next()) {
-        error = q.lastError().text();
+        qWarning() << "[History] releasePages auto_vacuum query failed:" << q.lastError().text();
+        error = QStringLiteral("读取数据库空间回收模式失败，详情已写入日志。");
         return false;
     }
     const int mode = q.value(0).toInt();
@@ -453,7 +462,8 @@ bool LocalStore::releasePages(bool &more, QString &error)
         // Existing databases reuse freed pages. Convert only when empty:
         // never copy a populated history file during collection.
         if (!q.exec(QStringLiteral("SELECT EXISTS(SELECT 1 FROM sample_v1)")) || !q.next()) {
-            error = q.lastError().text();
+            qWarning() << "[History] releasePages emptiness query failed:" << q.lastError().text();
+            error = QStringLiteral("检查本机历史数据失败，详情已写入日志。");
             return false;
         }
         const bool populated = q.value(0).toBool();
@@ -462,13 +472,15 @@ bool LocalStore::releasePages(bool &more, QString &error)
             return true;
         if (!q.exec(QStringLiteral("PRAGMA auto_vacuum=INCREMENTAL")) ||
             !q.exec(QStringLiteral("VACUUM"))) {
-            error = q.lastError().text();
+            qWarning() << "[History] releasePages mode conversion failed:" << q.lastError().text();
+            error = QStringLiteral("初始化数据库空间回收模式失败，详情已写入日志。");
             return false;
         }
         return true;
     }
     if (!q.exec(QStringLiteral("PRAGMA freelist_count")) || !q.next()) {
-        error = q.lastError().text();
+        qWarning() << "[History] releasePages freelist query failed:" << q.lastError().text();
+        error = QStringLiteral("读取数据库空闲页数量失败，详情已写入日志。");
         return false;
     }
     const int pages = q.value(0).toInt();
@@ -480,24 +492,28 @@ bool LocalStore::releasePages(bool &more, QString &error)
     // transaction. Check real progress before scheduling another pass.
     constexpr int pageBatch = 32;
     if (!m_db.transaction()) {
-        error = m_db.lastError().text();
+        qWarning() << "[History] releasePages begin transaction failed:" << m_db.lastError().text();
+        error = QStringLiteral("无法开始整理数据库空间，详情已写入日志。");
         return false;
     }
     for (int i = 0; i < qMin(pageBatch, pages); ++i) {
         if (!q.exec(QStringLiteral("PRAGMA incremental_vacuum(1)"))) {
-            error = q.lastError().text();
+            qWarning() << "[History] releasePages incremental_vacuum failed:" << q.lastError().text();
+            error = QStringLiteral("整理数据库空间失败，详情已写入日志。");
             m_db.rollback();
             return false;
         }
         q.finish();
     }
     if (!m_db.commit()) {
-        error = m_db.lastError().text();
+        qWarning() << "[History] releasePages commit failed:" << m_db.lastError().text();
+        error = QStringLiteral("提交数据库空间整理失败，详情已写入日志。");
         m_db.rollback();
         return false;
     }
     if (!q.exec(QStringLiteral("PRAGMA freelist_count")) || !q.next()) {
-        error = q.lastError().text();
+        qWarning() << "[History] releasePages final freelist query failed:" << q.lastError().text();
+        error = QStringLiteral("检查数据库空间整理结果失败，详情已写入日志。");
         return false;
     }
     const int remaining = q.value(0).toInt();

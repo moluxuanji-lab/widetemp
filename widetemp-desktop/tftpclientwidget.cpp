@@ -6,6 +6,7 @@
 #include "stylehelper.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -29,6 +30,68 @@
 static constexpr qint64 MAX_UPLOAD_BYTES   = TftpClientWidget::MaxUploadBytes;
 static constexpr qint64 MAX_DOWNLOAD_BYTES = 1 * 1024 * 1024 * 1024; // 1GB
 static constexpr int RBL_HEADER_BYTES      = 96;
+static constexpr quint16 RBL_ALGO_QUICKLZ  = 0x0200;
+static constexpr quint16 RBL_ALGO2_CRC     = 0x0001;
+static constexpr char RBL_PRODUCT_CODE[]   = "00010000000020250428";
+
+static quint32 rblCrc32(const QByteArray &data)
+{
+    quint32 crc = 0xFFFFFFFFU;
+    for (const char ch : data) {
+        crc ^= static_cast<quint8>(ch);
+        for (int bit = 0; bit < 8; ++bit)
+            crc = (crc >> 1) ^ (0xEDB88320U & (0U - (crc & 1U)));
+    }
+    return ~crc;
+}
+
+static bool rblHeaderString(const QByteArray &hdr, int offset, int length, QByteArray *value)
+{
+    const QByteArray field = hdr.mid(offset, length);
+    const int nul = field.indexOf('\0');
+    if (nul < 0)
+        return false;
+    if (value)
+        *value = field.left(nul);
+    return true;
+}
+
+static QString validateRblPackage(const QByteArray &data, qint64 maxUploadBytes)
+{
+    if (data.size() <= RBL_HEADER_BYTES || data.size() > maxUploadBytes)
+        return QObject::tr("文件大小超出允许范围（需在 %1–%2 字节之间，当前 %3 字节）。")
+            .arg(RBL_HEADER_BYTES + 1).arg(maxUploadBytes).arg(data.size());
+    if (!data.startsWith(QByteArray("RBL\0", 4)))
+        return QObject::tr("文件不是有效的 RBL 固件（缺少 RBL 魔数）。");
+    const QByteArray hdr = data.left(RBL_HEADER_BYTES);
+    const auto le16 = [&](int offset) {
+        return qFromLittleEndian<quint16>(reinterpret_cast<const uchar *>(hdr.constData() + offset));
+    };
+    const auto le32 = [&](int offset) {
+        return qFromLittleEndian<quint32>(reinterpret_cast<const uchar *>(hdr.constData() + offset));
+    };
+    if (rblCrc32(hdr.left(92)) != le32(92))
+        return QObject::tr("RBL 包头 CRC-32 校验失败。");
+    if (le16(4) != RBL_ALGO_QUICKLZ || le16(6) != RBL_ALGO2_CRC)
+        return QObject::tr("RBL 包头压缩或校验算法不受支持。");
+    QByteArray partName, productCode;
+    if (!rblHeaderString(hdr, 12, 16, &partName) || partName != QByteArrayLiteral("app"))
+        return QObject::tr("RBL 包头目标分区无效（必须为 app）。");
+    if (!rblHeaderString(hdr, 52, 24, &productCode)
+        || productCode != QByteArray(RBL_PRODUCT_CODE))
+        return QObject::tr("RBL 产品码不匹配（应为 %1）。").arg(QString::fromLatin1(RBL_PRODUCT_CODE));
+    const quint32 rawSize = le32(84);
+    const quint32 pkgSize = le32(88);
+    if (rawSize == 0 || rawSize > quint32(maxUploadBytes))
+        return QObject::tr("RBL 解压大小无效：%1 字节（上限 %2 字节）。")
+            .arg(rawSize).arg(maxUploadBytes);
+    if (pkgSize == 0 || qint64(RBL_HEADER_BYTES) + qint64(pkgSize) != data.size())
+        return QObject::tr("RBL 包长度与文件大小不一致：包=%1 字节，文件=%2 字节。")
+            .arg(pkgSize).arg(data.size());
+    if (rblCrc32(data.mid(RBL_HEADER_BYTES)) != le32(76))
+        return QObject::tr("RBL 载荷 CRC-32 校验失败。");
+    return {};
+}
 
 static bool rotateLogFileIfNeeded(const QDir &logsDir, const QString &baseName,
                                   qint64 incomingBytes, qint64 maxBytes, int maxBackups)
@@ -117,6 +180,7 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
     logs->addWidget(ui->btnStop_2, 0, Qt::AlignRight);
     ui->logText->setMinimumHeight(100);
     ui->logText->setMaximumHeight(220);
+    ui->logText->setAcceptRichText(false);
     logs->addWidget(ui->logText);
     outer->addWidget(logs->parentWidget());
     outer->addStretch();
@@ -281,7 +345,14 @@ void TftpClientWidget::on_btnSend_clicked()
         showResultTip(msg, false);
         return;
     }
-    const qint64 fileSize = fi.size();
+    QFile sourceFile(localFile);
+    if (!sourceFile.open(QIODevice::ReadOnly)) {
+        const QString msg = tr("无法打开固件文件：%1（%2）。").arg(localFile, sourceFile.errorString());
+        onLogMessage(msg);
+        showResultTip(msg, false);
+        return;
+    }
+    const qint64 fileSize = sourceFile.size();
     if (fileSize <= RBL_HEADER_BYTES || fileSize > MAX_UPLOAD_BYTES) {
         const QString msg = tr("文件大小超出允许范围（需在 %1–%2 字节之间，当前 %3 字节）。")
             .arg(RBL_HEADER_BYTES + 1).arg(MAX_UPLOAD_BYTES).arg(fileSize);
@@ -289,25 +360,23 @@ void TftpClientWidget::on_btnSend_clicked()
         showResultTip(msg, false);
         return;
     }
-    // 若文件带有 RBL 魔数，在发送前先校验声明载荷长度与解压上限
-    {
-        QFile f(localFile);
-        if (f.open(QIODevice::ReadOnly)) {
-            const QByteArray hdr = f.read(RBL_HEADER_BYTES);
-            if (hdr.size() == RBL_HEADER_BYTES && hdr.startsWith(QByteArray("RBL\0", 4))) {
-                const quint32 rawSize = qFromLittleEndian<quint32>(reinterpret_cast<const uchar *>(hdr.constData() + 84));
-                const quint32 pkgSize = qFromLittleEndian<quint32>(reinterpret_cast<const uchar *>(hdr.constData() + 88));
-                if (rawSize == 0 || rawSize > quint32(MAX_UPLOAD_BYTES)
-                    || qint64(RBL_HEADER_BYTES) + qint64(pkgSize) != fileSize) {
-                    const QString msg = tr("RBL 包头校验失败：解压大小=%1 字节，包长度=%2 字节（上限 %3 字节）。")
-                        .arg(rawSize).arg(pkgSize).arg(MAX_UPLOAD_BYTES);
-                    onLogMessage(msg);
-                    showResultTip(msg, false);
-                    return;
-                }
-            }
-        }
+    // Read and validate one immutable snapshot: the bytes shown in the
+    // confirmation and later uploaded are never reopened from the path.
+    const QByteArray uploadBytes = sourceFile.read(fileSize + 1);
+    const bool completeRead = uploadBytes.size() == fileSize && sourceFile.atEnd();
+    sourceFile.close();
+    if (!completeRead) {
+        const QString msg = tr("读取固件文件失败或文件大小已变化：%1。").arg(localFile);
+        onLogMessage(msg);
+        showResultTip(msg, false);
+        return;
     }
+    if (const QString error = validateRblPackage(uploadBytes, MAX_UPLOAD_BYTES); !error.isEmpty()) {
+        onLogMessage(error);
+        showResultTip(error, false);
+        return;
+    }
+    const QByteArray sha256 = QCryptographicHash::hash(uploadBytes, QCryptographicHash::Sha256).toHex();
 
     const QString type = ui->cmbProgramType->currentData().toString();
     if (type != QLatin1String("factory") && type != QLatin1String("download")) {
@@ -318,10 +387,10 @@ void TftpClientWidget::on_btnSend_clicked()
         ? tr("应用程序（download 分区）")
         : tr("出厂恢复备份（factory 分区）");
     const QString consequence = type == QLatin1String("download")
-        ? tr("校验通过后控制器将在约 1 秒后自动重启并安装新固件！")
-        : tr("仅写入备份分区，不会立即生效，也不会重启控制器。");
-    const QString confirmText = tr("目标分区：%1\n文件：%2\n大小：%3 字节\n\n%4")
-        .arg(targetDesc, fi.fileName()).arg(fileSize).arg(consequence);
+        ? tr("控制器校验通过后将在约 1 秒后自动重启并安装新固件；校验失败则不会安装或重启。")
+        : tr("仅写入备份分区，不会立即生效，也不会重启控制器；校验失败会被设备拒绝。");
+    const QString confirmText = tr("目标分区：%1\n文件：%2\n大小：%3 字节\nSHA-256：%4\n\n%5")
+        .arg(targetDesc, fi.fileName()).arg(fileSize).arg(QString::fromLatin1(sha256), consequence);
     if (!UiDialogs::confirm(this, tr("确认上传固件"), confirmText,
                             tr("确认上传"), tr("取消"), QMessageBox::Warning)) {
         onLogMessage(tr("已取消上传操作。"));
@@ -336,8 +405,8 @@ void TftpClientWidget::on_btnSend_clicked()
     m_worker->setServer(WidetempMaintenance::savedAddress(), m_serverPort);
     m_worker->setMaxUploadBytes(MAX_UPLOAD_BYTES);
     setTransferActive(true);
-    m_worker->startUpload(localFile, remotePath);
-    onLogMessage(tr("开始上传：%1 -> %2").arg(localFile, remotePath));
+    m_worker->startUploadData(uploadBytes, remotePath);
+    onLogMessage(tr("开始上传（已校验 RBL）：%1 -> %2").arg(localFile, remotePath));
 }
 
 void TftpClientWidget::setTransferActive(bool active)
@@ -422,20 +491,32 @@ void TftpClientWidget::on_btnDownloadSelectedLog_clicked()
                      .arg(remote, local));
 }
 
+void TftpClientWidget::appendLogText(const QString &line)
+{
+    ui->logText->moveCursor(QTextCursor::End);
+    if (!ui->logText->document()->isEmpty())
+        ui->logText->insertPlainText(QStringLiteral("\n"));
+    ui->logText->insertPlainText(line);
+    ui->logText->ensureCursorVisible();
+}
+
 void TftpClientWidget::onLogMessage(const QString &msg)
 {
     const QString line = QStringLiteral("%1) %2").arg(++m_logLineNo).arg(msg);
-    ui->logText->append(line);
+    appendLogText(line);
 
     const QDir logs(QDir(m_applicationDirectory).filePath(QStringLiteral("logs")));
     const QString logName = QStringLiteral("widetemp-desktop.log");
     QFile logFile(logs.filePath(logName));
     const auto bytes = (line + QLatin1Char('\n')).toUtf8();
-    if (!logs.mkpath(QStringLiteral("."))
-        || !rotateLogFileIfNeeded(logs, logName, bytes.size(), m_logMaxBytes, m_logMaxBackups)
-        || !logFile.open(QIODevice::Append | QIODevice::Text)
-        || logFile.write(bytes) != bytes.size() || !logFile.flush()) {
-        ui->logText->append(tr("无法写入上位机日志：%1").arg(logFile.fileName()));
+    if (!logs.mkpath(QStringLiteral("."))) {
+        appendLogText(tr("无法写入上位机日志：%1").arg(logFile.fileName()));
+    } else {
+        if (!rotateLogFileIfNeeded(logs, logName, bytes.size(), m_logMaxBytes, m_logMaxBackups))
+            appendLogText(tr("日志轮转失败，将继续追加当前上位机日志：%1").arg(logFile.fileName()));
+        if (!logFile.open(QIODevice::Append | QIODevice::Text)
+            || logFile.write(bytes) != bytes.size() || !logFile.flush())
+            appendLogText(tr("无法写入上位机日志：%1").arg(logFile.fileName()));
     }
 }
 
@@ -448,7 +529,7 @@ void TftpClientWidget::onTransferFinished(bool ok, const QString &reason)
 {
     if (!m_transferActive)
         return;
-    ui->logText->append(ok ? tr("传输完成") : tr("传输失败"));
+    appendLogText(ok ? tr("传输完成") : tr("传输失败"));
 
     if (!ok) {
         m_downloadingIndex = false;
@@ -461,8 +542,8 @@ void TftpClientWidget::onTransferFinished(bool ok, const QString &reason)
     if (m_lastKind == UiTransferKind::UploadProgram) {
         setTransferActive(false);
         const QString tip = m_lastUploadType == QLatin1String("factory")
-            ? tr("出厂恢复备份传输完成（仅写入备份分区，未安装，未重启）")
-            : tr("应用程序传输完成（控制器校验通过后将自动重启并安装）");
+            ? tr("出厂恢复备份文件传输完成，等待控制器校验；校验通过后写入 factory 备份分区（未安装、未重启）")
+            : tr("应用程序文件传输完成，等待控制器校验；校验通过后约 1 秒自动重启并安装");
         showResultTip(tip, true);
         return;
     }

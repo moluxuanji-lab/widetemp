@@ -39,10 +39,18 @@ def desktop(work, tools, env):
         shutil.copyfile(path, package / path.name)
     shutil.copyfile(curl / "install/LICENSE-libcurl.txt", package / "LICENSE-libcurl.txt")
     run(Path(tools["qt"]) / "bin/windeployqt.exe", "--release", "--compiler-runtime",
-        "--no-translations", "--no-system-dxc-compiler", package / "Widetemp.exe", env=env)
+        "--translations", "zh_CN", "--no-system-dxc-compiler", package / "Widetemp.exe", env=env)
+    translation_dest = package / "translations"
+    translation_dest.mkdir(exist_ok=True)
+    for name in ("qtbase_zh_CN.qm", "qt_zh_CN.qm"):
+        source = Path(tools["qt"]) / "translations" / name
+        if not source.is_file() or not source.stat().st_size:
+            raise RuntimeError(f"Missing Qt Chinese translation: {name}")
+        shutil.copyfile(source, translation_dest / name)
     for name in ("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll",
                  "Qt6Sql.dll", "platforms/qwindows.dll", "sqldrivers/qsqlite.dll",
-                 "libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll"):
+                 "libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll",
+                 "translations/qtbase_zh_CN.qm", "translations/qt_zh_CN.qm"):
         if not (package / name).is_file() or not (package / name).stat().st_size:
             raise RuntimeError(f"Missing Windows dependency: {name}")
     shutil.make_archive(str(work / Path(DESKTOP).stem), "zip", package)

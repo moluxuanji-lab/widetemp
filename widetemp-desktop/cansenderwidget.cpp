@@ -229,6 +229,7 @@ void cansenderwidget::sendTick()
 {
     if (!m_sender) {
         StyleHelper::setLabelTextColor(ui->lblSendStatus, tr("▲ 发送失败：发送器未初始化"), QStringLiteral("red"));
+        ui->lblSendStatus1->setText(tr("本帧未发送"));
         return;
     }
     if (m_sendTempFirst) {
@@ -242,6 +243,7 @@ void cansenderwidget::sendTick()
                 ui->lblSendStatus,
                 tr("▲ 发送失败：%1").arg(m_sender->lastError()),
                 QStringLiteral("red"));
+            ui->lblSendStatus1->setText(tr("本帧未发送"));
         }
     } else {
         const QDateTime now = QDateTime::currentDateTime();
@@ -259,6 +261,7 @@ void cansenderwidget::sendTick()
                 ui->lblSendStatus,
                 tr("▲ 发送失败：%1").arg(m_sender->lastError()),
                 QStringLiteral("red"));
+            ui->lblSendStatus1->setText(tr("本帧未发送"));
         }
     }
     m_sendTempFirst = !m_sendTempFirst;
@@ -273,6 +276,7 @@ void cansenderwidget::on_btnStartSend_clicked()
     }
     if (!m_sender) {
         StyleHelper::setLabelTextColor(ui->lblSendStatus, tr("▲ 发送失败：发送器未初始化"), QStringLiteral("red"));
+        ui->lblSendStatus1->setText(tr("本帧未发送"));
         return;
     }
     if (m_sending)

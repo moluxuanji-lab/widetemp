@@ -2,6 +2,7 @@
 #define TFTPCLIENTWORKER_H
 
 #include <QObject>
+#include <QBuffer>
 #include <QFile>
 #include <QSaveFile>
 #include <memory>
@@ -28,6 +29,7 @@ public:
     void setServer(const QHostAddress& ip, quint16 port);
     //PUT
     void startUpload(const QString& localFile, const QString& remoteFile);
+    void startUploadData(const QByteArray& data, const QString& remoteFile);
     //GET
     void startDownload(const QString& remoteFile, const QString& localSavePath);
 
@@ -51,6 +53,7 @@ private:
     quint16 m_serverPort = 69;
 
     QFile m_file;                   // PUT source
+    QBuffer m_uploadBuffer;         // PUT validated in-memory snapshot
     std::unique_ptr<QSaveFile> m_downloadFile;
     static constexpr long StartupTimeoutMs = 12000L;
     static constexpr long InactivityTimeoutMs = 12000L;

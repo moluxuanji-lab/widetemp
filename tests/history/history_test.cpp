@@ -407,6 +407,47 @@ private slots:
         QVERIFY(plotMcu(rows, 8, PlotField::Co).isEmpty());
     }
 
+    void maintenanceErrorsAreChineseAndComplete()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("maintenance-cn.sqlite");
+        QString error;
+        History::LocalSample sample;
+        sample.observedAt = QDateTime::currentDateTimeUtc().addDays(-31);
+        sample.detector = 1;
+        sample.temperature = 9;
+        History::LocalStore store(path);
+        QVERIFY(store.isOpen());
+        QVERIFY(store.append(sample, error));
+        const auto connection = QStringLiteral("maintenance-cn-lock");
+        {
+            auto db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
+            db.setDatabaseName(path);
+            QVERIFY(db.open());
+            QSqlQuery lock(db);
+            QVERIFY(lock.exec(QStringLiteral("BEGIN EXCLUSIVE")));
+            History::ClearProgress progress;
+            error.clear();
+            QVERIFY(!store.clearBatch(progress, error));
+            QVERIFY(error.contains(QStringLiteral("清空")));
+            QVERIFY(!error.contains(QStringLiteral("locked"), Qt::CaseInsensitive));
+            QVERIFY(!error.contains(QStringLiteral("busy"), Qt::CaseInsensitive));
+            int removed = 0;
+            error.clear();
+            QVERIFY(!store.pruneBatch(QDateTime::currentDateTimeUtc(), removed, error));
+            QVERIFY(error.contains(QStringLiteral("清理")));
+            QVERIFY(!error.contains(QStringLiteral("locked"), Qt::CaseInsensitive));
+            bool more = false;
+            error.clear();
+            QVERIFY(!store.releasePages(more, error));
+            QVERIFY(error.contains(QStringLiteral("数据库")) || error.contains(QStringLiteral("空间")));
+            QVERIFY(!error.contains(QStringLiteral("locked"), Qt::CaseInsensitive));
+            QVERIFY(lock.exec(QStringLiteral("ROLLBACK")));
+        }
+        QSqlDatabase::removeDatabase(connection);
+    }
+
     void localPersistsAndExports()
     {
         QTemporaryDir dir;

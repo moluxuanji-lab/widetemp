@@ -188,9 +188,19 @@ jobs:
           Copy-Item $curlNotice.FullName -Destination (Join-Path $package.FullName 'LICENSE-libcurl.txt')
           # This Qt Widgets app paints with QPainter and does not use Direct3D 12 shaders.
           # Skip only optional DXC; keep the other Qt and compiler runtime dependencies.
-          windeployqt --release --compiler-runtime --no-translations --no-system-dxc-compiler "$($package.FullName)/Widetemp.exe"
+          windeployqt --release --compiler-runtime --translations zh_CN --no-system-dxc-compiler "$($package.FullName)/Widetemp.exe"
           if ($LASTEXITCODE -ne 0) { throw 'windeployqt failed' }
-          foreach ($file in 'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'Qt6Network.dll', 'Qt6Sql.dll', 'platforms/qwindows.dll', 'sqldrivers/qsqlite.dll', 'libstdc++-6.dll', 'libgcc_s_seh-1.dll', 'libwinpthread-1.dll') {
+          $qtTranslations = Join-Path (Split-Path (Split-Path (Get-Command windeployqt -ErrorAction Stop).Source -Parent) -Parent) 'translations'
+          $translationDest = Join-Path $package.FullName 'translations'
+          New-Item -ItemType Directory -Force -Path $translationDest | Out-Null
+          foreach ($catalog in 'qtbase_zh_CN.qm', 'qt_zh_CN.qm') {
+            $source = Join-Path $qtTranslations $catalog
+            if (-not (Test-Path -LiteralPath $source -PathType Leaf) -or (Get-Item -LiteralPath $source).Length -eq 0) {
+              throw "Missing Qt Chinese translation $catalog"
+            }
+            Copy-Item -LiteralPath $source -Destination (Join-Path $translationDest $catalog) -Force
+          }
+          foreach ($file in 'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'Qt6Network.dll', 'Qt6Sql.dll', 'platforms/qwindows.dll', 'sqldrivers/qsqlite.dll', 'libstdc++-6.dll', 'libgcc_s_seh-1.dll', 'libwinpthread-1.dll', 'translations/qtbase_zh_CN.qm', 'translations/qt_zh_CN.qm') {
             $fullPath = Join-Path $package.FullName $file
             if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf) -or (Get-Item -LiteralPath $fullPath).Length -eq 0) {
               throw "Missing or empty runtime file $file"
