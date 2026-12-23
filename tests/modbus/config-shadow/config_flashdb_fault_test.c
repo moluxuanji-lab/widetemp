@@ -1,7 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "config_flashdb_test_common.h"
 #include <fdb_low_lvl.h>
+#ifdef _WIN32
+#include <windows.h>
+static double monotonic_ms(void)
+{
+    static LARGE_INTEGER freq;
+    LARGE_INTEGER now;
+    if (!freq.QuadPart)
+        QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&now);
+    return 1000.0 * (double)now.QuadPart / (double)freq.QuadPart;
+}
+#else
 #include <time.h>
+static double monotonic_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return 1000.0 * (double)ts.tv_sec + (double)ts.tv_nsec / 1e6;
+}
+#endif
 
 static fdb_kvdb_t protocol_db;
 static ConfigStoreResult read_production(ConfigStore *out)
@@ -723,21 +742,34 @@ static void test_single_cached_early_return(void)
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
     open_db(&db, dir);
 
-    /* Warm cache for cfg_v1_0 only; cfg_v1_1 does not exist. */
     struct fdb_kv kv = {0};
+    flash_read_calls = 0;
+    assert(!__real_fdb_kv_get_obj(&db, "cfg_v1_1", &kv));
+    const unsigned single_miss = flash_read_calls;
+    assert(single_miss > 0);
+
+    /* Warm cache for cfg_v1_0 only; cfg_v1_1 does not exist. */
     assert(__real_fdb_kv_get_obj(&db, "cfg_v1_0", &kv));
     bool present = false, both_invalid = true;
+    flash_read_calls = 0;
     assert(config_store_flashdb_load_state(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out,
                                            &present, &both_invalid) == CONFIG_STORE_OK);
+    const unsigned one_cached_reads = flash_read_calls;
     assert(present && !both_invalid && out.brightness == a.brightness);
+    /* Single-cached early return uses fdb_kv_get_obj for the miss plus
+     * production_keys_absent() for the missing slot (< 3 * single_miss). */
+    assert(one_cached_reads > 0 && one_cached_reads < 3 * single_miss);
 
-    /* First-save peer check when one slot is cached must still detect peer conflict. */
+    /* Unpersisted cache with one valid slot visible exercises the
+     * persisted-mismatch precondition guard in config_store.c:191-196
+     * (first-save peer conflict is covered separately by test_reappearing_peer). */
     ConfigStoreCache cache;
     config_store_cache_seed(&cache, CONFIG_STORE_OK, false, NULL, &a);
     set_calls = 0;
     assert(config_store_flashdb_write_production(&db, &cache, &b) == CONFIG_STORE_IO_ERROR);
     assert(set_calls == 0 && cache.storage_suspect);
-    printf("single-cached early return & peer check passed\n");
+    printf("single-cached early return passed: single_miss=%u one_cached=%u\n",
+           single_miss, one_cached_reads);
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
     remove_db(dir);
 }
@@ -797,7 +829,10 @@ static void test_scan_uncached_bad_slots(void)
                                            &present, &both_invalid) == CONFIG_STORE_OK);
     assert(!present && both_invalid);
 
-    /* Non-WRITE (FDB_KV_PRE_WRITE) slot found by uncached scan -> IO_ERROR. */
+    /* Wrong-length records are returned by uncached scan (fdb_kv_iterate).
+     * Because fdb_kv_iterate() filters out non-FDB_KV_WRITE records
+     * (fdb_kvdb.c:1883), uncached scan cannot surface PRE_WRITE; PRE_WRITE
+     * rejection is exercised on the hot-cache read_slot() path below. */
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
     remove_db(dir);
     char dir2[] = "widetemp-badpre-XXXXXX";
@@ -879,7 +914,12 @@ static void test_pre_delete_failed_reopen_and_gc(void)
     remove_db(dir);
 }
 
-/* Gap #12: observe GC move_kv()/do_gc() when PRE_DELETE returns error or header reads FF. */
+/* Gap #12: exercise GC move_kv()/do_gc() under PRE_DELETE error and all-FF
+ * header read. Because vendored FlashDB move_kv() ignores del_kv()'s error
+ * return (fdb_kvdb.c:1010-1012), the PRE_DELETE subtest asserts that the
+ * wrapper never writes ERR_HDR, that GC actually ran (oldest_addr moved),
+ * and reports the observed reload state; the all-FF header subtest asserts
+ * err_hdr_writes == 0 and that the active production config survives reopen. */
 static void test_gc_spi_faults(void)
 {
     char dir[] = "widetemp-gcflt-XXXXXX";
@@ -899,32 +939,77 @@ static void test_gc_spi_faults(void)
         assert(config_store_flashdb_write_production(&db, &cache, &cfg) == CONFIG_STORE_OK);
         ++pre_saves;
     }
-    /* Now inject PRE_DELETE failure on the write that triggers GC (or during GC). */
+    /* Subtest A: inject PRE_DELETE failure around GC, ensure GC runs. */
     err_hdr_writes = 0;
     fail_marker = 3;
     cfg.brightness = 88;
     const ConfigStoreResult r1 = config_store_flashdb_write_production(&db, &cache, &cfg);
     assert(err_hdr_writes == 0);
-    /* Complete GC if not yet triggered. */
     unsigned gc_moves = 0;
-    while (gc_moves < 10 && db.parent.oldest_addr == start_oldest) {
+    while (gc_moves < 15 && db.parent.oldest_addr == start_oldest) {
         cfg.brightness = (uint16_t)(50 + gc_moves);
         (void)config_store_flashdb_write_production(&db, &cache, &cfg);
         ++gc_moves;
     }
+    assert(db.parent.oldest_addr != start_oldest);
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
     open_db(&db, dir);
     bool present = false, both_invalid = false;
     const ConfigStoreResult reload = config_store_flashdb_load_state(
         &db, CONFIG_STORE_FLASHDB_PRODUCTION, &out, &present, &both_invalid);
-    printf("GC fault observation: pre_saves=%u r1=%d reload=%d present=%d both_invalid=%d bright=%u err_hdr=%u\n",
-           pre_saves, (int)r1, (int)reload, present, both_invalid, (unsigned)out.brightness, err_hdr_writes);
+    printf("GC PRE_DELETE fault observation: pre_saves=%u gc_moves=%u r1=%d reload=%d present=%d both_invalid=%d bright=%u err_hdr=%u\n",
+           pre_saves, gc_moves, (int)r1, (int)reload, present, both_invalid, (unsigned)out.brightness, err_hdr_writes);
     assert(err_hdr_writes == 0);
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
     remove_db(dir);
+
+    /* Subtest B: one-shot all-FF header read during a GC-triggering save. */
+    char dir2[] = "widetemp-gcff-XXXXXX";
+    assert(make_test_dir(dir2));
+    open_db(&db, dir2);
+    cfg = config_store_default;
+    config_store_cache_seed(&cache, CONFIG_STORE_OK, false, NULL, &cfg);
+    assert(config_store_flashdb_write_production(&db, &cache, &cfg) == CONFIG_STORE_OK);
+    const uint32_t start_oldest2 = db.parent.oldest_addr;
+    unsigned pre2 = 0;
+    while (pre2 < 195 && db.parent.oldest_addr == start_oldest2) {
+        cfg.brightness = (uint16_t)(15 + (pre2 % 60));
+        assert(config_store_flashdb_write_production(&db, &cache, &cfg) == CONFIG_STORE_OK);
+        ++pre2;
+    }
+    struct fdb_kv active_kv = {0};
+    assert(__real_fdb_kv_get_obj(&db, "cfg_v1_0", &active_kv) ||
+           __real_fdb_kv_get_obj(&db, "cfg_v1_1", &active_kv));
+    ff_hdr_addr = active_kv.addr.start;
+    ff_hdr_hits = 1;
+    ff_hdr_min_size = 16;
+    ff_hdr_max_size = 28;
+    err_hdr_writes = 0;
+    unsigned gc_ff_saves = 0;
+    while (gc_ff_saves < 15 && db.parent.oldest_addr == start_oldest2) {
+        cfg.brightness = (uint16_t)(40 + gc_ff_saves);
+        (void)config_store_flashdb_write_production(&db, &cache, &cfg);
+        ++gc_ff_saves;
+    }
+    ff_hdr_hits = 0;
+    ff_hdr_min_size = 0;
+    ff_hdr_max_size = 0;
+    assert(db.parent.oldest_addr != start_oldest2);
+    assert(err_hdr_writes == 0);
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+    open_db(&db, dir2);
+    present = false;
+    both_invalid = true;
+    const ConfigStoreResult reload2 = config_store_flashdb_load_state(
+        &db, CONFIG_STORE_FLASHDB_PRODUCTION, &out, &present, &both_invalid);
+    assert(reload2 == CONFIG_STORE_OK && present && !both_invalid);
+    printf("GC all-FF header passed: pre=%u gc_ff_saves=%u bright=%u err_hdr=%u\n",
+           pre2, gc_ff_saves, (unsigned)out.brightness, err_hdr_writes);
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+    remove_db(dir2);
 }
 
-/* Gap #15, #16, #17: 1 MiB (256-sector) read counts & timings. */
+/* Gap #15, #16, #17: near-full 1 MiB (256-sector, ~910 KiB payload) read counts & monotonic timings. */
 static void test_full_1mib_missing_and_pending_reads(void)
 {
     char dir[] = "widetemp-1m-XXXXXX";
@@ -932,10 +1017,11 @@ static void test_full_1mib_missing_and_pending_reads(void)
     struct fdb_kvdb db;
     open_db_sized(&db, dir, 4096, 1024 * 1024);
     assert(fdb_kv_set(&db, "kv_blob_setting", "legacy") == FDB_NO_ERR);
-    char pad[1024];
+    char pad[3700];
     memset(pad, 'x', sizeof(pad));
     struct fdb_blob blob;
-    for (unsigned i = 0; i < 245; ++i) {
+    const unsigned scratch_count = 246; /* ~910 KiB across ~246 of 256 sectors */
+    for (unsigned i = 0; i < scratch_count; ++i) {
         char key[32];
         snprintf(key, sizeof(key), "scratch_%03u", i);
         assert(fdb_kv_set_blob(&db, key, fdb_blob_make(&blob, pad, sizeof(pad))) == FDB_NO_ERR);
@@ -945,20 +1031,22 @@ static void test_full_1mib_missing_and_pending_reads(void)
 
     struct fdb_kv kv = {0};
     flash_read_calls = 0;
-    clock_t t0 = clock();
+    double t0 = monotonic_ms();
     assert(!fdb_kv_get_obj(&db, "cfg_v1_0", &kv));
     const unsigned single_miss = flash_read_calls;
-    const double single_miss_ms = 1000.0 * (double)(clock() - t0) / CLOCKS_PER_SEC;
+    const double single_miss_ms = monotonic_ms() - t0;
+    assert(single_miss > 0);
 
     ConfigStore out;
     bool present = true, both_invalid = true;
     flash_read_calls = 0;
-    t0 = clock();
+    t0 = monotonic_ms();
     assert(config_store_flashdb_load_state(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out,
                                            &present, &both_invalid) == CONFIG_STORE_OK);
     const unsigned both_missing = flash_read_calls;
-    const double both_missing_ms = 1000.0 * (double)(clock() - t0) / CLOCKS_PER_SEC;
-    assert(!present && !both_invalid && both_missing < 3 * single_miss);
+    const double both_missing_ms = monotonic_ms() - t0;
+    assert(!present && !both_invalid);
+    assert(both_missing > single_miss && both_missing < 3 * single_miss);
 
     /* Single slot present, other missing after cold reopen (empty cache). */
     ConfigStore a = config_store_default, b = a;
@@ -967,21 +1055,22 @@ static void test_full_1mib_missing_and_pending_reads(void)
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
     open_db_sized(&db, dir, 4096, 1024 * 1024);
     flash_read_calls = 0;
-    t0 = clock();
+    t0 = monotonic_ms();
     assert(config_store_flashdb_load_state(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out,
                                            &present, &both_invalid) == CONFIG_STORE_OK);
     const unsigned one_missing = flash_read_calls;
-    const double one_missing_ms = 1000.0 * (double)(clock() - t0) / CLOCKS_PER_SEC;
+    const double one_missing_ms = monotonic_ms() - t0;
     assert(present && !both_invalid && out.brightness == a.brightness);
+    assert(one_missing > single_miss && one_missing < 3 * single_miss);
 
     /* Both slots cached. */
     assert(config_store_flashdb_save_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &b) == CONFIG_STORE_OK);
     flash_read_calls = 0;
-    t0 = clock();
+    t0 = monotonic_ms();
     assert(config_store_flashdb_load_state(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out,
                                            &present, &both_invalid) == CONFIG_STORE_OK);
     const unsigned both_cached = flash_read_calls;
-    const double both_cached_ms = 1000.0 * (double)(clock() - t0) / CLOCKS_PER_SEC;
+    const double both_cached_ms = monotonic_ms() - t0;
     assert(present && out.brightness == 14 && both_cached < single_miss);
 
     /* verify_pending with cfg_v1_0 actually deleted while cfg_v1_1 stays cached:
@@ -993,16 +1082,17 @@ static void test_full_1mib_missing_and_pending_reads(void)
     cache.verify_mask = 1;
     cache.next_generation = 2;
     flash_read_calls = 0;
-    t0 = clock();
+    t0 = monotonic_ms();
     assert(config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_IO_ERROR);
     const unsigned pending_miss = flash_read_calls;
-    const double pending_miss_ms = 1000.0 * (double)(clock() - t0) / CLOCKS_PER_SEC;
-    printf("1MiB reads: single_miss=%u (%.1fms) both_missing=%u (%.1fms) one_missing=%u (%.1fms) both_cached=%u (%.1fms) pending_miss=%u (%.1fms)\n",
+    const double pending_miss_ms = monotonic_ms() - t0;
+    printf("1MiB near-full (%u KiB) reads: single_miss=%u (%.2fms) both_missing=%u (%.2fms) one_missing=%u (%.2fms) both_cached=%u (%.2fms) pending_miss=%u (%.2fms)\n",
+           (unsigned)((scratch_count * sizeof(pad)) / 1024),
            single_miss, single_miss_ms, both_missing, both_missing_ms,
            one_missing, one_missing_ms, both_cached, both_cached_ms,
            pending_miss, pending_miss_ms);
     fflush(stdout);
-    assert(pending_miss > 0);
+    assert(pending_miss >= single_miss / 2 && pending_miss <= 2 * single_miss);
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
     remove_db_sectors(dir, 256);
 }

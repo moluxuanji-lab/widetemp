@@ -208,6 +208,31 @@ static void test_guarded_cache_slot_mismatch(void)
     assert(s.writes == writes_before);
 }
 
+static unsigned raw_read_calls;
+static bool fake_raw_read(void *ctx, void *buf, size_t len)
+{
+    (void)ctx;
+    ++raw_read_calls;
+    memset(buf, 0x33, len);
+    return true;
+}
+
+static void test_double_read_and_seed_hygiene(void)
+{
+    uint8_t a[8], b[8];
+    raw_read_calls = 0;
+    assert(!config_store_double_read(fake_raw_read, NULL, a, a, sizeof(a)));
+    assert(raw_read_calls == 0); /* Aliasing out == scratch must be rejected before reading. */
+    assert(config_store_double_read(fake_raw_read, NULL, a, b, sizeof(a)));
+    assert(raw_read_calls == 2);
+
+    ConfigStoreCache cache;
+    memset(&cache, 0xaa, sizeof(cache));
+    config_store_cache_seed(&cache, CONFIG_STORE_OK, false, NULL, &config_store_default);
+    const ConfigStore zero = {0};
+    assert(memcmp(&cache.pending_value, &zero, sizeof(zero)) == 0);
+}
+
 int main(void)
 {
     test_codec();
@@ -215,5 +240,6 @@ int main(void)
     test_whole_bench_reply();
     test_storage();
     test_guarded_cache_slot_mismatch();
+    test_double_read_and_seed_hygiene();
     puts("whole configuration host model passed");
 }

@@ -20,7 +20,9 @@ typedef struct {
 
 typedef struct {
     void *context;
-    /* Read returns 1 for a readable slot, 0 if erased, -1 on I/O failure. */
+    /* Read returns 1 for a readable slot (or 1 with a zeroed buffer when an
+     * existing record has the wrong size so validation fails without treating
+     * it as erased), 0 if erased, -1 on I/O failure. */
     int (*read)(void *, unsigned, uint8_t [CONFIG_STORE_RECORD_SIZE]);
     bool (*write)(void *, unsigned, const uint8_t [CONFIG_STORE_RECORD_SIZE]);
 } ConfigStoreSlots;
@@ -32,7 +34,7 @@ bool config_store_valid(const ConfigStore *config);
 bool config_store_decode_fc16(const uint8_t *frame, size_t length, ConfigStore *config);
 ConfigStoreResult config_store_load(const ConfigStoreSlots *slots, ConfigStore *active);
 ConfigStoreResult config_store_save(const ConfigStoreSlots *slots, const ConfigStore *next);
-/* Full-bench-only service: FC16 stages a complete configuration; FC03 reads it back. */
+/* Whole-configuration Modbus service: FC16 stages a complete configuration; FC03 reads it back. */
 typedef ConfigStoreResult (*ConfigStoreRead)(ConfigStore *);
 typedef ConfigStoreResult (*ConfigStoreWrite)(const ConfigStore *);
 #define CONFIG_STORE_REPLY_CAPACITY 27

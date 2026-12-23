@@ -39,9 +39,15 @@ static sfud_err bounded_wr(const sfud_spi *spi, const uint8_t *tx, size_t nt,
     {
         sfud_err err = bus_wr(spi, tx, nt, rx, nr);
         if (err != SFUD_SUCCESS)
+        {
+            chip_erase = RT_FALSE;
             return err;
+        }
         if (*rx == 0xff)
+        {
+            chip_erase = RT_FALSE;
             return SFUD_ERR_TIMEOUT;
+        }
         if (!(*rx & SFUD_STATUS_REGISTER_BUSY))
         {
             chip_erase = RT_FALSE;

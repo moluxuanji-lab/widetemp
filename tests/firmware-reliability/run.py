@@ -56,8 +56,7 @@ if __name__ == "__main__":
         + section("paras.c", "static void paras_flash_post_running", "static QState paras_initial")
         + section("paras.c", "static QState paras_active(Paras *me, QEvt const * const e) {",
                   "void Paras_ctor(")
-        + section("paras.c", "static rt_err_t read_legacy_at_boot", "bool paras_get_status_snapshot(")
-        + section("paras.c", "ConfigStoreResult paras_shell_commit(", "INIT_ENV_EXPORT")
+        + section("paras.c", "static rt_err_t read_legacy_at_boot", "INIT_ENV_EXPORT")
         + section("paras_shell.c", "static bool parse_setting_word(", "static void paras(int argc"),
         [APP / "config_store.c", APP / "config_store_flashdb.c",
          *(FDB / "src" / f"fdb{part}.c" for part in ("", "_kvdb", "_utils", "_file"))],

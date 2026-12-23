@@ -7,8 +7,20 @@
  * failed PRE_DELETE directly and skips create. GC ignores this result.
  * Evict only the affected address while the DB is still locked. */
 #define CONFIG_PRE_DELETE_FAILED ((fdb_err_t)0x7e)
-/* Guard against future FlashDB error enum growth colliding with 0x7e. */
-typedef char config_pre_delete_code_guard[(CONFIG_PRE_DELETE_FAILED > FDB_INIT_FAILED) ? 1 : -1];
+/* Guard against FlashDB error enum collisions with private code 0x7e.
+ * Assumes FDB_INIT_FAILED remains the final/highest enumerator; re-verify
+ * this list whenever FlashDB is upgraded. */
+typedef char config_pre_delete_code_guard[
+    (CONFIG_PRE_DELETE_FAILED > FDB_INIT_FAILED &&
+     CONFIG_PRE_DELETE_FAILED != FDB_NO_ERR &&
+     CONFIG_PRE_DELETE_FAILED != FDB_ERASE_ERR &&
+     CONFIG_PRE_DELETE_FAILED != FDB_READ_ERR &&
+     CONFIG_PRE_DELETE_FAILED != FDB_WRITE_ERR &&
+     CONFIG_PRE_DELETE_FAILED != FDB_PART_NOT_FOUND &&
+     CONFIG_PRE_DELETE_FAILED != FDB_KV_NAME_ERR &&
+     CONFIG_PRE_DELETE_FAILED != FDB_KV_NAME_EXIST &&
+     CONFIG_PRE_DELETE_FAILED != FDB_SAVED_FULL &&
+     CONFIG_PRE_DELETE_FAILED != FDB_INIT_FAILED) ? 1 : -1];
 #if defined(__arm__) || defined(__ARMCC_VERSION) || defined(WIDETEMP_FLASHDB_FAULT_TEST)
 #ifdef __ARMCC_VERSION
 #define __real__fdb_write_status $Super$$_fdb_write_status
@@ -93,8 +105,9 @@ static const char *const *keys_for_domain(ConfigStoreFlashdbDomain domain)
     return NULL;
 }
 
-/* Boot only, before other DB users start. A key lookup can miss a
- * committed KV. Cross-check all misses in one independent traversal. */
+/* Caller holds production_db_lock (or runs during boot before other DB users
+ * start). A key lookup can miss a committed KV. Cross-check all misses in one
+ * independent traversal. */
 static bool production_keys_absent(fdb_kvdb_t db, unsigned mask, bool require_setting)
 {
     struct fdb_kv_iterator it;
@@ -240,7 +253,8 @@ static bool write_slot(void *context, unsigned slot, const uint8_t data[CONFIG_S
     slots->scan_mask = 0;
     slots->found_mask = 0;
     /* A late error can follow creation of the new key. On the other hand,
-     * FDB_SAVED_FULL and FDB_INIT_FAILED reject the operation before it starts. */
+     * FDB_SAVED_FULL, FDB_INIT_FAILED and CONFIG_PRE_DELETE_FAILED reject
+     * the operation before creating the replacement key. */
     if (result != FDB_SAVED_FULL && result != FDB_INIT_FAILED &&
         result != CONFIG_PRE_DELETE_FAILED)
         slots->verify_mask = (uint8_t)(1u << slot);

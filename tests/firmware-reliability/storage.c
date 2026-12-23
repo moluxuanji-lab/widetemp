@@ -126,6 +126,7 @@ int main(void)
     assert(alloc_locked(&internal, 256) == &internal && attempts == attempts_before);
     assert(free_calls == 2);
 #else
+    (void)system_heap; /* Suppress unused warning without editing drv_sram.c. */
     /* Reserve == 0: wrapper disabled; original internal-first behavior. */
     assert(alloc_locked(&internal, 256) == &internal && !attempts && real_calls == 1);
 #endif
@@ -146,5 +147,12 @@ int main(void)
     assert(!bounded_wr(NULL, &erase, 1, NULL, 0));
     uint8_t read_cmd = 0x03;
     assert(!bounded_wr(NULL, &read_cmd, 1, NULL, 0));
+    check(1, 0, SFUD_ERR_TIMEOUT, 9903);
+    /* B1: bus error and 0xff early returns must also clear chip_erase. */
+    assert(!bounded_wr(NULL, &erase, 1, NULL, 0));
+    check(-1, 0, SFUD_ERR_TIMEOUT, 3);
+    check(1, 0, SFUD_ERR_TIMEOUT, 9903);
+    assert(!bounded_wr(NULL, &erase, 1, NULL, 0));
+    check(255, 0, SFUD_ERR_TIMEOUT, 3);
     check(1, 0, SFUD_ERR_TIMEOUT, 9903);
 }

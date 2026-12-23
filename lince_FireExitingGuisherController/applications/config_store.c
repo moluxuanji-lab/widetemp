@@ -254,7 +254,7 @@ size_t config_store_reply(const uint8_t *r, size_t n, ConfigStoreRead read,
 bool config_store_double_read(ConfigStoreRawRead reader, void *context,
                               void *out, void *scratch, size_t length)
 {
-    if (!reader || !out || !scratch || length == 0)
+    if (!reader || !out || !scratch || out == scratch || length == 0)
         return false;
     memset(out, 0xa5, length);
     memset(scratch, 0x5a, length);
@@ -280,6 +280,7 @@ void config_store_cache_seed(ConfigStoreCache *cache, ConfigStoreResult result, 
 {
     const ConfigStore *candidate = present ? stored : fallback;
     cache->verify_pending = false;
+    memset(&cache->pending_value, 0, sizeof(cache->pending_value));
     cache->storage_suspect = false;
     cache->verify_mask = 0;
     cache->persisted = present;

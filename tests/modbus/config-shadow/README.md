@@ -34,14 +34,16 @@ or after writing only 1 through 27 bytes of the 28-byte record. A new process
 checks all nine FC03 registers against the prior or committed value, checks
 the legacy key, then saves another configuration and reopens it.
 
-To also test a 1 MiB database, pass the built test executable to the runner
-from this directory. On Windows include the executable's `.exe` suffix.
+CTest (and CI) also runs `widetemp_config_restart_full` (`TIMEOUT 600`) to
+exercise a 1 MiB database. You can still invoke it standalone by passing the
+built test executable to the runner from this directory. On Windows include the
+executable's `.exe` suffix.
 
 ```sh
 python restart_test.py /path/to/widetemp_config_restart_test --full
 ```
 
-This optional run fills 252 sectors with repeated writes to a scratch key.
+This 1 MiB run fills 252 sectors with repeated writes to a scratch key.
 After 186 configuration saves, the next FC16 triggers GC. Five additional
 opaque records are checked byte for byte alongside the legacy key. The files
 model completed writes and interrupted record transfers. They do not model

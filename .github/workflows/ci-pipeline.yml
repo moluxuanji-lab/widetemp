@@ -77,6 +77,11 @@ jobs:
           cp rtthread.bin "$RUNNER_TEMP/firmware/$TARGET.bin"
           cp rt-thread.elf "$RUNNER_TEMP/firmware/$TARGET.elf"
           arm-none-eabi-objcopy -O ihex rt-thread.elf "$RUNNER_TEMP/firmware/$TARGET.hex"
+      - name: Verify application linker wrap symbols
+        if: matrix.target == 'application'
+        run: |
+          arm-none-eabi-nm "$RUNNER_TEMP/firmware/application.elf" | grep -E ' [Tt] __wrap__fdb_write_status$'
+          arm-none-eabi-nm "$RUNNER_TEMP/firmware/application.elf" | grep -E ' [Tt] __wrap__memheap_alloc$'
       - name: Check default PVD vector and build with protection disabled
         if: matrix.target == 'application'
         working-directory: ${{ matrix.project }}

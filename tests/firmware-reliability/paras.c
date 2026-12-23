@@ -431,6 +431,89 @@ static void check_pending_end_to_end_and_cooldown(void)
     assert(boot() != RT_EOK && setting_source == SETTING_PRODUCTION && me->setting.bright == 13);
 }
 
+/* B7 host part: verify paras_get_status_snapshot() NULL guard, lock-busy guard,
+ * and full field copy without changing production lock semantics. */
+static void check_status_snapshot(void)
+{
+    ParasStatusSnapshot snap;
+    assert(!paras_get_status_snapshot(NULL));
+    snapshots.held = true;
+    assert(!paras_get_status_snapshot(&snap));
+    snapshots.held = false;
+
+    strncpy(me->record.name, "UnitCtrl", sizeof(me->record.name));
+    strncpy(me->record.local, "Rack-B", sizeof(me->record.local));
+    wr_running.run_time = 12345;
+    wr_running.fault_time = 678;
+    wr_running.reboot_times = 99;
+    wr_running_ready = true;
+    me->setting.node = 'B';
+    me->setting.cabinet_id = 2;
+    me->setting.bright = 44;
+    me->setting.smokepre = 350;
+    me->setting.tempWarn = 75;
+    me->setting.tempAlarm = 115;
+    me->setting.detector_mask = 0x55;
+    me->setting.bms_mask = 1;
+
+    memset(&snap, 0, sizeof(snap));
+    assert(paras_get_status_snapshot(&snap));
+    assert(strcmp(snap.name, "UnitCtrl") == 0 && strcmp(snap.local, "Rack-B") == 0);
+    assert(snap.run_time == 12345 && snap.fault_time == 678 && snap.reboot_times == 99);
+    assert(snap.running_ready && snap.node == 'B' && snap.cabinet_id == 2 && snap.bright == 44);
+    assert(snap.smokepre == 350 && snap.tempWarn == 75 && snap.tempAlarm == 115);
+    assert(snap.detector_mask == 0x55 && snap.bms_mask == 1);
+}
+
+/* B8: cover storage_suspect cooldown branch in paras_production_config_read(). */
+static void check_storage_suspect_cooldown(void)
+{
+    assert(boot() != RT_EOK && setting_source == SETTING_PRODUCTION);
+    ConfigStore out;
+    ConfigStore next = config_store_default;
+    next.brightness = 27;
+    test_tick = 30000U;
+    live_requests = 0;
+
+    /* Put cache in storage_suspect state via a rejected write precondition
+     * (verify_mask == 0) while active storage is temporarily inconsistent. */
+    uint8_t saved_rec[CONFIG_STORE_RECORD_SIZE];
+    struct fdb_blob blob;
+    assert(fdb_kv_get_blob(&me->db, "cfg_v1_0",
+                           fdb_blob_make(&blob, saved_rec, sizeof(saved_rec))) == sizeof(saved_rec));
+    assert(fdb_kv_del(&me->db, "cfg_v1_0") == FDB_NO_ERR);
+    assert(paras_production_config_write(&next) == CONFIG_STORE_IO_ERROR);
+    assert(!production_config_cache.verify_pending && production_config_cache.storage_suspect);
+
+    /* 1st FC03 hits FlashDB, fails, and arms the 1000 ms cooldown. */
+    blob_reads = 0;
+    assert(paras_production_config_read(&out) == CONFIG_STORE_IO_ERROR);
+    assert(blob_reads == 0 || production_config_cache.storage_suspect);
+    /* Re-read immediately after setting suspect with a corrupt slot present so
+     * FlashDB actually calls fdb_blob_read on the first recheck. */
+    uint8_t corrupt[CONFIG_STORE_RECORD_SIZE] = {0};
+    assert(__real_fdb_kv_set_blob(&me->db, "cfg_v1_0",
+                                  fdb_blob_make(&blob, corrupt, sizeof(corrupt))) == FDB_NO_ERR);
+    test_tick += 1000U;
+    blob_reads = 0;
+    assert(paras_production_config_read(&out) == CONFIG_STORE_IO_ERROR);
+    assert(blob_reads > 0 && production_config_cache.storage_suspect);
+
+    /* Immediate 2nd read at the same tick must skip FlashDB completely. */
+    blob_reads = 0;
+    assert(paras_production_config_read(&out) == CONFIG_STORE_IO_ERROR);
+    assert(blob_reads == 0 && production_config_cache.storage_suspect);
+
+    /* Restore original record; after cooldown expires, read clears suspect
+     * without publishing a new live apply event. */
+    assert(__real_fdb_kv_set_blob(&me->db, "cfg_v1_0",
+                                  fdb_blob_make(&blob, saved_rec, sizeof(saved_rec))) == FDB_NO_ERR);
+    test_tick += 1000U;
+    blob_reads = 0;
+    assert(paras_production_config_read(&out) == CONFIG_STORE_OK && out.brightness == 13);
+    assert(blob_reads > 0 && !production_config_cache.storage_suspect && live_requests == 0);
+}
+
 int main(void)
 {
 #ifdef _WIN32
@@ -444,6 +527,8 @@ int main(void)
     check_production();
     check_delayed_confirmation();
     check_pending_end_to_end_and_cooldown();
+    check_status_snapshot();
+    check_storage_suspect_cooldown();
     assert(!snapshots.held && !production_db_lock.held);
     assert(fdb_kvdb_deinit(&me->db) == FDB_NO_ERR);
 }
