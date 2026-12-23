@@ -54,9 +54,5 @@ bool CanParser::parse18FF301D(const QByteArray &udpPayload, CanProbePacket &out)
     out.probeSmokeFault[idx] = (b6 & 0x02) != 0;
     out.bmsOffline = (b6 & 0x01) != 0;
 
-    emit signalCanProbePacket(out);
-    // qDebug() << "probe" << out.probeIndex
-    //          << "b7=" << QString::number(b6, 16)
-    //          << "fire=" << out.probeFire[out.probeIndex-1];
     return true;
 }

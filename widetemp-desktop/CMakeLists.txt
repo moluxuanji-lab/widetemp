@@ -121,6 +121,16 @@ if(WIDETEMP_BUILD_MODBUS_TESTS)
     target_link_libraries(widetemp_network_settings_test PRIVATE
         Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Test)
     add_test(NAME widetemp_network_settings COMMAND widetemp_network_settings_test)
+    add_executable(widetemp_can_monitor_test
+        "../tests/can/monitor_test.cpp"
+        canreceiverwidget.cpp canreceiverwidget.ui stylehelper.cpp
+        maincontroller.cpp networkmanager.cpp configmanager.cpp
+        canreceiver.cpp canparser.cpp cansender.cpp)
+    target_link_libraries(widetemp_can_monitor_test PRIVATE
+        Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::Test)
+    add_test(NAME widetemp_can_monitor COMMAND widetemp_can_monitor_test)
+    set_tests_properties(widetemp_can_monitor PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1")
     set(MODBUS_FW_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../lince_FireExitingGuisherController/applications")
     set(MODBUS_TEST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../tests/modbus")
     set(MODBUS_PROTOCOL_SOURCES

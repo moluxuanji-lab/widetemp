@@ -39,20 +39,7 @@ MainWindow::MainWindow(QWidget *parent)
     // 创建主控制器（CAN 收发）
     m_controller = new MainController(this);
 
-    auto *canRxWidget = new canreceiverwidget(this);
-    canRxWidget->setController(m_controller);
-    connect(m_controller->m_canReceiver,
-            &CanReceiver::signalUpdateCanUi,
-            canRxWidget,
-            &canreceiverwidget::updateUi);
-    connect(m_controller->m_canReceiver,
-            &CanReceiver::signalCanHeartbeat,
-            canRxWidget,
-            &canreceiverwidget::updateHeartbeat);
-    connect(m_controller->m_canReceiver, &CanReceiver::signalCanCommonPending,
-            canRxWidget, &canreceiverwidget::showCommonPending);
-    connect(m_controller->m_canReceiver, &CanReceiver::signalCanOffline,
-            canRxWidget, &canreceiverwidget::initCanStatusUi);
+    auto *canRxWidget = new canreceiverwidget(*m_controller, this);
 
     auto *canTxWidget = new cansenderwidget(this);
     canTxWidget->setSender(m_controller->m_canSender);

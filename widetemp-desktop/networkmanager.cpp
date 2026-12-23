@@ -37,14 +37,17 @@ bool NetworkManager::startListeningCan(const QHostAddress& bindAddr, quint16 por
     if (m_isListeningCan) return true;
 
     m_udpSocketCan = new QUdpSocket(this);
-    bool ok = m_udpSocketCan->bind(bindAddr, port, QUdpSocket::ShareAddress);
+    bool ok = m_udpSocketCan->bind(bindAddr, port, QUdpSocket::DontShareAddress);
     if (ok) {
         m_isListeningCan = true;
         connect(m_udpSocketCan, &QUdpSocket::readyRead,
                 this, &NetworkManager::onCanReadyRead);
+        connect(m_udpSocketCan, &QUdpSocket::errorOccurred,
+                this, &NetworkManager::onCanSocketError);
         qDebug() << "[NetworkManager] MCU→BMS监听启动:" << bindAddr.toString() << port;
     } else {
         qWarning() << "[NetworkManager] MCU→BMS监听启动失败:" << m_udpSocketCan->errorString();
+        stopListeningCan();
     }
     return ok;
 }
@@ -52,11 +55,22 @@ bool NetworkManager::startListeningCan(const QHostAddress& bindAddr, quint16 por
 void NetworkManager::stopListeningCan()
 {
     if (m_udpSocketCan) {
+        m_udpSocketCan->disconnect(this);
         m_udpSocketCan->close();
         m_udpSocketCan->deleteLater();
         m_udpSocketCan = nullptr;
         m_isListeningCan = false;
     }
+}
+
+void NetworkManager::onCanSocketError(QAbstractSocket::SocketError error)
+{
+    if (!m_isListeningCan || !m_udpSocketCan)
+        return;
+    const QString reason = m_udpSocketCan->errorString();
+    qWarning() << "[NetworkManager] MCU→BMS监听异常:" << error << reason;
+    stopListeningCan();
+    emit signalCanListenError(reason);
 }
 
 void NetworkManager::onCanReadyRead()
