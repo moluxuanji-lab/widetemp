@@ -21,7 +21,7 @@ if(UNIX OR MINGW)
         target_compile_definitions(config_flashdb_host PUBLIC WIDETEMP_FLASHDB_FAULT_TEST)
         target_link_options(widetemp_config_flashdb_test PRIVATE
             -Wl,--wrap=fdb_kv_get_obj -Wl,--wrap=fdb_kv_set_blob -Wl,--wrap=fdb_blob_read
-            -Wl,--wrap=_fdb_write_status)
+            -Wl,--wrap=_fdb_write_status -Wl,--wrap=_fdb_flash_read)
         add_test(NAME widetemp_config_flashdb_faults COMMAND widetemp_config_flashdb_test --faults)
         add_test(NAME widetemp_config_flashdb_commit COMMAND widetemp_config_flashdb_test --commit)
 

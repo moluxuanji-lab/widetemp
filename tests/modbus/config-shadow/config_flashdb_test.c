@@ -117,13 +117,35 @@ static const char *toggle_peer;
 static uint32_t altered_addr;
 static unsigned altered_reads;
 static int fail_marker, fired_marker;
+static unsigned err_hdr_writes;
+static unsigned flash_read_calls;
+static uint32_t ff_hdr_addr;
+static int ff_hdr_hits; /* 0: off, >0: decrement per hit, <0: persistent */
+static size_t ff_hdr_min_size;
+static size_t ff_hdr_max_size; /* 0: no upper bound */
 static const char *bad_kv_crc;
 static uint32_t bad_record_addr;
+
+fdb_err_t __real__fdb_flash_read(fdb_db_t, uint32_t, void *, size_t);
+fdb_err_t __wrap__fdb_flash_read(fdb_db_t db, uint32_t addr, void *buf, size_t size)
+{
+    ++flash_read_calls;
+    if (ff_hdr_hits && addr == ff_hdr_addr && size >= ff_hdr_min_size &&
+        (!ff_hdr_max_size || size <= ff_hdr_max_size)) {
+        memset(buf, 0xff, size);
+        if (ff_hdr_hits > 0)
+            --ff_hdr_hits;
+        return FDB_NO_ERR;
+    }
+    return __real__fdb_flash_read(db, addr, buf, size);
+}
 
 fdb_err_t __real__fdb_write_status(fdb_db_t, uint32_t, uint8_t *, size_t, size_t, bool);
 fdb_err_t test_write_status(fdb_db_t db, uint32_t addr, uint8_t *table,
                                    size_t count, size_t index, bool sync)
 {
+    if (count == FDB_KV_STATUS_NUM && index == FDB_KV_ERR_HDR)
+        ++err_hdr_writes;
     if (fail_marker == 3 && count == FDB_KV_STATUS_NUM && index == FDB_KV_PRE_DELETE) {
         fail_marker = 0;
         assert(__real__fdb_write_status(db, addr, table, count, index, sync) == FDB_NO_ERR);
@@ -568,6 +590,169 @@ static void test_production_io_faults(void)
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
     remove_db(dir);
 }
+
+static void test_startup_scan_ff_header(void)
+{
+    char dir[] = "widetemp-ffhdr-XXXXXX";
+    assert(make_test_dir(dir));
+    struct fdb_kvdb db;
+    open_db(&db, dir);
+    assert(fdb_kv_set(&db, "kv_blob_setting", "legacy") == FDB_NO_ERR);
+    ConfigStore saved = config_store_default, next = saved, out = {0};
+    saved.brightness = 15;
+    ConfigStoreCache cache;
+    config_store_cache_seed(&cache, CONFIG_STORE_OK, false, NULL, &saved);
+    assert(config_store_flashdb_write_production(&db, &cache, &saved) == CONFIG_STORE_OK);
+    struct fdb_kv kv = {0};
+    assert(__real_fdb_kv_get_obj(&db, "cfg_v1_0", &kv));
+    const uint32_t hdr_addr = kv.addr.start;
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+
+    /* Subtest A: one-shot all-FF header read in read_kv() during startup scan.
+     * Filter out find_next_kv_addr()'s 32-byte magic scan so read_kv() sees all FF. */
+    ff_hdr_addr = hdr_addr;
+    ff_hdr_hits = 1;
+    ff_hdr_min_size = 16;
+    ff_hdr_max_size = 28;
+    err_hdr_writes = 0;
+    open_db(&db, dir);
+    assert(ff_hdr_hits == 0 && err_hdr_writes == 0);
+    ff_hdr_min_size = 0;
+    ff_hdr_max_size = 0;
+    bool present = false, both_invalid = true;
+    assert(config_store_flashdb_load_state(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out,
+                                           &present, &both_invalid) == CONFIG_STORE_OK);
+    assert(present && !both_invalid && out.brightness == 15);
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+    open_db(&db, dir);
+    assert(config_store_flashdb_load_state(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out,
+                                           &present, &both_invalid) == CONFIG_STORE_OK);
+    assert(present && !both_invalid && out.brightness == 15);
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+
+    /* Subtest B: persistent all-FF reads at the header during startup scan. */
+    ff_hdr_addr = hdr_addr;
+    ff_hdr_hits = -1;
+    ff_hdr_min_size = 1;
+    ff_hdr_max_size = 0;
+    err_hdr_writes = 0;
+    open_db(&db, dir);
+    assert(err_hdr_writes == 0);
+    ff_hdr_hits = 0;
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+    open_db(&db, dir);
+    assert(config_store_flashdb_load_state(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out,
+                                           &present, &both_invalid) == CONFIG_STORE_OK);
+    assert(present && !both_invalid && out.brightness == 15);
+
+    /* Subtest C: post-init all-FF header read in read_kv() during fdb_kvdb_check. */
+    ff_hdr_addr = hdr_addr;
+    ff_hdr_hits = 1;
+    ff_hdr_min_size = 16;
+    ff_hdr_max_size = 28;
+    err_hdr_writes = 0;
+    assert(fdb_kvdb_check(&db) == FDB_READ_ERR);
+    assert(ff_hdr_hits == 0 && err_hdr_writes == 0);
+    ff_hdr_min_size = 0;
+    ff_hdr_max_size = 0;
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+    open_db(&db, dir);
+    assert(config_store_flashdb_load_state(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out,
+                                           &present, &both_invalid) == CONFIG_STORE_OK);
+    assert(present && !both_invalid && out.brightness == 15);
+
+    /* Subtest D: genuine PRE_WRITE recovery, normal saves and multi-round GC. */
+    config_store_cache_seed(&cache, CONFIG_STORE_OK, true, &out, NULL);
+    next.brightness = 25;
+    fail_marker = 1;
+    assert(config_store_flashdb_write_production(&db, &cache, &next) == CONFIG_STORE_IO_ERROR);
+    assert(fired_marker == 1);
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+    err_hdr_writes = 0;
+    open_db(&db, dir);
+    assert(err_hdr_writes == 1);
+    assert(config_store_flashdb_load_state(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out,
+                                           &present, &both_invalid) == CONFIG_STORE_OK);
+    assert(present && !both_invalid && out.brightness == 15);
+
+    config_store_cache_seed(&cache, CONFIG_STORE_OK, true, &out, NULL);
+    const uint32_t start_oldest = db.parent.oldest_addr;
+    unsigned oldest_changes = 0;
+    uint32_t prev_oldest = start_oldest;
+    unsigned final_brightness = 15;
+    for (unsigned i = 0; i < 220; ++i) {
+        next.brightness = (uint16_t)(10 + (i % 80));
+        final_brightness = next.brightness;
+        assert(config_store_flashdb_write_production(&db, &cache, &next) == CONFIG_STORE_OK);
+        if (db.parent.oldest_addr != prev_oldest) {
+            ++oldest_changes;
+            prev_oldest = db.parent.oldest_addr;
+        }
+    }
+    assert(oldest_changes >= 1);
+    char legacy_check[8] = {0};
+    struct fdb_blob blob;
+    assert(fdb_kv_get_blob(&db, "kv_blob_setting",
+                           fdb_blob_make(&blob, legacy_check, sizeof(legacy_check))) == 6);
+    assert(strcmp(legacy_check, "legacy") == 0);
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+    open_db(&db, dir);
+    assert(config_store_flashdb_load_state(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out,
+                                           &present, &both_invalid) == CONFIG_STORE_OK);
+    assert(present && !both_invalid && out.brightness == final_brightness);
+    printf("startup scan ff-header passed: oldest_changes=%u final_brightness=%u\n",
+           oldest_changes, final_brightness);
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+    remove_db(dir);
+}
+
+static void test_missing_slots_reduced_reads(void)
+{
+    char dir[] = "widetemp-scan-XXXXXX";
+    assert(make_test_dir(dir));
+    struct fdb_kvdb db;
+    open_db(&db, dir);
+    assert(fdb_kv_set(&db, "kv_blob_setting", "legacy") == FDB_NO_ERR);
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+    open_db(&db, dir);
+
+    struct fdb_kv kv = {0};
+    flash_read_calls = 0;
+    assert(!fdb_kv_get_obj(&db, "cfg_v1_0", &kv));
+    const unsigned single_miss = flash_read_calls;
+    assert(single_miss > 0);
+
+    ConfigStore out;
+    bool present = true, both_invalid = true;
+    flash_read_calls = 0;
+    assert(config_store_flashdb_load_state(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out,
+                                           &present, &both_invalid) == CONFIG_STORE_OK);
+    const unsigned prod_missing_reads = flash_read_calls;
+    assert(!present && !both_invalid);
+    assert(prod_missing_reads > single_miss && prod_missing_reads < 3 * single_miss);
+
+    flash_read_calls = 0;
+    assert(config_store_flashdb_load_state(&db, CONFIG_STORE_FLASHDB_BENCH, &out,
+                                           &present, &both_invalid) == CONFIG_STORE_OK);
+    const unsigned bench_missing_reads = flash_read_calls;
+    assert(!present && !both_invalid);
+    assert(bench_missing_reads < 2 * single_miss);
+
+    ConfigStore a = config_store_default, b = a;
+    b.brightness = 18;
+    assert(config_store_flashdb_save_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &a) == CONFIG_STORE_OK);
+    assert(config_store_flashdb_save_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &b) == CONFIG_STORE_OK);
+    flash_read_calls = 0;
+    assert(config_store_flashdb_load_state(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out,
+                                           &present, &both_invalid) == CONFIG_STORE_OK);
+    const unsigned cached_reads = flash_read_calls;
+    assert(present && !both_invalid && out.brightness == 18);
+    assert(cached_reads < single_miss);
+    printf("missing slots reads: single_miss=%u prod_missing=%u bench_missing=%u cached=%u\n",
+           single_miss, prod_missing_reads, bench_missing_reads, cached_reads);
+    assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
+    remove_db(dir);
+}
 #endif
 
 int main(int argc, char **argv)
@@ -584,6 +769,8 @@ int main(int argc, char **argv)
         return failures != 0;
     }
     if (argc == 2 && strcmp(argv[1], "--faults") == 0) {
+        test_startup_scan_ff_header();
+        test_missing_slots_reduced_reads();
         for (unsigned slot = 0; slot < 2; ++slot) {
             test_hidden_at_boot(slot, false);
             test_hidden_at_boot(slot, true);

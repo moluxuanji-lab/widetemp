@@ -15,12 +15,30 @@
 #ifdef WIDETEMP_FLASHDB_FAULT_TEST
 #define __real__fdb_write_status test_write_status
 #endif
+static bool kv_status_is_pre_write(fdb_db_t db, uint32_t addr)
+{
+    uint8_t a[FDB_STATUS_TABLE_SIZE(FDB_KV_STATUS_NUM)];
+    uint8_t b[FDB_STATUS_TABLE_SIZE(FDB_KV_STATUS_NUM)];
+    memset(a, 0xa5, sizeof(a));
+    memset(b, 0x5a, sizeof(b));
+    if (_fdb_flash_read(db, addr, a, sizeof(a)) != FDB_NO_ERR ||
+        _fdb_flash_read(db, addr, b, sizeof(b)) != FDB_NO_ERR ||
+        memcmp(a, b, sizeof(a)) != 0)
+        return false;
+    return _fdb_get_status(a, FDB_KV_STATUS_NUM) == FDB_KV_PRE_WRITE;
+}
+
 fdb_err_t __real__fdb_write_status(fdb_db_t, uint32_t, uint8_t *, size_t, size_t, bool);
 fdb_err_t __wrap__fdb_write_status(fdb_db_t db, uint32_t addr, uint8_t *table,
                                    size_t count, size_t index, bool sync)
 {
+    if (db && db->type == FDB_DB_TYPE_KV && count == FDB_KV_STATUS_NUM &&
+        index == FDB_KV_ERR_HDR) {
+        if (!((fdb_kvdb_t)db)->in_recovery_check || !kv_status_is_pre_write(db, addr))
+            return FDB_WRITE_ERR;
+    }
     fdb_err_t err = __real__fdb_write_status(db, addr, table, count, index, sync);
-    if (err == FDB_NO_ERR || db->type != FDB_DB_TYPE_KV ||
+    if (err == FDB_NO_ERR || !db || db->type != FDB_DB_TYPE_KV ||
         count != FDB_KV_STATUS_NUM || index != FDB_KV_PRE_DELETE)
         return err;
 #ifdef FDB_KV_USING_CACHE
@@ -41,6 +59,9 @@ typedef struct {
     const char *const *keys;
     uint8_t verify_mask;
     uint8_t missing_mask;
+    uint8_t scan_mask;
+    uint8_t found_mask;
+    struct fdb_kv scanned[2];
 } FlashdbSlots;
 
 static const char *const *keys_for_domain(ConfigStoreFlashdbDomain domain)
@@ -79,13 +100,70 @@ bool config_store_flashdb_production_empty(fdb_kvdb_t db)
         production_keys_absent(db, 3u, true);
 }
 
+static bool slot_in_cache(fdb_kvdb_t db, const char *key)
+{
+#ifdef FDB_KV_USING_CACHE
+    const uint16_t crc = (uint16_t)(fdb_calc_crc32(0, key, strlen(key)) >> 16);
+    for (size_t i = 0; i < FDB_KV_CACHE_TABLE_SIZE; ++i) {
+        if (db->kv_cache_table[i].addr != FDB_DATA_UNUSED &&
+            db->kv_cache_table[i].name_crc == crc)
+            return true;
+    }
+#else
+    (void)db;
+    (void)key;
+#endif
+    return false;
+}
+
+/* When neither slot is cached, locate both in a single traversal so missing
+ * pairs do not pay for two separate full-DB scans in fdb_kv_get_obj. */
+static void scan_uncached_slots(FlashdbSlots *slots)
+{
+    fdb_kvdb_t db = slots->db;
+    if (db->parent.lock)
+        db->parent.lock((fdb_db_t)db);
+    if (slot_in_cache(db, slots->keys[0]) || slot_in_cache(db, slots->keys[1])) {
+        if (db->parent.unlock)
+            db->parent.unlock((fdb_db_t)db);
+        return;
+    }
+    const size_t key_len[2] = { strlen(slots->keys[0]), strlen(slots->keys[1]) };
+    struct fdb_kv_iterator it;
+    fdb_kv_iterator_init(db, &it);
+    slots->found_mask = 0;
+    while (fdb_kv_iterate(db, &it)) {
+        for (unsigned i = 0; i < 2; ++i) {
+            if (!(slots->found_mask & (1u << i)) &&
+                it.curr_kv.name_len == key_len[i] &&
+                memcmp(it.curr_kv.name, slots->keys[i], key_len[i]) == 0) {
+                slots->scanned[i] = it.curr_kv;
+                slots->found_mask |= (uint8_t)(1u << i);
+            }
+        }
+        if (slots->found_mask == 3u)
+            break;
+    }
+    slots->scan_mask = 3u;
+    if (db->parent.unlock)
+        db->parent.unlock((fdb_db_t)db);
+}
+
 static int read_slot(void *context, unsigned slot, uint8_t out[CONFIG_STORE_RECORD_SIZE])
 {
     FlashdbSlots *slots = context;
     struct fdb_kv kv = {0};
     struct fdb_blob blob;
 
-    if (!fdb_kv_get_obj(slots->db, slots->keys[slot], &kv)) {
+    if (!slots->scan_mask)
+        scan_uncached_slots(slots);
+    if (slots->scan_mask & (1u << slot)) {
+        if (!(slots->found_mask & (1u << slot))) {
+            slots->missing_mask |= (uint8_t)(1u << slot);
+            return 0;
+        }
+        kv = slots->scanned[slot];
+    } else if (!fdb_kv_get_obj(slots->db, slots->keys[slot], &kv)) {
         slots->missing_mask |= (uint8_t)(1u << slot);
         return 0;
     }
@@ -121,6 +199,8 @@ static bool write_slot(void *context, unsigned slot, const uint8_t data[CONFIG_S
     struct fdb_blob blob;
     const fdb_err_t result = fdb_kv_set_blob(slots->db, slots->keys[slot],
                                             fdb_blob_make(&blob, data, CONFIG_STORE_RECORD_SIZE));
+    slots->scan_mask = 0;
+    slots->found_mask = 0;
     /* A late error can follow creation of the new key. On the other hand,
      * FDB_SAVED_FULL and FDB_INIT_FAILED reject the operation before it starts. */
     if (result != FDB_SAVED_FULL && result != FDB_INIT_FAILED &&
@@ -139,7 +219,7 @@ ConfigStoreResult config_store_flashdb_load_state(fdb_kvdb_t db, ConfigStoreFlas
         return CONFIG_STORE_INVALID;
     if (!db || !db->parent.init_ok)
         return CONFIG_STORE_IO_ERROR;
-    FlashdbSlots context = { db, keys, 0, 0 };
+    FlashdbSlots context = { .db = db, .keys = keys };
     const ConfigStoreSlots slots = { &context, read_slot, write_slot };
     if (domain != CONFIG_STORE_FLASHDB_PRODUCTION || !out)
         return config_store_load_state(&slots, out, present, both_invalid);
@@ -171,7 +251,7 @@ ConfigStoreResult config_store_flashdb_save_domain(fdb_kvdb_t db, ConfigStoreFla
         return CONFIG_STORE_INVALID;
     if (!db || !db->parent.init_ok)
         return CONFIG_STORE_IO_ERROR;
-    FlashdbSlots context = { db, keys, 0, 0 };
+    FlashdbSlots context = { .db = db, .keys = keys };
     const ConfigStoreSlots slots = { &context, read_slot, write_slot };
     return config_store_save(&slots, next);
 }
@@ -209,7 +289,7 @@ ConfigStoreResult config_store_flashdb_read_production(fdb_kvdb_t db, ConfigStor
     if (!cache || !out)
         return CONFIG_STORE_INVALID;
     if (cache->verify_pending) {
-        FlashdbSlots slots = { db, production_keys, cache->verify_mask, 0 };
+        FlashdbSlots slots = { .db = db, .keys = production_keys, .verify_mask = cache->verify_mask };
         if (!db || !db->parent.init_ok || !verified_slots(&slots, cache))
             return CONFIG_STORE_IO_ERROR;
         config_store_cache_commit(cache, CONFIG_STORE_OK, &cache->pending_value);
@@ -226,7 +306,7 @@ ConfigStoreResult config_store_flashdb_write_production(fdb_kvdb_t db, ConfigSto
         return cache->result;
     if (!db || !db->parent.init_ok)
         return CONFIG_STORE_IO_ERROR;
-    FlashdbSlots context = { db, production_keys, 0, 0 };
+    FlashdbSlots context = { .db = db, .keys = production_keys };
     const ConfigStoreSlots slots = { &context, read_slot, write_slot };
     ConfigStoreResult result = config_store_save_guarded(&slots, next, cache);
     /* An unchanged configuration skips the write and has no new target. */
