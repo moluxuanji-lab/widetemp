@@ -12,6 +12,7 @@ extern "C" {
 #include <QElapsedTimer>
 #include <QFileDialog>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QTcpServer>
@@ -39,6 +40,17 @@ ConfigStoreResult saveFull(const ConfigStore *c)
     if (fullWriteResult == CONFIG_STORE_OK)
         full = *c;
     return fullWriteResult;
+}
+
+/* Static QFileDialog reuses its last directory; on repeated opens in headless
+ * runners selectFile() can leave selectedFiles() empty. Drive the filename edit
+ * and let the picker timer wait until the selection resolves before accept(). */
+void setFileDialogName(QFileDialog *dialog, const QString &path)
+{
+    if (auto *edit = dialog->findChild<QLineEdit *>(QStringLiteral("fileNameEdit")))
+        edit->setText(path);
+    else
+        dialog->selectFile(path);
 }
 
 void respondToModal(int timeoutMs, std::function<bool(QMessageBox *)> handler)
@@ -473,20 +485,30 @@ int main(int argc, char **argv)
     auto *loadDraftButton = view.findChild<QPushButton *>("configLoadDraft");
     assert(loadDraftButton && loadDraftButton->isEnabled());
     QTimer picker;
-    picker.setInterval(10);
+    picker.setInterval(20);
     bool pickedDraft = false;
+    bool pickerPrepared = false;
+    const auto loadedPath = draftDir.filePath(QStringLiteral("loaded.wdcfg.json"));
     QObject::connect(&picker, &QTimer::timeout, &view, [&] {
         auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
         if (!dialog)
             return;
-        picker.stop();
-        dialog->setDirectory(draftDir.path());
-        dialog->selectFile(QStringLiteral("loaded.wdcfg.json"));
-        static_cast<QDialog *>(dialog)->accept();
         pickedDraft = true;
+        if (!pickerPrepared) {
+            pickerPrepared = true;
+            dialog->setDirectory(draftDir.path());
+            setFileDialogName(dialog, loadedPath);
+            return;
+        }
+        if (dialog->selectedFiles().isEmpty()) {
+            setFileDialogName(dialog, loadedPath);
+            return;
+        }
+        static_cast<QDialog *>(dialog)->accept();
     });
     picker.start();
     loadDraftButton->click();
+    picker.stop();
     assert(pickedDraft);
     assert(smoke->value() == 444 && brightness->value() == 12);
     assert(write->isEnabled() && saveDraft->isEnabled());
@@ -516,38 +538,56 @@ int main(int argc, char **argv)
     assert(saveDraftButton && saveDraftButton->isEnabled());
     const auto savedPath = draftDir.filePath("saved.wdcfg.json");
     QTimer savePicker;
-    savePicker.setInterval(10);
+    savePicker.setInterval(20);
     bool savedPicked = false;
+    bool savePrepared = false;
     QObject::connect(&savePicker, &QTimer::timeout, &view, [&] {
         auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
         if (!dialog)
             return;
-        savePicker.stop();
-        dialog->setDirectory(draftDir.path());
-        dialog->selectFile(QStringLiteral("saved.wdcfg.json"));
-        static_cast<QDialog *>(dialog)->accept();
         savedPicked = true;
+        if (!savePrepared) {
+            savePrepared = true;
+            dialog->setDirectory(draftDir.path());
+            setFileDialogName(dialog, savedPath);
+            return;
+        }
+        if (dialog->selectedFiles().isEmpty()) {
+            setFileDialogName(dialog, savedPath);
+            return;
+        }
+        static_cast<QDialog *>(dialog)->accept();
     });
     const auto loadDraftAgain = view.findChild<QPushButton *>("configLoadDraft");
     assert(loadDraftAgain);
     bool reloaded = false;
     QTimer reloadPicker;
-    reloadPicker.setInterval(10);
+    reloadPicker.setInterval(20);
+    bool reloadPrepared = false;
     QObject::connect(&reloadPicker, &QTimer::timeout, &view, [&] {
         auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
         if (!dialog)
             return;
-        reloadPicker.stop();
-        dialog->setDirectory(draftDir.path());
-        dialog->selectFile(QStringLiteral("loaded.wdcfg.json"));
-        static_cast<QDialog *>(dialog)->accept();
         reloaded = true;
+        if (!reloadPrepared) {
+            reloadPrepared = true;
+            dialog->setDirectory(draftDir.path());
+            setFileDialogName(dialog, loadedPath);
+            return;
+        }
+        if (dialog->selectedFiles().isEmpty()) {
+            setFileDialogName(dialog, loadedPath);
+            return;
+        }
+        static_cast<QDialog *>(dialog)->accept();
     });
     reloadPicker.start();
     loadDraftAgain->click();
+    reloadPicker.stop();
     assert(reloaded && smoke->value() == 444 && brightness->value() == 12);
     savePicker.start();
     saveDraftButton->click();
+    savePicker.stop();
     assert(savedPicked);
     bool savedMessage = false;
     for (auto *label : view.findChildren<QLabel *>())
