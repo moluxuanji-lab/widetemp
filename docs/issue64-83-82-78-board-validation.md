@@ -4,7 +4,7 @@
 
 本节记录受控复位同步修复、FlashDB CRC 损坏定位与 5 秒上限实现。基线提交为 `3ffa0cd`，
 base 为 `f0f08b082eb9e11c5806543033ea478987d5ff26`；后文为修复前的验证记录。修复后的
-最终提交 CI、产物哈希与实板复测记录见 PR #92 描述及文末“5 秒上限最终复测”。
+最终提交 CI、产物哈希与实板复测记录见下文“5 秒上限最终实板复测”。
 
 台架使用 STM32F407ZE、J-Link SWD 4000 kHz、COM5 115200 8N1、维护口
 `192.168.123.100:502`，执行器和灭火输出隔离。Bootloader 沿用已验证的 GCC 构建。
@@ -25,7 +25,7 @@ base 为 `f0f08b082eb9e11c5806543033ea478987d5ff26`；后文为修复前的验�
 旧记录的字节、时间线和原因分析见后文 #82。
 
 以下诊断结果来自加入 5 秒上限前的同步修复构建，作为写入同步与 CRC 复现基线；加入
-5 秒上限后的最终构建复测见文末。诊断构建临时包装 `_fdb_flash_write`。每次启动仅在 pflash 首次成功写入 15 字节键名
+5 秒上限后的最终构建复测见下文。诊断构建临时包装 `_fdb_flash_write`。每次启动仅在 pflash 首次成功写入 15 字节键名
 `kv_blob_running` 后延迟 40000 ms，此时值和最终状态尚未写入。分别在此期间发起各类复位。
 按串口 QBoot 启动标记分段检查，每轮都满足键名写入、复位请求、恢复写值、提交成功、
 下一次启动的顺序。下表数值为每次启动的 RT-Thread tick（1 ms）。未见新的 CRC32 错误。
@@ -65,8 +65,86 @@ base 为 `f0f08b082eb9e11c5806543033ea478987d5ff26`；后文为修复前的验�
   见 `reliability-final.log`，保留上游实现。USB 主机、Modbus 服务端、开发任务、守卫及发布资源
   测试通过，Windows 跳过两项 Linux 符号链接用例。后文列出的 8 组 CTest 复跑 23/23 通过。
 - 持续写失败时，重试后仍可能丢失最后增量。加入 5 秒上限前，持续占用存储会延后复位；
-  最终实现由独立硬件定时器保证上限，见文末复测。硬件复位、掉电、低压和看门狗不走
+  最终实现由独立硬件定时器保证上限，见下文复测。硬件复位、掉电、低压和看门狗不走
   同步流程，未将这些场景计为受控复位。
+
+### 5 秒上限最终实板复测（实现提交 `1670d0b`）
+
+实现提交 `1670d0b476c81a9b0b50e1c07b10e59ee816bf4e`（base
+`f0f08b082eb9e11c5806543033ea478987d5ff26`）。本轮从该提交重新构建并烧录：
+
+| 最终产物 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| GCC 应用 `final-5s-gcc/application.bin` | 358440 | `1fb87ad553389750dd879fd5f3be1258ca82603ec1c4043b814b746ac5c7d507` |
+| GCC Bootloader `final-5s-gcc/bootloader.bin` | 127536 | `05f2a0fd1ad92be118c892c82283fe01e26cf712adb820d628bb56d9feb5a38c` |
+| OTA 包 `final-5s-gcc/final-5s.rbl` | 296175 | `d0c5294079fe78fe041f8b5ad61848989841f49030f1c5f271bdbd554b0ba1d9` |
+| Keil 应用 `build/keil/Obj/rtthread.bin` | 357848 | `e44b8daae26011cd6828508ef933bdeaf85df02c636354331772e33f74e5762c` |
+| 临时超时诊断应用 `diag5s.bin` | 358592 | `227ddcdf24ce4aa134852d1282f714d9759e4a4df6c5ca0b2e7f2bda2bfbd894` |
+
+GCC 应用 PVD 向量核对为 `0x0802CB1D`，与 `PVD_IRQHandler` 匹配；两个 `attach.py pair`
+均 `artifacts OK`。RBL 参数为 `raw=358440 pkg=296079 pkg_crc=0x08E9B56D`。Keil 应用
+AC6 构建 `0 Error(s), 0 Warning(s)`，实板烧录后 FinSH `reboot` 启动到 `reboot=471`、
+`production configuration loaded`，再恢复 GCC 双镜像并校验成功。
+
+干净最终 GCC 镜像的普通路径：J-Link 双 `VerifyBin` 成功，首次启动 `reboot=454`；
+Modbus `0x0310=1` 重启 `reboot=455`；Modbus `0x0311=1` 恢复出厂（generation 184）排队
+`raw=358440 pkg=296079 crc=0x08E9B56D`，确认 `generation 186`；TFTP `/download/final-5s.rbl`
+进入 trial 1/3（`crc=0x08E9B56D`），释放后确认 `generation 188`；FinSH `reboot` 启动
+`reboot=458`；串口 `input btn long` 走 `btn:LONG` / `System reset by button` 启动
+`reboot=459`。各次均 `production configuration loaded`，无 CRC32 或强制超时告警。
+
+#### 5 秒定时器实测（临时 diag5s 构建）
+
+诊断补丁在 `fdb_write_kv_blob()` 持有 `production_db_lock` 后对首次
+`kv_blob_running` 写入延迟 20000 ms 并打印 `REBOOT5S block begin`，该临时补丁已还原。
+第一次请求启动 5 秒一次性硬定时器；超时回调写 RTC 备份寄存器 `BKP19R` 标记后复位，
+下一次 `db_paras_init` 清除标记并输出
+`forced reboot: storage sync deadline expired or timer unavailable`。
+两轮实测所有入口都在约 5 秒复位、没有出现 `REBOOT5S block end`，未等待 20 秒存储延迟：
+
+| 入口 | 请求到 QBoot 启动耗时 | 结果 |
+| --- | ---: | --- |
+| FinSH `reboot` | 5.119 s | 超时告警后正常启动 |
+| Modbus `0x0310=1` 重启 | 5.090 s | 超时告警后正常启动 |
+| `input btn long`（按键事件） | 5.115 s | 超时告警后正常启动 |
+| Modbus `0x0311=1` 恢复出厂 | 5.096 s | Bootloader 恢复最新 factory，`Release firmware success`；下一次启动告警并加载配置 |
+| TFTP `/download/final-5s.rbl` 升级 | 5.008 s | QBoot 释放最新镜像（trial 1/3），下一次启动告警并 `application confirmed (generation 193)` |
+
+日志：`diag5s_timeout_round1.log`、`diag5s_timeout_round2.log`、
+`diag5s_timing_round1.txt`、`diag5s_timing_round2.txt`。工厂恢复及 TFTP 超时后 board
+均恢复到 GCC 最新干净镜像；最终 `VerifyBin` 应用/Bootloader 双成功，FC03 九项配置为
+`(65,300,80,120,0,0,0,1,8)`，故障字 `0x8003`。
+
+#### 最新提交的既有 issue 回归
+
+- **#64 自动回滚**（`rollback.log`）：上传 `diag-bad.rbl`（trial 1/3，
+  `crc=0xEFE1E4E0`），连续 `usage fault` 后进入 trial 2/3、3/3，
+  `rolling back to factory`，`rollback image queued: raw=358440 pkg=296079 crc=0x08E9B56D`，
+  `Release firmware success from download to app.`，启动 `reboot=463`；无 CRC32 错误。
+- **#78 配置损坏与恢复**（`diag78.log`、`after78_boot.log`、`after78_fc16_reset.log`）：
+  `diag-78.rbl` 确认 generation 200；执行 `corrupt78` 输出
+  `del cfg_v1_0: 0 | del cfg_v1_1: 0 | set setting: 0`。恢复最新干净应用后 FC03 返回
+  `83 04`；FC16 写回 `(65,300,80,120,0,0,0,1,8)` 应答 `1001100009`，读回一致；复位后
+  `reboot=466`、`production configuration loaded`，FC03 读回一致。
+- **#82 写入失败重试**（`diag82_boot1.log`、`diag82_boot2.log`）：
+  `diag-82.rbl` 首次启动 `reboot=467`，输出 `INJECT82: fail first running write` 和
+  `wr kv_blob_running failed: 3`；下一次启动读出 `reboot=468`；恢复最新干净固件后
+  `reboot=469`，证明失败后重试已持久化。
+- **#83 畸形 CAN 帧**（`can83.log`）：USBCAN-2E-U 注入后，最新固件串口输出
+  `W/detector: CAN1 RX reject len=6 ide=1 ...`、`W/detector: CAN2 RX reject len=6 ...`、
+  `W/bms: CAN2 RX reject len=7 ...`。
+
+#### 本轮离线回归与 CI
+
+- 8 组 CTest 23/23 通过：config-shadow 6/6（最终复跑 `widetemp_config_restart_full` 330.19 s），
+  tftp-policy 1/1、firmware-core 1/1、desktop 7/7、tftp-download 2/2、maintenance-ui 3/3、
+  mainwindow-settings 1/1、history 2/2。Python 主机/工具回归和后端中断回归全部通过；
+  Windows 上 2 项 Linux 符号链接用例按条件跳过。
+- 实现提交 `1670d0b` 的 CI run `51532810385`：4/4 jobs 通过（Windows desktop、Firmware
+  application、Firmware bootloader、Verify release artifacts）。四份日志 checkout 的
+  PR merge ref 为 `4e342cf63d49e2ec06647453dd42b85e06c2bb20`；GitHub compare 与 head
+  文件差异 0。应用任务 8 条警告均为 FlashDB 上游 `fdb_file.c`；发布验证 1 条 Node
+  Buffer 弃用警告；Bootloader 0 警告。完整日志保存在本地 `build/board-issues/ci-51532810385-*.log`。
 
 ## 修复前的基线记录（3ffa0cd）
 
