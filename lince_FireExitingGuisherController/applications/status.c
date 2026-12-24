@@ -16,6 +16,7 @@
 #include "events.h"
 #include "modbus_uptime_protocol.h"
 #include "status_logic.h"
+#include "paras_internal.h"
 
 typedef char StatusValidBitMatch[(STATUS_MODBUS_VALID_BIT == MODBUS_CCU_SNAPSHOT_VALID) ? 1 : -1];
 typedef char StatusFireChMatch[(FIRE_CH_NUM == 2) ? 1 : -1];
@@ -230,8 +231,7 @@ static QState Status_active(Status *me, QEvt const * const e) {
                 QACTIVE_POST(AO_Led, ledEvt, AO_Status);
             }
             LOG_W("System reset by button");
-            rt_thread_mdelay(100);
-            rt_hw_cpu_reset();
+            paras_request_reboot(100);
             return Q_HANDLED();
         }
         

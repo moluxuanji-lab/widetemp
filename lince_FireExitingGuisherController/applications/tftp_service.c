@@ -26,6 +26,7 @@
 #include "config.h"
 #include "tftp.h"
 #include "tftp_policy.h"
+#include "paras_internal.h"
 
 #define DBG_TAG    "tftp"
 #define DBG_LVL    DBG_INFO
@@ -103,12 +104,17 @@ static rt_bool_t is_tftp_server_context(void)
            : RT_FALSE;
 }
 
+bool tftp_storage_busy(void)
+{
+    return g_write_in_progress || g_upgrade_in_progress;
+}
+
 static rt_bool_t acquire_write_slot(void)
 {
     rt_bool_t acquired = RT_FALSE;
 
     rt_enter_critical();
-    if (!g_write_in_progress && !g_upgrade_in_progress)
+    if (!paras_reboot_pending() && !g_write_in_progress && !g_upgrade_in_progress)
     {
         g_write_in_progress = RT_TRUE;
         acquired = RT_TRUE;
@@ -526,12 +532,11 @@ _exit:
         if (need_reboot)
         {
             LOG_I("========================================");
-            LOG_I("APP firmware ready! System will reboot in %u seconds...",
+            LOG_I("APP firmware ready! Requesting storage sync and reboot in %u seconds...",
                   (unsigned int)(TFTP_AUTO_REBOOT_DELAY_MS / 1000U));
             LOG_I("========================================");
 
-            rt_thread_mdelay(TFTP_AUTO_REBOOT_DELAY_MS);
-            rt_hw_cpu_reset();
+            paras_request_reboot(TFTP_AUTO_REBOOT_DELAY_MS);
         }
         else
         {

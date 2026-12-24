@@ -25,6 +25,8 @@ typedef struct {
 
 typedef bool (*ParasConfigEditFn)(ConfigStore *cfg, const char *key, const char *text);
 
+bool paras_reboot_pending(void);
+void paras_request_reboot(uint32_t delay_ms);
 bool paras_get_status_snapshot(ParasStatusSnapshot *out);
 ConfigStoreResult paras_shell_commit(bool reset, ParasConfigEditFn edit,
                                      const char *key, const char *text);

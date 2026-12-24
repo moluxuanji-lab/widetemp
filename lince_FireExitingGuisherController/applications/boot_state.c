@@ -125,6 +125,16 @@ static void unlock_state(void)
     rt_mutex_release(&boot_state_lock);
 }
 
+bool boot_state_try_lock_for_reset(void)
+{
+    return boot_state_lock_ready && rt_mutex_take(&boot_state_lock, 0) == RT_EOK;
+}
+
+void boot_state_unlock_after_reset(void)
+{
+    unlock_state();
+}
+
 bool boot_state_read(BootState *out)
 {
     const struct fal_partition *part;

@@ -49,6 +49,7 @@ static int fault_op = FAL_FAULT_ANY;
 static const struct fal_partition *fault_part;
 static int fault_slot = -1;
 static int fault_remaining;
+static uint32_t fault_addr = UINT32_MAX;
 
 static void reset_faults(void)
 {
@@ -56,6 +57,7 @@ static void reset_faults(void)
     fault_part = NULL;
     fault_slot = -1;
     fault_remaining = 0;
+    fault_addr = UINT32_MAX;
 }
 
 static void set_fault(int op, const struct fal_partition *part, int slot, int remaining)
@@ -64,6 +66,7 @@ static void set_fault(int op, const struct fal_partition *part, int slot, int re
     fault_part = part;
     fault_slot = slot;
     fault_remaining = remaining;
+    fault_addr = UINT32_MAX;
 }
 
 static bool fault_hit(int op, const struct fal_partition *part, uint32_t addr)
@@ -76,6 +79,8 @@ static bool fault_hit(int op, const struct fal_partition *part, uint32_t addr)
         return false;
     if (fault_slot >= 0 && part == &system_part &&
         (int)(addr / BOOT_STATE_SLOT_SIZE) != fault_slot)
+        return false;
+    if (fault_addr != UINT32_MAX && addr != fault_addr)
         return false;
     if (fault_remaining > 0)
         --fault_remaining;
@@ -90,6 +95,12 @@ static void arm_fault(int op, const struct fal_partition *part, int slot)
 static void arm_fault_count(int op, const struct fal_partition *part, int slot, int count)
 {
     set_fault(op, part, slot, count);
+}
+
+static void fail_download_read_at(uint32_t addr)
+{
+    set_fault(FAL_FAULT_READ, &download_part, -1, 1);
+    fault_addr = addr;
 }
 
 static uint8_t *mem_for(const struct fal_partition *part)
@@ -247,16 +258,21 @@ static void reset_all(void)
     reset_faults();
 }
 
+static uint32_t release_sign_offset(const image_meta_t *meta)
+{
+    return ((BOOT_RBL_HEADER_SIZE + meta->pkg_size + 7U) / 8U) * 8U;
+}
+
 static void write_release_sign(const struct fal_partition *part, const image_meta_t *meta)
 {
-    size_t offset = ((BOOT_RBL_HEADER_SIZE + meta->pkg_size + 7U) / 8U) * 8U;
+    size_t offset = release_sign_offset(meta);
     uint8_t *mem = mem_for(part);
     write_le32(mem + offset, BOOT_RBL_RELEASE_SIGN_WORD);
 }
 
 static bool release_sign_set(const struct fal_partition *part, const image_meta_t *meta)
 {
-    size_t offset = ((BOOT_RBL_HEADER_SIZE + meta->pkg_size + 7U) / 8U) * 8U;
+    size_t offset = release_sign_offset(meta);
     uint8_t *mem = mem_for(part);
     return mem[offset + 0] == 0xAA && mem[offset + 1] == 0xAA &&
            mem[offset + 2] == 0x55 && mem[offset + 3] == 0x55;
@@ -375,6 +391,7 @@ static void test_trial3_new_download(void)
 {
     BootState state;
     image_meta_t newer;
+    image_meta_t released;
 
     reset_all();
     put_factory(21U, 900U, 0U);
@@ -399,7 +416,40 @@ static void test_trial3_new_download(void)
     assert(boot_state_load(&state) && state.trial_count == 1U &&
            state.image_timestamp == 501U && state.image_crc == newer.pkg_crc);
 
+    /* A different image that is already released is not a pending upload. */
+    reset_all();
+    put_factory(24U, 902U, 0U);
+    put_download(25U, 502U, 0U);
+    assert(boot_state_note_download());
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL); /* 2 */
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL); /* 3 */
+    released = put_download(26U, 503U, 0U);
+    write_release_sign(&download_part, &released);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_RESTORE_QUEUED);
+    assert(boot_state_load(&state) && state.trial_count == 1U &&
+           state.image_timestamp == 902U);
 
+    /* Reading the download image during the 3/3 check fails closed. */
+    reset_all();
+    put_factory(27U, 903U, 0U);
+    put_download(28U, 504U, 0U);
+    assert(boot_state_note_download());
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL); /* 2 */
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL); /* 3 */
+    arm_fault_count(FAL_FAULT_READ, &download_part, -1, 1);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_FAIL_CLOSED);
+    reset_faults();
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_TRIAL &&
+           state.trial_count == 3U && state.image_timestamp == 504U);
+
+    /* Reading the release sign after a valid new image also fails closed. */
+    newer = put_download(29U, 505U, 0U);
+    fail_download_read_at(release_sign_offset(&newer));
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_FAIL_CLOSED);
+    assert(fault_remaining == 0);
+    reset_faults();
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_TRIAL &&
+           state.trial_count == 3U && state.image_timestamp == 504U);
 }
 
 static void test_explicit_restore_and_errors(void)
@@ -506,6 +556,121 @@ static void test_rollback_failure(void)
     reset_faults();
     assert(boot_state_load(&state) && state.mode == BOOT_STATE_TRIAL &&
            state.trial_count == 3U && state.image_timestamp == 701U);
+
+    /* A transient download write failure while copying factory retains the
+       trial state; the next boot retries the rollback. */
+    reset_all();
+    put_factory(45U, 1002U, 0U);
+    put_download(46U, 702U, 0U);
+    assert(boot_state_note_download());
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL); /* 2 */
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL); /* 3 */
+    arm_fault(FAL_FAULT_WRITE, &download_part, -1);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    reset_faults();
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_TRIAL &&
+           state.trial_count == 3U && state.image_timestamp == 702U);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_RESTORE_QUEUED);
+    assert(boot_state_load(&state) && state.trial_count == 1U &&
+           state.image_timestamp == 1002U);
+
+    /* Persisting the restored trial state fails closed; the copied factory
+       image is then treated as a new valid download on the next boot. */
+    reset_all();
+    put_factory(47U, 1003U, 0U);
+    put_download(48U, 703U, 0U);
+    assert(boot_state_note_download());
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL); /* 2 */
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL); /* 3 */
+    arm_fault(FAL_FAULT_ERASE, &system_part, -1);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_FAIL_CLOSED);
+    reset_faults();
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_TRIAL &&
+           state.trial_count == 3U && state.image_timestamp == 703U);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(boot_state_note_download());
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_TRIAL &&
+           state.trial_count == 1U && state.image_timestamp == 1003U);
+}
+
+static void test_note_download_io_and_header_failures(void)
+{
+    BootState state;
+
+    /* Reading the download header fails closed and does not arm a trial. */
+    reset_all();
+    put_download(71U, 1300U, 0U);
+    arm_fault_count(FAL_FAULT_READ, &download_part, -1, 1);
+    assert(!boot_state_note_download());
+    reset_faults();
+    assert(!boot_state_load(&state));
+
+    /* An invalid header is left for the audit path to clear and is not armed. */
+    reset_all();
+    put_download(72U, 1301U, 0U);
+    download_mem[0] ^= 0xFFU;
+    assert(boot_state_note_download());
+    assert(!boot_state_load(&state));
+
+    /* A raw-size mismatch is rejected by full image validation. */
+    reset_all();
+    put_download(73U, 1302U, RBL_FLAG_CORRUPT_RAW_SIZE);
+    assert(boot_state_note_download());
+    assert(!boot_state_load(&state));
+
+    /* Release-sign read I/O failure fails closed. */
+    reset_all();
+    image_meta_t pending = put_download(74U, 1303U, 0U);
+    fail_download_read_at(release_sign_offset(&pending));
+    assert(!boot_state_note_download());
+    assert(fault_remaining == 0);
+    reset_faults();
+    assert(!boot_state_load(&state));
+
+    /* Full image validation read I/O failure fails closed. */
+    reset_all();
+    put_download(75U, 1304U, 0U);
+    fail_download_read_at(BOOT_RBL_HEADER_SIZE);
+    assert(!boot_state_note_download());
+    assert(fault_remaining == 0);
+    reset_faults();
+    assert(!boot_state_load(&state));
+}
+
+static void test_store_generation_wrap_and_api_guards(void)
+{
+    BootState state;
+    BootState loaded;
+    uint8_t record[BOOT_STATE_RECORD_SIZE];
+    boot_image_info_t info;
+
+    /* Generation wraps from UINT32_MAX to 1 while the new slot stays newest. */
+    reset_all();
+    boot_state_default(&state);
+    state.generation = UINT32_MAX;
+    boot_state_encode(record, &state);
+    memcpy(system_mem, record, sizeof(record));
+    boot_state_default(&state);
+    boot_state_mark_trial(&state, 9U, 9U, 1U);
+    assert(boot_state_store(&state));
+    assert(state.generation == 1U);
+    assert(boot_state_load(&loaded) && loaded.generation == 1U &&
+           loaded.mode == BOOT_STATE_TRIAL && loaded.trial_count == 1U);
+    assert(!boot_state_load(NULL));
+    assert(!boot_state_store(NULL));
+
+    /* Direct restore helper copies a valid factory and rejects an invalid one. */
+    reset_all();
+    put_factory(81U, 1400U, 0U);
+    assert(boot_state_restore_factory());
+    assert(boot_image_validate_partition(&download_part, app_part.len,
+                                         TEST_PROD_CODE, &info) == BOOT_IMAGE_OK);
+    assert(info.hdr.time_stamp == 1400U);
+    reset_all();
+    put_factory(82U, 1401U, RBL_FLAG_CORRUPT_RAW_CRC);
+    memset(download_mem, 0x5A, sizeof(download_mem));
+    assert(!boot_state_restore_factory());
+    assert(download_mem[0] == 0x5A);
 }
 
 static void test_store_retry_fallback_and_failures(void)
@@ -610,7 +775,9 @@ int main(void)
     test_trial3_new_download();
     test_explicit_restore_and_errors();
     test_rollback_failure();
+    test_note_download_io_and_header_failures();
     test_store_retry_fallback_and_failures();
+    test_store_generation_wrap_and_api_guards();
     test_corrupt_newest_slot_falls_back();
     puts("boot_state passed");
     return 0;

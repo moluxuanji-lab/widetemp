@@ -111,6 +111,8 @@ typedef enum
  */
 tftp_upgrade_target_t tftp_policy_classify_write(const char *norm_path);
 
+bool tftp_storage_busy(void);
+
 /* Check whether a canonicalized absolute DFS path refers to /log/index.txt. */
 bool tftp_policy_is_log_index(const char *norm_path);
 

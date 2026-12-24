@@ -55,7 +55,7 @@ static bool test_factory_restore(void) { ++factory_calls; return factory_result 
 #define paras_production_config_read NULL
 #define paras_production_config_write NULL
 static int reset_calls;
-#define rt_hw_cpu_reset() (++reset_calls)
+#define paras_request_reboot(delay) do { assert((delay) == 100); ++reset_calls; } while (0)
 #define rt_kprintf(...) ((void)0)
 #define rt_thread_mdelay(...) ((void)0)
 static int lwip_setsockopt(int fd, int level, int option, const void *value, unsigned len)

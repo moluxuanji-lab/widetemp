@@ -7,6 +7,24 @@ import subprocess
 import tempfile
 
 
+def replay_running_cut(exe, root):
+    work = root / "running-cut"
+    work.mkdir()
+    result = subprocess.run([exe, "running-cut", "0", "0"], cwd=work, timeout=15)
+    if result.returncode != 88:
+        raise RuntimeError(f"running update did not stop after key write: {result.returncode}")
+    sector = work / "restart.fdb.0"
+    header = bytes.fromhex("ff ff ff 4b 56 30 30 3f 00 00 00 43 a4 1f 79 0f ff ff ff 18 00 00 00")
+    record = header + b"kv_blob_running" + b"\xff" * 24
+    if b"\x7f" + record not in sector.read_bytes():
+        raise RuntimeError("missing pre-write running record")
+    for _ in range(2):
+        subprocess.run([exe, "running-check", "0", "0"], cwd=work, check=True, timeout=15)
+        if b"\x07" + record not in sector.read_bytes():
+            raise RuntimeError("recovery differs from the 63-byte board record")
+    print("PASS interrupted running update: previous counters recovered, board record reproduced")
+
+
 def replay(exe, root, count, full):
     def run(directory, action, arg=0, expected=0):
         cmd = [exe, action, str(count), str(arg)]
@@ -50,6 +68,8 @@ if __name__ == "__main__":
     parser.add_argument("--full", action="store_true", help="exercise a 1 MiB database")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
+        if not args.full:
+            replay_running_cut(args.exe.resolve(), Path(tmp))
         # Zero saves, both replacement slots, then both slots with GC.
         for n in ((186,) if args.full else (0, 2, 3, 197, 262)):
             replay(args.exe.resolve(), Path(tmp), n, args.full)

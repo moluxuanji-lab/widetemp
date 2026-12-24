@@ -139,6 +139,7 @@ int main(int argc, char **argv)
     bool fullSupport = false;
     int requests = 0;
     int wholeAckDelay = 0;
+    bool holdReadReply = false;
     bool dropWholeAck = false;
     bool mismatch = false;
     int peerDisconnects = 0;
@@ -178,6 +179,8 @@ int main(int argc, char **argv)
                 assert(n >= 9);
                 const QByteArray bytes(reinterpret_cast<const char *>(response), qsizetype(n));
                 const bool wholeWrite = pdu.at(7) == 16;
+                if (!wholeWrite && holdReadReply)
+                    return;
                 if (wholeWrite && dropWholeAck) {
                     peer->disconnectFromHost();
                     return;
@@ -611,4 +614,35 @@ int main(int argc, char **argv)
     modalGuard.stop();
     assert(!unexpectedModal);
     assert(status->text().contains(QStringLiteral("已读取当前整组配置")));
+
+    holdReadReply = true;
+    const int beforeRead = requests;
+    QElapsedTimer readWait;
+    readWait.start();
+    read->click();
+    assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 5000));
+    assert(requests == beforeRead + 1 && readWait.elapsed() >= 2700);
+    assert(status->text().contains(QStringLiteral("读取失败")));
+    assert(!write->isEnabled() && !restore->isEnabled());
+    holdReadReply = false;
+    read->click();
+    assert(done() && write->isEnabled() && smoke->value() == 333);
+
+    wholeAckDelay = 70000;
+    const int writesBeforeTimeout = fullWrites;
+    smoke->setValue(444);
+    select(QMessageBox::Yes);
+    write->click();
+    assert(QTest::qWaitFor([&] { return fullWrites == writesBeforeTimeout + 1; }, 2500));
+    assert(full.smoke == 444 && !read->isEnabled());
+    QElapsedTimer writeWait;
+    writeWait.start();
+    assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 66000));
+    assert(writeWait.elapsed() >= 56000);
+    assert(!write->isEnabled() && !restore->isEnabled());
+    assert(status->text().contains(QStringLiteral("写入结果未知")));
+    assert(status->text().contains(QStringLiteral("请先读取设备")));
+    read->click();
+    assert(done() && write->isEnabled() && smoke->value() == 444);
+    assert(fullWrites == writesBeforeTimeout + 1);
 }

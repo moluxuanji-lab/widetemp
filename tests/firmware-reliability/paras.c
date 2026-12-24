@@ -23,19 +23,57 @@ enum { RT_TICK_PER_SECOND = 1000, RT_ETIMEOUT = 20 };
 static uint32_t test_tick = 10000U;
 #define rt_tick_get() test_tick
 #define rt_tick_from_millisecond(ms) ((uint32_t)(ms))
-static int receive(int wait, unsigned *flags)
+static bool paras_evt = true;
+static bool boot_locked, transfer_active, state_busy;
+static unsigned resets, deferrals;
+enum { RT_EVENT_FLAG_OR = 1, RT_EVENT_FLAG_CLEAR = 2 };
+static int receive(unsigned mask, unsigned options, int wait, unsigned *flags)
 {
-    if (posts) {
-        *flags = posts;
-        posts = 0;
+    if (posts & mask) {
+        *flags = posts & mask;
+        if (options & RT_EVENT_FLAG_CLEAR)
+            posts &= ~mask;
         return RT_EOK;
     }
+    if (!wait)
+        return -RT_ETIMEOUT;
     if (wait < 0)
         longjmp(idle, 1);
     assert(wait == RT_TICK_PER_SECOND);
     return -RT_ETIMEOUT;
 }
-#define rt_event_recv(evt, mask, flags, wait, out) receive(wait, out)
+#define rt_event_recv(evt, mask, flags, wait, out) receive(mask, flags, wait, out)
+static unsigned critical_depth, timer_starts, forced_resets;
+static bool timer_failure;
+static struct { uint32_t BKP19R; } backup;
+#define RTC (&backup)
+#define __DSB() ((void)0)
+static unsigned backup_access_enable_count;
+#define HAL_PWR_EnableBkUpAccess() (++backup_access_enable_count)
+#define rt_enter_critical() (++critical_depth)
+#define rt_exit_critical() do { assert(critical_depth); --critical_depth; } while (0)
+enum { RT_TIMER_FLAG_ONE_SHOT = 0, RT_TIMER_FLAG_HARD_TIMER = 0 };
+struct rt_timer { void (*callback)(void *); uint32_t ticks, start; };
+static void rt_timer_init(struct rt_timer *timer, const char *name,
+                          void (*callback)(void *), void *arg, uint32_t ticks, int flags)
+{
+    assert(critical_depth && !flags && !arg && ticks == 5000);
+    timer->callback = callback;
+    timer->ticks = ticks;
+}
+static int rt_timer_start(struct rt_timer *timer)
+{
+    ++timer_starts;
+    timer->start = test_tick;
+    return timer_failure ? -RT_ERROR : RT_EOK;
+}
+#define boot_state_try_lock_for_reset() (boot_locked = !state_busy)
+#define boot_state_unlock_after_reset() (boot_locked = false)
+#define tftp_storage_busy() transfer_active
+static void simulate_reset(void);
+#define rt_hw_cpu_reset simulate_reset
+static void resume_storage(unsigned delay);
+#define rt_thread_mdelay resume_storage
 static int take(rt_mutex_t lock, int wait)
 {
     if (lock->held) {
@@ -88,7 +126,12 @@ size_t __wrap_fdb_blob_read(fdb_db_t db, fdb_blob_t blob)
 #define rt_mutex_init(...) RT_EOK
 #define rt_mutex_take take
 #define rt_mutex_release(lock) ((lock)->held = false)
-#define rt_event_send(evt, flags) (posts |= (flags))
+static int post_event(unsigned flags)
+{
+    posts |= flags;
+    return RT_EOK;
+}
+#define rt_event_send(evt, flags) post_event(flags)
 #define rt_memset memset
 #define rt_memcmp memcmp
 #define rt_memcpy memcpy
@@ -129,6 +172,34 @@ static void reset_logs(void)
 #include "paras.inc"
 
 static Paras *const me = &paras_inst;
+static void simulate_reset(void)
+{
+    assert(reboot_armed);
+    if (RTC->BKP19R == REBOOT_TIMEOUT_TAG) {
+        ++forced_resets;
+    } else {
+        assert(production_db_lock.held && snapshots.held && boot_locked && !transfer_active && !posts);
+        ++resets;
+    }
+    reboot_armed = false;
+}
+static void advance_ticks(uint32_t ticks)
+{
+    test_tick += ticks;
+    if (reboot_armed && test_tick - reboot_timer.start >= reboot_timer.ticks)
+        reboot_timer.callback(NULL);
+}
+static void resume_storage(unsigned delay)
+{
+    if (delay == 1000) {
+        advance_ticks(delay);
+        return;
+    }
+    assert(delay == 100 && ++deferrals <= 4 && !snapshots.held && !boot_locked);
+    production_db_lock.held = false;
+    transfer_active = false;
+    state_busy = false;
+}
 static unsigned dirty_on_failure;
 static void observe_dirty_failure(void)
 {
@@ -676,6 +747,103 @@ static void check_storage_suspect_cooldown(void)
     assert(blob_reads > 0 && !production_config_cache.storage_suspect && live_requests == 0);
 }
 
+static void reboot_during_write(void)
+{
+    during_success = NULL;
+    assert(production_db_lock.held && !resets);
+    paras_request_reboot(0);
+    tick_during_success_once();
+    assert(!resets);
+}
+
+static void check_reboot_sync(void)
+{
+    assert(boot() == RT_EOK);
+    const uint64_t before = me->running.run_time;
+    during_success = reboot_during_write;
+    paras_flash_post_running(me);
+    drain_worker();
+    assert(resets == 1 && !wr_running_dirty);
+    assert(boot() == RT_EOK && me->running.run_time == before + 1);
+
+    fail_running = 1;
+    ++me->running.run_time;
+    paras_flash_post_running(me);
+    paras_request_reboot(0);
+    drain_worker();
+    assert(resets == 2 && !wr_running_dirty && boot() == RT_EOK);
+    assert(me->running.run_time == before + 2);
+    production_db_lock.held = true;
+    paras_request_reboot(0);
+    drain_worker();
+    transfer_active = true;
+    paras_request_reboot(0);
+    drain_worker();
+    state_busy = true;
+    paras_request_reboot(0);
+    drain_worker();
+    assert(deferrals == 3 && resets == 5 && !boot_locked);
+
+    fail_running = 2;
+    ++me->running.run_time;
+    paras_flash_post_running(me);
+    paras_request_reboot(0);
+    drain_worker();
+    assert(resets == 6 && wr_running_dirty && strstr(last_log, "not persisted"));
+    assert(boot() == RT_EOK && me->running.run_time == before + 2);
+
+    during_success = tick_during_success_once;
+    ++me->running.run_time;
+    paras_flash_post_running(me);
+    paras_request_reboot(0);
+    paras_request_reboot(0);
+    drain_worker();
+    assert(resets == 7 && deferrals == 4 && !wr_running_dirty);
+    assert(boot() == RT_EOK && me->running.run_time == before + 4);
+}
+
+static void check_reboot_deadline(void)
+{
+    const unsigned starts = timer_starts;
+    const uint32_t saved_tick = test_tick;
+    const int saved_prio = me->super.prio;
+    assert(boot() == RT_EOK);
+    test_tick = UINT32_MAX - 2000;
+    production_db_lock.held = true;
+    paras_request_reboot(1000);
+    advance_ticks(3999);
+    paras_request_reboot(0);
+    assert(timer_starts == starts + 1 && !forced_resets && paras_reboot_pending());
+    assert(paras_production_config_write(&config_store_default) == CONFIG_STORE_BUSY);
+    production_db_lock.held = false;
+    assert(paras_production_config_write(&config_store_default) == CONFIG_STORE_BUSY);
+    me->super.prio = 1;
+    assert(paras_shell_commit(true, NULL, NULL, NULL) == CONFIG_STORE_BUSY);
+    const uint64_t before = me->running.run_time;
+    QEvt tick = {PARAS_TICK_SIG};
+    paras_active(me, &tick);
+    assert(me->running.run_time == before);
+    production_db_lock.held = true;
+    advance_ticks(1);
+    assert(forced_resets == 1 && RTC->BKP19R == REBOOT_TIMEOUT_TAG);
+    production_db_lock.held = false;
+    reset_logs();
+    assert(boot() == RT_EOK && !RTC->BKP19R && strstr(log_history, "deadline expired"));
+    paras_evt = false;
+    paras_request_reboot(0);
+    advance_ticks(5000);
+    assert(forced_resets == 2);
+    paras_evt = true;
+    assert(boot() == RT_EOK);
+    timer_failure = true;
+    paras_request_reboot(0);
+    assert(forced_resets == 3 && !critical_depth);
+    timer_failure = false;
+    assert(boot() == RT_EOK);
+    me->super.prio = saved_prio;
+    test_tick = saved_tick;
+}
+
 int main(void)
 {
 #ifdef _WIN32
@@ -684,6 +852,8 @@ int main(void)
     paras_wlock = &snapshots;
     check_boot();
     check_retry();
+    check_reboot_sync();
+    check_reboot_deadline();
     check_recover_lock_busy();
     check_recover_database_unavailable();
     check_replacement();

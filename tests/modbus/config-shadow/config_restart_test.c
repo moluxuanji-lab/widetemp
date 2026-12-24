@@ -16,6 +16,8 @@ static struct fdb_kvdb db;
 static ConfigStoreCache cache;
 static unsigned step, cut, prefix, commit, erases;
 static bool large, recording, payload_written;
+static const char running_key[] = "kv_blob_running";
+static bool interrupt_running;
 static const uint8_t write_request[] = {
     0, 1, 0, 0, 0, 25, 1, 16, 1, 0x10, 0, 9, 18,
     0, 'B', 1, 244, 0, 100, 0, 140, 0, 0, 0, 0x80, 0, 1, 0, 2, 0, 15
@@ -39,6 +41,9 @@ fdb_err_t __wrap__fdb_file_write(fdb_db_t parent, uint32_t addr, const void *buf
     }
     const fdb_err_t result = __real__fdb_file_write(parent, addr, buf, size, sync);
     assert(result == FDB_NO_ERR);
+    if (interrupt_running && size == sizeof(running_key) - 1 &&
+        !memcmp(buf, running_key, size))
+        _exit(88);
     payload_written |= payload;
     boundary();
     return result;
@@ -140,7 +145,20 @@ int main(int argc, char **argv)
     const uint8_t old[] = {0, 'A', 1, 44, 0, 80, 0, 120, 0, 0, 0, 0, 0, 0, 0, 1, 0, 13};
     uint8_t reply[CONFIG_STORE_REPLY_CAPACITY];
     open_db();
-    if (!strcmp(argv[1], "seed")) {
+    if (!strcmp(argv[1], "running-cut") || !strcmp(argv[1], "running-check")) {
+        struct fdb_blob blob;
+        uint32_t previous[6] = {18589, 0, 18567, 0, 427, 0};
+        uint32_t pending[6] = {18590, 0, 18568, 0, 427, 0};
+        uint32_t recovered[6] = {0};
+        if (!strcmp(argv[1], "running-cut")) {
+            assert(fdb_kv_set_blob(&db, running_key, fdb_blob_make(&blob, previous, sizeof(previous))) == FDB_NO_ERR);
+            interrupt_running = true;
+            fdb_kv_set_blob(&db, running_key, fdb_blob_make(&blob, pending, sizeof(pending)));
+            abort();
+        }
+        assert(fdb_kv_get_blob(&db, running_key, fdb_blob_make(&blob, recovered, sizeof(recovered))) == sizeof(previous));
+        assert(!memcmp(previous, recovered, sizeof(previous)));
+    } else if (!strcmp(argv[1], "seed")) {
         assert(fdb_kv_set(&db, "kv_blob_setting", "legacy") == FDB_NO_ERR);
         if (large) {
             other_keys(true);

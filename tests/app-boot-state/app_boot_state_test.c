@@ -270,6 +270,34 @@ static void test_confirm_retry_fallback_and_errors(void)
     assert(write_calls == writes);
     mutex_fail = 0;
     assert(boot_state_confirm());
+
+    for (int operation = 1; operation <= 2; ++operation) {
+        reset_env();
+        fault_op = operation;
+        fault_remaining = -1;
+        assert(!boot_state_request_factory_restore());
+        assert(erase_calls == 4 && write_calls == 0);
+        assert(!read_current_state(&state));
+        fault_remaining = 0;
+        assert(boot_state_request_factory_restore());
+        assert(read_current_state(&state) && state.mode == BOOT_STATE_FACTORY_RESTORE);
+    }
+}
+
+static void test_init_failure(void)
+{
+    reset_env();
+    mutex_init_fail = 1;
+    assert(boot_state_init_env_export_ref() != RT_EOK);
+    assert(!boot_state_try_lock_for_reset());
+    mutex_init_fail = 0;
+    assert(boot_state_init_env_export_ref() == RT_EOK);
+    mutex_fail = 1;
+    assert(!boot_state_try_lock_for_reset());
+    mutex_fail = 0;
+    assert(boot_state_try_lock_for_reset());
+    boot_state_unlock_after_reset();
+    assert(boot_state_confirm());
 }
 
 static void clear_faults_on_retry_delay(uint32_t ms)
@@ -320,12 +348,28 @@ static void test_corrupt_newest_slot_falls_back(void)
            state.mode == BOOT_STATE_CONFIRMED);
 }
 
+static void test_generation_wrap(void)
+{
+    BootState state;
+
+    reset_env();
+    boot_state_default(&state);
+    boot_state_mark_trial(&state, 0x55AAU, 66U, 2U);
+    state.generation = UINT32_MAX;
+    seed_slot(0U, &state);
+    assert(boot_state_confirm());
+    assert(read_current_state(&state) && state.generation == 1U &&
+           state.mode == BOOT_STATE_CONFIRMED);
+}
+
 int main(void)
 {
+    test_init_failure();
     test_confirm_flow();
     test_confirm_retry_fallback_and_errors();
     test_thread_retry_loop();
     test_corrupt_newest_slot_falls_back();
+    test_generation_wrap();
     puts("app boot_state passed");
     return 0;
 }

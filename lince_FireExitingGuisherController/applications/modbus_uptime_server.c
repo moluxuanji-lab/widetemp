@@ -21,6 +21,7 @@ extern uint32_t status_modbus_diagnostic_state(void);
 #include <lwip/netif.h>
 #include <lwip/tcpip.h>
 #include "config_store.h"
+#include "paras_internal.h"
 extern ConfigStoreResult paras_production_config_read(ConfigStore *);
 extern ConfigStoreResult paras_production_config_write(const ConfigStore *);
 #if IP_FORWARD || LWIP_NETIF_LOOPBACK || LWIP_HAVE_LOOPIF || !LWIP_TCPIP_CORE_LOCKING
@@ -137,8 +138,7 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
                 modbus_uptime_response_sent(counters, response, reply_length);
                 if (restart) {
                     rt_kprintf("System reset by Modbus request\n");
-                    rt_thread_mdelay(100);
-                    rt_hw_cpu_reset();
+                    paras_request_reboot(100);
                     return;
                 }
                 continue;
@@ -156,8 +156,7 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
                     /* The request is already persisted; reset even if the
                      * response could not be delivered, never leave a stale flag. */
                     rt_kprintf("Factory firmware restore requested by Modbus\n");
-                    rt_thread_mdelay(100);
-                    rt_hw_cpu_reset();
+                    paras_request_reboot(100);
                     return;
                 }
                 if (!sent)
