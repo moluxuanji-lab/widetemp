@@ -24,9 +24,8 @@
   - `applications/fire_logic.c` / `applications/fire_logic.h`：灭火状态目标选择、气瓶优先级与空瓶防复用、有/无命令故障判定及复检时机逻辑。
   - `applications/status_logic.c` / `applications/status_logic.h`：系统总故障判定（含 `bms_checksumErr` 与屏蔽）及 Modbus `0x0040`/`0x0041` 快照打包。
   - `applications/bms_codec.c` / `applications/bms_codec.h`：BMS 帧校验与上传帧位域编码（含 `SW_BASELINE_VER`）。
-  - `applications/boot_state.c` / `applications/boot_state.h`：应用启动自确认（运行满 `OTA_CONFIRM_DELAY_MS` 后在失败时按 5 秒间隔重试，写入共享启动状态）、恢复出厂请求与旧 Bootloader 陈旧请求清理；镜像内嵌 `WIDETEMP_BOOT_CONFIRM_V1` 确认能力标记；`0x0311` 仅在已安装 Bootloader >= v1.1.0 时报告能力。共享记录布局与最低版本常量见仓库根 `shared/boot_state.h`。
-  - `applications/modbus_factory_restore.h`：维护口 `0x0311` 恢复出厂固件命令的纯协议处理（主机可测，支持按 Bootloader 能力门控）。
-  - 注意：应用自确认、自动回滚与恢复出厂要求应用与 Bootloader 同步升级；仅更新应用时 Bootloader 仍为旧版，不提供回滚保护，`0x0311` 返回异常 `02`。
+  - `applications/boot_state.c` / `applications/boot_state.h`：应用启动自确认（运行满 `OTA_CONFIRM_DELAY_MS` 后在失败时按 5 秒间隔重试，写入共享启动状态）与恢复出厂请求；共享记录布局见仓库根 `shared/boot_state.h`。
+  - `applications/modbus_factory_restore.h`：维护口 `0x0311` 恢复出厂固件命令的纯协议处理（主机可测）。
 
 ### 仍保留在第三方目录的就地改动清单
 

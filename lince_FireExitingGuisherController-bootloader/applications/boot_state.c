@@ -55,7 +55,29 @@ static bool load_from(const struct fal_partition *part, BootState *state, int *s
     BootState first, second;
     const bool ok_first = read_slot(part, 0U, &first);
     const bool ok_second = read_slot(part, 1U, &second);
-    return boot_state_select_slot(&first, ok_first, &second, ok_second, state, slot);
+    if (ok_first && ok_second) {
+        if (boot_state_generation_newer(second.generation, first.generation)) {
+            *state = second;
+            if (slot) *slot = 1;
+        } else {
+            *state = first;
+            if (slot) *slot = 0;
+        }
+        return true;
+    }
+    if (ok_first) {
+        *state = first;
+        if (slot) *slot = 0;
+        return true;
+    }
+    if (ok_second) {
+        *state = second;
+        if (slot) *slot = 1;
+        return true;
+    }
+    boot_state_default(state);
+    if (slot) *slot = -1;
+    return false;
 }
 
 static bool write_slot(const struct fal_partition *part, unsigned slot,
@@ -84,7 +106,8 @@ static bool store_to(const struct fal_partition *part, BootState *state)
     uint8_t record[BOOT_STATE_RECORD_SIZE];
     unsigned attempt;
 
-    state->generation = boot_state_next_generation(has_current, current.generation);
+    state->generation =
+        has_current ? (current.generation == UINT32_MAX ? 1U : current.generation + 1U) : 1U;
     boot_state_encode(record, state);
     for (attempt = 0U; attempt < BOOT_STATE_WRITE_ATTEMPTS; ++attempt) {
         if (write_slot(part, primary_slot, record))
@@ -99,7 +122,6 @@ static bool store_to(const struct fal_partition *part, BootState *state)
     return false;
 }
 
-#ifdef BOOT_STATE_HOST_TEST
 bool boot_state_load(BootState *out)
 {
     const struct fal_partition *part;
@@ -121,7 +143,6 @@ bool boot_state_store(BootState *state)
         return false;
     return store_to(part, state);
 }
-#endif
 
 static bool read_release_sign(const struct fal_partition *part,
                               const boot_rbl_header_t *hdr, bool *present)
@@ -261,6 +282,17 @@ static restore_result_t restore_factory_to_download(const struct fal_partition *
     return RESTORE_OK;
 }
 
+bool boot_state_restore_factory(void)
+{
+    const struct fal_partition *factory = fal_partition_find(BOOT_STATE_FACTORY_PART);
+    const struct fal_partition *dl = fal_partition_find(BOOT_STATE_DOWNLOAD_PART);
+    const struct fal_partition *app = fal_partition_find(BOOT_STATE_APP_PART);
+    boot_image_info_t info;
+    if (factory == NULL || dl == NULL || app == NULL)
+        return false;
+    return restore_factory_to_download(factory, dl, app, &info) == RESTORE_OK;
+}
+
 boot_prepare_result_t boot_state_prepare_boot(void)
 {
     const struct fal_partition *sys = fal_partition_find(BOOT_STATE_PART_NAME);
@@ -297,20 +329,14 @@ boot_prepare_result_t boot_state_prepare_boot(void)
             LOG_E("factory restore: I/O failure; request retained for next boot");
             return BOOT_PREPARE_FAIL_CLOSED;
         }
-        if (info.has_confirm_marker) {
-            boot_state_mark_trial(&state, info.hdr.pkg_crc, info.hdr.time_stamp, 1U);
-        } else {
-            LOG_W("factory restore: legacy image has no confirmation marker; not arming trial");
-            boot_state_mark_confirmed_image(&state, info.hdr.pkg_crc, info.hdr.time_stamp);
-        }
+        boot_state_mark_trial(&state, info.hdr.pkg_crc, info.hdr.time_stamp, 1U);
         if (!store_to(sys, &state)) {
             LOG_E("factory restore: cannot persist queued state");
             return BOOT_PREPARE_FAIL_CLOSED;
         }
-        LOG_I("factory image queued: raw=%u pkg=%u crc=0x%08X%s",
+        LOG_I("factory image queued: raw=%u pkg=%u crc=0x%08X",
               (unsigned)info.hdr.raw_size, (unsigned)info.hdr.pkg_size,
-              (unsigned)info.hdr.pkg_crc,
-              info.has_confirm_marker ? "" : " (legacy, confirmed)");
+              (unsigned)info.hdr.pkg_crc);
         return BOOT_PREPARE_RESTORE_QUEUED;
     }
 
@@ -346,29 +372,18 @@ boot_prepare_result_t boot_state_prepare_boot(void)
                 LOG_E("rollback failed: no valid factory image; booting current app");
                 return BOOT_PREPARE_NORMAL;
             }
-            if (info.has_confirm_marker &&
-                boot_state_same_image(&state, info.hdr.pkg_crc, info.hdr.time_stamp)) {
-                LOG_E("rollback skipped: factory image matches the unconfirmed image; breaking loop");
-                return BOOT_PREPARE_NORMAL;
-            }
             if (!copy_factory_image(factory, dl, app, &info)) {
                 LOG_E("rollback: factory copy failed; retaining trial state");
                 return BOOT_PREPARE_NORMAL;
             }
-            if (info.has_confirm_marker) {
-                boot_state_mark_trial(&state, info.hdr.pkg_crc, info.hdr.time_stamp, 1U);
-            } else {
-                LOG_W("rollback: legacy factory image has no confirmation marker; marking confirmed");
-                boot_state_mark_confirmed_image(&state, info.hdr.pkg_crc, info.hdr.time_stamp);
-            }
+            boot_state_mark_trial(&state, info.hdr.pkg_crc, info.hdr.time_stamp, 1U);
             if (!store_to(sys, &state)) {
                 LOG_E("rollback: cannot persist restored state");
                 return BOOT_PREPARE_FAIL_CLOSED;
             }
-            LOG_I("rollback image queued: raw=%u pkg=%u crc=0x%08X%s",
+            LOG_I("rollback image queued: raw=%u pkg=%u crc=0x%08X",
                   (unsigned)info.hdr.raw_size, (unsigned)info.hdr.pkg_size,
-                  (unsigned)info.hdr.pkg_crc,
-                  info.has_confirm_marker ? "" : " (legacy, confirmed)");
+                  (unsigned)info.hdr.pkg_crc);
             return BOOT_PREPARE_RESTORE_QUEUED;
         }
         state.trial_count++;
@@ -431,31 +446,18 @@ bool boot_state_note_download(void)
     }
 
     load_from(sys, &state, NULL); /* defaults to CONFIRMED if no valid record */
-    if (info.has_confirm_marker) {
-        if (boot_state_same_image(&state, info.hdr.pkg_crc, info.hdr.time_stamp) &&
-            state.mode == BOOT_STATE_TRIAL) {
-            LOG_I("same pending firmware already in trial %u/%u",
-                  (unsigned)state.trial_count, (unsigned)BOOT_STATE_MAX_TRIALS);
-            return true;
-        }
-        boot_state_mark_trial(&state, info.hdr.pkg_crc, info.hdr.time_stamp, 1U);
-        if (!store_to(sys, &state)) {
-            LOG_E("cannot persist pending firmware trial");
-            return false;
-        }
-        LOG_I("pending firmware detected; trial 1/%u (crc=0x%08X)",
-              (unsigned)BOOT_STATE_MAX_TRIALS, (unsigned)info.hdr.pkg_crc);
+    if (boot_state_same_image(&state, info.hdr.pkg_crc, info.hdr.time_stamp) &&
+        state.mode == BOOT_STATE_TRIAL) {
+        LOG_I("same pending firmware already in trial %u/%u",
+              (unsigned)state.trial_count, (unsigned)BOOT_STATE_MAX_TRIALS);
         return true;
     }
-
-    if (state.mode == BOOT_STATE_CONFIRMED &&
-        boot_state_same_image(&state, info.hdr.pkg_crc, info.hdr.time_stamp))
-        return true;
-    LOG_W("download image has no boot-confirmation marker; skipping trial/rollback (legacy)");
-    boot_state_mark_confirmed_image(&state, info.hdr.pkg_crc, info.hdr.time_stamp);
+    boot_state_mark_trial(&state, info.hdr.pkg_crc, info.hdr.time_stamp, 1U);
     if (!store_to(sys, &state)) {
-        LOG_E("cannot persist legacy image confirmation");
+        LOG_E("cannot persist pending firmware trial");
         return false;
     }
+    LOG_I("pending firmware detected; trial 1/%u (crc=0x%08X)",
+          (unsigned)BOOT_STATE_MAX_TRIALS, (unsigned)info.hdr.pkg_crc);
     return true;
 }

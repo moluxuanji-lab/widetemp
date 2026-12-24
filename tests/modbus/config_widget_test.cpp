@@ -20,6 +20,9 @@ extern "C" {
 #include <QSpinBox>
 #include <QSettings>
 #include <QTimer>
+#include <QPointer>
+#include <functional>
+#include <memory>
 
 #undef NDEBUG
 #include <cassert>
@@ -37,6 +40,28 @@ ConfigStoreResult saveFull(const ConfigStore *c)
         full = *c;
     return fullWriteResult;
 }
+
+void respondToModal(int timeoutMs, std::function<bool(QMessageBox *)> handler)
+{
+    auto clock = std::make_shared<QElapsedTimer>();
+    clock->start();
+    auto *timer = new QTimer;
+    QObject::connect(timer, &QTimer::timeout, timer, [timer, clock, timeoutMs, handler] {
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        if (box && handler(box)) {
+            timer->stop();
+            timer->deleteLater();
+            return;
+        }
+        if (clock->elapsed() >= timeoutMs) {
+            timer->stop();
+            timer->deleteLater();
+            if (box)
+                box->reject();
+        }
+    });
+    timer->start(5);
+}
 }
 
 int main(int argc, char **argv)
@@ -46,6 +71,28 @@ int main(int argc, char **argv)
     qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
     QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication app(argc, argv);
+    // Fail-safe: a modal dialog that is not answered by a test responder must
+    // never block a headless CI runner indefinitely.
+    QTimer modalWatchdog;
+    QElapsedTimer modalAge;
+    QPointer<QWidget> watchedModal;
+    modalWatchdog.setInterval(100);
+    QObject::connect(&modalWatchdog, &QTimer::timeout, &modalWatchdog, [&] {
+        auto *modal = QApplication::activeModalWidget();
+        if (modal != watchedModal) {
+            watchedModal = modal;
+            modalAge.start();
+            return;
+        }
+        if (modal && modalAge.elapsed() > 15000) {
+            watchedModal = nullptr;
+            if (auto *box = qobject_cast<QMessageBox *>(modal))
+                box->reject();
+            else if (auto *dialog = qobject_cast<QDialog *>(modal))
+                dialog->reject();
+        }
+    });
+    modalWatchdog.start();
     {
         using namespace DeviceConfigDraft;
         QTemporaryDir dir;
@@ -156,11 +203,12 @@ int main(int argc, char **argv)
     assert(view.findChild<QSpinBox *>("configField6") == nullptr);
     const auto done = [&] { return QTest::qWaitFor([&] { return read->isEnabled(); }, 2500); };
     const auto select = [](QMessageBox::StandardButton button) {
-        QTimer::singleShot(0, [button] {
-            auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-            assert(box != nullptr);
-            assert(box->button(button) != nullptr);
-            box->button(button)->click();
+        respondToModal(10000, [button](QMessageBox *box) {
+            auto *target = box->button(button);
+            if (!target)
+                return false;
+            target->click();
+            return true;
         });
     };
 
@@ -272,29 +320,17 @@ int main(int argc, char **argv)
     assert(!saveDraft->isEnabled());
 
     // Draft overwrite confirmation: keeping draft preserves edits; accepting overwrites.
-    auto selectAsync = [](QMessageBox::StandardButton button) {
-        auto *timer = new QTimer;
-        QObject::connect(timer, &QTimer::timeout, timer, [timer, button] {
-            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
-                assert(box->button(button) != nullptr);
-                timer->stop();
-                timer->deleteLater();
-                box->button(button)->click();
-            }
-        });
-        timer->start(5);
-    };
     fullReadResult = CONFIG_STORE_OK;
     full.smoke = 300;
     read->click();
     assert(done() && write->isEnabled() && saveDraft->isEnabled());
     smoke->setValue(410);
     full.smoke = 333;
-    selectAsync(QMessageBox::Cancel); // 保留草稿
+    select(QMessageBox::Cancel); // 保留草稿
     read->click();
     assert(done() && smoke->value() == 410);
     assert(status->text().contains(QStringLiteral("保留当前草稿")));
-    selectAsync(QMessageBox::Yes); // 覆盖为设备值
+    select(QMessageBox::Yes); // 覆盖为设备值
     read->click();
     assert(done() && smoke->value() == 333);
 
@@ -342,7 +378,7 @@ int main(int argc, char **argv)
     assert(socketDetachedBeforeModal);
     assert(done() && smoke->value() == 410 && write->isEnabled());
     assert(status->text().contains(QStringLiteral("保留当前草稿")));
-    selectAsync(QMessageBox::Yes);
+    select(QMessageBox::Yes);
     read->click();
     assert(done() && smoke->value() == 350);
 
@@ -361,11 +397,11 @@ int main(int argc, char **argv)
     assert(!smoke->isVisible());
     fullWriteResult = CONFIG_STORE_OK;
     full.smoke = 333;
-    selectAsync(QMessageBox::Cancel);
+    select(QMessageBox::Cancel);
     read->click();
     assert(done() && smoke->value() == 420 && smoke->isVisible());
     assert(status->text().contains(QStringLiteral("保留当前草稿")));
-    selectAsync(QMessageBox::Yes);
+    select(QMessageBox::Yes);
     read->click();
     assert(done() && smoke->value() == 333);
 
@@ -380,19 +416,15 @@ int main(int argc, char **argv)
     assert(done() && write->isEnabled());
     smoke->setValue(310);
     QString writePrompt;
-    QTimer writeConfirm;
-    writeConfirm.setSingleShot(true);
-    QObject::connect(&writeConfirm, &QTimer::timeout, &writeConfirm, [&] {
-        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-        assert(box != nullptr);
+    respondToModal(10000, [&](QMessageBox *box) {
         writePrompt = box->text();
         auto *confirmButton = box->button(QMessageBox::Yes);
         assert(confirmButton != nullptr && confirmButton->text() == QStringLiteral("确认写入"));
         assert(qobject_cast<QPushButton *>(box->button(QMessageBox::Cancel))->isDefault());
         confirmButton->click();
+        return true;
     });
     beforeWrites = fullWrites;
-    writeConfirm.start(0);
     write->click();
     assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 2500));
     assert(fullWrites == beforeWrites + 1);
@@ -403,31 +435,29 @@ int main(int argc, char **argv)
     assert(!writePrompt.contains(QStringLiteral("重启后生效")));
 
     QString restorePrompt;
-    QTimer restoreCancel;
-    restoreCancel.setSingleShot(true);
-    QObject::connect(&restoreCancel, &QTimer::timeout, &restoreCancel, [&] {
-        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-        assert(box != nullptr);
+    respondToModal(10000, [&](QMessageBox *box) {
         restorePrompt = box->text();
-        assert(qobject_cast<QPushButton *>(box->button(QMessageBox::Cancel))->isDefault());
-        box->button(QMessageBox::Cancel)->click();
+        auto *cancel = qobject_cast<QPushButton *>(box->button(QMessageBox::Cancel));
+        if (!cancel)
+            return false;
+        assert(cancel->isDefault());
+        cancel->click();
+        return true;
     });
     beforeWrites = fullWrites;
-    restoreCancel.start(0);
     restore->click();
     assert(fullWrites == beforeWrites && full.node == 'B' && full.cabinet == 2);
     assert(restorePrompt.contains(QStringLiteral("隐藏")));
     assert(restorePrompt.contains(QStringLiteral("立即生效")));
     assert(restorePrompt.contains(QStringLiteral("重启后保留")));
 
-    QTimer restoreConfirm;
-    restoreConfirm.setSingleShot(true);
-    QObject::connect(&restoreConfirm, &QTimer::timeout, &restoreConfirm, [&] {
-        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-        assert(box != nullptr);
-        box->button(QMessageBox::Yes)->click();
+    respondToModal(10000, [](QMessageBox *box) {
+        auto *button = box->button(QMessageBox::Yes);
+        if (!button)
+            return false;
+        button->click();
+        return true;
     });
-    restoreConfirm.start(0);
     restore->click();
     assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 2500));
     assert(fullWrites == beforeWrites + 1);
@@ -462,16 +492,15 @@ int main(int argc, char **argv)
     assert(write->isEnabled() && saveDraft->isEnabled());
     smoke->setValue(445);
     QString hiddenPrompt;
-    QTimer writeLoaded;
-    writeLoaded.setSingleShot(true);
-    QObject::connect(&writeLoaded, &QTimer::timeout, &writeLoaded, [&] {
-        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-        assert(box != nullptr);
+    respondToModal(10000, [&](QMessageBox *box) {
         hiddenPrompt = box->text();
-        box->button(QMessageBox::Yes)->click();
+        auto *button = box->button(QMessageBox::Yes);
+        if (!button)
+            return false;
+        button->click();
+        return true;
     });
     beforeWrites = fullWrites;
-    writeLoaded.start(0);
     write->click();
     assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 2500));
     assert(fullWrites == beforeWrites + 1);

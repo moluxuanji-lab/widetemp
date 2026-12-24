@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "boot_image_check.h"
-#include "boot_state.h"
 
 #include <string.h>
 
@@ -63,29 +62,6 @@ static bool parse_quicklz_header(const uint8_t *block, size_t block_len,
     return true;
 }
 
-static void scan_confirm_marker(const uint8_t *data, size_t len,
-                                size_t *matched, bool *found)
-{
-    static const char marker[] = BOOT_STATE_CONFIRM_MARKER;
-    const size_t marker_len = sizeof(marker) - 1U;
-    size_t i;
-
-    if (*found)
-        return;
-    for (i = 0U; i < len; ++i) {
-        const uint8_t byte = data[i];
-        while (*matched > 0U && byte != (uint8_t)marker[*matched])
-            *matched = 0U;
-        if (byte == (uint8_t)marker[*matched])
-            ++*matched;
-        if (*matched == marker_len) {
-            *found = true;
-            *matched = 0U;
-            return;
-        }
-    }
-}
-
 const char *boot_image_status_str(boot_image_status_t status)
 {
     switch (status) {
@@ -126,8 +102,6 @@ boot_image_status_t boot_image_validate_partition(const struct fal_partition *pa
     uint32_t total_raw = 0U;
     size_t erase_len = 0U;
     size_t pos = 0U;
-    size_t matched = 0U;
-    bool marker_found = false;
 
     if (out != NULL)
         memset(out, 0, sizeof(*out));
@@ -219,7 +193,6 @@ boot_image_status_t boot_image_validate_partition(const struct fal_partition *pa
         }
         total_raw += raw_len;
         raw_crc = boot_ota_crc32_update(raw_crc, boot_image_raw_buf, raw_len);
-        scan_confirm_marker(boot_image_raw_buf, raw_len, &matched, &marker_found);
     }
 
     if (boot_ota_crc32_final(pkg_crc) != info.hdr.pkg_crc) {
@@ -238,7 +211,6 @@ boot_image_status_t boot_image_validate_partition(const struct fal_partition *pa
         result = BOOT_IMAGE_ERR_RAW_CRC;
         goto done;
     }
-    info.has_confirm_marker = marker_found;
 
 done:
     if (result == BOOT_IMAGE_OK && out != NULL)

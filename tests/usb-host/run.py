@@ -90,11 +90,8 @@ with tempfile.TemporaryDirectory() as tmp:
           "-I", str(qboot_inc), "-I", str(quicklz_inc)]),
         ("app_boot_state",
          [HERE.parent / "app-boot-state/app_boot_state_test.c",
-          APP / "applications/boot_state.c",
-          APP / "applications/modbus_uptime_protocol.c",
-          APP / "applications/modbus_detector_telemetry.c"],
-         ["-DBOOT_STATE_HOST_TEST",
-          "-I", str(HERE.parent / "app-boot-state/stub"),
+          APP / "applications/boot_state.c"],
+         ["-I", str(HERE.parent / "app-boot-state/stub"),
           "-I", str(APP / "applications")]),
     )
     for name, sources, extra_flags in builds:

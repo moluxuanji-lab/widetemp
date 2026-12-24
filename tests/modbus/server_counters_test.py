@@ -139,7 +139,6 @@ static int run_case(const char *name, const void *data, size_t n, int fail,
 int main(void)
 {
     const struct modbus_boot_version modern = {1, 1, 0};
-    const struct modbus_boot_version legacy = {1, 0, 0};
     const uint8_t good[3][12] = {
         {0,1,0,0,0,6,1,3,0,0x42,0,2},  /* uptime */
         {0,2,0,0,0,6,1,3,3,0x10,0,1},  /* restart/UART capability read */
@@ -165,19 +164,11 @@ int main(void)
     failed += run_case("counter wraps", good[1], 12, 0, UINT32_MAX, 1, modern, 1, 1,
                        0, 0, 1, 0, 0, UINT32_MAX, 3, -1);
 
-    /* 0x0311 capability and write dispatch on supported and legacy bootloaders. */
-    failed += run_case("factory capability modern", factory_read, 12, 0, 0, 1,
+    /* 0x0311 capability and write dispatch on the maintenance socket. */
+    failed += run_case("factory capability", factory_read, 12, 0, 0, 1,
                        modern, 1, 1, 1, 0, 1, 0, 0, UINT32_MAX, 3, -1);
-    failed += run_case("factory capability old", factory_read, 12, 0, 0, 1,
-                       legacy, 1, 1, 1, 1, 1, 0, 0, UINT32_MAX, 0x83, 2);
-    failed += run_case("factory capability invalid header", factory_read, 12, 0, 0, 1,
-                       modern, 0, 1, 1, 1, 1, 0, 0, UINT32_MAX, 0x83, 2);
-    failed += run_case("factory write modern", factory_write, 12, 0, 0, 1,
+    failed += run_case("factory write", factory_write, 12, 0, 0, 1,
                        modern, 1, 1, 1, 0, 1, 1, 1, UINT32_MAX, 6, -1);
-    failed += run_case("factory write old", factory_write, 12, 0, 0, 1,
-                       legacy, 1, 1, 1, 1, 1, 0, 0, UINT32_MAX, 0x86, 2);
-    failed += run_case("factory write invalid header", factory_write, 12, 0, 0, 1,
-                       modern, 0, 1, 1, 1, 1, 0, 0, UINT32_MAX, 0x86, 2);
     failed += run_case("factory write bad value", factory_bad_value, 12, 0, 0, 1,
                        modern, 1, 1, 1, 1, 1, 0, 0, UINT32_MAX, 0x86, 3);
     failed += run_case("factory write persistence fail", factory_write, 12, 0, 0, 1,

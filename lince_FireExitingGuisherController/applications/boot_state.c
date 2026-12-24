@@ -4,27 +4,15 @@
 #include <string.h>
 #include "config.h"
 #include "boot_state.h"
-#include "modbus_uptime_protocol.h"
 
 #define DBG_TAG "bootstate"
 #define DBG_LVL DBG_INFO
 #include <rtdbg.h>
 
 #define BOOT_STATE_WRITE_ATTEMPTS 2U
-#ifdef BOOT_STATE_HOST_TEST
-extern const uint8_t *boot_state_host_flash;
-#define BOOT_STATE_FLASH_BASE boot_state_host_flash
-#else
-#define BOOT_STATE_FLASH_BASE ((const uint8_t *)(uintptr_t)0x08000000u)
-#endif
-#define BOOT_STATE_FLASH_SIZE 0x00020000u
 
 static struct rt_mutex boot_state_lock;
 static bool boot_state_lock_ready;
-
-/* Keep the confirmation marker in the raw image for the bootloader. */
-const char boot_state_confirm_marker[] = BOOT_STATE_CONFIRM_MARKER;
-static const char *volatile boot_state_marker_keep;
 
 static bool boot_state_partition(const struct fal_partition **out)
 {
@@ -53,7 +41,29 @@ static bool load_state(const struct fal_partition *part, BootState *state, int *
     BootState first, second;
     const bool ok_first = read_slot(part, 0U, &first);
     const bool ok_second = read_slot(part, 1U, &second);
-    return boot_state_select_slot(&first, ok_first, &second, ok_second, state, slot);
+    if (ok_first && ok_second) {
+        if (boot_state_generation_newer(second.generation, first.generation)) {
+            *state = second;
+            if (slot) *slot = 1;
+        } else {
+            *state = first;
+            if (slot) *slot = 0;
+        }
+        return true;
+    }
+    if (ok_first) {
+        *state = first;
+        if (slot) *slot = 0;
+        return true;
+    }
+    if (ok_second) {
+        *state = second;
+        if (slot) *slot = 1;
+        return true;
+    }
+    boot_state_default(state);
+    if (slot) *slot = -1;
+    return false;
 }
 
 static bool write_slot(const struct fal_partition *part, unsigned slot,
@@ -82,7 +92,9 @@ static bool store_state(const struct fal_partition *part, BootState *state)
     uint8_t record[BOOT_STATE_RECORD_SIZE];
     unsigned attempt;
 
-    state->generation = boot_state_next_generation(has_current, current.generation);
+    const uint32_t next_generation =
+        has_current ? (current.generation == UINT32_MAX ? 1U : current.generation + 1U) : 1U;
+    state->generation = next_generation;
     boot_state_encode(record, state);
     for (attempt = 0U; attempt < BOOT_STATE_WRITE_ATTEMPTS; ++attempt) {
         if (write_slot(part, primary_slot, record))
@@ -113,14 +125,16 @@ static void unlock_state(void)
     rt_mutex_release(&boot_state_lock);
 }
 
-static bool bootloader_supports_boot_state(void)
+bool boot_state_read(BootState *out)
 {
-    struct modbus_boot_version version;
-    if (!modbus_read_boot_version(BOOT_STATE_FLASH_BASE, BOOT_STATE_FLASH_SIZE, &version))
+    const struct fal_partition *part;
+    if (out == RT_NULL || !lock_state())
         return false;
-    return modbus_boot_version_at_least(&version,
-        BOOT_STATE_MIN_BOOTLOADER_MAJOR, BOOT_STATE_MIN_BOOTLOADER_MINOR,
-        BOOT_STATE_MIN_BOOTLOADER_PATCH) != 0;
+    const bool result = boot_state_partition(&part) && load_state(part, out, NULL);
+    if (!result)
+        boot_state_default(out);
+    unlock_state();
+    return result;
 }
 
 bool boot_state_confirm(void)
@@ -136,22 +150,7 @@ bool boot_state_confirm(void)
     }
     const bool has_state = load_state(part, &state, NULL);
     if (has_state && state.mode == BOOT_STATE_FACTORY_RESTORE) {
-        if (bootloader_supports_boot_state()) {
-            /* A bootloader that supports boot_state may have retained this
-             * request after a transient I/O failure; leave it for retry. */
-            LOG_W("factory restore pending; skipping application confirmation");
-            unlock_state();
-            return true;
-        }
-        /* A bootloader without boot_state support ignores this record; clear
-         * it so a later bootloader upgrade cannot unexpectedly restore factory. */
-        LOG_W("stale factory restore request from unsupported bootloader; clearing");
-        boot_state_mark_confirmed(&state);
-        result = store_state(part, &state);
-        if (result)
-            LOG_I("application confirmed (generation %u)", (unsigned)state.generation);
-        else
-            LOG_E("application confirmation write failed");
+        LOG_W("boot confirmation skipped: factory restore pending");
     } else if (has_state && state.mode == BOOT_STATE_CONFIRMED) {
         result = true;
     } else {
@@ -204,9 +203,6 @@ static void boot_confirm_thread_entry(void *parameter)
 
 static int boot_state_init(void)
 {
-    boot_state_marker_keep = boot_state_confirm_marker;
-    if (boot_state_marker_keep[0] == '\0')
-        return -RT_ERROR;
     if (!boot_state_lock_ready) {
         if (rt_mutex_init(&boot_state_lock, "bst", RT_IPC_FLAG_PRIO) != RT_EOK) {
             LOG_E("boot state mutex initialization failed");

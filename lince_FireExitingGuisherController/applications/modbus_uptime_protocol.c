@@ -116,18 +116,6 @@ int modbus_read_boot_version(const uint8_t *flash, size_t size,
     return 1;
 }
 
-int modbus_boot_version_at_least(const struct modbus_boot_version *version,
-                                 uint16_t major, uint16_t minor, uint16_t patch)
-{
-    if (version == NULL)
-        return 0;
-    if (version->major != major)
-        return version->major > major;
-    if (version->minor != minor)
-        return version->minor > minor;
-    return version->patch >= patch;
-}
-
 static int contains_detector_range(uint16_t start, uint16_t count)
 {
     unsigned end = MODBUS_DETECTOR_ADDRESS + MODBUS_DETECTOR_REGISTERS;

@@ -24,15 +24,13 @@ typedef enum {
 typedef struct {
     boot_rbl_header_t hdr;
     size_t total_size;
-    bool has_confirm_marker;
 } boot_image_info_t;
 
 const char *boot_image_status_str(boot_image_status_t status);
 
 /*
  * Fully validates a QuickLZ-compressed RBL image stored at offset 0 of a
- * partition: header, package CRC, per-block decompression, raw size/CRC, and
- * the presence of the boot-confirmation marker in the decompressed raw image.
+ * partition: header, package CRC, per-block decompression, raw size/CRC.
  * IO errors are reported separately so callers can preserve restore requests.
  */
 boot_image_status_t boot_image_validate_partition(const struct fal_partition *part,

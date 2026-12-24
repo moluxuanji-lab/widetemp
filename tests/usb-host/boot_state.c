@@ -169,7 +169,7 @@ static uint8_t build_raw_buf[RAW_IMAGE_SIZE];
 static uint8_t build_comp_buf[COMP_BUF_SIZE];
 
 static image_meta_t build_rbl_image(uint8_t *dst, uint32_t seed, uint32_t timestamp,
-                                    bool marker, unsigned flags)
+                                    unsigned flags)
 {
     image_meta_t meta;
     static qlz_state_compress compress_state;
@@ -178,11 +178,6 @@ static image_meta_t build_rbl_image(uint8_t *dst, uint32_t seed, uint32_t timest
 
     for (size_t i = 0U; i < RAW_IMAGE_SIZE; ++i)
         build_raw_buf[i] = (uint8_t)((seed * 17U + i * 3U + (i >> 5)) & 0x7FU);
-    if (marker) {
-        /* Deliberately cross the 4096-byte QuickLZ block boundary. */
-        static const char marker_text[] = BOOT_STATE_CONFIRM_MARKER;
-        memcpy(build_raw_buf + 4088U, marker_text, sizeof(marker_text) - 1U);
-    }
 
     memset(&compress_state, 0, sizeof(compress_state));
     while (offset < RAW_IMAGE_SIZE) {
@@ -227,16 +222,16 @@ static image_meta_t build_rbl_image(uint8_t *dst, uint32_t seed, uint32_t timest
     return meta;
 }
 
-static image_meta_t put_download(uint32_t seed, uint32_t timestamp, bool marker, unsigned flags)
+static image_meta_t put_download(uint32_t seed, uint32_t timestamp, unsigned flags)
 {
     memset(download_mem, 0xFF, sizeof(download_mem));
-    return build_rbl_image(download_mem, seed, timestamp, marker, flags);
+    return build_rbl_image(download_mem, seed, timestamp, flags);
 }
 
-static image_meta_t put_factory(uint32_t seed, uint32_t timestamp, bool marker, unsigned flags)
+static image_meta_t put_factory(uint32_t seed, uint32_t timestamp, unsigned flags)
 {
     memset(factory_mem, 0xFF, sizeof(factory_mem));
-    return build_rbl_image(factory_mem, seed, timestamp, marker, flags);
+    return build_rbl_image(factory_mem, seed, timestamp, flags);
 }
 
 static void reset_all(void)
@@ -267,11 +262,10 @@ static bool release_sign_set(const struct fal_partition *part, const image_meta_
            mem[offset + 2] == 0x55 && mem[offset + 3] == 0x55;
 }
 
-static void test_codec_and_shared_helpers(void)
+static void test_codec(void)
 {
-    BootState state, decoded, first, second, selected;
+    BootState state, decoded;
     uint8_t record[BOOT_STATE_RECORD_SIZE];
-    int slot = 99;
 
     boot_state_default(&state);
     assert(state.mode == BOOT_STATE_CONFIRMED);
@@ -287,26 +281,6 @@ static void test_codec_and_shared_helpers(void)
     assert(!boot_state_decode(record, sizeof(record), &decoded));
     assert(boot_state_generation_newer(2U, 1U));
     assert(!boot_state_generation_newer(1U, 2U));
-
-    boot_state_default(&first);
-    boot_state_default(&second);
-    first.generation = 5U;
-    second.generation = 6U;
-    assert(boot_state_select_slot(&first, true, &second, true, &selected, &slot));
-    assert(slot == 1 && selected.generation == 6U);
-    assert(boot_state_select_slot(&first, true, &second, false, &selected, &slot));
-    assert(slot == 0 && selected.generation == 5U);
-    assert(boot_state_select_slot(&first, false, &second, true, &selected, &slot));
-    assert(slot == 1 && selected.generation == 6U);
-    assert(!boot_state_select_slot(&first, false, &second, false, &selected, &slot));
-    assert(slot == -1 && selected.mode == BOOT_STATE_CONFIRMED);
-    assert(boot_state_next_generation(false, 0U) == 1U);
-    assert(boot_state_next_generation(true, 7U) == 8U);
-    assert(boot_state_next_generation(true, UINT32_MAX) == 1U);
-
-    boot_state_mark_confirmed_image(&state, 0xAABBCCDDU, 123U);
-    assert(state.mode == BOOT_STATE_CONFIRMED && state.trial_count == 0U &&
-           state.image_crc == 0xAABBCCDDU && state.image_timestamp == 123U);
 }
 
 static void test_pending_and_same_image(void)
@@ -316,7 +290,7 @@ static void test_pending_and_same_image(void)
     uint32_t generation;
 
     reset_all();
-    meta = put_download(3U, 100U, true, 0U);
+    meta = put_download(3U, 100U, 0U);
     assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
     assert(boot_state_note_download());
     assert(boot_state_load(&state));
@@ -335,47 +309,19 @@ static void test_pending_and_same_image(void)
     assert(boot_state_load(&state) && state.mode == BOOT_STATE_CONFIRMED);
 }
 
-static void test_legacy_image_skips_trial(void)
-{
-    BootState state;
-    image_meta_t meta;
-    uint32_t generation;
-
-    reset_all();
-    meta = put_download(4U, 200U, false, 0U);
-    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
-    assert(boot_state_note_download());
-    assert(boot_state_load(&state));
-    assert(state.mode == BOOT_STATE_CONFIRMED && state.trial_count == 0U &&
-           state.image_timestamp == 200U && state.image_crc == meta.pkg_crc);
-    generation = state.generation;
-    assert(boot_state_note_download());
-    assert(boot_state_load(&state) && state.generation == generation);
-
-    /* Replacing an armed trial with a legacy image must stop trial counting. */
-    reset_all();
-    put_download(5U, 201U, true, 0U);
-    assert(boot_state_note_download());
-    assert(boot_state_load(&state) && state.mode == BOOT_STATE_TRIAL);
-    put_download(6U, 202U, false, 0U);
-    assert(boot_state_note_download());
-    assert(boot_state_load(&state) && state.mode == BOOT_STATE_CONFIRMED &&
-           state.image_timestamp == 202U);
-}
-
 static void test_invalid_download_not_armed(void)
 {
     BootState state;
     image_meta_t meta;
 
     reset_all();
-    meta = put_download(7U, 300U, true, RBL_FLAG_CORRUPT_PKG_CRC);
+    meta = put_download(7U, 300U, RBL_FLAG_CORRUPT_PKG_CRC);
     assert(boot_state_note_download());
     assert(!boot_state_load(&state));
     assert(system_mem[0] == 0xFF && system_mem[BOOT_STATE_SLOT_SIZE] == 0xFF);
 
     reset_all();
-    meta = put_download(8U, 301U, true, RBL_FLAG_CORRUPT_RAW_CRC);
+    meta = put_download(8U, 301U, RBL_FLAG_CORRUPT_RAW_CRC);
     (void)meta;
     assert(boot_state_note_download());
     assert(!boot_state_load(&state));
@@ -383,7 +329,7 @@ static void test_invalid_download_not_armed(void)
     /* Header valid, compressed payload damaged, package CRC recomputed so the
        raw/decompress check must be what rejects it. */
     reset_all();
-    meta = put_download(9U, 302U, true, 0U);
+    meta = put_download(9U, 302U, 0U);
     download_mem[BOOT_RBL_HEADER_SIZE + 12U] ^= 0x5AU;
     write_le32(download_mem + 76,
                boot_ota_crc32(download_mem + BOOT_RBL_HEADER_SIZE, meta.pkg_size));
@@ -404,8 +350,8 @@ static void test_trials_and_rollback(void)
     image_meta_t factory;
 
     reset_all();
-    factory = put_factory(11U, 777U, true, 0U);
-    put_download(12U, 400U, true, 0U);
+    factory = put_factory(11U, 777U, 0U);
+    put_download(12U, 400U, 0U);
     assert(boot_state_note_download());
     assert(boot_state_load(&state) && state.trial_count == 1U);
 
@@ -422,36 +368,24 @@ static void test_trials_and_rollback(void)
     assert(memcmp(download_mem, factory_mem, factory.total_size) == 0);
     assert(!release_sign_set(&download_part, &factory));
 
-    /* Legacy factory rollback restores directly to CONFIRMED, never trial. */
-    reset_all();
-    factory = put_factory(13U, 778U, false, 0U);
-    put_download(14U, 401U, true, 0U);
-    assert(boot_state_note_download());
-    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL); /* 2 */
-    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL); /* 3 */
-    assert(boot_state_prepare_boot() == BOOT_PREPARE_RESTORE_QUEUED);
-    assert(boot_state_load(&state) && state.mode == BOOT_STATE_CONFIRMED &&
-           state.trial_count == 0U && state.image_timestamp == 778U &&
-           state.image_crc == factory.pkg_crc);
-    assert(memcmp(download_mem, factory_mem, factory.total_size) == 0);
+
 }
 
-static void test_trial3_new_download_and_loop_guard(void)
+static void test_trial3_new_download(void)
 {
     BootState state;
     image_meta_t newer;
-    size_t generation;
 
     reset_all();
-    put_factory(21U, 900U, true, 0U);
-    put_download(22U, 500U, true, 0U);
+    put_factory(21U, 900U, 0U);
+    put_download(22U, 500U, 0U);
     assert(boot_state_note_download());
     assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL); /* 2 */
     assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL); /* 3 */
     assert(boot_state_load(&state) && state.trial_count == 3U);
 
     /* New valid pending image must not be overwritten by factory rollback. */
-    newer = put_download(23U, 501U, true, 0U);
+    newer = put_download(23U, 501U, 0U);
     assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
     assert(boot_state_load(&state) && state.mode == BOOT_STATE_TRIAL &&
            state.trial_count == 3U && state.image_timestamp == 500U);
@@ -465,20 +399,7 @@ static void test_trial3_new_download_and_loop_guard(void)
     assert(boot_state_load(&state) && state.trial_count == 1U &&
            state.image_timestamp == 501U && state.image_crc == newer.pkg_crc);
 
-    /* Factory containing the same unconfirmed image must not loop copying. */
-    reset_all();
-    (void)put_factory(24U, 600U, true, 0U);
-    put_download(24U, 600U, true, 0U);
-    assert(boot_state_note_download());
-    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL); /* 2 */
-    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL); /* 3 */
-    assert(boot_state_load(&state) && state.trial_count == 3U);
-    generation = state.generation;
-    memset(download_mem + 64U, 0x5A, 64U); /* marker that copy must not happen */
-    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
-    assert(download_mem[64] == 0x5A);
-    assert(boot_state_load(&state) && state.trial_count == 3U &&
-           state.generation == generation);
+
 }
 
 static void test_explicit_restore_and_errors(void)
@@ -487,9 +408,9 @@ static void test_explicit_restore_and_errors(void)
     image_meta_t factory;
     boot_image_info_t info;
 
-    /* Marker factory restore queues trial 1. */
+    /* Valid factory restore queues trial 1. */
     reset_all();
-    factory = put_factory(31U, 901U, true, 0U);
+    factory = put_factory(31U, 901U, 0U);
     boot_state_default(&state);
     boot_state_mark_restore(&state);
     assert(boot_state_store(&state));
@@ -499,19 +420,9 @@ static void test_explicit_restore_and_errors(void)
            state.image_crc == factory.pkg_crc);
     assert(memcmp(download_mem, factory_mem, factory.total_size) == 0);
 
-    /* Legacy marker-less factory restores to CONFIRMED. */
-    reset_all();
-    factory = put_factory(32U, 902U, false, 0U);
-    boot_state_default(&state);
-    boot_state_mark_restore(&state);
-    assert(boot_state_store(&state));
-    assert(boot_state_prepare_boot() == BOOT_PREPARE_RESTORE_QUEUED);
-    assert(boot_state_load(&state) && state.mode == BOOT_STATE_CONFIRMED &&
-           state.image_timestamp == 902U && state.image_crc == factory.pkg_crc);
-
     /* Invalid header/package CRC clears the request and leaves download intact. */
     reset_all();
-    put_factory(33U, 903U, true, RBL_FLAG_CORRUPT_PKG_CRC);
+    put_factory(33U, 903U, RBL_FLAG_CORRUPT_PKG_CRC);
     memset(download_mem, 0x3C, sizeof(download_mem));
     boot_state_default(&state);
     boot_state_mark_restore(&state);
@@ -522,7 +433,7 @@ static void test_explicit_restore_and_errors(void)
 
     /* Package CRC valid but raw CRC/decompression invalid is rejected too. */
     reset_all();
-    put_factory(34U, 904U, true, RBL_FLAG_CORRUPT_RAW_CRC);
+    put_factory(34U, 904U, RBL_FLAG_CORRUPT_RAW_CRC);
     memset(download_mem, 0x3D, sizeof(download_mem));
     boot_state_default(&state);
     boot_state_mark_restore(&state);
@@ -533,7 +444,7 @@ static void test_explicit_restore_and_errors(void)
 
     /* Explicit factory->len precheck rejects a short factory partition. */
     reset_all();
-    factory = put_factory(35U, 905U, true, 0U);
+    factory = put_factory(35U, 905U, 0U);
     factory_part.len = factory.total_size - 1U;
     assert(boot_image_validate_partition(&factory_part, app_part.len,
                                          TEST_PROD_CODE, &info) != BOOT_IMAGE_OK);
@@ -548,7 +459,7 @@ static void test_explicit_restore_and_errors(void)
 
     /* Transient factory read failure preserves the restore request. */
     reset_all();
-    put_factory(36U, 906U, true, 0U);
+    put_factory(36U, 906U, 0U);
     memset(download_mem, 0x3F, sizeof(download_mem));
     boot_state_default(&state);
     boot_state_mark_restore(&state);
@@ -567,13 +478,13 @@ static void test_explicit_restore_and_errors(void)
     assert(boot_state_prepare_boot() == BOOT_PREPARE_RESTORE_QUEUED);
 }
 
-static void test_rollback_failure_and_loop_guard(void)
+static void test_rollback_failure(void)
 {
     BootState state;
 
     reset_all();
-    put_factory(41U, 1000U, true, RBL_FLAG_CORRUPT_RAW_CRC);
-    put_download(42U, 700U, true, 0U);
+    put_factory(41U, 1000U, RBL_FLAG_CORRUPT_RAW_CRC);
+    put_download(42U, 700U, 0U);
     assert(boot_state_note_download());
     assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL); /* 2 */
     assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL); /* 3 */
@@ -585,8 +496,8 @@ static void test_rollback_failure_and_loop_guard(void)
 
     /* A transient factory read I/O error also preserves trial state for retry. */
     reset_all();
-    put_factory(43U, 1001U, true, 0U);
-    put_download(44U, 701U, true, 0U);
+    put_factory(43U, 1001U, 0U);
+    put_download(44U, 701U, 0U);
     assert(boot_state_note_download());
     assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL); /* 2 */
     assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL); /* 3 */
@@ -606,7 +517,9 @@ static void test_store_retry_fallback_and_failures(void)
 
     reset_all();
     boot_state_default(&state);
-    boot_state_mark_confirmed_image(&state, 1U, 1U);
+    boot_state_mark_confirmed(&state);
+    state.image_crc = 1U;
+    state.image_timestamp = 1U;
     assert(boot_state_store(&state));
     first_generation = state.generation;
 
@@ -642,7 +555,7 @@ static void test_store_retry_fallback_and_failures(void)
 
     /* note_download must fail closed when trial state cannot be stored. */
     reset_all();
-    put_download(51U, 1100U, true, 0U);
+    put_download(51U, 1100U, 0U);
     arm_fault(FAL_FAULT_ERASE, &system_part, -1);
     assert(!boot_state_note_download());
     reset_faults();
@@ -650,7 +563,7 @@ static void test_store_retry_fallback_and_failures(void)
 
     /* prepare_boot trial increment must fail closed on persistence failure. */
     reset_all();
-    put_download(52U, 1101U, true, 0U);
+    put_download(52U, 1101U, 0U);
     assert(boot_state_note_download());
     assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL); /* 2 */
     assert(boot_state_load(&loaded) && loaded.trial_count == 2U);
@@ -661,7 +574,7 @@ static void test_store_retry_fallback_and_failures(void)
 
     /* Restore queued state persistence failure is fail-closed too. */
     reset_all();
-    factory = put_factory(53U, 1102U, true, 0U);
+    factory = put_factory(53U, 1102U, 0U);
     (void)factory;
     boot_state_default(&state);
     boot_state_mark_restore(&state);
@@ -690,14 +603,13 @@ static void test_corrupt_newest_slot_falls_back(void)
 
 int main(void)
 {
-    test_codec_and_shared_helpers();
+    test_codec();
     test_pending_and_same_image();
-    test_legacy_image_skips_trial();
     test_invalid_download_not_armed();
     test_trials_and_rollback();
-    test_trial3_new_download_and_loop_guard();
+    test_trial3_new_download();
     test_explicit_restore_and_errors();
-    test_rollback_failure_and_loop_guard();
+    test_rollback_failure();
     test_store_retry_fallback_and_failures();
     test_corrupt_newest_slot_falls_back();
     puts("boot_state passed");

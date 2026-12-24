@@ -128,10 +128,6 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
             !read_exact(fd, request + MODBUS_TCP_HEADER_SIZE, length - MODBUS_TCP_HEADER_SIZE))
             return;
         if (maintenance) {
-            const bool factory_supported = boot_version_valid &&
-                modbus_boot_version_at_least(&boot_version,
-                    BOOT_STATE_MIN_BOOTLOADER_MAJOR, BOOT_STATE_MIN_BOOTLOADER_MINOR,
-                    BOOT_STATE_MIN_BOOTLOADER_PATCH);
             int restart;
             reply_length = wd_restart_reply(request, length, response, &restart);
             if (reply_length != 0) {
@@ -149,7 +145,7 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
             }
             int factory_restore;
             reply_length = wd_factory_restore_reply(request, length, response,
-                factory_supported, boot_state_request_factory_restore, &factory_restore);
+                boot_state_request_factory_restore, &factory_restore);
             if (reply_length != 0) {
                 bool sent;
                 ++counters->accepted_requests;
@@ -228,16 +224,6 @@ static int modbus_uptime_start(void)
     rt_thread_t worker;
     boot_version_valid = modbus_read_boot_version(
         (const uint8_t *)(uintptr_t)0x08000000u, 0x00020000u, &boot_version);
-    if (!boot_version_valid ||
-        !modbus_boot_version_at_least(&boot_version,
-            BOOT_STATE_MIN_BOOTLOADER_MAJOR, BOOT_STATE_MIN_BOOTLOADER_MINOR,
-            BOOT_STATE_MIN_BOOTLOADER_PATCH)) {
-        rt_kprintf("Bootloader version %s; OTA rollback and factory restore require >= v%u.%u.%u\n",
-                   boot_version_valid ? "below minimum" : "unavailable",
-                   (unsigned)BOOT_STATE_MIN_BOOTLOADER_MAJOR,
-                   (unsigned)BOOT_STATE_MIN_BOOTLOADER_MINOR,
-                   (unsigned)BOOT_STATE_MIN_BOOTLOADER_PATCH);
-    }
     last_tick = rt_tick_get();
     elapsed_ticks = last_tick;
     rt_timer_init(&uptime_timer, "mbtime", uptime_sample, RT_NULL, RT_TICK_PER_SECOND,

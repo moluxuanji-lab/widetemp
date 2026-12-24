@@ -12,13 +12,10 @@
 /* Returns true only when the pending restore state was persisted. */
 typedef bool (*ModbusFactoryRestoreRequest)(void);
 
-/* FC03 0x0311 qty 1 reports capability value 1 when the installed bootloader
- * supports boot-state restore. FC06 0x0311 value 1 persists the bootloader
- * restore request and sets reset. When unsupported, the register behaves as
- * unimplemented (exception 02) and FC06 never writes the state. */
+/* FC03 0x0311 qty 1 reports capability value 1.
+ * FC06 0x0311 value 1 persists the bootloader restore request and sets reset. */
 static inline size_t wd_factory_restore_reply(const uint8_t *request, size_t len,
                                               uint8_t response[13],
-                                              bool supported,
                                               ModbusFactoryRestoreRequest request_restore,
                                               int *reset)
 {
@@ -35,13 +32,6 @@ static inline size_t wd_factory_restore_reply(const uint8_t *request, size_t len
     for (i = 0; i < 7; ++i)
         response[i] = request[i];
     response[7] = request[7];
-
-    if (!supported) {
-        response[5] = 3;
-        response[7] |= 0x80;
-        response[8] = 0x02;
-        return 9;
-    }
 
     if (request[10] == 0 && request[11] == 1) {
         if (request[7] == 3) {

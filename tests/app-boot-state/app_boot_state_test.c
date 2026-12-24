@@ -9,11 +9,8 @@
 #include "config.h"
 
 #define SYSTEM_SIZE (1024U * 1024U)
-#define HOST_FLASH_SIZE 0x00020000U
 
 static uint8_t system_mem[SYSTEM_SIZE];
-static uint8_t host_flash[HOST_FLASH_SIZE];
-const uint8_t *boot_state_host_flash = host_flash;
 static const struct fal_partition system_part = { "system", SYSTEM_SIZE };
 
 static int fault_op = -1;
@@ -86,19 +83,9 @@ void rt_thread_mdelay(uint32_t ms)
         delay_hook(ms);
 }
 
-static void set_boot_version(const char *version)
-{
-    static const uint8_t anchor[] = {0x56, 0x42, 0x54, 0x57, 0x37, 0x1c, 0xa0, 0xd4,
-                                     0x00, 0x02, 0x00, 0x08};
-    memset(host_flash, 0, sizeof(host_flash));
-    memcpy(host_flash + 392U, anchor, sizeof(anchor));
-    snprintf((char *)host_flash + 512U, 40U, "WTBOOT1:%s", version);
-}
-
 static void reset_env(void)
 {
     memset(system_mem, 0xFF, sizeof(system_mem));
-    set_boot_version("v1.1.0 2026.12.24");
     fault_op = -1;
     fault_slot = -1;
     fault_remaining = 0;
@@ -161,10 +148,23 @@ int fal_partition_erase(const struct fal_partition *part, uint32_t addr, size_t 
 static bool read_current_state(BootState *out)
 {
     BootState first, second;
-    bool ok_first = boot_state_decode(system_mem, BOOT_STATE_RECORD_SIZE, &first);
-    bool ok_second = boot_state_decode(system_mem + BOOT_STATE_SLOT_SIZE,
-                                       BOOT_STATE_RECORD_SIZE, &second);
-    return boot_state_select_slot(&first, ok_first, &second, ok_second, out, NULL);
+    const bool ok_first = boot_state_decode(system_mem, BOOT_STATE_RECORD_SIZE, &first);
+    const bool ok_second = boot_state_decode(system_mem + BOOT_STATE_SLOT_SIZE,
+                                             BOOT_STATE_RECORD_SIZE, &second);
+    if (ok_first && ok_second) {
+        *out = boot_state_generation_newer(second.generation, first.generation) ? second : first;
+        return true;
+    }
+    if (ok_first) {
+        *out = first;
+        return true;
+    }
+    if (ok_second) {
+        *out = second;
+        return true;
+    }
+    boot_state_default(out);
+    return false;
 }
 
 static void seed_slot(unsigned slot, const BootState *state)
@@ -175,16 +175,14 @@ static void seed_slot(unsigned slot, const BootState *state)
     memcpy(system_mem + slot * BOOT_STATE_SLOT_SIZE, record, sizeof(record));
 }
 
-extern const char boot_state_confirm_marker[];
 extern int (*boot_state_init_env_export_ref)(void);
 extern int (*boot_state_confirm_start_app_export_ref)(void);
 
-static void test_marker_and_confirm_flow(void)
+static void test_confirm_flow(void)
 {
     BootState state;
 
     reset_env();
-    assert(strcmp(boot_state_confirm_marker, BOOT_STATE_CONFIRM_MARKER) == 0);
     assert(boot_state_init_env_export_ref() == RT_EOK);
     assert(boot_state_confirm());
     assert(read_current_state(&state));
@@ -202,23 +200,15 @@ static void test_marker_and_confirm_flow(void)
     assert(state.mode == BOOT_STATE_FACTORY_RESTORE && state.trial_count == 0U);
     uint32_t restore_gen = state.generation;
 
-    /* A supporting bootloader may have retained the request after I/O failure:
-     * the app must leave it intact and must not confirm over it. */
+    /* Pending factory restore is left for the bootloader; the app skips confirm. */
     {
         int writes = write_calls;
-        assert(boot_state_confirm());
+        assert(!boot_state_confirm());
         assert(write_calls == writes);
         assert(read_current_state(&state));
         assert(state.mode == BOOT_STATE_FACTORY_RESTORE &&
                state.generation == restore_gen);
     }
-
-    /* A stale FACTORY_RESTORE left by an old bootloader is cleared on confirm. */
-    set_boot_version("v1.00 2025.04.28");
-    assert(boot_state_confirm());
-    assert(read_current_state(&state));
-    assert(state.mode == BOOT_STATE_CONFIRMED && state.generation == restore_gen + 1U);
-    set_boot_version("v1.1.0 2026.12.24");
 
     /* Trial state is confirmed by the application. */
     reset_env();
@@ -258,13 +248,17 @@ static void test_confirm_retry_fallback_and_errors(void)
     assert(state.mode == BOOT_STATE_FACTORY_RESTORE && state.generation == 2U);
 
     /* Both slots failing leaves state untouched and reports failure. */
-    set_boot_version("v1.00 2025.04.28");
+    reset_env();
+    boot_state_default(&state);
+    boot_state_mark_trial(&state, 0x1234U, 55U, 1U);
+    state.generation = 4U;
+    seed_slot(0U, &state);
     fault_op = 2;
     fault_slot = -1;
     fault_remaining = -1;
     assert(!boot_state_confirm());
     assert(read_current_state(&state));
-    assert(state.mode == BOOT_STATE_FACTORY_RESTORE && state.generation == 2U);
+    assert(state.mode == BOOT_STATE_TRIAL && state.generation == 4U);
     fault_remaining = 0;
 
     /* Lock failure fails closed without touching storage. */
@@ -309,7 +303,9 @@ static void test_corrupt_newest_slot_falls_back(void)
 
     reset_env();
     boot_state_default(&older);
-    boot_state_mark_confirmed_image(&older, 1U, 1U);
+    boot_state_mark_confirmed(&older);
+    older.image_crc = 1U;
+    older.image_timestamp = 1U;
     older.generation = 3U;
     seed_slot(0U, &older);
     boot_state_default(&state);
@@ -326,7 +322,7 @@ static void test_corrupt_newest_slot_falls_back(void)
 
 int main(void)
 {
-    test_marker_and_confirm_flow();
+    test_confirm_flow();
     test_confirm_retry_fallback_and_errors();
     test_thread_retry_loop();
     test_corrupt_newest_slot_falls_back();

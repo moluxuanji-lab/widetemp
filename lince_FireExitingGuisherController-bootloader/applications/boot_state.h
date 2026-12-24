@@ -27,10 +27,9 @@ boot_prepare_result_t boot_state_prepare_boot(void);
  */
 bool boot_state_note_download(void);
 
-#ifdef BOOT_STATE_HOST_TEST
-/* Lower-level helpers exposed only for host tests. */
+/* Lower-level helpers exposed for host tests. */
 bool boot_state_load(BootState *out);
 bool boot_state_store(BootState *state);
-#endif
+bool boot_state_restore_factory(void);
 
 #endif /* WIDETEMP_BOOTLOADER_BOOT_STATE_H */
