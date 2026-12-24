@@ -375,7 +375,7 @@ void ModbusUptimeWidget::startConnection()
     // One budget per click, including retry waits and the first valid read.
     m_startupDeadline.start(StartupWindowMs);
     m_probeSupported = true;
-    m_factoryProbeSupported = true;
+    m_factoryProbeRejected = false;
     m_factoryCapable = false;
     m_retryIndex = 0;
     m_connectButton->setEnabled(false);
@@ -385,6 +385,7 @@ void ModbusUptimeWidget::startConnection()
 
 void ModbusUptimeWidget::connectSocket()
 {
+    m_factoryProbeSupported = !m_factoryProbeRejected;
     m_connectionState = ConnectionState::Connecting;
     refreshMaintenanceTarget();
     m_state->setText(m_hadConnection ? tr("正在重连，数据失效")
@@ -409,7 +410,7 @@ void ModbusUptimeWidget::handleConnectionLoss(const QString &reason)
     if (m_pending == Read::Capability)
         m_probeSupported = false;
     if (m_pending == Read::FactoryCapability)
-        m_factoryProbeSupported = false;
+        m_factoryProbeRejected = true;
     if (m_startupDeadline.isActive())
         m_startupFailure = reason;
 
@@ -727,7 +728,11 @@ void ModbusUptimeWidget::receiveRestartOperation()
             m_state->setText(tr("设备拒绝重启请求"));
         } else if (factoryRestore) {
             finishFactoryRestore();
-            m_state->setText(tr("设备拒绝恢复出厂固件请求"));
+            const auto code = octet(m_response, 8);
+            m_state->setText(code == 6
+                ? tr("设备忙，恢复出厂固件请求未受理，请稍后重试")
+                : tr("设备拒绝恢复出厂固件请求（异常码 %1），请检查设备状态后重试").arg(code));
+            sendRead(Read::FactoryCapability);
         } else if (capability) {
             m_probeSupported = false;
             if (m_factoryProbeSupported) {
@@ -735,6 +740,7 @@ void ModbusUptimeWidget::receiveRestartOperation()
                 sendRead(Read::FactoryCapability);
             }
         } else if (factoryCapability) {
+            m_factoryProbeRejected = true;
             m_factoryCapable = false;
             refreshMaintenanceTarget();
         }

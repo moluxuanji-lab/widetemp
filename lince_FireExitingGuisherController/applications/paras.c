@@ -32,13 +32,19 @@ Q_DEFINE_THIS_FILE
 static enum { SETTING_LEGACY, SETTING_PRODUCTION, SETTING_RECOVERY } setting_source;
 static struct rt_mutex production_db_lock;
 static struct rt_timer reboot_timer;
-static volatile bool reboot_armed;
+static volatile bool reboot_armed, reboot_reserved;
 #define REBOOT_TIMEOUT_TAG 0x52535435U
 
 bool paras_reboot_pending(void)
 {
-    return reboot_armed;
+    return reboot_armed || reboot_reserved;
 }
+
+#ifdef __ARMCC_VERSION
+#define __real_rt_hw_cpu_reset $Super$$rt_hw_cpu_reset
+#define __wrap_rt_hw_cpu_reset $Sub$$rt_hw_cpu_reset
+#endif
+void __real_rt_hw_cpu_reset(void);
 
 static void reboot_timeout(void *parameter)
 {
@@ -46,7 +52,7 @@ static void reboot_timeout(void *parameter)
     HAL_PWR_EnableBkUpAccess();
     RTC->BKP19R = REBOOT_TIMEOUT_TAG;
     __DSB();
-    rt_hw_cpu_reset();
+    __real_rt_hw_cpu_reset();
 }
 static bool production_config_ready;
 /* Only a verified empty production domain may replace damaged legacy settings. */
@@ -430,14 +436,40 @@ static bool flush_running(Paras *me, const struct running *snapshot, uint32_t se
     return ok;
 }
 
-void paras_request_reboot(uint32_t delay_ms)
+bool paras_reserve_reboot(void)
 {
     rt_enter_critical();
-    if (reboot_armed) {
+    const bool available = !paras_reboot_pending() && !tftp_storage_busy();
+    if (available)
+        reboot_reserved = true;
+    rt_exit_critical();
+    return available;
+}
+
+void paras_cancel_reboot(void)
+{
+    rt_enter_critical();
+    reboot_reserved = false;
+    rt_exit_critical();
+}
+
+void paras_request_reboot(uint32_t delay_ms)
+{
+    if (paras_reserve_reboot())
+        paras_start_reserved_reboot(delay_ms);
+    else
+        LOG_W("reboot busy: transfer or reset pending");
+}
+
+void paras_start_reserved_reboot(uint32_t delay_ms)
+{
+    rt_enter_critical();
+    if (!reboot_reserved) {
         rt_exit_critical();
         return;
     }
     reboot_armed = true;
+    reboot_reserved = false;
     rt_timer_init(&reboot_timer, "rst5s", reboot_timeout, RT_NULL, 5U * RT_TICK_PER_SECOND,
                   RT_TIMER_FLAG_ONE_SHOT | RT_TIMER_FLAG_HARD_TIMER);
     const rt_err_t started = rt_timer_start(&reboot_timer);
@@ -479,6 +511,7 @@ static void paras_flash_thread_entry(void *parameter)
     Paras *me = (Paras *)parameter;
     bool reboot_pending = false;
     bool retry = false;
+    bool retrying_write = false;
     rt_tick_t failed_at = 0;
 
     for (;;) {
@@ -523,10 +556,12 @@ static void paras_flash_thread_entry(void *parameter)
             /* One automatic retry per ordinary post. Persistent errors wait
              * for the next tick instead of keeping the NOR busy. */
             write_failed = !flush_running(me, &l_running, l_running_seq);
-            retry = write_failed && !timed_out;
+            retry = write_failed && !(timed_out && retrying_write);
+            retrying_write = retry;
             if (retry)
                 failed_at = rt_tick_get();
         } else if (!timed_out && recover_deferred) {
+            retrying_write = false;
             retry = true;
             failed_at = rt_tick_get();
         } else if (timed_out) {
@@ -1076,12 +1111,6 @@ ConfigStoreResult paras_shell_commit(bool reset, ParasConfigEditFn edit,
 }
 INIT_ENV_EXPORT(db_paras_init);
 
-#ifdef __ARMCC_VERSION
-#define __real_rt_hw_cpu_reset $Super$$rt_hw_cpu_reset
-#define __wrap_rt_hw_cpu_reset $Sub$$rt_hw_cpu_reset
-#endif
-
-void __real_rt_hw_cpu_reset(void);
 void __wrap_rt_hw_cpu_reset(void)
 {
 #ifdef RT_USING_FINSH

@@ -1,5 +1,76 @@
 # Issue #83/#82/#78/#64 实板验证记录（复审保留范围）
 
+## PR #92 第三轮复审修复（2026-12-24，本地）
+
+基于 `a8dd579` 工作树，包含上一轮未提交修复。本轮记录优先于下文早期行为描述。
+原始日志与临时测试产物在 `build/board-issues/review92b/`。未更新远程分支或 CI。
+
+| 干净镜像 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| GCC 应用 | 359424 | `a00d1213d99e7328aa88ad60a28f81d338fab66d4ce80e92b3645afd1515465c` |
+| GCC Bootloader | 128112 | `e6b6c0d0ad0a2660b891634875ad4253c33b7b7520655ad520952b8385400c60` |
+| Keil 应用 | 359096 | `75eeab19334f1ab9b213c48ba0a99f14a7c23b6e2a1b7d223414c13b933bd8cb` |
+| Keil Bootloader | 130056 | `41f7cac875be8237e95bce586538e5caae9db9b5c7d382a9bacae3b39525ed44` |
+
+- **#1 启动槽损坏**。应用与 Bootloader 的临时诊断版本仅对指定时间戳的 TRIAL 1/3
+  在双读后翻转 RAM 副本的 CRC 位，未直接损坏 NOR。诊断 OTA 的包 CRC 为 `0x35E4056C`。
+  旧 CONFIRMED 对应不同镜像，应用三次确认均被拒绝。复位后 Bootloader 完整重验已释放镜像，
+  重建 2/3 并启动，应用确认 generation 226。见 `damaged.log`、`timer-gcc.log`。
+  主机另测损坏载荷、状态持久化失败、无有效槽和重建后继续至 3/3 自动回滚。
+- **#2 FinSH 定时器启动失败**。临时诊断版本在 shell 线程模拟启动返回错误。
+  GCC 和 Keil 均在发出 reboot 后打印注入标记、进入 QBoot 并在下次启动报告强制复位，
+  启动计数分别为 505 → 506 和 507 → 508。见 `timer-gcc.log`、`timer-keil.log`。
+- **#3 OTA 排队互斥**。下载校验成功并打印复位提示后等待约 130 ms，再发送 FC06
+  `0x0311=1`，实板返回 `86 06`，随后仍启动原 OTA 的 1/3。见 `ota-start.log`、
+  `ota-busy.log`、`damaged.log`。主机确认恢复回调调用数为 0，原复位预留仍有效。
+- **#5 恢复出厂重试**。Qt 回环模拟同一连接依次返回异常 04、06 和成功应答。
+  每次拒绝后重新探测，须再次人工确认才写入。断线结果未知、自动重连专项测试均通过。
+  未用真实设备执行这组三次 Qt 点击。见 `qt-review.txt`。
+- **本地回归**。USB、应用启动状态、固件可靠性、Modbus 服务端均通过，Qt CTest 7/7，
+  TFTP 策略 1/1。GCC ELF、Keil AXF 与各自 BIN 配对通过，PVD 向量 `0x0802ce9d`。
+  诊断补丁已移除，重建后与干净产物匹配。
+- **最终台架**。Keil 干净双镜像校验后启动 509，FinSH 正常重启 510。恢复 GCC 双镜像并经
+  J-Link VerifyBin 校验。干净 OTA `clean.rbl` 包 CRC `0x3DA1376F`，进入 1/3 后确认
+  generation 228，启动日志 `reboot=512`，FC03 九项为 `(65,300,80,120,0,0,0,1,8)`，
+  两项维护能力均为 1。见 `keil-normal.log`、`clean-start.log`、`clean-ota.log`。
+  台架仍有既有旧设置初始化告警，随后加载正式配置。本轮未重复物理断电。
+
+## PR #92 第二轮复审修复（2026-12-24，本地）
+
+基于 `a8dd579` 的未提交修复。下文早期 CI、单槽回退覆盖和无效载荷交由 QBoot 拒绝的
+记录仅作历史对照。以下证据来自同一隔离台架，本地目录为 `build/board-issues/review92/`。
+
+| 实测产物 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| GCC 应用 | 359328 | `bb8d5e999be9a30250817f0bba069d349764b8c35bf1f2f87b9dc8b8fb2a9a8d` |
+| GCC Bootloader | 127920 | `ecadbcc471b5c2b5793975f7b3e09b6469080ec843ff46028e15809c3c8878b0` |
+| GCC final.rbl | 296842 | `ee25a36c4db7de406b3be04884733e6ef688d96c82b73c92645a07ec85896426` |
+| Keil 应用 | 358960 | `868b5c6e5e4617906f680b4a272b1e983816841d7d37666a2dedb5125b08ac0e` |
+| Keil Bootloader | 129900 | `a9625b5d752938cd66a00336128894964a36deda0f17c73ce80238a805602917` |
+
+- **#1 回滚失败**。已核对既有崩溃镜像 `diag-bad.rbl` 的 SHA-256。临时 Bootloader 在
+  3/3 校验 factory 时注入读 I/O 失败。三次 usage fault 后连续两次保留 3/3、阻止跳转、
+  延时 3000 ms 复位，期间无应用启动或确认。用 J-Link 恢复干净 Bootloader 后自动回滚
+  到 `crc=0x9B1B8A69` 并确认 generation 224。见 `inject-block.log`、`recovered.log`。
+  注入修改已撤销，重建 Bootloader 哈希一致。永久 NOR 故障可能导致持续复位，需维修。
+- **#2 镜像校验**。`final-badraw.log` 中 raw CRC 错误在进入 QBoot 释放前被拦截，
+  原应用启动并加载配置。合法 `final.rbl` 通过 TFTP 后试运行 1/3 并确认 generation 219
+  （`valid.log`）。前一轮本地构建另测了 Modbus 出厂恢复，generation 215 → 217。
+- **#8 复位互斥**。收到 factory 擦除开始日志后，维护口 FC06 重启和恢复出厂均返回
+  `86 06`，FinSH reboot 输出忙。随后擦写、校验完成，未复位，恢复镜像用于上述回滚。
+  见 `final-transfer.log`、`final-factory.log`。本轮未重复 20 秒阻塞或物理断电。
+- **构建及板卡恢复**。GCC ELF 和 Keil AXF 分别通过 BIN 配对，GCC PVD 向量为
+  `0x0802ce3d`。Keil 双镜像 VerifyBin 通过，启动和 FinSH 重启读出 502、503。
+  恢复 GCC 双镜像并 VerifyBin，启动初期 FC03 曾返回忙，5 秒后九项配置为
+  `(65,300,80,120,0,0,0,1,8)`，两项能力均为 1，FinSH paras 显示 Reboot 504。
+  台架仍有既有旧参数初始化告警和系统故障提示。
+- **主机回归**。`tests/usb-host/run.py` 覆盖 #1、#2、#5、#6 的镜像长度偏大/偏小、
+  QuickLZ 格式、释放标记、双槽写入失败、读缓冲区未填充、回读损坏及确认重试耗尽。
+  `tests/firmware-reliability/run.py` 覆盖 #3、#8 的延迟恢复后首次写失败重试、复位
+  截止时间、事件投递失败与 FinSH 包装。`server_counters_test.py` 验证忙响应不写恢复
+  请求。以上均通过。TFTP 策略 1/1，Qt CTest 7/7，含 #4、#9、#10 的自动重连、
+  取消处理、目标切换、重复点击、异常响应和能力值 0、2。双槽故障和延迟恢复组合仅在主机注入。
+
 ## 受控复位同步修复与 5 秒上限（2026-12-24）
 
 本节记录受控复位同步修复、FlashDB CRC 损坏定位与 5 秒上限实现。基线提交为 `3ffa0cd`，

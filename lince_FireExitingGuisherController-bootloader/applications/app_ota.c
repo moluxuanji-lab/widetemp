@@ -489,7 +489,8 @@ _exit:
 
 static void jump_to_app_or_reset(const char *reason)
 {
-    qbt_jump_to_app();
+    if (!boot_state_blocks_app())
+        qbt_jump_to_app();
 
     /*
      * qbt_jump_to_app() only returns when the app vector table is empty or
@@ -497,7 +498,7 @@ static void jump_to_app_or_reset(const char *reason)
      * ignores user_func()'s return value and would fall through into
      * qbt_release_from_part(QBOOT_DOWNLOAD_PART_NAME, true).
      */
-    LOG_E("%s; no legitimate application to jump to, resetting in %lu ms",
+    LOG_E("%s; application jump blocked or failed, resetting in %lu ms",
           reason, (unsigned long)FAIL_STOP_REBOOT_DELAY_MS);
     rt_thread_mdelay(FAIL_STOP_REBOOT_DELAY_MS);
     rt_hw_cpu_reset();
@@ -522,7 +523,7 @@ int fw_from_udisk(void)
 
     if (!is_nor_flash_ready())
     {
-        LOG_W("External NOR flash (%s) unavailable; jumping directly to app",
+        LOG_W("External NOR flash (%s) unavailable; cannot verify boot state",
               FAL_USING_NOR_FLASH_DEV_NAME);
         jump_to_app_or_reset("External NOR flash unavailable");
         return -RT_ERROR;
@@ -589,7 +590,7 @@ int fw_from_udisk(void)
         }
         if (!boot_state_note_download())
         {
-            LOG_E("Cannot persist pending firmware trial; blocking firmware release");
+            LOG_E("Download validation or trial persistence failed; blocking firmware release");
             jump_to_app_or_reset("Boot state persistence failed");
             return -RT_ERROR;
         }

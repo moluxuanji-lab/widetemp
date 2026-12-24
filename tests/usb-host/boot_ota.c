@@ -300,6 +300,7 @@ static bool note_pending_download(void)
     ++note_calls;
     return mock_note_result;
 }
+bool boot_state_blocks_app(void) { return !prepare_calls || mock_prepare_result == BOOT_PREPARE_FAIL_CLOSED; }
 #define boot_state_prepare_boot mock_prepare
 #define boot_state_note_download note_pending_download
 
@@ -798,21 +799,21 @@ static void test_mount_and_nor_fallback(void)
     reset_env();
     mock_sfud_ptr = NULL;
     CHECK(fw_from_udisk() == -RT_ERROR);
-    CHECK(jump_calls == 1 && reset_calls == 1 && mock_fal_read_calls == 0);
+    CHECK(jump_calls == 0 && reset_calls == 1 && mock_fal_read_calls == 0);
     CHECK(mock_delay_total_ms == FAIL_STOP_REBOOT_DELAY_MS);
 
     /* SFUD present but init_ok == 0: jump_to_app_or_reset() */
     reset_env();
     mock_sfud.init_ok = 0;
     CHECK(fw_from_udisk() == -RT_ERROR);
-    CHECK(jump_calls == 1 && reset_calls == 1 && mock_fal_read_calls == 0);
+    CHECK(jump_calls == 0 && reset_calls == 1 && mock_fal_read_calls == 0);
     CHECK(mock_delay_total_ms == FAIL_STOP_REBOOT_DELAY_MS);
 
     /* SFUD init_ok == 1 but read probe fails: jump_to_app_or_reset() */
     reset_env();
     mock_fal_read_ret = -1;
     CHECK(fw_from_udisk() == -RT_ERROR);
-    CHECK(jump_calls == 1 && reset_calls == 1 && mock_fal_read_calls == 1);
+    CHECK(jump_calls == 0 && reset_calls == 1 && mock_fal_read_calls == 1);
     CHECK(mock_delay_total_ms == FAIL_STOP_REBOOT_DELAY_MS);
 
     /* NOR ready, no USB mounted: waits 8 x 250 ms and audits empty download partition */
@@ -845,7 +846,7 @@ static void test_boot_state_hooks(void)
     mock_prepare_result = BOOT_PREPARE_FAIL_CLOSED;
     CHECK(fw_from_udisk() == -RT_ERROR);
     CHECK(prepare_calls == 1 && note_calls == 0 && load_calls == 0 &&
-          jump_calls == 1 && reset_calls == 1 &&
+          jump_calls == 0 && reset_calls == 1 &&
           mock_delay_total_ms == FAIL_STOP_REBOOT_DELAY_MS);
 
     /* note_download persistence failure also blocks firmware release. */

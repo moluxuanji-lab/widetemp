@@ -40,6 +40,7 @@ static int receive(unsigned mask, unsigned options, int wait, unsigned *flags)
     if (wait < 0)
         longjmp(idle, 1);
     assert(wait == RT_TICK_PER_SECOND);
+    skip_read = false;
     return -RT_ETIMEOUT;
 }
 #define rt_event_recv(evt, mask, flags, wait, out) receive(mask, flags, wait, out)
@@ -71,7 +72,8 @@ static int rt_timer_start(struct rt_timer *timer)
 #define boot_state_unlock_after_reset() (boot_locked = false)
 #define tftp_storage_busy() transfer_active
 static void simulate_reset(void);
-#define rt_hw_cpu_reset simulate_reset
+static void dispatch_reset(void);
+#define rt_hw_cpu_reset dispatch_reset
 static void resume_storage(unsigned delay);
 #define rt_thread_mdelay resume_storage
 static int take(rt_mutex_t lock, int wait)
@@ -126,8 +128,11 @@ size_t __wrap_fdb_blob_read(fdb_db_t db, fdb_blob_t blob)
 #define rt_mutex_init(...) RT_EOK
 #define rt_mutex_take take
 #define rt_mutex_release(lock) ((lock)->held = false)
+static bool event_failure;
 static int post_event(unsigned flags)
 {
+    if (event_failure)
+        return -RT_ERROR;
     posts |= flags;
     return RT_EOK;
 }
@@ -169,7 +174,30 @@ static void reset_logs(void)
 #undef LOG_E
 #define LOG_W(...) capture_log(__VA_ARGS__)
 #define LOG_E(...) capture_log(__VA_ARGS__)
+#define RT_USING_FINSH
+#define FINSH_THREAD_NAME "tshell"
+static unsigned raw_resets;
+static int interrupt_depth;
+static struct { struct { const char *name; } parent; } reset_caller, *current_thread = &reset_caller;
+#define rt_thread_self() current_thread
+#define rt_interrupt_get_nest() interrupt_depth
 #include "paras.inc"
+
+static void dispatch_reset(void)
+{
+    if (timer_failure)
+        __wrap_rt_hw_cpu_reset();
+    else
+        simulate_reset();
+}
+
+void __real_rt_hw_cpu_reset(void)
+{
+    if (reboot_armed)
+        simulate_reset();
+    else
+        ++raw_resets;
+}
 
 static Paras *const me = &paras_inst;
 static void simulate_reset(void)
@@ -778,6 +806,11 @@ static void check_reboot_sync(void)
     drain_worker();
     transfer_active = true;
     paras_request_reboot(0);
+    assert(!paras_reboot_pending());
+    transfer_active = false;
+    assert(paras_reserve_reboot() && !paras_reserve_reboot());
+    paras_start_reserved_reboot(0);
+    transfer_active = true;
     drain_worker();
     state_busy = true;
     paras_request_reboot(0);
@@ -800,6 +833,16 @@ static void check_reboot_sync(void)
     drain_worker();
     assert(resets == 7 && deferrals == 4 && !wr_running_dirty);
     assert(boot() == RT_EOK && me->running.run_time == before + 4);
+    skip_read = true;
+    assert(boot() != RT_EOK);
+    ++me->running.run_time;
+    paras_flash_post_running(me);
+    fail_running = 1;
+    attempts = 0;
+    paras_request_reboot(0);
+    drain_worker();
+    assert(attempts == 2 && !wr_running_dirty && resets == 8);
+    assert(boot() == RT_EOK && me->running.run_time == before + 5);
 }
 
 static void check_reboot_deadline(void)
@@ -836,9 +879,27 @@ static void check_reboot_deadline(void)
     paras_evt = true;
     assert(boot() == RT_EOK);
     timer_failure = true;
-    paras_request_reboot(0);
-    assert(forced_resets == 3 && !critical_depth);
+    reset_caller.parent.name = FINSH_THREAD_NAME;
+    __wrap_rt_hw_cpu_reset();
+    assert(forced_resets == 3 && !critical_depth && !paras_reboot_pending());
     timer_failure = false;
+    assert(boot() == RT_EOK);
+    reset_caller.parent.name = "worker";
+    __wrap_rt_hw_cpu_reset();
+    reset_caller.parent.name = FINSH_THREAD_NAME;
+    interrupt_depth = 1;
+    __wrap_rt_hw_cpu_reset();
+    interrupt_depth = 0;
+    current_thread = NULL;
+    __wrap_rt_hw_cpu_reset();
+    current_thread = &reset_caller;
+    assert(raw_resets == 3 && !paras_reboot_pending());
+    event_failure = true;
+    __wrap_rt_hw_cpu_reset();
+    event_failure = false;
+    assert(paras_reboot_pending() && strstr(last_log, "worker unavailable"));
+    advance_ticks(5000);
+    assert(forced_resets == 4 && raw_resets == 3);
     assert(boot() == RT_EOK);
     me->super.prio = saved_prio;
     test_tick = saved_tick;

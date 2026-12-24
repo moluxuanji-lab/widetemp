@@ -41,21 +41,45 @@ typedef enum {
 
 static uint8_t boot_state_copy_buf[BOOT_STATE_COPY_CHUNK];
 
-static bool read_slot(const struct fal_partition *part, unsigned slot, BootState *state)
+typedef enum { SLOT_IO = -2, SLOT_DAMAGED = -1, SLOT_EMPTY, SLOT_VALID, SLOT_FALLBACK } slot_result_t;
+
+static bool checked_read(const struct fal_partition *part, uint32_t offset,
+                         uint8_t *data, size_t size)
+{
+    uint8_t second[BOOT_RBL_HEADER_SIZE];
+    if (size > sizeof(second))
+        return false;
+    memset(data, 0x55, size);
+    memset(second, 0xAA, size);
+    return fal_partition_read(part, offset, data, size) == (int)size &&
+           fal_partition_read(part, offset, second, size) == (int)size &&
+           memcmp(data, second, size) == 0;
+}
+
+static slot_result_t read_slot(const struct fal_partition *part, unsigned slot, BootState *state)
 {
     uint8_t record[BOOT_STATE_RECORD_SIZE];
     const size_t offset = (size_t)slot * BOOT_STATE_SLOT_SIZE;
-    if (fal_partition_read(part, offset, record, sizeof(record)) != (int)sizeof(record))
-        return false;
-    return boot_state_decode(record, sizeof(record), state);
+    if (!checked_read(part, offset, record, sizeof(record)))
+        return SLOT_IO;
+    if (boot_state_decode(record, sizeof(record), state))
+        return SLOT_VALID;
+    for (size_t index = 0; index < sizeof(record); ++index)
+        if (record[index] != 0xFF)
+            return SLOT_DAMAGED;
+    return SLOT_EMPTY;
 }
 
-static bool load_from(const struct fal_partition *part, BootState *state, int *slot)
+static slot_result_t load_from(const struct fal_partition *part, BootState *state, int *slot)
 {
     BootState first, second;
-    const bool ok_first = read_slot(part, 0U, &first);
-    const bool ok_second = read_slot(part, 1U, &second);
-    if (ok_first && ok_second) {
+    const slot_result_t ok_first = read_slot(part, 0U, &first);
+    const slot_result_t ok_second = read_slot(part, 1U, &second);
+    if (ok_first == SLOT_IO || ok_second == SLOT_IO) {
+        LOG_E("boot state read failed");
+        return SLOT_IO;
+    }
+    if (ok_first == SLOT_VALID && ok_second == SLOT_VALID) {
         if (boot_state_generation_newer(second.generation, first.generation)) {
             *state = second;
             if (slot) *slot = 1;
@@ -63,21 +87,21 @@ static bool load_from(const struct fal_partition *part, BootState *state, int *s
             *state = first;
             if (slot) *slot = 0;
         }
-        return true;
+        return SLOT_VALID;
     }
-    if (ok_first) {
+    if (ok_first == SLOT_VALID) {
         *state = first;
         if (slot) *slot = 0;
-        return true;
+        return ok_second == SLOT_DAMAGED ? SLOT_FALLBACK : SLOT_VALID;
     }
-    if (ok_second) {
+    if (ok_second == SLOT_VALID) {
         *state = second;
         if (slot) *slot = 1;
-        return true;
+        return ok_first == SLOT_DAMAGED ? SLOT_FALLBACK : SLOT_VALID;
     }
     boot_state_default(state);
     if (slot) *slot = -1;
-    return false;
+    return ok_first == SLOT_EMPTY && ok_second == SLOT_EMPTY ? SLOT_EMPTY : SLOT_DAMAGED;
 }
 
 static bool write_slot(const struct fal_partition *part, unsigned slot,
@@ -88,7 +112,7 @@ static bool write_slot(const struct fal_partition *part, unsigned slot,
     if (fal_partition_erase(part, offset, BOOT_STATE_SLOT_SIZE) < 0 ||
         fal_partition_write(part, offset, record, BOOT_STATE_RECORD_SIZE) !=
             (int)BOOT_STATE_RECORD_SIZE ||
-        fal_partition_read(part, offset, check, sizeof(check)) != (int)sizeof(check) ||
+        !checked_read(part, offset, check, sizeof(check)) ||
         memcmp(record, check, BOOT_STATE_RECORD_SIZE) != 0) {
         LOG_E("boot state slot %u write failed", slot);
         return false;
@@ -100,9 +124,12 @@ static bool store_to(const struct fal_partition *part, BootState *state)
 {
     int latest_slot = -1;
     BootState current;
-    const bool has_current = load_from(part, &current, &latest_slot);
+    const slot_result_t loaded = load_from(part, &current, &latest_slot);
+    if (loaded < SLOT_EMPTY)
+        return false;
+    const bool has_current = loaded >= SLOT_VALID;
     const unsigned primary_slot = has_current ? (unsigned)(1 - latest_slot) : 0U;
-    const unsigned fallback_slot = has_current ? (unsigned)latest_slot : 1U;
+    const unsigned fallback_slot = 1U;
     uint8_t record[BOOT_STATE_RECORD_SIZE];
     unsigned attempt;
 
@@ -113,6 +140,8 @@ static bool store_to(const struct fal_partition *part, BootState *state)
         if (write_slot(part, primary_slot, record))
             return true;
     }
+    if (has_current)
+        return false;
     LOG_W("boot state primary slot %u failed; falling back to slot %u",
           primary_slot, fallback_slot);
     for (attempt = 0U; attempt < BOOT_STATE_WRITE_ATTEMPTS; ++attempt) {
@@ -130,7 +159,7 @@ bool boot_state_load(BootState *out)
     part = fal_partition_find(BOOT_STATE_PART_NAME);
     if (part == NULL || part->len < (size_t)BOOT_STATE_SLOT_SIZE * BOOT_STATE_SLOT_COUNT)
         return false;
-    return load_from(part, out, NULL);
+    return load_from(part, out, NULL) >= SLOT_VALID;
 }
 
 bool boot_state_store(BootState *state)
@@ -151,8 +180,7 @@ static bool read_release_sign(const struct fal_partition *part,
     const size_t sign_offset =
         ((BOOT_RBL_HEADER_SIZE + (size_t)hdr->pkg_size + BOOT_RBL_RELEASE_SIGN_ALIGN - 1U) /
          BOOT_RBL_RELEASE_SIGN_ALIGN) * BOOT_RBL_RELEASE_SIGN_ALIGN;
-    if (fal_partition_read(part, (uint32_t)sign_offset, bytes, sizeof(bytes)) !=
-        (int)sizeof(bytes))
+    if (!checked_read(part, (uint32_t)sign_offset, bytes, sizeof(bytes)))
         return false;
     *present = boot_state_get32(bytes) == BOOT_RBL_RELEASE_SIGN_WORD;
     return true;
@@ -293,6 +321,14 @@ bool boot_state_restore_factory(void)
     return restore_factory_to_download(factory, dl, app, &info) == RESTORE_OK;
 }
 
+static bool block_current_app = true;
+static bool require_new_image;
+
+bool boot_state_blocks_app(void)
+{
+    return block_current_app;
+}
+
 boot_prepare_result_t boot_state_prepare_boot(void)
 {
     const struct fal_partition *sys = fal_partition_find(BOOT_STATE_PART_NAME);
@@ -301,8 +337,15 @@ boot_prepare_result_t boot_state_prepare_boot(void)
     const struct fal_partition *app;
     BootState state;
 
-    if (sys == NULL || sys->len < (size_t)BOOT_STATE_SLOT_SIZE * BOOT_STATE_SLOT_COUNT ||
-        !load_from(sys, &state, NULL))
+    block_current_app = true;
+    require_new_image = false;
+    if (sys == NULL || sys->len < (size_t)BOOT_STATE_SLOT_SIZE * BOOT_STATE_SLOT_COUNT)
+        return BOOT_PREPARE_FAIL_CLOSED;
+    const slot_result_t loaded = load_from(sys, &state, NULL);
+    if (loaded < SLOT_EMPTY)
+        return BOOT_PREPARE_FAIL_CLOSED;
+    block_current_app = state.mode == BOOT_STATE_TRIAL || loaded == SLOT_FALLBACK;
+    if (state.mode == BOOT_STATE_CONFIRMED)
         return BOOT_PREPARE_NORMAL;
 
     dl = fal_partition_find(BOOT_STATE_DOWNLOAD_PART);
@@ -351,6 +394,7 @@ boot_prepare_result_t boot_state_prepare_boot(void)
             if (dl != NULL && app != NULL) {
                 pending = download_has_new_image(dl, app, &state);
                 if (pending == DOWNLOAD_PENDING_YES) {
+                    require_new_image = true;
                     LOG_W("new valid download image differs from failed trial; skipping factory rollback");
                     return BOOT_PREPARE_NORMAL;
                 }
@@ -360,21 +404,21 @@ boot_prepare_result_t boot_state_prepare_boot(void)
                 }
             }
             if (factory == NULL || dl == NULL || app == NULL) {
-                LOG_E("rollback failed: partition lookup failed; booting current app");
-                return BOOT_PREPARE_NORMAL;
+                LOG_E("rollback failed: partition lookup failed; blocking boot");
+                return BOOT_PREPARE_FAIL_CLOSED;
             }
             status = validate_factory_image(factory, app, &info);
             if (status == BOOT_IMAGE_ERR_IO) {
-                LOG_E("rollback: factory image read I/O failure; booting current app");
-                return BOOT_PREPARE_NORMAL;
+                LOG_E("rollback: factory image read I/O failure; blocking boot");
+                return BOOT_PREPARE_FAIL_CLOSED;
             }
             if (status != BOOT_IMAGE_OK) {
-                LOG_E("rollback failed: no valid factory image; booting current app");
-                return BOOT_PREPARE_NORMAL;
+                LOG_E("rollback failed: no valid factory image; blocking boot");
+                return BOOT_PREPARE_FAIL_CLOSED;
             }
             if (!copy_factory_image(factory, dl, app, &info)) {
                 LOG_E("rollback: factory copy failed; retaining trial state");
-                return BOOT_PREPARE_NORMAL;
+                return BOOT_PREPARE_FAIL_CLOSED;
             }
             boot_state_mark_trial(&state, info.hdr.pkg_crc, info.hdr.time_stamp, 1U);
             if (!store_to(sys, &state)) {
@@ -416,13 +460,15 @@ bool boot_state_note_download(void)
         LOG_E("cannot persist pending firmware trial: partition unavailable");
         return false;
     }
-    if (fal_partition_read(dl, 0U, hdr_bytes, sizeof(hdr_bytes)) != (int)sizeof(hdr_bytes)) {
+    if (!checked_read(dl, 0U, hdr_bytes, sizeof(hdr_bytes))) {
         LOG_E("cannot read download header; failing closed");
         return false;
     }
     status = boot_ota_validate_rbl_header(hdr_bytes, 0U, app->len, dl->len,
                                           BOOT_STATE_PROD_CODE, &hdr, NULL);
     if (status != BOOT_RBL_OK) {
+        if (block_current_app)
+            return false;
         /* Audit will clear an invalid header; do not arm trial state. */
         LOG_W("download header invalid (%s); not arming trial", boot_ota_status_str(status));
         return true;
@@ -431,8 +477,23 @@ bool boot_state_note_download(void)
         LOG_E("cannot read download release sign; failing closed");
         return false;
     }
-    if (sign_present)
-        return true; /* Already released and running; leave trial state untouched. */
+    const slot_result_t loaded = load_from(sys, &state, NULL);
+    if (loaded < SLOT_EMPTY) {
+        block_current_app = true;
+        return false;
+    }
+    if (require_new_image && (sign_present || boot_state_same_image(&state, hdr.pkg_crc, hdr.time_stamp)))
+        return false;
+    if (sign_present) {
+        if (loaded >= SLOT_VALID && boot_state_same_image(&state, hdr.pkg_crc, hdr.time_stamp))
+            return true;
+        block_current_app = true;
+        if (loaded != SLOT_FALLBACK || state.mode != BOOT_STATE_CONFIRMED) {
+            LOG_E("released image lacks matching boot state");
+            return false;
+        }
+        LOG_W("damaged trial slot; validating released image before resuming trial");
+    }
 
     image_status = boot_image_validate_partition(dl, app->len, BOOT_STATE_PROD_CODE, &info);
     if (image_status == BOOT_IMAGE_ERR_IO) {
@@ -442,22 +503,21 @@ bool boot_state_note_download(void)
     if (image_status != BOOT_IMAGE_OK) {
         LOG_E("download image invalid (%s); not arming trial",
               boot_image_status_str(image_status));
-        return true;
+        return false;
     }
 
-    load_from(sys, &state, NULL); /* defaults to CONFIRMED if no valid record */
     if (boot_state_same_image(&state, info.hdr.pkg_crc, info.hdr.time_stamp) &&
         state.mode == BOOT_STATE_TRIAL) {
         LOG_I("same pending firmware already in trial %u/%u",
               (unsigned)state.trial_count, (unsigned)BOOT_STATE_MAX_TRIALS);
         return true;
     }
-    boot_state_mark_trial(&state, info.hdr.pkg_crc, info.hdr.time_stamp, 1U);
+    boot_state_mark_trial(&state, info.hdr.pkg_crc, info.hdr.time_stamp, sign_present ? 2U : 1U);
     if (!store_to(sys, &state)) {
         LOG_E("cannot persist pending firmware trial");
         return false;
     }
-    LOG_I("pending firmware detected; trial 1/%u (crc=0x%08X)",
-          (unsigned)BOOT_STATE_MAX_TRIALS, (unsigned)info.hdr.pkg_crc);
+    LOG_I("pending firmware detected; trial %u/%u (crc=0x%08X)",
+          (unsigned)state.trial_count, (unsigned)BOOT_STATE_MAX_TRIALS, (unsigned)info.hdr.pkg_crc);
     return true;
 }

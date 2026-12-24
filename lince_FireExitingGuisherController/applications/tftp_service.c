@@ -536,7 +536,13 @@ _exit:
                   (unsigned int)(TFTP_AUTO_REBOOT_DELAY_MS / 1000U));
             LOG_I("========================================");
 
-            paras_request_reboot(TFTP_AUTO_REBOOT_DELAY_MS);
+            rt_enter_critical();
+            g_upgrade_in_progress = RT_FALSE;
+            const bool reserved = paras_reserve_reboot();
+            rt_exit_critical();
+            if (reserved)
+                paras_start_reserved_reboot(TFTP_AUTO_REBOOT_DELAY_MS);
+            return;
         }
         else
         {

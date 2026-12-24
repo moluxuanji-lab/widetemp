@@ -55,7 +55,13 @@ static bool test_factory_restore(void) { ++factory_calls; return factory_result 
 #define paras_production_config_read NULL
 #define paras_production_config_write NULL
 static int reset_calls;
-#define paras_request_reboot(delay) do { assert((delay) == 100); ++reset_calls; } while (0)
+static bool busy, reserved_reset;
+static bool paras_reserve_reboot(void) {
+    if (reserved_reset) return false;
+    return reserved_reset = !busy;
+}
+static void paras_cancel_reboot(void) { assert(reserved_reset); reserved_reset = false; }
+#define paras_start_reserved_reboot(delay) do { paras_cancel_reboot(); assert((delay) == 100); ++reset_calls; } while (0)
 #define rt_kprintf(...) ((void)0)
 #define rt_thread_mdelay(...) ((void)0)
 static int lwip_setsockopt(int fd, int level, int option, const void *value, unsigned len)
@@ -188,6 +194,17 @@ int main(void)
     failed += run_case("restart send fails no reset", restart_write, 12, 1, 0, 1,
                        modern, 1, 1, 1, 0, 0, 0, 0, UINT32_MAX, 6, -1);
 
+    busy = true;
+    failed += run_case("restart busy", restart_write, 12, 0, 0, 1,
+                       modern, 1, 1, 1, 1, 1, 0, 0, UINT32_MAX, 0x86, 6);
+    failed += run_case("factory busy", factory_write, 12, 0, 0, 1,
+                       modern, 1, 1, 1, 1, 1, 0, 0, UINT32_MAX, 0x86, 6);
+    busy = false;
+    reserved_reset = true;
+    failed += run_case("OTA pending blocks restore", factory_write, 12, 0, 0, 1,
+                       modern, 1, 1, 1, 1, 1, 0, 0, UINT32_MAX, 0x86, 6);
+    assert(reserved_reset);
+    paras_cancel_reboot();
     const uint8_t version_req[] = {0,5,0,0,0,6,1,3,0,0x04,0,6};
     ver_regs_seen = 0;
     memset(ver_regs, 0, sizeof ver_regs);

@@ -98,6 +98,7 @@ private:
     bool m_capable = false;
     quint64 m_restartRequestId = 0;
     bool m_factoryProbeSupported = true;
+    bool m_factoryProbeRejected = false;
     bool m_factoryCapable = false;
     quint64 m_factoryRestoreRequestId = 0;
 };

@@ -13,6 +13,8 @@
 static uint8_t system_mem[SYSTEM_SIZE];
 static const struct fal_partition system_part = { "system", SYSTEM_SIZE };
 
+static uint8_t download_mem[108];
+static const struct fal_partition download_part = { "download", sizeof(download_mem) };
 static int fault_op = -1;
 static int fault_slot = -1;
 static int fault_remaining;
@@ -86,6 +88,7 @@ void rt_thread_mdelay(uint32_t ms)
 static void reset_env(void)
 {
     memset(system_mem, 0xFF, sizeof(system_mem));
+    memset(download_mem, 0xFF, sizeof(download_mem));
     fault_op = -1;
     fault_slot = -1;
     fault_remaining = 0;
@@ -113,14 +116,21 @@ static bool fault_hit(int op, uint32_t addr)
 
 const struct fal_partition *fal_partition_find(const char *name)
 {
+    if (!strcmp(name, "download")) return &download_part;
     return strcmp(name, "system") == 0 ? &system_part : NULL;
 }
 
 int fal_partition_read(const struct fal_partition *part, uint32_t addr,
                        uint8_t *buf, size_t size)
 {
+    if (part == &download_part) {
+        assert(addr + size <= sizeof(download_mem));
+        memcpy(buf, download_mem + addr, size);
+        return (int)size;
+    }
     assert(part == &system_part && addr <= SYSTEM_SIZE && size <= SYSTEM_SIZE - addr);
-    memcpy(buf, system_mem + addr, size);
+    if (!fault_hit(3, addr))
+        memcpy(buf, system_mem + addr, size);
     return (int)size;
 }
 
@@ -171,6 +181,12 @@ static void seed_slot(unsigned slot, const BootState *state)
 {
     uint8_t record[BOOT_STATE_RECORD_SIZE];
     boot_state_encode(record, state);
+    memcpy(download_mem, "RBL", 4);
+    boot_state_put32(download_mem + 8, state->image_timestamp);
+    boot_state_put32(download_mem + 76, state->image_crc);
+    boot_state_put32(download_mem + 88, 8U);
+    boot_state_put32(download_mem + 92, boot_state_crc32(download_mem, 92));
+    boot_state_put32(download_mem + 104, 0x5555AAAAU);
     memset(system_mem + slot * BOOT_STATE_SLOT_SIZE, 0xFF, BOOT_STATE_SLOT_SIZE);
     memcpy(system_mem + slot * BOOT_STATE_SLOT_SIZE, record, sizeof(record));
 }
@@ -216,6 +232,13 @@ static void test_confirm_flow(void)
     boot_state_mark_trial(&state, 0x12345678U, 77U, 2U);
     state.generation = 9U;
     seed_slot(0U, &state);
+    memset(system_mem, 0xFF, sizeof(system_mem));
+    assert(!boot_state_confirm());
+    seed_slot(0U, &state);
+    download_mem[104] ^= 1U;
+    assert(!boot_state_confirm());
+    assert(!boot_state_request_factory_restore());
+    download_mem[104] ^= 1U;
     assert(boot_state_confirm());
     assert(read_current_state(&state));
     assert(state.mode == BOOT_STATE_CONFIRMED && state.trial_count == 0U &&
@@ -236,16 +259,18 @@ static void test_confirm_retry_fallback_and_errors(void)
     assert(read_current_state(&state) && state.generation == 1U);
     assert(erase_calls == 2);
 
-    /* Persistent target slot erase failure falls back to the current slot. */
+
     reset_env();
     assert(boot_state_confirm());
     assert(read_current_state(&state) && state.generation == 1U);
     fault_op = 2;
     fault_slot = 1;
     fault_remaining = -1;
-    assert(boot_state_request_factory_restore());
+    assert(!boot_state_request_factory_restore());
     assert(read_current_state(&state));
-    assert(state.mode == BOOT_STATE_FACTORY_RESTORE && state.generation == 2U);
+    assert(state.mode == BOOT_STATE_CONFIRMED && state.generation == 1U);
+    fault_op = 3;
+    assert(!boot_state_confirm() && !boot_state_request_factory_restore());
 
     /* Both slots failing leaves state untouched and reports failure. */
     reset_env();
@@ -323,9 +348,17 @@ static void test_thread_retry_loop(void)
     assert(delay_calls == 2);
     assert(delay_values[0] == OTA_CONFIRM_DELAY_MS);
     assert(delay_values[1] == OTA_CONFIRM_RETRY_DELAY_MS);
+    reset_env();
+    boot_state_mark_trial(&state, 17U, 18U, 3U);
+    seed_slot(0, &state);
+    fault_op = 1;
+    fault_remaining = -1;
+    ((void (*)(void *))thread_obj.entry)(thread_obj.parameter);
+    assert(delay_calls == OTA_CONFIRM_RETRY_ATTEMPTS);
+    assert(read_current_state(&state) && state.mode == BOOT_STATE_TRIAL && state.trial_count == 3U);
 }
 
-static void test_corrupt_newest_slot_falls_back(void)
+static void test_corrupt_trial_cannot_confirm_old_image(void)
 {
     BootState state, older;
 
@@ -342,10 +375,17 @@ static void test_corrupt_newest_slot_falls_back(void)
     seed_slot(1U, &state);
     system_mem[BOOT_STATE_SLOT_SIZE + 20U] ^= 0xFFU;
     int writes = write_calls;
-    assert(boot_state_confirm());
+    assert(!boot_state_confirm());
+    assert(!boot_state_request_factory_restore());
     assert(write_calls == writes);
     assert(read_current_state(&state) && state.generation == 3U &&
            state.mode == BOOT_STATE_CONFIRMED);
+    seed_slot(0U, &older);
+    assert(boot_state_confirm());
+    system_mem[20] ^= 1U;
+    memset(download_mem, 0xff, sizeof(download_mem));
+    assert(!boot_state_confirm() && !boot_state_request_factory_restore());
+    assert(write_calls == writes);
 }
 
 static void test_generation_wrap(void)
@@ -368,7 +408,7 @@ int main(void)
     test_confirm_flow();
     test_confirm_retry_fallback_and_errors();
     test_thread_retry_loop();
-    test_corrupt_newest_slot_falls_back();
+    test_corrupt_trial_cannot_confirm_old_image();
     test_generation_wrap();
     puts("app boot_state passed");
     return 0;

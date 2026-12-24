@@ -3,6 +3,7 @@
 #include <fal.h>
 #include <string.h>
 #include "config.h"
+#include "tftp_policy.h"
 #include "boot_state.h"
 
 #define DBG_TAG "bootstate"
@@ -26,22 +27,46 @@ static bool boot_state_partition(const struct fal_partition **out)
     return true;
 }
 
-static bool read_slot(const struct fal_partition *part, unsigned slot, BootState *state)
+typedef enum { SLOT_IO = -2, SLOT_DAMAGED = -1, SLOT_EMPTY, SLOT_VALID, SLOT_FALLBACK } slot_result_t;
+
+static bool checked_read(const struct fal_partition *part, uint32_t offset,
+                         uint8_t *data, size_t size)
+{
+    uint8_t second[TFTP_RBL_HEADER_SIZE];
+    if (size > sizeof(second))
+        return false;
+    memset(data, 0x55, size);
+    memset(second, 0xAA, size);
+    return fal_partition_read(part, offset, data, size) == (int)size &&
+           fal_partition_read(part, offset, second, size) == (int)size &&
+           memcmp(data, second, size) == 0;
+}
+
+static slot_result_t read_slot(const struct fal_partition *part, unsigned slot, BootState *state)
 {
     uint8_t record[BOOT_STATE_RECORD_SIZE];
     const size_t offset = (size_t)slot * BOOT_STATE_SLOT_SIZE;
-    if (fal_partition_read(part, offset, record, sizeof(record)) != (int)sizeof(record))
-        return false;
-    return boot_state_decode(record, sizeof(record), state);
+    if (!checked_read(part, offset, record, sizeof(record)))
+        return SLOT_IO;
+    if (boot_state_decode(record, sizeof(record), state))
+        return SLOT_VALID;
+    for (size_t index = 0; index < sizeof(record); ++index)
+        if (record[index] != 0xFF)
+            return SLOT_DAMAGED;
+    return SLOT_EMPTY;
 }
 
 /* Select the newest valid slot (or report no record). */
-static bool load_state(const struct fal_partition *part, BootState *state, int *slot)
+static slot_result_t load_state(const struct fal_partition *part, BootState *state, int *slot)
 {
     BootState first, second;
-    const bool ok_first = read_slot(part, 0U, &first);
-    const bool ok_second = read_slot(part, 1U, &second);
-    if (ok_first && ok_second) {
+    const slot_result_t ok_first = read_slot(part, 0U, &first);
+    const slot_result_t ok_second = read_slot(part, 1U, &second);
+    if (ok_first == SLOT_IO || ok_second == SLOT_IO) {
+        LOG_E("boot state read failed");
+        return SLOT_IO;
+    }
+    if (ok_first == SLOT_VALID && ok_second == SLOT_VALID) {
         if (boot_state_generation_newer(second.generation, first.generation)) {
             *state = second;
             if (slot) *slot = 1;
@@ -49,21 +74,21 @@ static bool load_state(const struct fal_partition *part, BootState *state, int *
             *state = first;
             if (slot) *slot = 0;
         }
-        return true;
+        return SLOT_VALID;
     }
-    if (ok_first) {
+    if (ok_first == SLOT_VALID) {
         *state = first;
         if (slot) *slot = 0;
-        return true;
+        return ok_second == SLOT_DAMAGED ? SLOT_FALLBACK : SLOT_VALID;
     }
-    if (ok_second) {
+    if (ok_second == SLOT_VALID) {
         *state = second;
         if (slot) *slot = 1;
-        return true;
+        return ok_first == SLOT_DAMAGED ? SLOT_FALLBACK : SLOT_VALID;
     }
     boot_state_default(state);
     if (slot) *slot = -1;
-    return false;
+    return ok_first == SLOT_EMPTY && ok_second == SLOT_EMPTY ? SLOT_EMPTY : SLOT_DAMAGED;
 }
 
 static bool write_slot(const struct fal_partition *part, unsigned slot,
@@ -74,7 +99,7 @@ static bool write_slot(const struct fal_partition *part, unsigned slot,
     if (fal_partition_erase(part, offset, BOOT_STATE_SLOT_SIZE) < 0 ||
         fal_partition_write(part, offset, record, BOOT_STATE_RECORD_SIZE) !=
             (int)BOOT_STATE_RECORD_SIZE ||
-        fal_partition_read(part, offset, check, sizeof(check)) != (int)sizeof(check) ||
+        !checked_read(part, offset, check, sizeof(check)) ||
         memcmp(record, check, BOOT_STATE_RECORD_SIZE) != 0) {
         LOG_E("boot state slot %u write failed", slot);
         return false;
@@ -86,9 +111,12 @@ static bool store_state(const struct fal_partition *part, BootState *state)
 {
     int latest_slot = -1;
     BootState current;
-    const bool has_current = load_state(part, &current, &latest_slot);
+    const slot_result_t loaded = load_state(part, &current, &latest_slot);
+    if (loaded < SLOT_EMPTY)
+        return false;
+    const bool has_current = loaded >= SLOT_VALID;
     const unsigned primary_slot = has_current ? (unsigned)(1 - latest_slot) : 0U;
-    const unsigned fallback_slot = has_current ? (unsigned)latest_slot : 1U;
+    const unsigned fallback_slot = 1U;
     uint8_t record[BOOT_STATE_RECORD_SIZE];
     unsigned attempt;
 
@@ -100,6 +128,8 @@ static bool store_state(const struct fal_partition *part, BootState *state)
         if (write_slot(part, primary_slot, record))
             return true;
     }
+    if (has_current)
+        return false;
     LOG_W("boot state primary slot %u failed; falling back to slot %u",
           primary_slot, fallback_slot);
     for (attempt = 0U; attempt < BOOT_STATE_WRITE_ATTEMPTS; ++attempt) {
@@ -140,11 +170,35 @@ bool boot_state_read(BootState *out)
     const struct fal_partition *part;
     if (out == RT_NULL || !lock_state())
         return false;
-    const bool result = boot_state_partition(&part) && load_state(part, out, NULL);
+    const bool result = boot_state_partition(&part) && load_state(part, out, NULL) >= SLOT_VALID;
     if (!result)
         boot_state_default(out);
     unlock_state();
     return result;
+}
+
+static bool installation_matches(const BootState *state)
+{
+    const struct fal_partition *download = fal_partition_find("download");
+    uint8_t header[TFTP_RBL_HEADER_SIZE], sign[TFTP_RBL_RELEASE_SIGN_SIZE];
+    if (!download || download->len < sizeof(header) + sizeof(sign) ||
+        !checked_read(download, 0, header, sizeof(header)))
+        return false;
+    if (!state)
+        return boot_state_get32(header) == UINT32_MAX;
+    if (memcmp(header, "RBL", 4) != 0 ||
+        boot_state_crc32(header, TFTP_RBL_OFF_HDR_CRC) != boot_state_get32(header + TFTP_RBL_OFF_HDR_CRC) ||
+        !boot_state_same_image(state, boot_state_get32(header + TFTP_RBL_OFF_PKG_CRC),
+                               boot_state_get32(header + TFTP_RBL_OFF_TIME_STAMP)))
+        return false;
+    const uint32_t size = boot_state_get32(header + TFTP_RBL_OFF_PKG_SIZE);
+    if (!size || size > download->len - sizeof(header) - sizeof(sign))
+        return false;
+    const uint32_t offset = (sizeof(header) + size + TFTP_RBL_RELEASE_SIGN_ALIGN - 1U) &
+                            ~(TFTP_RBL_RELEASE_SIGN_ALIGN - 1U);
+    return offset <= download->len - sizeof(sign) &&
+           checked_read(download, offset, sign, sizeof(sign)) &&
+           boot_state_get32(sign) == 0x5555AAAAU;
 }
 
 bool boot_state_confirm(void)
@@ -158,7 +212,15 @@ bool boot_state_confirm(void)
         unlock_state();
         return false;
     }
-    const bool has_state = load_state(part, &state, NULL);
+    const slot_result_t loaded = load_state(part, &state, NULL);
+    const bool has_state = loaded >= SLOT_VALID;
+    if (loaded < SLOT_EMPTY || (!has_state && !installation_matches(NULL)) ||
+        (has_state && state.mode != BOOT_STATE_FACTORY_RESTORE &&
+         !installation_matches(state.mode == BOOT_STATE_CONFIRMED && !state.image_crc &&
+                               !state.image_timestamp ? NULL : &state))) {
+        unlock_state();
+        return false;
+    }
     if (has_state && state.mode == BOOT_STATE_FACTORY_RESTORE) {
         LOG_W("boot confirmation skipped: factory restore pending");
     } else if (has_state && state.mode == BOOT_STATE_CONFIRMED) {
@@ -182,8 +244,9 @@ bool boot_state_request_factory_restore(void)
         return false;
     const struct fal_partition *part;
     bool result = false;
-    if (boot_state_partition(&part)) {
-        load_state(part, &state, NULL);
+    const slot_result_t loaded = boot_state_partition(&part) ? load_state(part, &state, NULL) : SLOT_IO;
+    if (loaded >= SLOT_EMPTY && state.mode != BOOT_STATE_TRIAL &&
+        (loaded != SLOT_FALLBACK || installation_matches(&state))) {
         boot_state_mark_restore(&state);
         result = store_state(part, &state);
         if (result)

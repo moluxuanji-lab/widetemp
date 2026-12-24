@@ -226,12 +226,16 @@ static QState Status_active(Status *me, QEvt const * const e) {
             if(evt->code != BUTTON_LONG){
                 return Q_HANDLED();
             }
+            if (!paras_reserve_reboot()) {
+                LOG_W("Button reset busy");
+                return Q_HANDLED();
+            }
             if(AO_Led != RT_NULL && AO_Led->prio != 0){
                 QEvt *ledEvt = Q_NEW(QEvt, LED_CLOSE_SIG);
                 QACTIVE_POST(AO_Led, ledEvt, AO_Status);
             }
             LOG_W("System reset by button");
-            paras_request_reboot(100);
+            paras_start_reserved_reboot(100);
             return Q_HANDLED();
         }
         

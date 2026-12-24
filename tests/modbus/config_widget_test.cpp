@@ -68,8 +68,7 @@ void respondToModal(int timeoutMs, std::function<bool(QMessageBox *)> handler)
         if (clock->elapsed() >= timeoutMs) {
             timer->stop();
             timer->deleteLater();
-            if (box)
-                box->reject();
+            qFatal("Expected modal response timed out");
         }
     });
     timer->start(5);
@@ -97,11 +96,7 @@ int main(int argc, char **argv)
             return;
         }
         if (modal && modalAge.elapsed() > 15000) {
-            watchedModal = nullptr;
-            if (auto *box = qobject_cast<QMessageBox *>(modal))
-                box->reject();
-            else if (auto *dialog = qobject_cast<QDialog *>(modal))
-                dialog->reject();
+            qFatal("Unhandled modal dialog timed out");
         }
     });
     modalWatchdog.start();
@@ -217,11 +212,14 @@ int main(int argc, char **argv)
     assert(view.findChild<QComboBox *>("configPosition") == nullptr);
     assert(view.findChild<QSpinBox *>("configField6") == nullptr);
     const auto done = [&] { return QTest::qWaitFor([&] { return read->isEnabled(); }, 2500); };
-    const auto select = [](QMessageBox::StandardButton button) {
-        respondToModal(10000, [button](QMessageBox *box) {
+    bool handled = false;
+    const auto select = [&](QMessageBox::StandardButton button) {
+        handled = false;
+        respondToModal(10000, [button, &handled](QMessageBox *box) {
             auto *target = box->button(button);
             if (!target)
                 return false;
+            handled = true;
             target->click();
             return true;
         });
@@ -257,6 +255,8 @@ int main(int argc, char **argv)
     // Cancel write confirmation -> no FC16 sent.
     select(QMessageBox::Cancel);
     write->click();
+    assert(handled);
+    QTest::qWait(100);
     assert(fullWrites == 0);
     // Confirm write -> FC16 sent and read back.
     wholeAckDelay = 16000;
@@ -271,6 +271,8 @@ int main(int argc, char **argv)
     assert(status->text().contains(QStringLiteral("整组配置已保存并读回确认")));
     select(QMessageBox::Cancel);
     restore->click();
+    assert(handled);
+    QTest::qWait(100);
     assert(fullWrites == 1);
     select(QMessageBox::Yes);
     restore->click();
@@ -343,7 +345,7 @@ int main(int argc, char **argv)
     full.smoke = 333;
     select(QMessageBox::Cancel); // 保留草稿
     read->click();
-    assert(done() && smoke->value() == 410);
+    assert(done() && handled && smoke->value() == 410);
     assert(status->text().contains(QStringLiteral("保留当前草稿")));
     select(QMessageBox::Yes); // 覆盖为设备值
     read->click();
@@ -414,7 +416,7 @@ int main(int argc, char **argv)
     full.smoke = 333;
     select(QMessageBox::Cancel);
     read->click();
-    assert(done() && smoke->value() == 420 && smoke->isVisible());
+    assert(done() && handled && smoke->value() == 420 && smoke->isVisible());
     assert(status->text().contains(QStringLiteral("保留当前草稿")));
     select(QMessageBox::Yes);
     read->click();

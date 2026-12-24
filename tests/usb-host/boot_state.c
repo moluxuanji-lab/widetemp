@@ -121,6 +121,8 @@ const struct fal_partition *fal_partition_find(const char *name)
     return NULL;
 }
 
+static bool corrupt_readback, skip_slot_read;
+static bool wrote_slot;
 int fal_partition_read(const struct fal_partition *part, uint32_t addr,
                        uint8_t *buf, size_t size)
 {
@@ -128,7 +130,11 @@ int fal_partition_read(const struct fal_partition *part, uint32_t addr,
     assert(mem != NULL && addr <= part->len && size <= part->len - addr && buf != NULL);
     if (fault_hit(FAL_FAULT_READ, part, addr))
         return -1;
+    if (part == &system_part && skip_slot_read)
+        return (int)size;
     memcpy(buf, mem + addr, size);
+    if (part == &system_part && corrupt_readback && wrote_slot)
+        buf[0] ^= 1U;
     return (int)size;
 }
 
@@ -139,6 +145,7 @@ int fal_partition_write(const struct fal_partition *part, uint32_t addr,
     assert(mem != NULL && addr <= part->len && size <= part->len - addr && buf != NULL);
     if (fault_hit(FAL_FAULT_WRITE, part, addr))
         return -1;
+    if (part == &system_part) wrote_slot = true;
     memcpy(mem + addr, buf, size);
     return (int)size;
 }
@@ -332,14 +339,14 @@ static void test_invalid_download_not_armed(void)
 
     reset_all();
     meta = put_download(7U, 300U, RBL_FLAG_CORRUPT_PKG_CRC);
-    assert(boot_state_note_download());
+    assert(!boot_state_note_download());
     assert(!boot_state_load(&state));
     assert(system_mem[0] == 0xFF && system_mem[BOOT_STATE_SLOT_SIZE] == 0xFF);
 
     reset_all();
     meta = put_download(8U, 301U, RBL_FLAG_CORRUPT_RAW_CRC);
     (void)meta;
-    assert(boot_state_note_download());
+    assert(!boot_state_note_download());
     assert(!boot_state_load(&state));
 
     /* Header valid, compressed payload damaged, package CRC recomputed so the
@@ -356,7 +363,7 @@ static void test_invalid_download_not_armed(void)
             &download_part, app_part.len, TEST_PROD_CODE, &info);
         assert(st != BOOT_IMAGE_OK);
     }
-    assert(boot_state_note_download());
+    assert(!boot_state_note_download());
     assert(!boot_state_load(&state));
 }
 
@@ -412,6 +419,9 @@ static void test_trial3_new_download(void)
                                              TEST_PROD_CODE, &info) == BOOT_IMAGE_OK);
         assert(info.hdr.pkg_crc == newer.pkg_crc && info.hdr.time_stamp == 501U);
     }
+    put_download(22U, 500U, 0U);
+    assert(!boot_state_note_download() && boot_state_blocks_app());
+    newer = put_download(23U, 501U, 0U);
     assert(boot_state_note_download());
     assert(boot_state_load(&state) && state.trial_count == 1U &&
            state.image_timestamp == 501U && state.image_crc == newer.pkg_crc);
@@ -540,7 +550,8 @@ static void test_rollback_failure(void)
     assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL); /* 3 */
 
     /* Invalid factory at 3/3 records failure and keeps trial state. */
-    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_FAIL_CLOSED);
+    assert(boot_state_blocks_app());
     assert(boot_state_load(&state) && state.mode == BOOT_STATE_TRIAL &&
            state.trial_count == 3U && state.image_timestamp == 700U);
 
@@ -552,7 +563,8 @@ static void test_rollback_failure(void)
     assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL); /* 2 */
     assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL); /* 3 */
     arm_fault_count(FAL_FAULT_READ, &factory_part, -1, 1);
-    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_FAIL_CLOSED);
+    assert(boot_state_blocks_app());
     reset_faults();
     assert(boot_state_load(&state) && state.mode == BOOT_STATE_TRIAL &&
            state.trial_count == 3U && state.image_timestamp == 701U);
@@ -566,7 +578,8 @@ static void test_rollback_failure(void)
     assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL); /* 2 */
     assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL); /* 3 */
     arm_fault(FAL_FAULT_WRITE, &download_part, -1);
-    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_FAIL_CLOSED);
+    assert(boot_state_blocks_app());
     reset_faults();
     assert(boot_state_load(&state) && state.mode == BOOT_STATE_TRIAL &&
            state.trial_count == 3U && state.image_timestamp == 702U);
@@ -605,6 +618,12 @@ static void test_note_download_io_and_header_failures(void)
     reset_faults();
     assert(!boot_state_load(&state));
 
+    image_meta_t released = put_download(72U, 1300U, 0U);
+    write_release_sign(&download_part, &released);
+    assert(!boot_state_note_download() && boot_state_blocks_app());
+    reset_all();
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+
     /* An invalid header is left for the audit path to clear and is not armed. */
     reset_all();
     put_download(72U, 1301U, 0U);
@@ -615,7 +634,24 @@ static void test_note_download_io_and_header_failures(void)
     /* A raw-size mismatch is rejected by full image validation. */
     reset_all();
     put_download(73U, 1302U, RBL_FLAG_CORRUPT_RAW_SIZE);
-    assert(boot_state_note_download());
+    assert(!boot_state_note_download());
+    write_le32(download_mem + 84, RAW_IMAGE_SIZE - 1U);
+    write_le32(download_mem + 80, boot_ota_crc32(build_raw_buf, RAW_IMAGE_SIZE - 1U));
+    write_le32(download_mem + 92, boot_ota_crc32(download_mem, 92U));
+    assert(!boot_state_note_download());
+    image_meta_t malformed = put_download(73U, 1303U, 0U);
+    memset(download_mem + BOOT_RBL_HEADER_SIZE + 5, 0, 4);
+    write_le32(download_mem + 76, boot_ota_crc32(download_mem + 96, malformed.pkg_size));
+    write_le32(download_mem + 92, boot_ota_crc32(download_mem, 92U));
+    boot_image_info_t invalid;
+    assert(boot_image_validate_partition(&download_part, app_part.len, TEST_PROD_CODE,
+                                         &invalid) == BOOT_IMAGE_ERR_DECOMPRESS);
+    assert(!boot_state_note_download());
+    image_meta_t damaged = put_download(73U, 1303U, 0U);
+    memset(download_mem + BOOT_RBL_HEADER_SIZE, 0, 4);
+    write_le32(download_mem + 76, boot_ota_crc32(download_mem + 96, damaged.pkg_size));
+    write_le32(download_mem + 92, boot_ota_crc32(download_mem, 92U));
+    assert(!boot_state_note_download());
     assert(!boot_state_load(&state));
 
     /* Release-sign read I/O failure fails closed. */
@@ -696,21 +732,29 @@ static void test_store_retry_fallback_and_failures(void)
     assert(boot_state_load(&loaded) && loaded.image_timestamp == 2U &&
            loaded.generation == first_generation + 1U);
 
-    /* Persistent erase failure of one slot falls back to the current slot. */
-    state.image_timestamp = 3U;
-    arm_fault(FAL_FAULT_ERASE, &system_part, 1);
-    assert(boot_state_store(&state));
+    for (int operation = 0; operation < 2; ++operation) {
+        state.image_timestamp = 3U;
+        arm_fault(operation ? FAL_FAULT_WRITE : FAL_FAULT_ERASE, &system_part, 0);
+        assert(!boot_state_store(&state));
+        reset_faults();
+        assert(boot_state_load(&loaded) && loaded.image_timestamp == 2U &&
+               loaded.generation == first_generation + 1U);
+    }
+    arm_fault(FAL_FAULT_READ, &system_part, 1);
+    assert(!boot_state_store(&state));
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_FAIL_CLOSED);
     reset_faults();
-    assert(boot_state_load(&loaded) && loaded.image_timestamp == 3U &&
-           loaded.generation == first_generation + 2U);
 
-    /* Persistent write failure of the same target slot also falls back. */
-    state.image_timestamp = 4U;
-    arm_fault(FAL_FAULT_WRITE, &system_part, 1);
-    assert(boot_state_store(&state));
-    reset_faults();
-    assert(boot_state_load(&loaded) && loaded.image_timestamp == 4U &&
-           loaded.generation == first_generation + 3U);
+    skip_slot_read = true;
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_FAIL_CLOSED && boot_state_blocks_app());
+    assert(!boot_state_store(&state));
+    skip_slot_read = false;
+    wrote_slot = false;
+    corrupt_readback = true;
+    assert(!boot_state_store(&state));
+    corrupt_readback = false;
+    assert(boot_state_decode(system_mem + BOOT_STATE_SLOT_SIZE, BOOT_STATE_RECORD_SIZE,
+                             &loaded) && loaded.image_timestamp == 2U);
 
     /* Persistent failure of both slots reports false. */
     state.image_timestamp = 4U;
@@ -766,9 +810,44 @@ static void test_corrupt_newest_slot_falls_back(void)
     assert(boot_state_load(&state) && state.trial_count == 1U);
 }
 
+static void test_damaged_trial_recovery(void)
+{
+    BootState state;
+    reset_all();
+    image_meta_t factory = put_factory(58U, 1600U, 0U);
+    boot_state_default(&state);
+    state.image_crc = 1U;
+    state.image_timestamp = 2U;
+    assert(boot_state_store(&state));
+    image_meta_t image = put_download(59U, 1601U, 0U);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(boot_state_note_download());
+    write_release_sign(&download_part, &image);
+    system_mem[BOOT_STATE_SLOT_SIZE + 20U] ^= 1U;
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL && boot_state_blocks_app());
+    download_mem[96] ^= 1U;
+    assert(!boot_state_note_download() && boot_state_blocks_app());
+    download_mem[96] ^= 1U;
+    arm_fault(FAL_FAULT_ERASE, &system_part, 1);
+    assert(!boot_state_note_download() && boot_state_blocks_app());
+    reset_faults();
+    assert(boot_state_load(&state) && state.image_crc == 1U);
+    assert(boot_state_note_download());
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_TRIAL &&
+           state.trial_count == 2U && state.image_crc == image.pkg_crc);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(boot_state_note_download());
+    assert(boot_state_load(&state) && state.trial_count == 3U);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_RESTORE_QUEUED);
+    assert(boot_state_load(&state) && state.image_crc == factory.pkg_crc);
+    memset(system_mem, 0, sizeof(system_mem));
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_FAIL_CLOSED && boot_state_blocks_app());
+}
+
 int main(void)
 {
     test_codec();
+    test_damaged_trial_recovery();
     test_pending_and_same_image();
     test_invalid_download_not_armed();
     test_trials_and_rollback();

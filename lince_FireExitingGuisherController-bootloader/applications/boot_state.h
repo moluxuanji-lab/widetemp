@@ -26,6 +26,7 @@ boot_prepare_result_t boot_state_prepare_boot(void);
  * QBoot from releasing download.
  */
 bool boot_state_note_download(void);
+bool boot_state_blocks_app(void);
 
 /* Lower-level helpers exposed for host tests. */
 bool boot_state_load(BootState *out);

@@ -477,8 +477,74 @@ private slots:
         QVERIFY(!factory->isEnabled());
     }
 
+    void factoryDialogTracksTargetAndPendingRequest()
+    {
+        DeviceFactoryRestoreButton button;
+        QSignalSpy requests(&button, &DeviceFactoryRestoreButton::factoryRestoreRequested);
+        button.setTargetAddress("127.0.0.1");
+        button.setFactoryRestoreAvailable(true);
+        button.show();
+        button.click();
+        QPointer<QMessageBox> dialog = confirmation(button);
+        QVERIFY(dialog);
+        button.click();
+        QCOMPARE(confirmation(button), dialog.data());
+        button.setTargetAddress("127.0.0.2");
+        QTRY_VERIFY(!dialog);
+        button.click();
+        dialog = confirmation(button);
+        QVERIFY(dialog && dialog->text().contains("127.0.0.2"));
+        dialog->close();
+        QTRY_VERIFY(!dialog);
+        QCOMPARE(requests.size(), 0);
+        button.click();
+        dialog = confirmation(button);
+        QVERIFY(dialog);
+        dialog->button(QMessageBox::Ok)->click();
+        button.click();
+        QCOMPARE(requests.size(), 1);
+        QVERIFY(!button.isEnabled());
+    }
+
+    void factoryRestoreReconnect()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        int writes = 0;
+        startFactoryServer(server, writes, [](QTcpSocket *, const QByteArray &) {});
+        ModbusUptimeWidget page(nullptr, QHostAddress::LocalHost, server.serverPort());
+        page.show();
+        auto *factory = page.findChild<DeviceFactoryRestoreButton *>();
+        auto *connectButton = page.findChild<QPushButton *>("modbusUptimeConnect");
+        QVERIFY(factory && connectButton);
+        connectButton->click();
+        QTRY_VERIFY(factory->isEnabled());
+        factory->click();
+        auto *dialog = confirmation(*factory);
+        QVERIFY(dialog);
+        QTest::keyClick(dialog, Qt::Key_Escape);
+        QTRY_VERIFY(!confirmation(*factory));
+        QTRY_VERIFY(factory->isEnabled());
+        auto *socket = server.findChild<QTcpSocket *>();
+        QVERIFY(socket);
+        socket->disconnectFromHost();
+        QTRY_VERIFY(!factory->isEnabled());
+        QTRY_VERIFY_WITH_TIMEOUT(factory->isEnabled(), 10000);
+        QCOMPARE(writes, 0);
+    }
+
+    void factoryRestoreButtonDisabledWhenBoardLacksCapability_data()
+    {
+        QTest::addColumn<QByteArray>("reply");
+        QTest::newRow("exception") << QByteArray::fromHex("00000003018302");
+        QTest::newRow("zero") << QByteArray::fromHex("000000050103020000");
+        QTest::newRow("reserved") << QByteArray::fromHex("000000050103020002");
+    }
+
     void factoryRestoreButtonDisabledWhenBoardLacksCapability()
     {
+        QFETCH(QByteArray, reply);
+        bool polledAfterResponse = false;
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
         QByteArray pending;
@@ -490,6 +556,8 @@ private slots:
                 while (pending.size() >= 12) {
                     const QByteArray frame = pending.left(12);
                     pending.remove(0, 12);
+                    if (answeredFactory)
+                        polledAfterResponse = true;
                     const auto operation = frame.mid(7, 5).toHex();
                     if (operation == "0300420002")
                         socket->write(frame.left(2) + QByteArray::fromHex("000000070103040000002a"));
@@ -506,7 +574,7 @@ private slots:
                         socket->write(frame.left(2) + QByteArray::fromHex("000000050103020001"));
                     else if (operation == "0303110001") {
                         answeredFactory = true;
-                        socket->write(frame.left(2) + QByteArray::fromHex("00000003018302"));
+                        socket->write(frame.left(2) + reply);
                     }
                 }
             });
@@ -518,7 +586,7 @@ private slots:
         auto *connectButton = page.findChild<QPushButton *>("modbusUptimeConnect");
         QVERIFY(factory && restart && connectButton);
         connectButton->click();
-        QTRY_VERIFY(answeredFactory);
+        QTRY_VERIFY(polledAfterResponse);
         QTRY_VERIFY(restart->isEnabled());
         QVERIFY(!factory->isEnabled());
         factory->click();
@@ -530,8 +598,12 @@ private slots:
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
         int writes = 0;
-        startFactoryServer(server, writes, [](QTcpSocket *socket, const QByteArray &frame) {
-            socket->write(frame.left(2) + QByteArray::fromHex("00000003018604"));
+        startFactoryServer(server, writes, [&writes](QTcpSocket *socket, const QByteArray &frame) {
+            if (writes == 3)
+                socket->write(frame);
+            else
+                socket->write(frame.left(2) + QByteArray::fromHex(
+                    writes == 1 ? "00000003018604" : "00000003018606"));
         });
         ModbusUptimeWidget page(nullptr, QHostAddress::LocalHost, server.serverPort());
         page.show();
@@ -548,7 +620,21 @@ private slots:
         QTRY_COMPARE(writes, 1);
         QTRY_VERIFY(state->text().contains(QStringLiteral("设备拒绝恢复出厂固件请求")));
         QVERIFY(!connectButton->isEnabled()); /* rejection keeps the active session */
-        QVERIFY(!factory->isEnabled());
+        QTRY_VERIFY(factory->isEnabled());
+        QCOMPARE(writes, 1);
+        factory->click();
+        dialog = confirmation(*factory);
+        QVERIFY(dialog);
+        dialog->button(QMessageBox::Ok)->click();
+        QTRY_VERIFY(state->text().contains(QStringLiteral("设备忙")));
+        QTRY_VERIFY(factory->isEnabled());
+        QCOMPARE(writes, 2);
+        factory->click();
+        dialog = confirmation(*factory);
+        QVERIFY(dialog);
+        dialog->button(QMessageBox::Ok)->click();
+        QTRY_VERIFY(state->text().contains(QStringLiteral("设备已接受恢复出厂固件请求")));
+        QCOMPARE(writes, 3);
     }
 
     void factoryRestoreDisconnectReportsUncertainResult()
