@@ -114,6 +114,9 @@ TFTP 的 1 秒和 Modbus/按键的 100 ms 仅为提交请求前的延时。收�
    `forced reboot: storage sync deadline expired or timer unavailable`。存储被长 GC
    或故障阻塞时仍能按上限复位；未完成的统计写入可能丢失最后一次增量，FlashDB 启动时
    保留上一条有效记录。若定时器启动失败则立即复位。
+5. 硬件 RESET、掉电和看门狗复位不等待存储同步。用户已确认此类场景最多丢失最后一次
+   运行统计增量为可接受，FlashDB 保留上一条有效记录；这不改变受控复位路径的 5 秒同步
+   上限。
 
 ## 串口配置持久化优先级
 
@@ -129,6 +132,7 @@ TFTP 的 1 秒和 Modbus/按键的 100 ms 仅为提交请求前的延时。收�
 - 版图未启用 QBoot 硬件出厂按键（`QBOOT_USING_FACTORY_KEY`），恢复入口为 Modbus
   与上位机维护页。
 - 自动回滚只覆盖应用自身崩溃/看门狗/复位循环；Bootloader 自身的故障不在此机制内。
-- 隔离台架已验证正常运行断电、QBoot 写入块之间断电、单槽写失败回退和 Bootloader
-  单次异常复位。未覆盖单字编程期间掉电或 Bootloader 永久损坏。
+- 隔离台架已验证正常运行断电、QBoot 写入块之间断电、W25Q01 页编程/擦除瞬间断电、
+  单槽写失败回退和 Bootloader 单次异常复位。仍不覆盖 Bootloader 永久损坏或所有
+  器件在极端电压/温度下的时序边界。
   详见[实板验证记录](../issue64-83-82-78-board-validation.md)。

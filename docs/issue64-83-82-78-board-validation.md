@@ -8,7 +8,9 @@ base 为 `f0f08b082eb9e11c5806543033ea478987d5ff26`；后文为修复前的验�
 
 台架使用 STM32F407ZE、J-Link SWD 4000 kHz、COM5 115200 8N1、维护口
 `192.168.123.100:502`，执行器和灭火输出隔离。Bootloader 沿用已验证的 GCC 构建。
-本次日志位于本地 `build/board-issues/sync92/`。诊断代码仅在故障注入构建中使用，已移除。
+本轮新增日志位于本地 `build/board-issues/final-5s-gcc/` 和
+`build/board-issues/final-5s-keil/`，较早的同步/GC 记录位于
+`build/board-issues/sync92/`。诊断代码仅在故障注入构建中使用，已移除。
 
 | 实测产物 | 字节 | SHA-256 |
 | --- | ---: | --- |
@@ -114,6 +116,65 @@ Modbus `0x0310=1` 重启 `reboot=455`；Modbus `0x0311=1` 恢复出厂（generat
 `diag5s_timing_round1.txt`、`diag5s_timing_round2.txt`。工厂恢复及 TFTP 超时后 board
 均恢复到 GCC 最新干净镜像；最终 `VerifyBin` 应用/Bootloader 双成功，FC03 九项配置为
 `(65,300,80,120,0,0,0,1,8)`，故障字 `0x8003`。
+
+#### Keil 20 秒阻塞与 5 秒上限复测（2026-12-24）
+
+为补齐“5 秒阻塞注入只在 GCC 验证”的缺口，在提交 `6d8ef3e` 上临时加入与 GCC 相同的
+`kv_blob_running` 首次写延迟 20 秒补丁，使用 Keil AC6 重建诊断应用：
+`diag5s-keil.bin`，357992 B，SHA-256
+`d10f252a9f5aaf5ac4dd0ba91b7d079955acc85df7b7ed132513d5d38b3809d9`；构建
+`0 Error(s), 0 Warning(s)`。串口、J-Link 和配置均恢复到干净镜像，临时补丁已移除。
+实测请求到 QBoot 启动的耗时如下：
+
+| 入口 | Keil 请求到 QBoot 启动耗时 |
+| --- | ---: |
+| FinSH `reboot` | 5.093 s |
+| Modbus `0x0310=1` 重启 | 5.116 s |
+| `input btn long`（按键事件） | 5.107 s |
+| Modbus `0x0311=1` 恢复出厂 | 5.097 s |
+| TFTP `/download/final-5s.rbl` 升级 | 4.991 s |
+
+五条路径的下一次启动均输出
+`forced reboot: storage sync deadline expired or timer unavailable`；两轮日志中
+`REBOOT5S block begin` 共 5 次、`REBOOT5S block end` 0 次，说明 Keil 镜像也由
+独立 5 秒硬件定时器复位，未等待 20 秒存储阻塞。日志位于
+`build/board-issues/final-5s-keil/diag5s-keil-round1.log`、
+`diag5s-keil-round2.log` 与计时文件 `diag5s-keil-timing-round*.txt`。
+恢复源码后重建的 Keil 应用为 357848 B，代码/RW/ZI 大小与干净基线一致，仅 4 字节
+编译时间戳不同（SHA-256
+`c4fe00020750b26017ab1d523a36a9d0487ecd68c3e075d8e190ce2ddbeab226`），构建
+`0 Error(s), 0 Warning(s)`；板卡最终恢复干净 GCC 镜像。
+
+#### SPI NOR 页编程与擦除瞬间真实掉电（2026-12-24）
+
+使用 W25Q01 上经确认全为 `FF` 的空闲尾部：`download` 相对地址
+`0xD4000..0x100000`（176 KiB）和 `factory` 相对地址 `0x80000..0x100000`
+（512 KiB）。不触碰 `paras`、`boot_state` 槽、有效应用/OTA 镜像头或 factory 有效镜像。
+诊断命令和镜像只在本地临时构建（页编程诊断命令使用 16 B 逐字节写入；
+擦除诊断在每个 4 KiB 间隔写入一页后整段擦除 512 KiB）。日志位于
+`build/board-issues/final-5s-keil/`，诊断源码已全部移除。
+
+- **页编程中断**（`spi-prog-cut4.log`）：现场人员切断控制板主电源并等待 5 秒恢复。
+  串口记录停在 `SPI_PROG PASS=0 value=0xFE begin`，未出现该轮 `end`。恢复后
+  `spi_inspect` 读到 `download` 704 页首 16 B 均 `FE`；`factory` 有 1771 页为 `FE`、
+  276 页仍为 `FF`，并在 `0xEEB00` 捕获唯一部分页：
+  `FEFEFEFEFEFEFEFEFEFEFEFEFEFFFFFF`（前 14 字节已编程、后 2 字节未编程）。
+  这直接证明掉电命中了单字节/页编程过程，而非仅发生在写入块之间。重启后应用正常启动，
+  `production configuration loaded`，没有 CRC32 或强制复位告警。
+- **擦除中断**（`spi-erase-cut4.log`）：在 512 KiB 的 8 个连续 64 KiB 擦除命令执行到
+  `cycle=15 erase begin tick=76434` 时断电，未出现该周期 `end`。恢复后
+  `spi_erase_inspect` 记录 `non_ff=57105 pages=224 first=0xE0000 last=0xFF0FF`；
+  `spi_inspect` 记录 19 页仍为写入图案 `AA`、204 页为 `00`、1824 页为 `FF`，并有
+  1 页混合损坏数据 `FF49E350F53626FE0133FB4B89D9F1BB`。这证明擦除序列中断后留下
+  “已擦除/未擦除/异常中间态”并存的扇区；这些区域随后由 `spi_clean` 完整擦除为 `FF`
+  并校验通过。
+- 断电测试完成后清理两段测试区并确认 `non_ff=0`；重新完整构建干净 GCC 应用
+  358440 B（SHA-256
+  `58d63480a337b0e5b6a8b4265a331cd39ae03d300ebca078bb3e76933dc8b534`，与已验证
+  `1fb87ad...` 仅有 5 字节编译时间戳差异）及 Bootloader 127536 B
+  （`05f2a0fd1ad92be118c892c82283fe01e26cf712adb820d628bb56d9feb5a38c`），J-Link
+  双 `VerifyBin` 成功；干净启动 `reboot=494`、`production configuration loaded`，
+  无 CRC32/强制超时告警，FC03 读回 `(65,300,80,120,0,0,0,1,8)`。工作区无未提交源码改动。
 
 #### 最新提交的既有 issue 回归
 
@@ -439,6 +500,17 @@ BMS 仅 CAN2 注册过滤器、探测器 CAN1/CAN2 冗余；计数器饱和不�
 - **容量边界**：第 253 号写入回收后仍无法分配 3935 B，返回 FDB_SAVED_FULL（7）。
   长时占锁与释放后恢复通过，超大记录重试未成功。测试键删除返回 0，九项配置再次可读。
   GC 改变了空闲空间分布，未格式化参数分区。随后多次启动未再看到上述 0xD7C CRC 报错。
+- **3935 B 是否可能出现及后果评估**：`3935 B` 是测试键 `pr92_gc_tmp`（11 B）+ 值
+  3900 B + 固定 KV 头 24 B 的总节点大小，不是生产键尺寸。生产记录最大为
+  `kv_blob_record` 70 B，运行统计 `kv_blob_running` 63 B，正式双槽配置各 60 B，
+  兼容旧配置各 66 B；全部活跃生产键合计约 508 B，远小于单扇区 4080 B 可用空间，
+  当前所有写入入口均为固定结构，没有任意长度 blob 或外部输入路径，因此该极限工况
+  不会由现有固件产生。人为持续覆盖 3935 B 记录会在仅剩一个 GC 保留空扇区时占满空间，
+  `set_kv()` 在删除旧值前即返回 `FDB_SAVED_FULL(7)`，旧有效值保留；配置适配层
+  fail-closed 返回错误，运行统计保持 dirty 并按现有策略重试，受控复位仍受 5 秒上限
+  约束，最多丢失最后一次增量。若未来新增数 KB 级记录并与其它活跃记录混用，还可能在
+  GC 搬移失败后仍格式化源扇区而丢失该大记录；因此未来引入大 blob 前需要显式尺寸上限
+  和容量测试，当前生产数据模型不受影响。
 - 恢复原 GCC 应用，`pr92_gc_fc16.log` 记录亮度 9、8 两笔整组写入均应答 `1001100009`，
   耗时约 54、52 ms。复位后 `pr92_restored.log` 记录 reboot=435 和正式配置加载，九项读回一致。
   此处测量的是注入延迟后的设备行为，不推断自然 GC 必然耗时超过 60 秒。
@@ -514,11 +586,15 @@ trial 2/3、3/3、自动回滚、reboot=438 和 generation 170 确认。
 ## 未测项与限制
 
 - Qt 拒绝、断连、超时通过主机回环验证。实板执行了成功恢复、TCP 分段超时及 GC 忙响应。
-- 故障注入覆盖指定启动点和三次随机延时，未遍历所有启动阶段。Keil 验证范围为启动和读取配置。
+- 故障注入覆盖指定启动点和三次随机延时，未遍历所有启动阶段；Keil 已完成启动、配置读回
+  以及 20 秒存储阻塞下五条复位入口的 5 秒上限复测，见 `final-5s-keil/`。
 - 台架测试前后故障字均为 `0x8003`（有效、探测器总线开路、BMS 故障），串口有 `System fault`。
   旧设置损坏后仍保留，启动报告 `parameter initialization incomplete` 后加载正式配置。
   验收仅针对隔离台架上的 PR 功能，不作为现场系统健康或放行依据。
 - 诊断 RBL 与临时诊断 Bootloader 均为本地未提交故障注入补丁；验证结束后已恢复干净
   应用和 Bootloader，最终板内读回哈希与当前 HEAD 干净产物一致。
+- 页编程/擦除掉电在 W25Q01 空闲尾部通过诊断镜像真实切电验证，产生了部分编程页和
+  擦除中间态；清理测试区并恢复干净应用后未复现 CRC32 或配置损坏。此验证不等价于
+  对所有芯片批次、低温/低压或极短脉冲时序的穷举。
 - 按用户最终决定，P1-2、P1-3、P3-7 未处理（无旧 Bootloader/旧应用/旧 factory 上线
   场景，且不进行共享代码重构），不计为未解决项。
