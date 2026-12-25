@@ -84,7 +84,7 @@
      </rect>
     </property>
     <property name="text">
-     <string>选择固件文件</string>
+     <string>选择固件</string>
     </property>
    </widget>
    <widget class="QLabel" name="label_3">

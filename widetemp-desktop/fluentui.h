@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QColor>
 #include <QFrame>
+#include <QFormLayout>
 #include <QEvent>
 #include <QListWidget>
 #include <QStyledItemDelegate>
@@ -155,6 +156,22 @@ inline QLabel *title(const QString &value, const char *role, QWidget *parent)
         label->setFont(f);
     }
     label->setWordWrap(true);
+    return label;
+}
+inline void addFormRow(QFormLayout *form, QLabel *label, QWidget *field, QWidget *alignTarget = nullptr)
+{
+    QWidget *target = alignTarget ? alignTarget : field;
+    label->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    if (target) {
+        target->ensurePolished();
+        label->setMinimumHeight(qMax(label->sizeHint().height(), target->sizeHint().height()));
+    }
+    form->addRow(label, field);
+}
+inline QLabel *addFormRow(QFormLayout *form, const QString &text, QWidget *field, QWidget *alignTarget = nullptr)
+{
+    auto *label = new QLabel(text, form->parentWidget());
+    addFormRow(form, label, field, alignTarget);
     return label;
 }
 inline QVBoxLayout *card(const QString &caption, QWidget *parent)
@@ -402,7 +419,7 @@ inline void applyTheme(bool dark)
     QColor field(dark ? "#333333" : "#ffffff"), disabled(dark ? "#adb1b7" : "#626971");
     QColor hover(dark ? "#393939" : "#e8ecf0"), press(dark ? "#424242" : "#dde3e9");
     QColor over(dark ? "#82d8ff" : "#00549f"), down(dark ? "#46b6e8" : "#00467f");
-    QColor selected(dark ? "#183f52" : "#e0edfa"), focus(dark ? "#ffffff" : "#151515");
+    QColor selected(dark ? "#183f52" : "#e0edfa"), focus(dark ? "#e0f6ff" : "#7cc4ff");
     if (contrast) {
 #ifdef Q_OS_WIN
         const auto systemColor=[](int index){
@@ -481,7 +498,7 @@ QPushButton:enabled:pressed,QToolButton:enabled:pressed { background:%17; }
 QPushButton[primary="true"]:enabled { background:%7; color:%8; border-color:%7; }
 QPushButton[primary="true"]:enabled:hover { background:%18; border-color:%18; }
 QPushButton[primary="true"]:enabled:pressed { background:%19; border-color:%19; }
-QPushButton:disabled,QToolButton:disabled { background:%2; color:%21; }
+QPushButton:disabled,QToolButton:disabled { background:%2; color:%21; border-color:%6; }
 QMessageBox QPushButton { min-width:76px; }
 QMessageBox QPushButton:default { border:2px solid %7; padding:2px 9px; }
 QLabel#canSenderSimWarning,QLabel#maintenanceTargetMessage,QLabel#uploadError { padding:6px 8px; }

@@ -90,10 +90,13 @@ private slots:
         auto *back=window.findChild<QPushButton *>("maintenanceModbusBack");
         auto *files=window.findChild<QPushButton *>("maintenanceFilesEntry");
         auto *upload=window.findChild<QPushButton *>("btnSend");
+        auto *selectFile=window.findChild<QPushButton *>("btnSelectFile");
         auto *path=window.findChild<QLabel *>("lblFilePath");
         auto *error=window.findChild<QLabel *>("uploadError");
         auto *taskResult=window.findChild<QLabel *>("label_result");
-        QVERIFY(back && files && upload && path && error && taskResult);
+        QVERIFY(back && files && upload && selectFile && path && error && taskResult);
+        QCOMPARE(selectFile->text(), QStringLiteral("选择固件"));
+        QVERIFY(!upload->property("primary").toBool());
         back->click();
         files->click();
         QVERIFY(path->text().isEmpty());
@@ -487,6 +490,16 @@ private slots:
         QTRY_VERIFY(theme->isVisible());
         QVERIFY(canTxInterface->isVisible());
         QVERIFY(saveNetwork->isVisible());
+        QVERIFY(hasLabelText(window, QStringLiteral("设置")));
+        QVERIFY(!hasLabelText(window, QStringLiteral("仅保存在本机，不写入控制器。")));
+        for (auto *label : window.findChildren<QLabel *>()) {
+            if (label->buddy() == theme)
+                QVERIFY2(qAbs(label->mapTo(&window, label->rect().center()).y()
+                              - theme->mapTo(&window, theme->rect().center()).y()) <= 1,
+                         qPrintable(QStringLiteral("theme row misaligned: labelY=%1 comboY=%2")
+                             .arg(label->mapTo(&window, label->rect().center()).y())
+                             .arg(theme->mapTo(&window, theme->rect().center()).y())));
+        }
 
         // Saved-but-unavailable NIC remains selected and is saved back unchanged.
         QCOMPARE(canTxInterface->currentData().toString(), QStringLiteral("192.0.2.254"));
@@ -528,6 +541,12 @@ private slots:
                 QStringLiteral("detectorUnitCustom") + ids[static_cast<size_t>(i)]);
             QVERIFY2(combo && custom, qPrintable(ids[static_cast<size_t>(i)]));
             QVERIFY2(combo->width() <= 260, qPrintable(QStringLiteral("%1 width=%2").arg(ids[static_cast<size_t>(i)]).arg(combo->width())));
+            for (auto *label : window.findChildren<QLabel *>()) {
+                if (label->buddy() == combo)
+                    QVERIFY2(qAbs(label->mapTo(&window, label->rect().center()).y()
+                                  - combo->mapTo(&window, combo->rect().center()).y()) <= 1,
+                             qPrintable(QStringLiteral("%1 row misaligned").arg(ids[static_cast<size_t>(i)])));
+            }
             QCOMPARE(combo->count(), Readout::presets(metric).size() + 1);
             QCOMPARE(combo->itemText(combo->count() - 1), QStringLiteral("自定义标签"));
         }

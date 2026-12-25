@@ -47,9 +47,9 @@ etherconfigwidget::etherconfigwidget(QWidget *parent)
     ui->lineEditIp->setMaximumWidth(260);
     ui->spinBoxPort->setMaximumWidth(160);
     ui->cmbBMSip->setMaximumWidth(260);
-    form->addRow(ui->label, ui->lineEditIp);
-    form->addRow(ui->label_2, ui->spinBoxPort);
-    form->addRow(ui->label_3, ui->cmbBMSip);
+    FluentUI::addFormRow(form, ui->label, ui->lineEditIp);
+    FluentUI::addFormRow(form, ui->label_2, ui->spinBoxPort);
+    FluentUI::addFormRow(form, ui->label_3, ui->cmbBMSip);
     config->addLayout(form);
 
     auto *buttons = new QHBoxLayout;

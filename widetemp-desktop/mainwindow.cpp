@@ -181,8 +181,7 @@ MainWindow::MainWindow(QWidget *parent)
     auto *settings = new QVBoxLayout(settingsPage);
     settings->setContentsMargins(24, 20, 24, 24);
     settings->setSpacing(12);
-    settings->addWidget(FluentUI::title(tr("上位机设置"), "page", settingsPage));
-    settings->addWidget(FluentUI::title(tr("仅保存在本机，不写入控制器。"), "bodyQuiet", settingsPage));
+    settings->addWidget(FluentUI::title(tr("设置"), "page", settingsPage));
 
     auto *appearance = FluentUI::card(tr("外观"), settingsPage);
     auto *appearanceForm = new QFormLayout;
@@ -195,7 +194,7 @@ MainWindow::MainWindow(QWidget *parent)
     theme->setCurrentIndex(FluentUI::choice());
     auto *themeLabel = new QLabel(tr("主题"), settingsPage);
     themeLabel->setBuddy(theme);
-    appearanceForm->addRow(themeLabel, theme);
+    FluentUI::addFormRow(appearanceForm, themeLabel, theme);
     appearance->addLayout(appearanceForm);
     settings->addWidget(appearance->parentWidget());
 
@@ -208,7 +207,7 @@ MainWindow::MainWindow(QWidget *parent)
     auto *targetLabel = new QLabel(tr("控制器维护口 IP"));
     targetLabel->setBuddy(targetIp);
     targetIp->setAccessibleName(targetLabel->text());
-    endpointForm->addRow(targetLabel, targetIp);
+    FluentUI::addFormRow(endpointForm, targetLabel, targetIp);
     endpoint->addLayout(endpointForm);
     auto *targetHelp = FluentUI::title(
         tr("Modbus、设备配置和文件传输共用，不改控制器或网卡。"),
@@ -270,7 +269,7 @@ MainWindow::MainWindow(QWidget *parent)
     countLabel->setBuddy(countBox->focusProxy());
     countBox->focusProxy()->setAccessibleName(countLabel->text());
     countBox->setMaximumWidth(160);
-    displayForm->addRow(countLabel, countBox);
+    FluentUI::addFormRow(displayForm, countLabel, countBox);
     display->addLayout(displayForm);
     auto *countSummary = FluentUI::title(QString(), "bodyQuiet", settingsPage);
     countSummary->setObjectName(QStringLiteral("detectorDisplaySummary"));
@@ -326,7 +325,7 @@ MainWindow::MainWindow(QWidget *parent)
         stack->addWidget(input);
         auto *caption = new QLabel(names[i]);
         caption->setBuddy(combo);
-        unitForm->addRow(caption, controls);
+        FluentUI::addFormRow(unitForm, caption, controls, combo);
     }
     unitCard->addLayout(unitForm);
     auto *unitResult = FluentUI::title(QString(), "bodyQuiet", settingsPage);
@@ -371,7 +370,7 @@ MainWindow::MainWindow(QWidget *parent)
         auto *caption = new QLabel(label);
         caption->setBuddy(box->focusProxy());
         box->focusProxy()->setAccessibleName(label);
-        networkForm->addRow(caption, box);
+        FluentUI::addFormRow(networkForm, caption, box);
         return input;
     };
     const auto addText = [networkForm](const QString &label, const QString &value, const QString &name) {
@@ -379,7 +378,7 @@ MainWindow::MainWindow(QWidget *parent)
         input->setObjectName(name);
         input->setAccessibleName(label);
         input->setMaximumWidth(260);
-        networkForm->addRow(label, input);
+        FluentUI::addFormRow(networkForm, label, input);
         return input;
     };
     auto *canRxIp = addText(tr("CAN 接收来源 IP"), saved.canRxAddress, QStringLiteral("localCanRxIp"));
@@ -401,7 +400,7 @@ MainWindow::MainWindow(QWidget *parent)
         canTxInterface->addItem(tr("%1（当前未检测到）").arg(saved.canTxBindAddress), saved.canTxBindAddress);
     const int savedIfaceIdx = canTxInterface->findData(saved.canTxBindAddress);
     canTxInterface->setCurrentIndex(savedIfaceIdx >= 0 ? savedIfaceIdx : 0);
-    networkForm->addRow(tr("CAN 发送本机网卡"), canTxInterface);
+    FluentUI::addFormRow(networkForm, tr("CAN 发送本机网卡"), canTxInterface);
     auto *canTimeout = addNumber(tr("CAN 离线超时（秒）"), saved.canTimeoutSec,
                                  ConfigManager::maxTimeoutSec, QStringLiteral("localCanTimeout"));
     network->addLayout(networkForm);

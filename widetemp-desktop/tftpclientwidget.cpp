@@ -164,7 +164,7 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
     auto *upload = FluentUI::card(tr("上传"), this);
     auto *uploadForm = new QFormLayout;
     uploadForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
-    uploadForm->addRow(tr("程序类型"), ui->cmbProgramType);
+    FluentUI::addFormRow(uploadForm, tr("程序类型"), ui->cmbProgramType);
     uploadForm->addRow(tr("已选文件"), ui->lblFilePath);
     ui->lblFilePath->setWordWrap(true);
     ui->lblFilePath->setTextFormat(Qt::PlainText);
@@ -238,9 +238,8 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
     });
     ui->label_result->setVisible(false);
 
-    ui->btnSelectFile->setText(tr("选择固件文件"));
+    ui->btnSelectFile->setText(tr("选择固件"));
     ui->btnSend->setText(tr("开始上传"));
-    ui->btnSend->setProperty("primary", true);
     ui->btnSelectFile_2->setText(tr("获取并选择日志"));
     ui->btnDownloadSelectedLog->setText(tr("下载选中日志"));
     ui->btnStop->setText(tr("取消传输"));
@@ -380,7 +379,7 @@ void TftpClientWidget::on_btnSend_clicked()
         return;
     const QString localFile = ui->lblFilePath->text().trimmed();
     if (localFile.isEmpty()) {
-        onLogMessage(tr("请先点击“选择固件文件”选择 .rbl 文件。"));
+        onLogMessage(tr("请先点击“选择固件”选择 .rbl 文件。"));
         ui->label_result->hide();
         m_uploadError->show();
         ui->btnSelectFile->setAccessibleDescription(m_uploadError->text());

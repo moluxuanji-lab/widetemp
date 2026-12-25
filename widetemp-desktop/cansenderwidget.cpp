@@ -62,7 +62,7 @@ cansenderwidget::cansenderwidget(QWidget *parent)
     temperatureLabel->setBuddy(temperatureBox->focusProxy());
     temperatureBox->focusProxy()->setAccessibleName(temperatureName);
     temperatureBox->setMaximumWidth(160);
-    form->addRow(temperatureLabel, temperatureBox);
+    FluentUI::addFormRow(form, temperatureLabel, temperatureBox);
 
     // 电池柜下拉菜单初始化
     ui->comboCabinet->clear();
@@ -70,7 +70,7 @@ cansenderwidget::cansenderwidget(QWidget *parent)
         ui->comboCabinet->addItem(tr("%1号电池柜").arg(i), i);
     ui->comboCabinet->setCurrentIndex(0);
     ui->comboCabinet->setMaximumWidth(240);
-    form->addRow(tr("电池柜编号"), ui->comboCabinet);
+    FluentUI::addFormRow(form, tr("电池柜编号"), ui->comboCabinet);
 
     // 发送网卡选择
     auto *ifaceRow = new QWidget(this);
@@ -88,7 +88,7 @@ cansenderwidget::cansenderwidget(QWidget *parent)
     auto *ifaceLabel = new QLabel(tr("发送网卡"));
     ifaceLabel->setBuddy(m_comboInterface);
     m_comboInterface->setAccessibleName(ifaceLabel->text());
-    form->addRow(ifaceLabel, ifaceRow);
+    FluentUI::addFormRow(form, ifaceLabel, ifaceRow, m_comboInterface);
 
     form->addRow(tr("本机时间"), ui->lblTimePreview);
     config->addLayout(form);
