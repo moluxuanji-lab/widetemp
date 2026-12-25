@@ -151,7 +151,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             *verifiedTarget = QHostAddress{};
             write->setEnabled(false);
             restore->setEnabled(false);
-            snapshot->setText(tr("维护目标 IP 已变更。写入前请读取新设备。"));
+            snapshot->setText(tr("维护目标 IP 已变更。写入前请先读取新设备。"));
             return;
         }
         if (!m_session.tryAcquire(target, port)) {
@@ -207,7 +207,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
         const auto fail = [=] {
             if (txn->finished)
                 return;
-            finish(writing ? tr("写入结果未知，设备可能已保存；请先读取，勿直接重写。")
+            finish(writing ? tr("写入结果未知，设备可能已保存。请先读取设备，勿直接重写。")
                            : tr("读取失败，请检查维护连接后重试。"));
         };
         struct Frame { quint16 tid; QByteArray request, received; };
@@ -335,7 +335,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             *verifiedTarget = QHostAddress{};
             write->setEnabled(false);
             restore->setEnabled(false);
-            snapshot->setText(tr("维护目标 IP 已变更。写入前请读取新设备。"));
+            snapshot->setText(tr("维护目标 IP 已变更。写入前请先读取新设备。"));
             return;
         }
         const auto values = currentValues();
