@@ -126,9 +126,11 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
 
     // Keep row IDs outside the scrolling column viewport. Column widths and
     // viewport width are recomputed so only whole columns are shown at a stop.
+    // Twelve pixels per side keeps headings readable without forcing an
+    // unnecessary scroll stop at the normal 1200px desktop width.
     int minimumColumnWidth=78;
     for (const auto &heading : headers)
-        minimumColumnWidth=qMax(minimumColumnWidth, fontMetrics().horizontalAdvance(heading)+30);
+        minimumColumnWidth=qMax(minimumColumnWidth, fontMetrics().horizontalAdvance(heading)+24);
     const int numberWidth=qMax(42, fontMetrics().horizontalAdvance(tr("编号"))+18);
     auto *readings = new QHBoxLayout;
     readings->setSpacing(4);
