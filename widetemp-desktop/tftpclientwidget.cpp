@@ -381,7 +381,7 @@ void TftpClientWidget::on_btnSend_clicked()
     const QString localFile = ui->lblFilePath->text().trimmed();
     if (localFile.isEmpty()) {
         onLogMessage(tr("请先点击“选择固件文件”选择 .rbl 文件。"));
-        showResultTip(tr("请先选择要上传的固件文件。"), false);
+        ui->label_result->hide();
         m_uploadError->show();
         ui->btnSelectFile->setAccessibleDescription(m_uploadError->text());
         ui->btnSelectFile->setFocus();

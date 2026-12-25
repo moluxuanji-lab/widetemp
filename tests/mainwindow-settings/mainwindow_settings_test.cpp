@@ -9,6 +9,7 @@
 #include "networkmanager.h"
 
 #include <QComboBox>
+#include <QFocusFrame>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -64,16 +65,24 @@ private slots:
             QVERIFY2(accessible && !accessible->text(QAccessible::Name).isEmpty(),name);
         }
         auto *entry=window.findChild<QPushButton *>("maintenanceModbusEntry");
+        auto *nav=window.findChild<QListWidget *>("primaryNav");
         auto *toggle=window.findChild<QToolButton *>("navigationToggle");
         auto *shade=window.findChild<QPushButton *>("navigationShade");
         auto *scroll=window.findChild<QScrollArea *>("maintenanceOverviewScroll");
-        QVERIFY(entry && toggle && shade && scroll);
+        QVERIFY(entry && nav && toggle && shade && scroll);
+        QVERIFY(!window.findChild<QFocusFrame *>());
+        QTRY_COMPARE(nav->verticalScrollBar()->maximum(), 0);
+        const QRect entryGeom=entry->geometry();
+        entry->setFocus(Qt::TabFocusReason);
+        QCoreApplication::processEvents();
+        QCOMPARE(entry->geometry(), entryGeom);
         entry->click();
         QTRY_VERIFY(scroll->isVisible());
         QTRY_COMPARE(scroll->horizontalScrollBar()->maximum(),0);
         const int initialWidth=scroll->width();
         toggle->click();
         QTRY_VERIFY(shade->isVisible());
+        QTRY_COMPARE(nav->verticalScrollBar()->maximum(), 0);
         QCOMPARE(scroll->width(),initialWidth);
         QCOMPARE(scroll->horizontalScrollBar()->maximum(),0);
         shade->click();
@@ -83,12 +92,14 @@ private slots:
         auto *upload=window.findChild<QPushButton *>("btnSend");
         auto *path=window.findChild<QLabel *>("lblFilePath");
         auto *error=window.findChild<QLabel *>("uploadError");
-        QVERIFY(back && files && upload && path && error);
+        auto *taskResult=window.findChild<QLabel *>("label_result");
+        QVERIFY(back && files && upload && path && error && taskResult);
         back->click();
         files->click();
         QVERIFY(path->text().isEmpty());
         upload->click();
         QTRY_VERIFY(error->isVisible());
+        QVERIFY(!taskResult->isVisible());
         QTRY_VERIFY(window.rect().contains(error->mapTo(&window,error->rect().bottomRight())));
     }
 
@@ -366,9 +377,12 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(&window));
         window.findChild<QPushButton *>("settingsNav")->click();
         auto *rxIp=window.findChild<QLineEdit *>("localCanRxIp");
+        auto *rxPort=window.findChild<QLineEdit *>("localCanRxPort");
         auto *txIp=window.findChild<QLineEdit *>("localCanTxIp");
+        auto *txPort=window.findChild<QLineEdit *>("localCanTxPort");
+        auto *timeoutEdit=window.findChild<QLineEdit *>("localCanTimeout");
         auto *nic=window.findChild<QComboBox *>("localCanTxInterface");
-        QVERIFY(rxIp && txIp && nic);
+        QVERIFY(rxIp && rxPort && txIp && txPort && timeoutEdit && nic);
         rxIp->setFocus(Qt::TabFocusReason);
         QStringList actual;
         QWidget *cursor=rxIp;
@@ -378,6 +392,22 @@ private slots:
             cursor=window.focusWidget();
         }
         qInfo() << "Tab chain" << actual;
+        const QStringList expected{
+            QStringLiteral("localCanRxIp"),
+            QStringLiteral("localCanRxPort"),
+            QStringLiteral("localCanRxPortDecrease"),
+            QStringLiteral("localCanRxPortIncrease"),
+            QStringLiteral("localCanTxIp"),
+            QStringLiteral("localCanTxPort"),
+            QStringLiteral("localCanTxPortDecrease"),
+            QStringLiteral("localCanTxPortIncrease"),
+            QStringLiteral("localCanTxInterface"),
+            QStringLiteral("localCanTimeout"),
+            QStringLiteral("localCanTimeoutDecrease"),
+            QStringLiteral("localCanTimeoutIncrease"),
+            QStringLiteral("saveLocalNetworkSettings")
+        };
+        QCOMPARE(actual.mid(0, expected.size()), expected);
         QCOMPARE(ConfigManager::savedNetworkSettings().canRxPort,19001);
         QCOMPARE(ConfigManager::savedNetworkSettings().canTxPort,19002);
         nic->setFocus(Qt::TabFocusReason);
@@ -497,6 +527,7 @@ private slots:
             auto *custom = window.findChild<QLineEdit *>(
                 QStringLiteral("detectorUnitCustom") + ids[static_cast<size_t>(i)]);
             QVERIFY2(combo && custom, qPrintable(ids[static_cast<size_t>(i)]));
+            QVERIFY2(combo->width() <= 260, qPrintable(QStringLiteral("%1 width=%2").arg(ids[static_cast<size_t>(i)]).arg(combo->width())));
             QCOMPARE(combo->count(), Readout::presets(metric).size() + 1);
             QCOMPARE(combo->itemText(combo->count() - 1), QStringLiteral("自定义标签"));
         }

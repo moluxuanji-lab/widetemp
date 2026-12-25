@@ -36,7 +36,6 @@ MainWindow::MainWindow(QWidget *parent)
     , ui(new Ui::MainWindow)
 {
     ui->setupUi(this);
-    new FluentUI::CommandFocus(this);
 
     // 创建主控制器（CAN 收发）
     m_controller = new MainController(this);
@@ -300,10 +299,13 @@ MainWindow::MainWindow(QWidget *parent)
     std::array<QLineEdit *, Readout::Count> custom{};
     for (int i = 0; i < Readout::Count; ++i) {
         auto *controls = new QWidget;
+        controls->setMaximumWidth(260);
         auto *stack = new QVBoxLayout(controls);
         stack->setContentsMargins(0, 0, 0, 0);
         stack->setSpacing(4);
         auto *combo = new QComboBox(controls);
+        combo->setMinimumWidth(120);
+        combo->setMaximumWidth(260);
         choices[i] = combo;
         const auto presets = Readout::presets(static_cast<Readout::Metric>(i));
         combo->addItems(presets);
@@ -312,6 +314,7 @@ MainWindow::MainWindow(QWidget *parent)
         combo->setObjectName(QStringLiteral("detectorUnitChoice") + ids[i]);
         combo->setAccessibleName(tr("%1单位标签").arg(names[i]));
         auto *input = new QLineEdit(preferences[i].custom, controls);
+        input->setMaximumWidth(260);
         custom[i] = input;
         input->setObjectName(QStringLiteral("detectorUnitCustom") + ids[i]);
         input->setAccessibleName(tr("%1自定义标签").arg(names[i]));
@@ -546,9 +549,17 @@ MainWindow::MainWindow(QWidget *parent)
         }
         rail->raise();
         toggle->setChecked(compact);
+        const bool shortRail = ui->centralwidget->height() < 390;
+        const int marginX = compact ? 8 : 12;
+        const int marginY = shortRail ? 8 : 12;
+        railLayout->setContentsMargins(marginX, marginY, marginX, marginY);
+        railLayout->setSpacing(shortRail ? 6 : 12);
+        gear->setMinimumHeight(shortRail ? 32 : 36);
+        const int rowHeight = shortRail ? 32 : 40;
+        for (int i = 0; i < nav->count(); ++i)
+            nav->item(i)->setSizeHint(QSize(0, rowHeight));
         if (nav->property("compact").isValid() && nav->property("compact").toBool() == compact) return;
         rail->show();
-        railLayout->setContentsMargins(compact ? 8 : 12, 12, compact ? 8 : 12, 12);
         railTitle->setVisible(!compact);
         nav->setProperty("compact", compact);
         nav->viewport()->update();

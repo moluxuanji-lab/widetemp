@@ -3,7 +3,6 @@
 #include <QApplication>
 #include <QColor>
 #include <QFrame>
-#include <QFocusFrame>
 #include <QEvent>
 #include <QListWidget>
 #include <QStyledItemDelegate>
@@ -30,28 +29,6 @@
 #include <dwmapi.h>
 #endif
 namespace FluentUI {
-// One keyboard outline per window. Keep the button fill independent of focus.
-class CommandFocus final : public QFocusFrame
-{
-public:
-    explicit CommandFocus(QWidget *window) : QFocusFrame(window)
-    {
-        hide();
-        connect(qApp, &QApplication::focusChanged, this, [this, window](QWidget *, QWidget *target) {
-            setWidget(target && target->window()==window && qobject_cast<QAbstractButton *>(target)
-                      ? target : nullptr);
-        });
-    }
-protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(QPen(palette().color(QPalette::WindowText), 2));
-        p.drawRoundedRect(QRectF(rect()).adjusted(1,1,-1,-1), 6, 6);
-    }
-};
-
 class WidgetStyle final : public QProxyStyle
 {
 public:
@@ -61,12 +38,6 @@ public:
         QProxyStyle::polish(widget);
         if (auto *combo = qobject_cast<QComboBox *>(widget))
             installComboPopup(*combo);
-    }
-    int pixelMetric(PixelMetric metric, const QStyleOption *option = nullptr,
-                    const QWidget *widget = nullptr) const override
-    {
-        if (metric == PM_FocusFrameHMargin || metric == PM_FocusFrameVMargin) return 4;
-        return QProxyStyle::pixelMetric(metric, option, widget);
     }
     int styleHint(StyleHint hint, const QStyleOption *option = nullptr,
                   const QWidget *widget = nullptr, QStyleHintReturn *result = nullptr) const override
@@ -141,6 +112,8 @@ inline QWidget *numberBox(QSpinBox *input, const QString &lessName, const QStrin
     input->setFocusPolicy(Qt::NoFocus);
     // Use a standalone line edit, not the platform spin box's inner edit.
     auto *edit=new NumberEdit(input,box);
+    if (edit->objectName().isEmpty() && !controlPrefix.isEmpty())
+        edit->setObjectName(controlPrefix);
     box->setFocusProxy(edit);
     row->addWidget(edit,1);
     const auto stepButton = [box, row, &controlPrefix](const QString &sign,
@@ -508,9 +481,6 @@ QPushButton:enabled:pressed,QToolButton:enabled:pressed { background:%17; }
 QPushButton[primary="true"]:enabled { background:%7; color:%8; border-color:%7; }
 QPushButton[primary="true"]:enabled:hover { background:%18; border-color:%18; }
 QPushButton[primary="true"]:enabled:pressed { background:%19; border-color:%19; }
-QPushButton[primary="true"]:enabled:focus { border-color:%20; }
-QPushButton[primary="true"]:enabled:hover:focus { background:%18; }
-QPushButton[primary="true"]:enabled:pressed:focus { background:%19; }
 QPushButton:disabled,QToolButton:disabled { background:%2; color:%21; }
 QMessageBox QPushButton { min-width:76px; }
 QMessageBox QPushButton:default { border:2px solid %7; padding:2px 9px; }
@@ -522,6 +492,13 @@ QPushButton[maintenanceEntry="true"] { min-height:60px; border-radius:8px; borde
 QPushButton#settingsNav { text-align:left; }
 QPushButton#settingsNav[compact="true"] { text-align:center; padding:3px; }
 QPushButton#settingsNav:checked { border:1px solid %7; background:%3; }
+QToolButton#navigationToggle { padding:3px; }
+QPushButton:enabled:focus,QToolButton:enabled:focus { border:2px solid %7; padding:2px 9px; }
+QPushButton#settingsNav:checked:enabled:focus { border:2px solid %7; padding:2px 9px; }
+QPushButton#settingsNav[compact="true"]:enabled:focus,QToolButton#navigationToggle:enabled:focus { border:2px solid %7; padding:2px; }
+QPushButton[primary="true"]:enabled:focus { border:2px solid %20; padding:2px 9px; }
+QPushButton[primary="true"]:enabled:hover:focus { background:%18; border:2px solid %20; padding:2px 9px; }
+QPushButton[primary="true"]:enabled:pressed:focus { background:%19; border:2px solid %20; padding:2px 9px; }
 QLineEdit,QTextEdit,QPlainTextEdit,QDateTimeEdit { border:1px solid %12; border-radius:4px; padding:4px 6px; background:%15; }
 QSpinBox { border:1px solid %12; border-radius:4px; padding:4px 24px 4px 6px; background:%15; }
 QAbstractSpinBox { min-height:20px; color:%4; selection-background-color:%7; selection-color:%8; }
@@ -534,7 +511,7 @@ QAbstractSpinBox::up-button:pressed,QAbstractSpinBox::down-button:pressed { back
 QAbstractSpinBox::up-button:disabled,QAbstractSpinBox::down-button:disabled { background:transparent; }
 QAbstractSpinBox::up-arrow { image:url(:/fluent/fluent-icons/arrow-up-%14.xpm); width:10px; height:6px; }
 QAbstractSpinBox::down-arrow { image:url(:/fluent/fluent-icons/arrow-%14.xpm); width:10px; height:6px; }
-QPushButton:focus,QToolButton:focus,QLineEdit:focus,QSpinBox:focus,QTextEdit:focus,QPlainTextEdit:focus,QDateTimeEdit:focus,QTableView:focus { border-color:%7; }
+QLineEdit:focus,QSpinBox:focus,QTextEdit:focus,QPlainTextEdit:focus,QDateTimeEdit:focus,QTableView:focus { border-color:%7; }
 QLineEdit:focus,QSpinBox:focus { border-bottom:2px solid %7; padding-bottom:3px; }
 QLineEdit[invalid="true"],QLineEdit[invalid="true"]:focus { border:2px solid %9; padding:3px 5px; }
 QCheckBox { spacing:8px; border:1px solid transparent; border-radius:4px; padding:2px; }
