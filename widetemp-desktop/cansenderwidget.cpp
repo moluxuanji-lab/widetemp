@@ -23,13 +23,14 @@ cansenderwidget::cansenderwidget(QWidget *parent)
     , ui(new Ui::cansenderwidget)
 {
     ui->setupUi(this);
+    setMaximumWidth(984);
     auto *outer = new QVBoxLayout(this);
     outer->setContentsMargins(24, 20, 24, 24);
     outer->setSpacing(12);
     outer->addWidget(FluentUI::title(tr("CAN 发送"), "page", this));
 
     auto *warningLabel = new QLabel(
-        tr("▲ 警示：本页仅用于台架 BMS 仿真。接入真实控制器网络时，注入高温帧可能触发真实火警与喷放，时间帧会改写控制器时钟。"),
+        tr("▲ 警示：仅限台架。接真实控制器时，高温帧可能引发真实火警与喷放；时间帧改写控制器时钟。"),
         this);
     warningLabel->setObjectName(QStringLiteral("canSenderSimWarning"));
     warningLabel->setWordWrap(true);
@@ -41,12 +42,12 @@ cansenderwidget::cansenderwidget(QWidget *parent)
     auto *form = new QFormLayout;
     form->setRowWrapPolicy(QFormLayout::WrapLongRows);
 
-    m_chkEnableSimulation = new QCheckBox(tr("启用仿真发送（默认关闭，开启需二次确认）"), this);
+    m_chkEnableSimulation = new QCheckBox(tr("启用仿真发送（需确认）"), this);
     m_chkEnableSimulation->setObjectName(QStringLiteral("chkEnableSimulation"));
     m_chkEnableSimulation->setChecked(false);
     config->addWidget(m_chkEnableSimulation);
 
-    m_chkAllowHighTemp = new QCheckBox(tr("允许超过火警阈值（≥ 80 ℃，开启需二次确认）"), this);
+    m_chkAllowHighTemp = new QCheckBox(tr("允许 ≥ 80 ℃ 高温仿真（需确认）"), this);
     m_chkAllowHighTemp->setObjectName(QStringLiteral("chkAllowHighTemp"));
     m_chkAllowHighTemp->setChecked(false);
     config->addWidget(m_chkAllowHighTemp);
@@ -84,7 +85,10 @@ cansenderwidget::cansenderwidget(QWidget *parent)
     ifaceLayout->addWidget(m_comboInterface);
     ifaceLayout->addWidget(m_btnRefreshInterfaces);
     ifaceLayout->addStretch();
-    form->addRow(tr("发送网卡"), ifaceRow);
+    auto *ifaceLabel = new QLabel(tr("发送网卡"));
+    ifaceLabel->setBuddy(m_comboInterface);
+    m_comboInterface->setAccessibleName(ifaceLabel->text());
+    form->addRow(ifaceLabel, ifaceRow);
 
     form->addRow(tr("本机时间"), ui->lblTimePreview);
     config->addLayout(form);
@@ -124,9 +128,9 @@ cansenderwidget::cansenderwidget(QWidget *parent)
         if (checked) {
             const bool confirmed = UiDialogs::confirm(
                 this,
-                tr("确认启用仿真发送"),
-                tr("启用后可向目标网络注入 BMS 温度帧与时间帧。若接入真实控制器网络，高温帧可能触发真实火警与喷放，时间帧会改写设备时钟。\n\n确认当前为台架仿真环境并启用？"),
-                tr("确认启用"),
+                tr("启用仿真发送？"),
+                tr("仅限台架。将发送 BMS 温度帧和时间帧。\n接真实控制器时，高温帧可能引发真实火警与喷放；时间帧改写控制器时钟。"),
+                tr("启用仿真"),
                 tr("取消"),
                 QMessageBox::Warning);
             if (!confirmed) {
@@ -145,9 +149,9 @@ cansenderwidget::cansenderwidget(QWidget *parent)
         if (checked) {
             const bool confirmed = UiDialogs::confirm(
                 this,
-                tr("确认允许高温仿真"),
-                tr("允许设定 80 ℃ 及以上温度可能会触发控制器一级/二级火警乃至真实喷放。\n\n确认允许超过火警阈值？"),
-                tr("确认允许"),
+                tr("允许 ≥ 80 ℃ 高温仿真？"),
+                tr("仅限台架。≥ 80 ℃ 可能触发一级或二级火警，甚至真实喷放。"),
+                tr("允许高温"),
                 tr("取消"),
                 QMessageBox::Warning);
             if (!confirmed) {
@@ -270,7 +274,7 @@ void cansenderwidget::sendTick()
 void cansenderwidget::on_btnStartSend_clicked()
 {
     if (!m_chkEnableSimulation || !m_chkEnableSimulation->isChecked()) {
-        StyleHelper::setLabelTextColor(ui->lblSendStatus, tr("▲ 请先勾选“启用仿真发送”"), QStringLiteral("orange"));
+        StyleHelper::setLabelTextColor(ui->lblSendStatus, tr("▲ 请先启用仿真发送"), QStringLiteral("orange"));
         syncControls();
         return;
     }

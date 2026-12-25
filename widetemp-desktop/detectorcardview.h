@@ -33,18 +33,19 @@ inline Colors colors(const QPalette &pal, bool contrast, Link link, Alarm alarm)
     if (contrast) return {base,text,text,text,text,text,text,base,text};
     const bool dark=qGray(base.rgb())<128, offline=link==Link::Offline, online=link==Link::Online;
     const bool amber=alarm==Alarm::Level1, red=alarm==Alarm::Level2 || alarm==Alarm::Active;
-    const QColor warn(dark?"#fce100":"#755500"), alert(dark?"#ff99a4":"#9a242e");
+    const auto status=FluentUI::statusColors(dark);
+    const auto warn=status.warning, alert=status.alert;
     Colors c{base,text,pal.color(QPalette::PlaceholderText),pal.color(QPalette::Mid),
              pal.color(QPalette::Highlight),warn,{},pal.color(QPalette::AlternateBase),{}};
     if (offline) {
         c.bg=QColor(dark?"#252525":"#e8e9eb"); c.ink=c.muted=QColor(dark?"#b7b7b7":"#4f535a");
         c.border=QColor(dark?"#555555":"#c3c6cb"); c.pill=QColor(dark?"#333333":"#dce0e4");
     } else if (online) {
-        c.pill=QColor(dark?"#273729":"#e9f4e9");
-        if (red) { c.bg=QColor(dark?"#3d2529":"#ffe8eb"); c.border=QColor(dark?"#91606a":"#d1949a"); }
-        else if (amber) { c.bg=QColor(dark?"#3b311f":"#fff3da"); c.border=QColor(dark?"#826331":"#c5a26b"); }
+        c.pill=status.successFill;
+        if (red) { c.bg=status.alertFill; c.border=QColor(dark?"#91606a":"#d1949a"); }
+        else if (amber) { c.bg=status.warningFill; c.border=QColor(dark?"#826331":"#c5a26b"); }
     }
-    c.pillInk=online?QColor(dark?"#6ccb5f":"#126319"):c.muted;
+    c.pillInk=online?status.success:c.muted;
     c.alarm=red?alert:amber?warn:c.muted;
     return c;
 }
@@ -162,7 +163,7 @@ private:
         // Compact type only when the available width cannot fit the desktop
         // hierarchy. Preset labels get all their characters; exceptionally long
         // custom labels get the remaining room plus their full tooltip.
-        if (!fit(11,100,100,14) && !fit(10,93,92,14))
+        if (!fit(13,100,100,14) && !fit(10,93,92,14))
             fit(10,90,88,13);
         number->setFont(nf); unit->setFont(uf);
         const QFontMetrics n(nf), u(uf); constexpr int baseline=26;
@@ -180,7 +181,7 @@ class Card : public QWidget
 {
 public:
     // Complete long built-in units on the narrowest supported card.
-    static constexpr int MinWidth=280, Height=129;
+    static constexpr int MinWidth=280, Height=140, RowHeight=184, RowThreshold=386;
     Card(int number,QWidget *parent) : QWidget(parent)
     {
         setObjectName(QStringLiteral("detectorCard%1").arg(number));
@@ -195,8 +196,13 @@ public:
         auto badgeFont=m_link->font(); badgeFont.setPixelSize(12); badgeFont.setWeight(QFont::DemiBold);
         m_link->setFont(badgeFont); m_link->setContentsMargins(9,0,1,0); m_link->setObjectName(id(QStringLiteral("Link")));
         m_link->setAlignment(Qt::AlignCenter); m_link->setFixedSize(qMax(47,QFontMetrics(m_link->font()).horizontalAdvance(tr("已屏蔽"))+16),21);
-        head->addWidget(m_link); head->addStretch();
-        m_alarm=text(this,{},12,QFont::DemiBold); m_alarm->setObjectName(id(QStringLiteral("Alarm")));
+        head->addWidget(m_link);
+        m_stale=text(this,tr("旧值"),13,QFont::DemiBold);
+        m_stale->setObjectName(id(QStringLiteral("Stale")));
+        m_stale->setAccessibleName(tr("离线缓存，非实时读数"));
+        head->addWidget(m_stale);
+        head->addStretch();
+        m_alarm=text(this,{},13,QFont::DemiBold); m_alarm->setObjectName(id(QStringLiteral("Alarm")));
         m_alarm->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
         m_alarm->setFixedWidth(qMax(54,QFontMetrics(m_alarm->font()).horizontalAdvance(tr("火警未知"))+4));
         head->addWidget(m_alarm); body->addLayout(head);
@@ -206,12 +212,12 @@ public:
         const QStringList fields{QStringLiteral("Temperature"),QStringLiteral("Smoke"),QStringLiteral("Co")};
         m_faultNames={tr("温度故障"),tr("烟雾故障"),tr("一氧化碳故障")};
         for (int i=0;i<3;++i) {
-            auto *column=new QWidget(this); column->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
-            auto *v=new QVBoxLayout(column); v->setContentsMargins(0,0,0,0); v->setSpacing(0);
+            auto *column=m_columns[i]=new QWidget(this); column->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+            auto *v=m_cells[i]=new QBoxLayout(QBoxLayout::TopToBottom,column); v->setContentsMargins(0,0,0,0); v->setSpacing(0);
             auto *cap=new QHBoxLayout; cap->setSpacing(3); m_glyph[i]=new Glyph(i,column); cap->addWidget(m_glyph[i]);
-            m_captions[i]=text(column,names[i],12,QFont::Medium); cap->addWidget(m_captions[i],1); v->addLayout(cap);
-            m_readout[i]=new Readout(id(fields[i]),column); v->addWidget(m_readout[i]);
-            m_fault[i]=text(column,{},11,QFont::Medium); m_fault[i]->setFixedHeight(16);
+            m_captions[i]=text(column,names[i],13,QFont::Medium); cap->addWidget(m_captions[i],1); v->addLayout(cap);
+            m_readout[i]=new Readout(id(fields[i]),column); v->addWidget(m_readout[i],1);
+            m_fault[i]=text(column,{},13,QFont::Medium); m_fault[i]->setFixedHeight(20);
             m_fault[i]->setObjectName(id(fields[i]+QStringLiteral("Fault"))); v->addWidget(m_fault[i]);
             metrics->addWidget(column,0,i*2); metrics->setColumnStretch(i*2,1);
             if (i<2) { m_lines[i+1]=new QWidget(this); m_lines[i+1]->setFixedWidth(1); metrics->addWidget(m_lines[i+1],0,i*2+1); }
@@ -230,6 +236,9 @@ public:
         m_state=state;
         const QStringList links{tr("未知"),tr("在线"),tr("离线"),tr("已屏蔽"),tr("无此槽")};
         const QStringList alarms{tr("火警未知"),tr("无火警"),tr("火警"),tr("一级火警"),tr("二级火警")};
+        const bool cached = state.values[0] || state.values[1] || state.values[2]
+                         || state.faults[0].has_value() || state.faults[1].has_value() || state.faults[2].has_value();
+        m_stale->setVisible(state.link==Link::Offline && cached);
         m_link->setText(links.at(static_cast<int>(state.link)));
         m_link->setToolTip(state.link==Link::Online&&!state.current ? tr("在线，暂无有效帧")
                             : state.link==Link::Offline ? tr("离线，已有读数不是实时数据") : QString{});
@@ -243,12 +252,29 @@ public:
 protected:
     bool event(QEvent *event) override {
         const auto handled=QWidget::event(event);
-        if (m_ready && (event->type()==QEvent::ApplicationPaletteChange || event->type()==QEvent::PaletteChange))
+        if (m_ready && (event->type()==QEvent::Show || event->type()==QEvent::StyleChange ||
+                        event->type()==QEvent::ApplicationPaletteChange || event->type()==QEvent::PaletteChange))
             repaintTheme();
         return handled;
     }
     void resizeEvent(QResizeEvent *event) override {
         QWidget::resizeEvent(event);
+        const bool rows=width()<RowThreshold;
+        if (rows!=m_rows) {
+            m_rows=rows;
+            for (int i=0;i<3;++i) {
+                m_metrics->removeWidget(m_columns[i]);
+                m_cells[i]->setDirection(rows ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+                m_cells[i]->setSpacing(rows ? 4 : 0);
+                m_captions[i]->setMinimumWidth(rows ? 53 : 0);
+                m_fault[i]->setMinimumWidth(rows ? 80 : 0);
+                m_metrics->setColumnStretch(i*2, rows ? 0 : 1);
+                if (i<2) m_lines[i+1]->setVisible(!rows);
+                if (rows) m_metrics->addWidget(m_columns[i],i,0,1,5);
+                else m_metrics->addWidget(m_columns[i],0,i*2);
+            }
+            setFixedHeight(rows ? RowHeight : Height);
+        }
         const bool narrow=event->size().width()<310;
         const int pad=narrow?10:13, gap=narrow?3:6;
         if (m_body && m_body->contentsMargins().left()!=pad) m_body->setContentsMargins(pad,11,pad,10);
@@ -258,7 +284,7 @@ protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this); p.setRenderHint(QPainter::Antialiasing);
         p.setPen(QPen(m_colors.border,1)); p.setBrush(m_colors.bg);
-        p.drawRoundedRect(QRectF(rect()).adjusted(.5,.5,-.5,-.5),14,14);
+        p.drawRoundedRect(QRectF(rect()).adjusted(.5,.5,-.5,-.5),8,8);
     }
 private:
     void reserveMetricWidths() {
@@ -266,7 +292,7 @@ private:
         // Reserve by protocol bounds, not the current reading or fault state.
         const std::array<QString,3> widest{QStringLiteral("-40.0"),QStringLiteral("516.0"),QStringLiteral("2047.0")};
         for (int i=0;i<3;++i)
-            m_metrics->setColumnMinimumWidth(i*2,qMax(58,m_readout[i]->minimumPresetWidth(widest[i])));
+            m_metrics->setColumnMinimumWidth(i*2,m_rows ? 0 : qMax(58,m_readout[i]->minimumPresetWidth(widest[i])));
     }
     void repaintTheme() {
         const bool contrast=FluentUI::highContrast();
@@ -275,7 +301,7 @@ private:
         m_colors=col; m_ready=true;
         const auto style=QStringLiteral("background:%1;").arg(col.border.name());
         for (auto *line:m_lines) if (line->styleSheet()!=style) { line->setAttribute(Qt::WA_StyledBackground); line->setStyleSheet(style); }
-        m_icon->setInk(col.muted); ink(m_title,col.ink); ink(m_alarm,col.alarm);
+        m_icon->setInk(col.muted); ink(m_title,col.ink); ink(m_alarm,col.alarm); ink(m_stale,col.warn);
         const auto badge=QStringLiteral("background:%1;color:%2;border:%3;border-radius:10px;")
             .arg(col.pill.name(),col.pillInk.name(),contrast?QStringLiteral("1px solid %1").arg(col.border.name()):QStringLiteral("0"));
         if (m_link->styleSheet()!=badge) m_link->setStyleSheet(badge);
@@ -289,9 +315,11 @@ private:
     Colors m_colors;
     QVBoxLayout *m_body=nullptr;
     QGridLayout *m_metrics=nullptr;
-    bool m_ready=false;
+    bool m_ready=false, m_rows=false;
+    std::array<QWidget *,3> m_columns{};
+    std::array<QBoxLayout *,3> m_cells{};
     Glyph *m_icon=nullptr;
-    QLabel *m_title=nullptr,*m_alarm=nullptr;
+    QLabel *m_title=nullptr,*m_alarm=nullptr,*m_stale=nullptr;
     LinkBadge *m_link=nullptr;
     QStringList m_faultNames;
     std::array<Glyph *,3> m_glyph{};
@@ -315,23 +343,28 @@ protected:
 private:
     int contentHeight() const {
         const int rows=(m_count+m_columns-1)/m_columns;
-        return rows?rows*Card::Height+(rows-1)*Gap:0;
+        return rows?rows*(m_rows ? Card::RowHeight : Card::Height)+(rows-1)*Gap:0;
     }
     void arrange(bool force) {
-        const int cols=width()>=Card::MinWidth*2+Gap&&m_count>1?2:1;
-        if (!force&&cols==m_columns) return;
+        const int cols=qBound(1,m_count,width()>=1220 ? 3 : width()>=760 ? 2 : 1);
+        const bool rows=width()<cols*Card::RowThreshold+(cols-1)*Gap;
+        if (!force&&cols==m_columns&&rows==m_rows) return;
+        m_rows=rows;
         m_columns=cols;
         for (int i=0;i<m_added;++i) {
             layout->removeWidget(cards[i]);
+            // Reserve the final row geometry before the child's first resize.
+            cards[i]->setFixedHeight(rows ? Card::RowHeight : Card::Height);
             if (i<m_count) layout->addWidget(cards[i],i/cols,i%cols);
             cards[i]->setVisible(i<m_count);
         }
-        layout->setColumnStretch(0,1); layout->setColumnStretch(1,cols>1?1:0);
+        for (int i=0;i<3;++i) layout->setColumnStretch(i,i<cols?1:0);
         setFixedHeight(contentHeight());
     }
     static constexpr int Gap=8;
     QGridLayout *layout;
     std::array<Card *,DetectorTelemetry::MaxDetectors> cards{};
+    bool m_rows=false;
     int m_added=0,m_count=0,m_columns=1;
 };
 } // namespace DetectorCards

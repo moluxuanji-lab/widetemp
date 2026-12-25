@@ -384,6 +384,8 @@ void addPlot(QWidget *page, QVBoxLayout *layout, HistoryLocalTable *local, Histo
     auto controls = new QHBoxLayout;
     auto detector = new QComboBox(page);
     auto field = new QComboBox(page);
+    detector->setAccessibleName(QObject::tr("曲线探测器"));
+    field->setAccessibleName(QObject::tr("曲线指标"));
     auto plot = new HistoryPlot(page);
     detector->setObjectName(local ? QStringLiteral("historyLocalDetector") : QStringLiteral("historyMcuDetector"));
     field->setObjectName(local ? QStringLiteral("historyLocalField") : QStringLiteral("historyMcuField"));
@@ -425,6 +427,7 @@ QTableView *tableFor(QWidget *page, QAbstractItemModel *model)
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->setAlternatingRowColors(true);
     table->horizontalHeader()->setDefaultSectionSize(130);
+    table->verticalHeader()->setDefaultSectionSize(qMax(36, table->fontMetrics().height()+12));
     table->horizontalHeader()->resizeSection(0, 180);
     return table;
 }
@@ -472,7 +475,7 @@ HistoryWidget::HistoryWidget(QWidget *parent, const QString &databasePath)
     m_clearButton->setObjectName(QStringLiteral("clearLocalHistory"));
     m_clearButton->setAutoDefault(false);
     localActions->addWidget(m_clearButton);
-    auto policy = new QLabel(tr("本机历史保留最近 %1 天，超期记录自动分批清理。需要长期保存请提前导出 CSV。")
+    auto policy = new QLabel(tr("保留 %1 天，到期自动分批清理。长期保存请提前导出 CSV。")
                              .arg(History::RetentionDays), local);
     policy->setWordWrap(true);
     localLayout->addWidget(policy);
@@ -513,8 +516,8 @@ HistoryWidget::HistoryWidget(QWidget *parent, const QString &databasePath)
         hint->setWordWrap(true);
         hint->setTextFormat(Qt::PlainText);
     }
-    m_mcuHint->setText(tr("先用文件传输功能按需下载 data.log 或 data_0.log–data_94.log，再选择本地文件。"
-                          "这里只读取原值，不主动访问设备；MCU 日志未记录 CO 或状态。"));
+    m_mcuHint->setText(tr("先在“文件传输”下载 data.log 或 data_0…94.log，再导入。"
+                          "仅读本地原值；无时区、CO 和状态。"));
     const auto path = databasePath.isEmpty()
         ? History::localHistoryPath(QCoreApplication::applicationDirPath()) : databasePath;
     m_localHint->setToolTip(QDir::toNativeSeparators(path));
@@ -797,9 +800,9 @@ bool HistoryWidget::refreshLocal()
     }
     if (!m_appendError) {
         m_localHint->setText((m_gotLocalSample
-            ? tr("仅记录通过校验的探测器数据；缺测留空。")
-            : tr("本次会话尚未收到有效探测器样本，不记录旧 UDP 或运行时间。")) +
-            tr(" 显示最近 %1 行（共显示 %2 行），CSV 导出包含全部已保存记录。")
+            ? tr("仅记录通过校验的数据，缺测留空。")
+            : tr("暂无有效样本；不记录旧 UDP 或运行时间。")) +
+            tr(" 显示最近 %1 行（当前 %2 行）；CSV 导出全部记录。")
                 .arg(History::LatestLocalRows).arg(m_localTable->rows.size()));
     }
     return true;
@@ -813,12 +816,11 @@ void HistoryWidget::confirmClear()
     const int remaining = m_cleanupTimer->remainingTime();
     m_cleanupTimer->stop();
     QMessageBox box(QMessageBox::Warning, tr("清空本机历史？"),
-                    tr("确认后，将分批删除清理开始时已入库的本机记录，不仅是表格中的最近记录。"
-                       "清理开始后新增的记录、MCU 日志和已导出的 CSV 不受影响。删除后无法恢复。"),
+                    tr("分批删除清理开始前的全部记录（不限当前表格），删除后无法恢复。\n"
+                       "不影响清理开始后新增的记录、MCU 日志和已导出的 CSV。"),
                     QMessageBox::Cancel, this);
     box.setTextFormat(Qt::PlainText);
-    box.setInformativeText(tr("数据库：%1\n共用这份数据库的其他用户也会受影响。"
-                              "其他窗口写入时将停止清理；已完成的批次不会撤销。")
+    box.setInformativeText(tr("数据库：%1\n共用此库的用户也受影响；其他窗口写入时停止清理，已删批次不撤销。")
                            .arg(QDir::toNativeSeparators(m_localStore->filePath())));
     auto confirm = box.addButton(tr("清空本机历史"), QMessageBox::DestructiveRole);
     if (auto *cancelBtn = box.button(QMessageBox::Cancel))
@@ -950,7 +952,7 @@ void HistoryWidget::importMcuFiles()
         return;
     }
     m_mcuTable->replace(std::move(imported.records));
-    m_mcuHint->setText(summary + skipped + tr(" 时间沿用 MCU 写入值，固件未记录时区、CO 或状态。"));
+    m_mcuHint->setText(summary + skipped + tr(" 时间沿用 MCU 写入值，无时区、CO 或状态记录。"));
 }
 
 void HistoryWidget::exportLocal()

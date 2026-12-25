@@ -62,11 +62,11 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
     layout->addWidget(FluentUI::title(tr("设备配置"),"page",this));
     auto *device = new QGroupBox(tr("设备"), this);
     auto *deviceLayout = new QVBoxLayout(device);
-    const auto guidance = tr("配置写入仅支持维护口。操作前请先在“Modbus 维护”页断开连接。");
+    const auto guidance = tr("写入需使用维护口；先在“维护 → Modbus”断开连接。");
     auto *notice = new QLabel(guidance, device);
     notice->setObjectName(QStringLiteral("configMaintenanceNotice"));
     const auto showBusy = [notice] {
-        notice->setText(tr("维护口正忙，本次操作未发送。请先在“Modbus 维护”页断开连接，或等待其他配置操作完成。"));
+        notice->setText(tr("维护口忙，未发送。请断开“维护 → Modbus”或等待其他配置完成。"));
     };
     notice->setWordWrap(true);
     deviceLayout->addWidget(notice);
@@ -107,10 +107,10 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
     deviceLayout->addWidget(snapshot);
     layout->addWidget(device);
 
-    auto *local = new QGroupBox(tr("配置文件"), this);
+    auto *local = new QGroupBox(tr("本机草稿"), this);
     auto *localLayout = new QFormLayout(local);
-    auto *load = new QPushButton(tr("载入"), local);
-    auto *save = new QPushButton(tr("保存"), local);
+    auto *load = new QPushButton(tr("载入草稿"), local);
+    auto *save = new QPushButton(tr("保存草稿"), local);
     load->setObjectName(QStringLiteral("configLoadDraft"));
     save->setObjectName(QStringLiteral("configSaveDraft"));
     save->setEnabled(false);
@@ -123,7 +123,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
     }
     fileActions->addStretch();
     localLayout->addRow(fileActions);
-    auto *status = new QLabel(tr("载入文件不会写入设备。"), local);
+    auto *status = new QLabel(tr("仅保存在本机，不写入设备。"), local);
     status->setWordWrap(true);
     localLayout->addRow(status);
     layout->addWidget(local);
@@ -151,7 +151,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             *verifiedTarget = QHostAddress{};
             write->setEnabled(false);
             restore->setEnabled(false);
-            snapshot->setText(tr("维护目标 IP 已更改。请先读取新设备，再写入配置。"));
+            snapshot->setText(tr("维护目标 IP 已变更。写入前请读取新设备。"));
             return;
         }
         if (!m_session.tryAcquire(target, port)) {
@@ -170,7 +170,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             button->setEnabled(false);
         full->setEnabled(false);
         save->setEnabled(false);
-        snapshot->setText(writing ? tr("正在保存整组配置，等待设备确认。")
+        snapshot->setText(writing ? tr("正在写入，等待设备确认…")
                                   : tr("正在读取设备…"));
         struct TxnState { bool networkClosed = false; bool finished = false; };
         auto txn = std::make_shared<TxnState>();
@@ -207,7 +207,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
         const auto fail = [=] {
             if (txn->finished)
                 return;
-            finish(writing ? tr("写入结果未知，设备可能已保存。请先读取设备，勿直接重写。")
+            finish(writing ? tr("写入结果未知，设备可能已保存；请先读取，勿直接重写。")
                            : tr("读取失败，请检查维护连接后重试。"));
         };
         struct Frame { quint16 tid; QByteArray request, received; };
@@ -303,8 +303,8 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
                 overwriteFields = UiDialogs::confirm(
                     this,
                     tr("覆盖当前草稿？"),
-                    tr("已读取设备当前配置，但编辑区存在尚未写入的草稿。\n是否用设备当前值覆盖编辑区？"),
-                    tr("覆盖为设备值"),
+                    tr("当前草稿尚未写入。\n用设备当前值覆盖编辑区？"),
+                    tr("用设备值覆盖"),
                     tr("保留草稿"),
                     QMessageBox::Question);
             }
@@ -319,7 +319,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             finish(writing ? tr("整组配置已保存并读回确认。")
                            : (overwriteFields
                                   ? tr("已读取当前整组配置，尚未验证是否已保存。")
-                                  : tr("已读取设备配置并保留当前草稿，尚未写入设备。")),
+                                  : tr("已读取设备值，保留当前草稿；未写入设备。")),
                    true);
         });
         // Use the normal connection deadline. Only a sent FC16 is given more
@@ -335,7 +335,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             *verifiedTarget = QHostAddress{};
             write->setEnabled(false);
             restore->setEnabled(false);
-            snapshot->setText(tr("维护目标 IP 已更改。请先读取新设备，再写入配置。"));
+            snapshot->setText(tr("维护目标 IP 已变更。写入前请读取新设备。"));
             return;
         }
         const auto values = currentValues();
@@ -366,9 +366,9 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             }
         }
         QString prompt = changes.isEmpty()
-            ? tr("当前编辑值与设备读回值一致，确认重新写入整组配置？")
-            : tr("即将写入以下变更：\n%1").arg(changes.join(QLatin1Char('\n')));
-        prompt += tr("\n\n说明：保存并读回确认后立即生效；阈值和屏蔽会立即参与火警判定，亮度立即应用，并持久保存、重启后保留。");
+            ? tr("与设备读回值一致。仍要重写整组配置？")
+            : tr("即将写入：\n%1").arg(changes.join(QLatin1Char('\n')));
+        prompt += tr("\n\n读回确认后立即生效，重启后保留。阈值和屏蔽参与火警判定，亮度立即应用。");
         if (UiDialogs::confirm(this, tr("确认写入设备配置"), prompt,
                                tr("确认写入"), tr("取消"), QMessageBox::Warning)) {
             transact(true, values);
@@ -383,9 +383,8 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
         }
         if (UiDialogs::confirm(
                 this, tr("恢复默认"),
-                tr("将整组配置恢复为默认值（包括隐藏的业务以太网位置、电池柜编号）？\n\n"
-                   "恢复后会立即生效：阈值和屏蔽立即参与火警判定，亮度立即应用，并持久保存、重启后保留；"
-                   "隐藏字段也会恢复为默认值。"),
+                tr("恢复整组默认值，包括隐藏的业务以太网位置和电池柜编号。\n\n"
+                   "立即生效，重启后保留。阈值和屏蔽参与火警判定，亮度立即应用。"),
                 tr("恢复默认"), tr("取消"), QMessageBox::Question)) {
             transact(true, DeviceConfigDraft::Defaults);
         }
@@ -426,7 +425,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
         *loadingValues = false;
         *draftDirty = true;
         syncSave();
-        status->setText(tr("已载入整组配置，未写入设备。"));
+        status->setText(tr("已载入本机草稿，未写入设备。"));
     });
     connect(save, &QPushButton::clicked, this, [=] {
         if (!read->isEnabled() || full->isHidden())
@@ -445,6 +444,6 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
             return;
         }
         *draftDirty = false;
-        status->setText(tr("已保存本机草稿，未写入设备。"));
+        status->setText(tr("已保存到本机，未写入设备。"));
     });
 }

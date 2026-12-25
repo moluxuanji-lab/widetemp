@@ -2,6 +2,7 @@
 #define TFTPCLIENTWIDGET_H
 
 #include <QWidget>
+#include <QLabel>
 #include "tftpclientworker.h"
 
 namespace Ui {
@@ -40,6 +41,7 @@ private slots:
 private:
     const QString m_applicationDirectory;
     Ui::TftpClientWidget *ui;
+    QLabel *m_uploadError;
     TftpClientWorker *m_worker;
     const quint16 m_serverPort;
 

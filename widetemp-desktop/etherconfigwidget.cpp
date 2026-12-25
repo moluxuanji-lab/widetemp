@@ -29,6 +29,7 @@ etherconfigwidget::etherconfigwidget(QWidget *parent)
     , m_sock(new QTcpSocket(this))
 {
     ui->setupUi(this);
+    setMaximumWidth(984);
     auto *page = new QVBoxLayout(this);
     page->setContentsMargins(24, 20, 24, 24);
     page->setSpacing(12);
@@ -62,7 +63,13 @@ etherconfigwidget::etherconfigwidget(QWidget *parent)
     page->addWidget(config->parentWidget());
 
     auto *log = FluentUI::card(tr("通信日志"), this);
-    log->addWidget(ui->btnClearLog, 0, Qt::AlignRight);
+    auto *header = new QHBoxLayout;
+    auto *caption = log->itemAt(0)->widget();
+    log->removeWidget(caption);
+    header->addWidget(caption, 1);
+    header->addWidget(ui->btnClearLog);
+    log->addLayout(header);
+    ui->textEditLog->setAccessibleName(tr("通信日志"));
     ui->textEditLog->setMinimumHeight(120);
     ui->textEditLog->setMaximumHeight(260);
     QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
@@ -137,14 +144,14 @@ void etherconfigwidget::logLine(const QString &s)
 void etherconfigwidget::logLineBlue(const QString &s)
 {
     const QString ts = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss.zzz"));
-    const QString html = QStringLiteral("[%1] <span style=\"color:#005fb8;\">%2</span>").arg(ts, s.toHtmlEscaped());
+    const QString html = QStringLiteral("[%1] <b>%2</b>").arg(ts, s.toHtmlEscaped());
     ui->textEditLog->append(html);
 }
 
 void etherconfigwidget::logLineError(const QString &s)
 {
     const QString ts = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss.zzz"));
-    const QString html = QStringLiteral("[%1] <span style=\"color:#9a242e;\">%2</span>").arg(ts, s.toHtmlEscaped());
+    const QString html = QStringLiteral("[%1] <b>⚠ %2</b>").arg(ts, s.toHtmlEscaped());
     ui->textEditLog->append(html);
 }
 
@@ -163,7 +170,7 @@ void etherconfigwidget::connectToServer()
     const QString ip = ui->lineEditIp->text().trimmed();
     const QHostAddress addr(ip);
     if (addr.protocol() != QAbstractSocket::IPv4Protocol) {
-        logLineError(tr("网关 IP 无效：%1（请输入合法 IPv4 地址）。").arg(ip));
+        logLineError(tr("网关 IP 无效：%1。请输入 IPv4 地址。").arg(ip));
         return;
     }
     const auto port = static_cast<quint16>(ui->spinBoxPort->value());
@@ -260,7 +267,7 @@ void etherconfigwidget::onSocketReadyRead()
             && (m_sequenceIndex == 0 || m_sequenceIndex == 1)) {
             if (!m_lastSent.isEmpty() && frame == m_lastSent) {
                 m_ackTimer.stop();
-                logLine(tr("应答 ACK：回显与上次发送一致，准备进入下一步。"));
+                logLine(tr("应答 ACK：回显与上次发送一致。"));
                 ++m_sequenceIndex;
                 logLine(tr("等待 %1 ms 后发送第 %2 步...").arg(kStepDelayMs).arg(m_sequenceIndex + 1));
                 m_stepTimer.start(kStepDelayMs);
@@ -307,7 +314,7 @@ QByteArray etherconfigwidget::cmdReboot() const
 void etherconfigwidget::startSequence()
 {
     if (m_sock->state() != QAbstractSocket::ConnectedState) {
-        logLine(tr("尚未连接，请先点击“连接”。"));
+        logLine(tr("请先连接网关。"));
         return;
     }
     if (m_sequenceActive)

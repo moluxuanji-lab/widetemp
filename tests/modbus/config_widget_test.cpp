@@ -596,7 +596,7 @@ int main(int argc, char **argv)
     assert(savedPicked);
     bool savedMessage = false;
     for (auto *label : view.findChildren<QLabel *>())
-        savedMessage |= label->text().contains(QStringLiteral("已保存本机草稿"));
+        savedMessage |= label->text().contains(QStringLiteral("已保存到本机"));
     assert(savedMessage);
     DeviceConfigDraft::FullConfig savedValues{};
     assert(DeviceConfigDraft::loadFull(savedPath, savedValues, draftError));

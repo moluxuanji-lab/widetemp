@@ -110,8 +110,14 @@ private slots:
 
         const auto versionPos = versions->mapTo(scroll->widget(), QPoint{0, 0});
         const auto connectionPos = connection->mapTo(scroll->widget(), QPoint{0, 0});
-        QCOMPARE(versionPos.x(), connectionPos.x());
-        QVERIFY(versionPos.y() > connectionPos.y());
+        if (width >= 896) {
+            QCOMPARE(versionPos.y(), connectionPos.y());
+            QVERIFY(versionPos.x() >= connectionPos.x()+connection->width()+16);
+            QVERIFY(qAbs(2*connection->width()-3*versions->width()) <= 3);
+        } else {
+            QCOMPARE(versionPos.x(), connectionPos.x());
+            QVERIFY(versionPos.y() > connectionPos.y());
+        }
 
         connectButton->setFocus(Qt::TabFocusReason); // do not activate controls or open any connection
         QTRY_VERIFY(connectButton->hasFocus());
@@ -149,8 +155,12 @@ private slots:
     {
         QTest::addColumn<bool>("dark");
         QTest::addColumn<int>("width");
-        QTest::newRow("light-wide") << false << 710;
-        QTest::newRow("dark-wide") << true << 710;
+        QTest::newRow("light-mid") << false << 710;
+        QTest::newRow("dark-mid") << true << 710;
+        QTest::newRow("light-boundary") << false << 760;
+        QTest::newRow("dark-boundary") << true << 760;
+        QTest::newRow("light-wide") << false << 820;
+        QTest::newRow("dark-wide") << true << 820;
         QTest::newRow("light-narrow") << false << DetectorCards::Card::MinWidth;
         QTest::newRow("dark-narrow") << true << DetectorCards::Card::MinWidth;
     }
@@ -166,7 +176,7 @@ private slots:
         grid.addCard(card); grid.addCard(other); grid.setCount(2);
         grid.resize(width,grid.height()); grid.show();
         QCoreApplication::processEvents();
-        if (width<400)
+        if (width<760)
             QVERIFY(other->y()>card->y());
         else
             QCOMPARE(other->y(),card->y());
@@ -244,10 +254,13 @@ private slots:
         QVERIFY(coUnit->toolTip().contains(longLabel));
         QCOMPARE(card->geometry(),geometry);
         card->showUnits({});
+        auto *stale=card->findChild<QLabel *>("detector1Stale");
+        QVERIFY(stale && !stale->isVisible());
         mock.link=Link::Offline;
         card->showState(mock);
         QCOMPARE(card->geometry(),geometry);
         QCOMPARE(alarm->text(),QStringLiteral("二级火警")); // Injected display state, not an actual Modbus reading.
+        QVERIFY(stale->isVisible());
         const auto offline=colors(QApplication::palette(),false,mock.link,mock.alarm);
         QCOMPARE(offline.bg,QColor(dark?"#252525":"#e8e9eb"));
         QVERIFY(contrast(offline.alarm,offline.bg)>=4.5);

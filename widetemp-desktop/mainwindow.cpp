@@ -10,6 +10,7 @@
 #include "deviceconfigdraftwidget.h"
 #include "historywidget.h"
 #include <QTimer>
+#include <QShortcut>
 #include <QComboBox>
 #include <QFormLayout>
 #include <QGridLayout>
@@ -35,6 +36,7 @@ MainWindow::MainWindow(QWidget *parent)
     , ui(new Ui::MainWindow)
 {
     ui->setupUi(this);
+    new FluentUI::CommandFocus(this);
 
     // 创建主控制器（CAN 收发）
     m_controller = new MainController(this);
@@ -63,7 +65,7 @@ MainWindow::MainWindow(QWidget *parent)
     menuLayout->setSpacing(8);
     menuLayout->addWidget(FluentUI::title(tr("维护"), "page", menu));
     auto *list = new QWidget(menu);
-    list->setMaximumWidth(680);
+    list->setMaximumWidth(760);
     auto *rows = new QVBoxLayout(list);
     rows->setContentsMargins(0, 0, 0, 0);
     rows->setSpacing(8);
@@ -83,7 +85,7 @@ MainWindow::MainWindow(QWidget *parent)
         layout->setSpacing(0);
         auto *bar = new QWidget(panel);
         auto *barLayout = new QHBoxLayout(bar);
-        barLayout->setContentsMargins(24, 12, 24, 0);
+        barLayout->setContentsMargins(24, 12, 24, 4);
         auto *back = new QPushButton(tr("‹ 返回维护"), bar);
         back->setObjectName(id + QStringLiteral("Back"));
         back->setAccessibleName(tr("返回维护菜单"));
@@ -105,12 +107,22 @@ MainWindow::MainWindow(QWidget *parent)
         icon->setObjectName(id + QStringLiteral("Icon"));
         icon->setProperty("maintenanceIcon", iconId);
         icon->setAttribute(Qt::WA_TransparentForMouseEvents);
-        icon->setPixmap(FluentUI::pageIcon(iconId, qApp->palette().color(QPalette::Highlight)).pixmap(18, 18));
+        icon->setPixmap(FluentUI::pageIcon(iconId, qApp->palette().color(QPalette::Highlight)).pixmap(24, 24));
         row->addWidget(icon);
         auto *name = new QLabel(label, button);
         name->setAttribute(Qt::WA_TransparentForMouseEvents);
         name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        row->addWidget(name, 1);
+        auto *description = new QVBoxLayout;
+        description->setSpacing(2);
+        auto font = name->font();
+        font.setWeight(QFont::DemiBold);
+        name->setFont(font);
+        description->addWidget(name);
+        auto *detail = FluentUI::title(hint, "bodyQuiet", button);
+        detail->setAttribute(Qt::WA_TransparentForMouseEvents);
+        description->addWidget(detail);
+        row->addLayout(description, 1);
+        button->setMinimumHeight(qMax(68, name->fontMetrics().height()*2+24));
         auto *arrow = new QLabel(QStringLiteral("›"), button);
         arrow->setAttribute(Qt::WA_TransparentForMouseEvents);
         arrow->setProperty("tone", "muted");
@@ -119,7 +131,7 @@ MainWindow::MainWindow(QWidget *parent)
         connect(button, &QPushButton::clicked, panel, [=] { maintenance->setCurrentWidget(panel); back->setFocus(); });
         connect(back, &QPushButton::clicked, menu, [=] { maintenance->setCurrentWidget(menu); button->setFocus(); });
     };
-    addTool(tr("Modbus"), tr("查看运行状态、版本及探测器"), QStringLiteral("maintenanceModbus"), 7, modbus);
+    addTool(tr("Modbus"), tr("运行状态、版本与探测器"), QStringLiteral("maintenanceModbus"), 7, modbus);
     auto *files = new QScrollArea;
     files->setFrameShape(QFrame::NoFrame);
     files->setWidgetResizable(true);
@@ -136,8 +148,8 @@ MainWindow::MainWindow(QWidget *parent)
         {maintenance, tr("维护"), 7, false},
         {new DeviceConfigDraftWidget(this), tr("设备配置"), 8, true},
         {history, tr("历史记录"), 6, true},
-        {canRxWidget, tr("CAN接收"), 1, true},
-        {canTxWidget, tr("CAN发送"), 2, true},
+        {canRxWidget, tr("CAN 接收"), 1, true},
+        {canTxWidget, tr("CAN 发送"), 2, true},
         {etherPage, tr("网关配置"), 5, true},
     };
     for (const auto &entry : navPages) {
@@ -166,12 +178,12 @@ MainWindow::MainWindow(QWidget *parent)
     applyUnits(DetectorReadoutStyle::saved());
 
     auto *settingsPage = new QWidget;
-    settingsPage->setMaximumWidth(1080);
+    settingsPage->setMaximumWidth(984);
     auto *settings = new QVBoxLayout(settingsPage);
     settings->setContentsMargins(24, 20, 24, 24);
     settings->setSpacing(12);
     settings->addWidget(FluentUI::title(tr("上位机设置"), "page", settingsPage));
-    settings->addWidget(FluentUI::title(tr("这些设置只保存在本机，不会写入控制器。"), "bodyQuiet", settingsPage));
+    settings->addWidget(FluentUI::title(tr("仅保存在本机，不写入控制器。"), "bodyQuiet", settingsPage));
 
     auto *appearance = FluentUI::card(tr("外观"), settingsPage);
     auto *appearanceForm = new QFormLayout;
@@ -182,7 +194,7 @@ MainWindow::MainWindow(QWidget *parent)
     theme->setMinimumWidth(120);
     theme->setMaximumWidth(260);
     theme->setCurrentIndex(FluentUI::choice());
-    auto *themeLabel = new QLabel(tr("应用主题"), settingsPage);
+    auto *themeLabel = new QLabel(tr("主题"), settingsPage);
     themeLabel->setBuddy(theme);
     appearanceForm->addRow(themeLabel, theme);
     appearance->addLayout(appearanceForm);
@@ -199,24 +211,50 @@ MainWindow::MainWindow(QWidget *parent)
     targetIp->setAccessibleName(targetLabel->text());
     endpointForm->addRow(targetLabel, targetIp);
     endpoint->addLayout(endpointForm);
-    auto *targetResult = FluentUI::title(
-        tr("Modbus、设备配置和文件传输共用。仅设置上位机连接目标，不改控制器或本机网卡。"),
+    auto *targetHelp = FluentUI::title(
+        tr("Modbus、设备配置和文件传输共用，不改控制器或网卡。"),
         "bodyQuiet", settingsPage);
+    endpoint->addWidget(targetHelp);
+    auto *targetResult = FluentUI::title({}, "body", settingsPage);
+    targetResult->hide();
     targetResult->setObjectName(QStringLiteral("maintenanceTargetMessage"));
     targetResult->setWordWrap(true);
     endpoint->addWidget(targetResult);
-    auto *saveTarget = new QPushButton(tr("保存维护目标 IP"));
+    auto *saveTarget = new QPushButton(tr("保存目标 IP"));
     saveTarget->setObjectName(QStringLiteral("saveMaintenanceTargetIp"));
     endpoint->addWidget(saveTarget, 0, Qt::AlignLeft);
+    // A result belongs to the submitted text only. Editing never persists a target.
+    const auto setInvalid = [targetIp](bool invalid) {
+        if (targetIp->property("invalid").toBool() == invalid) return;
+        targetIp->setProperty("invalid", invalid);
+        targetIp->style()->unpolish(targetIp);
+        targetIp->style()->polish(targetIp);
+        targetIp->update();
+    };
+    connect(targetIp, &QLineEdit::textChanged, targetResult, [=] {
+        targetResult->hide();
+        targetResult->clear();
+        targetResult->setProperty("tone", QVariant());
+        targetIp->setAccessibleDescription({});
+        setInvalid(false);
+    });
     connect(saveTarget, &QPushButton::clicked, this, [=] {
         const auto error = WidetempMaintenance::saveAddress(targetIp->text());
         if (error.isEmpty()) {
             targetIp->setText(WidetempMaintenance::savedAddress().toString());
             modbus->refreshMaintenanceTarget();
         }
+        const bool invalid = !error.isEmpty() && WidetempMaintenance::parseAddress(targetIp->text()).isNull();
+        setInvalid(invalid);
+        targetResult->setProperty("tone", error.isEmpty() ? "ok" : "danger");
+        targetResult->style()->unpolish(targetResult);
+        targetResult->style()->polish(targetResult);
         targetResult->setText(error.isEmpty()
-            ? tr("已保存。Modbus 请断开并重新连接；设备配置需先读取新设备。进行中的操作不切换。")
-            : error);
+            ? tr("已保存。重连 Modbus 后生效；配置前先读取新设备。进行中的操作仍用旧目标。")
+            : tr("⚠ %1").arg(error));
+        targetResult->show();
+        targetIp->setAccessibleDescription(targetResult->text());
+        if (invalid) targetIp->setFocus(Qt::OtherFocusReason);
     });
     settings->addWidget(endpoint->parentWidget());
 
@@ -239,7 +277,7 @@ MainWindow::MainWindow(QWidget *parent)
     countSummary->setObjectName(QStringLiteral("detectorDisplaySummary"));
     const auto describeCount = [this, countSummary](int value) {
         const int cards = qMin(value, DetectorTelemetry::MaxDetectors);
-        countSummary->setText(tr("Modbus 维护显示 %1 个探测器（协议最多 %2 个）。")
+        countSummary->setText(tr("Modbus 显示 %1 个，上限 %2 个。")
                               .arg(cards).arg(DetectorTelemetry::MaxDetectors));
     };
     describeCount(count->value());
@@ -249,7 +287,7 @@ MainWindow::MainWindow(QWidget *parent)
     namespace Readout = DetectorReadoutStyle;
     auto *unitCard = FluentUI::card(tr("探测器读数单位"), settingsPage);
     auto *hintUnit = FluentUI::title(
-        tr("仅改显示标签，不换算数值。原生单位为 ℃、mg/m³、ppm；烟雾或 CO 选 % 不会计算百分比，仅在数值本身已表示百分比时使用。"),
+        tr("仅改标签，不换算数值；% 仅用于原值已是百分比的烟雾或 CO。"),
         "bodyQuiet", settingsPage);
     hintUnit->setWordWrap(true);
     unitCard->addWidget(hintUnit);
@@ -292,7 +330,7 @@ MainWindow::MainWindow(QWidget *parent)
     unitResult->setObjectName(QStringLiteral("detectorUnitResult"));
     unitResult->setWordWrap(true);
     unitCard->addWidget(unitResult);
-    auto *saveUnits = new QPushButton(tr("保存读数单位标签"));
+    auto *saveUnits = new QPushButton(tr("保存单位标签"));
     saveUnits->setObjectName(QStringLiteral("saveDetectorUnits"));
     unitCard->addWidget(saveUnits, 0, Qt::AlignLeft);
     connect(saveUnits, &QPushButton::clicked, this, [=] {
@@ -312,7 +350,7 @@ MainWindow::MainWindow(QWidget *parent)
         const auto error = Readout::save(units);
         if (error.isEmpty())
             applyUnits(units);
-        unitResult->setText(error.isEmpty() ? tr("已保存。读数标签已更新，数值不变。") : error);
+        unitResult->setText(error.isEmpty() ? tr("已保存。仅标签更新，数值不变。") : error);
     });
     settings->addWidget(unitCard->parentWidget());
 
@@ -364,10 +402,10 @@ MainWindow::MainWindow(QWidget *parent)
     auto *canTimeout = addNumber(tr("CAN 离线超时（秒）"), saved.canTimeoutSec,
                                  ConfigManager::maxTimeoutSec, QStringLiteral("localCanTimeout"));
     network->addLayout(networkForm);
-    auto *networkMessage = FluentUI::title(tr("保存后重新打开上位机生效。"), "bodyQuiet", settingsPage);
+    auto *networkMessage = FluentUI::title(tr("重启上位机后生效。"), "bodyQuiet", settingsPage);
     networkMessage->setWordWrap(true);
     network->addWidget(networkMessage);
-    auto *saveNetwork = new QPushButton(tr("保存本机通信设置"));
+    auto *saveNetwork = new QPushButton(tr("保存本机通信"));
     saveNetwork->setObjectName(QStringLiteral("saveLocalNetworkSettings"));
     network->addWidget(saveNetwork, 0, Qt::AlignLeft);
     connect(saveNetwork, &QPushButton::clicked, this, [=] {
@@ -379,9 +417,23 @@ MainWindow::MainWindow(QWidget *parent)
         input.canTxBindAddress = canTxInterface->currentData().toString();
         input.canTimeoutSec = canTimeout->value();
         const auto error = ConfigManager::saveNetworkSettings(input);
-        networkMessage->setText(error.isEmpty() ? tr("已保存。重新打开上位机后生效，控制器不受影响。") : error);
+        networkMessage->setText(error.isEmpty() ? tr("已保存。重启上位机后生效，控制器不受影响。") : error);
     });
     settings->addWidget(network->parentWidget());
+    // Match the visual order: every port's edit precedes its two step buttons,
+    // and the interface follows the target fields instead of leading the group.
+    QWidget::setTabOrder(canRxIp, canRxPort->parentWidget()->focusProxy());
+    QWidget::setTabOrder(canRxPort->parentWidget()->focusProxy(), canRxPort->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanRxPortDecrease")));
+    QWidget::setTabOrder(canRxPort->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanRxPortDecrease")), canRxPort->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanRxPortIncrease")));
+    QWidget::setTabOrder(canRxPort->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanRxPortIncrease")), canTxIp);
+    QWidget::setTabOrder(canTxIp, canTxPort->parentWidget()->focusProxy());
+    QWidget::setTabOrder(canTxPort->parentWidget()->focusProxy(), canTxPort->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanTxPortDecrease")));
+    QWidget::setTabOrder(canTxPort->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanTxPortDecrease")), canTxPort->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanTxPortIncrease")));
+    QWidget::setTabOrder(canTxPort->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanTxPortIncrease")), canTxInterface);
+    QWidget::setTabOrder(canTxInterface, canTimeout->parentWidget()->focusProxy());
+    QWidget::setTabOrder(canTimeout->parentWidget()->focusProxy(), canTimeout->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanTimeoutDecrease")));
+    QWidget::setTabOrder(canTimeout->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanTimeoutDecrease")), canTimeout->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanTimeoutIncrease")));
+    QWidget::setTabOrder(canTimeout->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanTimeoutIncrease")), saveNetwork);
 
     auto *about = FluentUI::card(tr("关于"), settingsPage);
     about->addWidget(new QLabel(tr("宽温灭火上位机 · 版本 %1").arg(QCoreApplication::applicationVersion()), settingsPage));
@@ -396,7 +448,6 @@ MainWindow::MainWindow(QWidget *parent)
 
     auto *rail = new QFrame(ui->centralwidget);
     rail->setObjectName(QStringLiteral("rail"));
-    rail->setFixedWidth(176);
     auto *railLayout = new QVBoxLayout(rail);
     railLayout->setContentsMargins(12, 16, 12, 12);
     railLayout->setSpacing(12);
@@ -415,12 +466,13 @@ MainWindow::MainWindow(QWidget *parent)
     auto *nav = new QListWidget(rail);
     nav->setObjectName(QStringLiteral("primaryNav"));
     nav->setAccessibleName(tr("主导航"));
+    nav->setIconSize(QSize(18,18));
     nav->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     for (int i = 0; i < navPages.size(); ++i) {
         const int icon = navPages.at(i).iconId;
         auto *item = new QListWidgetItem(FluentUI::pageIcon(icon, qApp->palette().windowText().color()),
                                          ui->tabWidget->tabText(i), nav);
-        item->setSizeHint(QSize(0, 36));
+        item->setSizeHint(QSize(0, 40));
         item->setToolTip(item->text());
         item->setData(Qt::AccessibleTextRole, item->text());
         item->setData(Qt::UserRole, icon);
@@ -430,21 +482,44 @@ MainWindow::MainWindow(QWidget *parent)
     auto *gear = new QPushButton(FluentUI::gear(qApp->palette().windowText().color()), tr("设置"), rail);
     gear->setObjectName(QStringLiteral("settingsNav"));
     gear->setAccessibleName(tr("上位机设置"));
+    gear->setToolTip(gear->accessibleName());
     gear->setCheckable(true);
     gear->setMinimumHeight(36);
     railLayout->addWidget(gear);
     ui->gridLayout_5->setContentsMargins(0, 0, 0, 0);
     ui->gridLayout_5->setSpacing(0);
     ui->gridLayout_5->removeWidget(ui->tabWidget);
-    ui->gridLayout_5->addWidget(rail, 0, 0);
+    // Keep the content column stable while the narrow rail floats over it.
+    auto *shade = new QPushButton(ui->centralwidget);
+    shade->setObjectName(QStringLiteral("navigationShade"));
+    shade->setAccessibleName(tr("关闭导航"));
+    shade->setFocusPolicy(Qt::NoFocus);
+    shade->setStyleSheet(QStringLiteral("background:rgba(0,0,0,55);border:0;"));
+    shade->hide();
+    auto *dismiss = new QShortcut(QKeySequence(Qt::Key_Escape), rail);
+    dismiss->setContext(Qt::WidgetWithChildrenShortcut);
     ui->gridLayout_5->addWidget(ui->tabWidget, 0, 1);
     ui->gridLayout_5->setColumnStretch(1, 1);
-    connect(nav, &QListWidget::currentRowChanged, this, [this](int row) { if (row >= 0) ui->tabWidget->setCurrentIndex(row); });
+    // Moving keyboard focus through the rail must not discard the current page.
+    // Only a click or an explicit keyboard activation selects a destination.
+    const auto selectPage = [this, nav, gear, settingsIndex](int row) {
+        if (row < 0 || row == settingsIndex) return;
+        nav->setCurrentRow(row);
+        ui->tabWidget->setCurrentIndex(row);
+        gear->setChecked(false);
+    };
+    connect(nav, &QListWidget::clicked, this, [selectPage](const QModelIndex &index) { selectPage(index.row()); });
+    connect(nav, &QListWidget::activated, this, [selectPage](const QModelIndex &index) { selectPage(index.row()); });
     connect(ui->tabWidget, &QTabWidget::currentChanged, this, [nav, gear, settingsIndex](int row) {
-        nav->setCurrentRow(row == settingsIndex ? -1 : row);
         gear->setChecked(row == settingsIndex);
+        if (row == settingsIndex || nav->currentRow() != row)
+            nav->setCurrentRow(row == settingsIndex ? -1 : row);
     });
-    connect(gear, &QPushButton::clicked, this, [this, settingsIndex, gear] {
+    connect(gear, &QPushButton::clicked, this, [this, settingsIndex, gear, nav] {
+        {
+            const QSignalBlocker blocker(nav);
+            nav->setCurrentRow(-1);
+        }
         ui->tabWidget->setCurrentIndex(settingsIndex);
         gear->setChecked(true);
     });
@@ -458,10 +533,22 @@ MainWindow::MainWindow(QWidget *parent)
         }
         describeCount(persisted);
     });
-    const auto applyRail = [rail, nav, gear, railTitle, toggle](bool compact) {
+    const auto applyRail = [this, rail, nav, gear, railTitle, toggle, shade, dismiss, railLayout](bool compact) {
+        const bool overlay = width() <= 640 && !compact;
+        dismiss->setEnabled(overlay);
+        ui->gridLayout_5->setColumnMinimumWidth(0, compact || overlay ? 58 : 204);
+        rail->setGeometry(0,0,compact ? 58 : 204,ui->centralwidget->height());
+        shade->setGeometry(ui->centralwidget->rect());
+        shade->setVisible(overlay);
+        if (overlay) {
+            shade->raise();
+            if (!rail->isAncestorOf(QApplication::focusWidget())) toggle->setFocus(Qt::TabFocusReason);
+        }
+        rail->raise();
         toggle->setChecked(compact);
         if (nav->property("compact").isValid() && nav->property("compact").toBool() == compact) return;
-        rail->setFixedWidth(compact ? 58 : 204);
+        rail->show();
+        railLayout->setContentsMargins(compact ? 8 : 12, 12, compact ? 8 : 12, 12);
         railTitle->setVisible(!compact);
         nav->setProperty("compact", compact);
         nav->viewport()->update();
@@ -473,11 +560,25 @@ MainWindow::MainWindow(QWidget *parent)
     toggle->setCheckable(true);
     connect(toggle, &QToolButton::clicked, this, applyRail);
     const bool initiallyCompact = width() < 1008;
-    new FluentUI::ResizeObserver(this, [this, applyRail, lastCompact = initiallyCompact]() mutable {
-        const bool compact = width() < 1008;
-        if (compact == lastCompact) return;
-        lastCompact = compact;
-        applyRail(compact);
+    const auto closeOverlay = [=] {
+        if (shade->isVisible()) {
+            applyRail(true);
+            toggle->setFocus(Qt::ShortcutFocusReason);
+        }
+    };
+    connect(dismiss, &QShortcut::activated, this, closeOverlay);
+    connect(shade, &QPushButton::clicked, this, closeOverlay);
+    connect(nav, &QListWidget::clicked, this, closeOverlay);
+    connect(nav, &QListWidget::activated, this, closeOverlay);
+    connect(gear, &QPushButton::clicked, this, closeOverlay);
+    connect(qApp, &QApplication::focusChanged, shade, [this, shade, toggle](QWidget *, QWidget *next) {
+        if (shade->isVisible() && next && ui->tabWidget->isAncestorOf(next))
+            toggle->setFocus(Qt::TabFocusReason);
+    });
+    new FluentUI::ResizeObserver(ui->centralwidget, [this, applyRail, toggle, previous=width()]() mutable {
+        const bool crossed = (previous<1008)!=(width()<1008) || (previous<=640)!=(width()<=640);
+        previous=width();
+        applyRail(crossed ? width()<1008 : toggle->isChecked());
     });
     applyRail(initiallyCompact);
 
@@ -496,7 +597,7 @@ MainWindow::MainWindow(QWidget *parent)
         for (auto *label : list->findChildren<QLabel *>()) {
             const auto icon = label->property("maintenanceIcon");
             if (icon.isValid())
-                label->setPixmap(FluentUI::pageIcon(icon.toInt(), accent).pixmap(18, 18));
+                label->setPixmap(FluentUI::pageIcon(icon.toInt(), accent).pixmap(24, 24));
         }
     };
     connect(theme, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, theme, updateTheme](int index) {

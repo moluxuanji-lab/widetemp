@@ -1,4 +1,7 @@
 #include <QGridLayout>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QTimer>
 #include <QHBoxLayout>
 #include <initializer_list>
 #include <utility>
@@ -26,25 +29,40 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
     outer->setSpacing(12);
     outer->addWidget(FluentUI::title(tr("CAN 接收"),"page",this));
     auto *controls=FluentUI::card(tr("运行状态"),this);
-    auto *actions=new QHBoxLayout;
+    auto *actions=new QBoxLayout(QBoxLayout::LeftToRight);
+    auto *indicators=new QBoxLayout(QBoxLayout::LeftToRight);
+    auto *commands=new QBoxLayout(QBoxLayout::LeftToRight);
+    actions->addLayout(indicators);
+    actions->addLayout(commands);
     for(auto *w : {static_cast<QWidget *>(ui->label_status),static_cast<QWidget *>(ui->label_CANtoUDP),
                    static_cast<QWidget *>(ui->pushButton_startMonitor),static_cast<QWidget *>(ui->pushButton_stopMonitor)}) {
-        actions->addWidget(w);
+        if (auto *label=qobject_cast<QLabel *>(w)) {
+            label->setMinimumWidth(0);
+            label->setWordWrap(true);
+            indicators->addWidget(label);
+        } else commands->addWidget(w);
         w->show();
     }
-    actions->addStretch();
+    commands->addStretch();
     controls->addLayout(actions);
-    const auto addGroup=[this,controls](const QString &heading,
+    auto *groups=new QBoxLayout(QBoxLayout::LeftToRight);
+    groups->setSpacing(16);
+    controls->addLayout(groups);
+    QList<QBoxLayout *> statusRows;
+    const auto addGroup=[this,groups,&statusRows](const QString &heading,
                                      std::initializer_list<std::pair<QString,QLabel *>> fields){
-        controls->addWidget(FluentUI::title(heading,"section",this));
+        auto *group=new QVBoxLayout;
+        groups->addLayout(group,1);
+        group->addWidget(FluentUI::title(heading,"section",this));
         for (const auto &entry : fields) {
             auto *row = new QFrame;
             row->setProperty("canStatusRow",true);
-            auto *line = new QHBoxLayout(row);
+            auto *line = new QBoxLayout(QBoxLayout::LeftToRight,row);
+            statusRows.append(line);
             line->setContentsMargins(0,4,6,4);
             line->setSpacing(12);
             auto *caption = new QLabel(entry.first,row);
-            caption->setMinimumWidth(118);
+            caption->setFixedWidth(qMax(96, caption->fontMetrics().horizontalAdvance(tr("温度传感器"))+8));
             caption->setWordWrap(true);
             line->addWidget(caption);
             auto *value=entry.second;
@@ -53,8 +71,9 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
             value->setWordWrap(true);
             line->addWidget(value,1);
             value->show();
-            controls->addWidget(row);
+            group->addWidget(row);
         }
+        group->addStretch();
     };
     addGroup(tr("通信信息"),{
         {tr("来源 IP"),ui->lblSourceIP},
@@ -76,32 +95,166 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
     outer->addWidget(controls->parentWidget());
 
     auto *detectors=FluentUI::card(tr("探测器数据"),this);
-    auto *grid=new QGridLayout;
-    const QStringList headers={tr("编号"),tr("温度 (℃)"),tr("CO (ppm)"),tr("火警"),tr("离线"),tr("温度故障"),tr("烟雾故障"),tr("CO 故障")};
+    // A second, page-level horizontal scrollbar would also move the pinned IDs.
+    new FluentUI::ResizeObserver(this, [=] {
+        groups->setDirection(width()>=840 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+        actions->setDirection(width()>=600 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+        const bool narrow = width()<320;
+        const auto flow = narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
+        commands->setDirection(flow);
+        indicators->setDirection(flow);
+        for (auto *line : statusRows) {
+            line->setDirection(flow);
+            line->setSpacing(narrow ? 2 : 12);
+        }
+        const int edge = narrow ? 4 : 24;
+        outer->setContentsMargins(edge,20,edge,edge);
+        const int inset = narrow ? 4 : 16;
+        for (auto *layout : {controls,detectors})
+            layout->setContentsMargins(inset,16,inset,16);
+    });
+
+    constexpr int gap = 3;
+    constexpr int columnCount = 7;
+    const int rowHeight = qMax(28, fontMetrics().height()+8);
+    const int headerHeight = qMax(30, fontMetrics().height()+12);
+    const QStringList headers={tr("温度 (℃)"),tr("CO (ppm)"),tr("火警"),tr("离线"),tr("温度故障"),tr("烟雾故障"),tr("CO 故障")};
     const QStringList prefixes={QStringLiteral("lblTemp_"),QStringLiteral("lblCO_"),
         QStringLiteral("lblProbeFire_"),QStringLiteral("lblProbeOffline_"),
         QStringLiteral("lblProbeTempFault_"),QStringLiteral("lblProbeSmokeFault_"),
         QStringLiteral("lblProbeCoFault_")};
+
+    // Keep row IDs outside the scrolling column viewport. Column widths and
+    // viewport width are recomputed so only whole columns are shown at a stop.
+    int minimumColumnWidth=78;
+    for (const auto &heading : headers)
+        minimumColumnWidth=qMax(minimumColumnWidth, fontMetrics().horizontalAdvance(heading)+30);
+    const int numberWidth=qMax(42, fontMetrics().horizontalAdvance(tr("编号"))+18);
+    auto *readings = new QHBoxLayout;
+    readings->setSpacing(4);
+    auto *numbersWidget = new QWidget(this);
+    numbersWidget->setObjectName(QStringLiteral("canNumberColumn"));
+    numbersWidget->setFixedWidth(numberWidth);
+    auto *numbers = new QVBoxLayout(numbersWidget);
+    numbers->setContentsMargins(0,0,0,0);
+    numbers->setSpacing(gap);
+    readings->addWidget(numbersWidget);
+    auto *numberHeader = new QLabel(tr("编号"), numbersWidget);
+    numberHeader->setObjectName(QStringLiteral("canColumnNumberHeading"));
+    numberHeader->setProperty("detectorHeading",true);
+    numberHeader->setAlignment(Qt::AlignCenter);
+    numberHeader->setFixedSize(numberWidth, headerHeight);
+    numbers->addWidget(numberHeader);
+
+    auto *table=new QWidget;
+    table->setObjectName(QStringLiteral("canTable"));
+    table->setAttribute(Qt::WA_StyledBackground);
+    auto *grid=new QGridLayout(table);
+    grid->setContentsMargins(0,0,0,0);
+    grid->setHorizontalSpacing(gap);
+    grid->setVerticalSpacing(gap);
+    QVector<QLabel *> headingCells;
+    QVector<QLabel *> valueCells;
+    headingCells.reserve(columnCount);
+    valueCells.reserve(columnCount*8);
     for(int i=0;i<headers.size();++i){
-        auto *label=new QLabel(headers.at(i));
+        auto *label=new QLabel(headers.at(i),table);
+        label->setObjectName(QStringLiteral("canColumnHeading%1").arg(i));
         label->setProperty("detectorHeading",true);
-        label->setWordWrap(true);
+        label->setFixedHeight(headerHeight);
         grid->addWidget(label,0,i);
-        grid->setColumnStretch(i,i>0 ? 1 : 0);
+        headingCells.append(label);
     }
     for(int n=1;n<=8;++n){
-        grid->addWidget(new QLabel(QStringLiteral("%1").arg(n,2,10,QLatin1Char('0'))),n,0);
+        auto *number = new QLabel(QStringLiteral("%1").arg(n,2,10,QLatin1Char('0')), numbersWidget);
+        number->setObjectName(QStringLiteral("canRowNumber%1").arg(n));
+        number->setAlignment(Qt::AlignCenter);
+        number->setFixedSize(numberWidth, rowHeight);
+        number->setProperty("detectorRow",true);
+        numbers->addWidget(number);
         for(int i=0;i<prefixes.size();++i){
             auto *label=findChild<QLabel *>(prefixes.at(i)+QString::number(n));
             if(!label) continue;
             label->setMinimumSize(0,0);
-            label->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
-            label->setWordWrap(true);
-            grid->addWidget(label,n,i+1);
+            label->setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Fixed);
+            label->setFixedHeight(rowHeight);
+            label->setProperty("detectorRow", true);
+            label->setAccessibleDescription(tr("探测器 %1，%2").arg(number->text(), headers.at(i)));
+            grid->addWidget(label,n,i);
+            valueCells.append(label);
             label->show();
         }
     }
-    detectors->addLayout(grid);
+    numbers->addStretch();
+    const int tableHeight=headerHeight + 8*(rowHeight+gap);
+    table->setFixedHeight(tableHeight);
+    table->setFixedWidth(columnCount*minimumColumnWidth+(columnCount-1)*gap);
+
+    auto *tableView=new QScrollArea;
+    tableView->setObjectName(QStringLiteral("canReadings"));
+    tableView->setAccessibleName(tr("探测器数据"));
+    tableView->setFrameShape(QFrame::NoFrame);
+    tableView->setWidgetResizable(false);
+    tableView->setAlignment(Qt::AlignLeft|Qt::AlignTop);
+    tableView->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    tableView->setWidget(table);
+    tableView->setFocusPolicy(Qt::StrongFocus);
+    tableView->setAccessibleDescription(tr("用左右方向键按完整列浏览，编号列固定。"));
+    const int scrollbarHeight=qMax(10, tableView->horizontalScrollBar()->sizeHint().height());
+    const int tableTotalHeight=tableHeight+scrollbarHeight+4;
+    tableView->setFixedHeight(tableTotalHeight);
+    tableView->setFixedWidth(columnCount*minimumColumnWidth+(columnCount-1)*gap);
+
+    auto *tableHost = new QWidget(this);
+    tableHost->setObjectName(QStringLiteral("canTableHost"));
+    tableHost->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+    tableHost->setFixedHeight(tableTotalHeight);
+    auto *hostLayout = new QHBoxLayout(tableHost);
+    hostLayout->setContentsMargins(0,0,0,0);
+    hostLayout->setSpacing(0);
+    hostLayout->addWidget(tableView,0,Qt::AlignLeft|Qt::AlignTop);
+    hostLayout->addStretch(1);
+    readings->addWidget(tableHost,1);
+
+    const auto updateColumns = [=] {
+        const int available = tableHost->width();
+        if (available<=0) return;
+        auto *bar = tableView->horizontalScrollBar();
+        const int previousStride = tableView->property("columnStride").toInt();
+        const int requestedIndex = previousStride>0
+            ? qRound(double(bar->value())/previousStride) : 0;
+        const int visible = qBound(1, (available+gap)/(minimumColumnWidth+gap), columnCount);
+        const int columnWidth = qMax(1, (available-(visible-1)*gap)/visible);
+        const int span = visible*columnWidth+(visible-1)*gap;
+        const int stride = columnWidth+gap;
+        tableView->setProperty("columnStride",stride);
+        tableView->setProperty("visibleColumns",visible);
+        table->setFixedWidth(columnCount*columnWidth+(columnCount-1)*gap);
+        for (auto *label : headingCells) label->setFixedWidth(columnWidth);
+        for (auto *label : valueCells) label->setFixedWidth(columnWidth);
+        tableView->setFixedWidth(span);
+        bar->setSingleStep(stride);
+        bar->setPageStep(span);
+        const int index=qBound(0,requestedIndex,columnCount-visible);
+        const int maximum=(columnCount-visible)*stride;
+        bar->setRange(0,maximum);
+        bar->setValue(qBound(0,index*stride,maximum));
+    };
+    const auto snapColumns = [table,tableView] {
+        auto *bar=tableView->horizontalScrollBar();
+        const int stride=tableView->property("columnStride").toInt();
+        if (stride<=0) return;
+        const int value=qBound(0,qRound(double(bar->value())/stride)*stride,bar->maximum());
+        if (bar->value()!=value) bar->setValue(value);
+    };
+    connect(tableView->horizontalScrollBar(),&QScrollBar::sliderReleased,table,[=]{ snapColumns(); });
+    connect(tableView->horizontalScrollBar(),&QScrollBar::valueChanged,table,[=](int) {
+        if (!tableView->horizontalScrollBar()->isSliderDown()) snapColumns();
+    });
+    new FluentUI::ResizeObserver(tableHost,[=]{ updateColumns(); });
+    updateColumns();
+
+    detectors->addLayout(readings);
     outer->addWidget(detectors->parentWidget());
     outer->addStretch();
 
@@ -313,7 +466,7 @@ void canreceiverwidget::on_pushButton_startMonitor_clicked()
     initCanStatusUi();
     syncMonitorButtons();
     if (!m_monitoring) {
-        StyleHelper::setLabelTextColor(ui->label_status, tr("▲ 监听启动失败，请检查端口后重试"), QStringLiteral("red"));
+        StyleHelper::setLabelTextColor(ui->label_status, tr("▲ 启动失败，请检查端口再试"), QStringLiteral("red"));
         StyleHelper::setLabelTextColor(ui->label_CANtoUDP, tr("■ 未监听"), QStringLiteral("gray"));
         return;
     }
@@ -338,6 +491,6 @@ void canreceiverwidget::onCanListenError(const QString &reason)
     m_monitoring = false;
     initCanStatusUi();
     syncMonitorButtons();
-    StyleHelper::setLabelTextColor(ui->label_status, tr("▲ 监听异常，请检查网络或端口后重试"), QStringLiteral("red"));
+    StyleHelper::setLabelTextColor(ui->label_status, tr("▲ 监听异常，请检查网络和端口再试"), QStringLiteral("red"));
     StyleHelper::setLabelTextColor(ui->label_CANtoUDP, tr("■ 未监听"), QStringLiteral("gray"));
 }

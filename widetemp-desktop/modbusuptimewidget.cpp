@@ -56,7 +56,7 @@ QFormLayout *card(const QString &title, const QString &name, QWidget *parent)
 {
     auto *frame = new QFrame(parent);
     frame->setObjectName(name);
-    frame->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Maximum);
+    frame->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     frame->setProperty("maintenanceCard", true);
     auto *stack = new QVBoxLayout(frame);
     stack->setContentsMargins(16, 13, 16, 15);
@@ -100,7 +100,8 @@ protected:
     {
         QWidget::resizeEvent(event);
         const int unit = commandWidth() + grid->horizontalSpacing();
-        arrange(qBound(1, (event->size().width() + grid->horizontalSpacing()) / unit, 4));
+        const int slotsAvailable = (event->size().width() + grid->horizontalSpacing()) / unit;
+        arrange(slotsAvailable >= 4 ? 4 : slotsAvailable >= 2 ? 2 : 1);
     }
 
 private:
@@ -191,8 +192,19 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     panels->addWidget(FluentUI::title(tr("Modbus 维护"),"page",page));
     auto *connection = card(tr("连接"), QStringLiteral("maintenanceConnectionCard"), page);
     auto *versions = card(tr("版本信息"), QStringLiteral("maintenanceVersionsCard"), page);
-    panels->addWidget(connection->parentWidget());
-    panels->addWidget(versions->parentWidget());
+    auto *summary = new QBoxLayout(QBoxLayout::TopToBottom);
+    summary->setSpacing(16);
+    summary->addWidget(connection->parentWidget());
+    summary->addWidget(versions->parentWidget());
+    panels->addLayout(summary);
+    new FluentUI::ResizeObserver(page, [page, panels, summary] {
+        const int edge = page->width()<600 ? 16 : page->width()<896 ? 20 : 24;
+        panels->setContentsMargins(edge, 12, edge, edge);
+        const bool wide = page->width()>=896;
+        summary->setDirection(wide ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+        summary->setStretch(0, wide ? 3 : 0);
+        summary->setStretch(1, wide ? 2 : 0);
+    });
     panels->addWidget(m_detectorPanel);
     panels->addStretch(1);
 
@@ -254,7 +266,12 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     auto *status = new QHBoxLayout;
     status->addWidget(m_state);
     status->addStretch();
-    connection->addRow(tr("通信状态"), status);
+    m_state->setAccessibleDescription(tr("通信状态"));
+    auto *connectionLayout = static_cast<QVBoxLayout *>(connection->parentWidget()->layout());
+    auto *caption = connectionLayout->itemAt(0)->widget();
+    connectionLayout->removeWidget(caption);
+    status->insertWidget(0, caption);
+    connectionLayout->insertLayout(0, status);
     m_targetState->setObjectName(QStringLiteral("modbusMaintenanceTarget"));
     m_targetState->setTextFormat(Qt::PlainText);
     m_targetState->setWordWrap(true);
@@ -334,11 +351,11 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     connect(&m_pollTimer, &QTimer::timeout, this, [this] { sendRead(m_detectorNext && !m_telemetryUnsupported ? Read::Detectors : Read::Uptime); });
     connect(&m_deadline, &QTimer::timeout, this, [this] {
         if (m_pending == Read::Restart) {
-            stopConnection(tr("未收到重启应答，请重新连接确认设备状态"));
+            stopConnection(tr("未收到重启应答，请重连确认设备状态"));
             return;
         }
         if (m_pending == Read::FactoryRestore) {
-            stopConnection(tr("未收到恢复出厂固件应答，请重新连接确认设备状态"));
+            stopConnection(tr("未收到恢复出厂固件应答，请重连确认设备状态"));
             return;
         }
         if (m_connectionState == ConnectionState::Connecting)
@@ -367,7 +384,7 @@ void ModbusUptimeWidget::startConnection()
         return;
     const auto target = requestedAddress();
     if (!m_session.tryAcquire(target, m_port)) {
-        m_state->setText(tr("维护口正忙，未连接。请等待设备配置完成或断开其他监控。"));
+        m_state->setText(tr("维护口忙，未连接。请等配置完成或断开其他监控。"));
         return;
     }
     // Reconnects keep their original target until the user disconnects.
@@ -393,7 +410,7 @@ void ModbusUptimeWidget::connectSocket()
     m_connectionState = ConnectionState::Connecting;
     refreshMaintenanceTarget();
     m_state->setText(m_hadConnection ? tr("正在重连，数据失效")
-                                     : tr("正在连接，等待板卡上线（总计最多 %1 秒）").arg(StartupWindowMs / 1000));
+                                     : tr("连接中，等待板卡上线（最多 %1 秒）").arg(StartupWindowMs / 1000));
     m_value->setText(QStringLiteral("—"));
     m_deadline.start(ConnectTimeoutMs);
     m_socket.connectToHost(m_sessionAddress, m_port);

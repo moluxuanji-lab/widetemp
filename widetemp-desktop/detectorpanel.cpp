@@ -143,7 +143,7 @@ DetectorPanel::DetectorPanel(QWidget *parent)
     auto *summary = new QHBoxLayout;
     m_state->setObjectName(QStringLiteral("modbusDetectorState"));
     m_state->setWordWrap(true);
-    summary->addWidget(new QLabel(tr("探测器数据"), this));
+    summary->addWidget(FluentUI::title(tr("探测器数据"), "card", this));
     summary->addStretch();
     summary->addWidget(m_state);
     layout->addLayout(summary);
