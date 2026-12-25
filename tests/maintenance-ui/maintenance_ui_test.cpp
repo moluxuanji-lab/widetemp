@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QLabel>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTest>
@@ -294,6 +295,11 @@ private slots:
         src.detectors[0]={LinkState::Online,true,33,0,25,0};
         src.detectors[1]={LinkState::Online,true,45,50,5,0x02};
         panel.present(src);
+        auto *snapshotState = panel.findChild<QLabel *>("modbusDetectorState");
+        QVERIFY(snapshotState);
+        QVERIFY(QRegularExpression(QStringLiteral(R"(^快照时间（\d{2}:\d{2}:\d{2}）$)")).match(snapshotState->text()).hasMatch());
+        QVERIFY(!snapshotState->wordWrap());
+        QVERIFY(snapshotState->height() <= QFontMetrics(snapshotState->font()).height() + 14);
         QCOMPARE(text("detector1Smoke"),QStringLiteral("0.0"));
         QCOMPARE(text("detector2Smoke"),QStringLiteral("—")); // No independently valid smoke value.
         QCOMPARE(text("detector2SmokeFault"),QStringLiteral("烟雾故障"));
@@ -332,6 +338,22 @@ private slots:
         panel.resetReadoutCache();
         QCOMPARE(text("detector2Temperature"),QStringLiteral("—"));
         QCOMPARE(text("detector2SmokeFault"),QStringLiteral("故障未知"));
+
+        // Verify single-line snapshot badge keeps zero horizontal scroll on narrow maintenance pages.
+        ModbusUptimeWidget page;
+        page.show();
+        auto *scroll = page.findChild<QScrollArea *>("maintenanceOverviewScroll");
+        auto *pagePanel = page.findChild<DetectorPanel *>();
+        QVERIFY(scroll && pagePanel);
+        for (int width : {360, 480, 640}) {
+            page.resize(width, 480);
+            pagePanel->present(src);
+            QCoreApplication::processEvents();
+            auto *state = pagePanel->findChild<QLabel *>("modbusDetectorState");
+            QVERIFY(state && !state->wordWrap());
+            QVERIFY(state->height() <= QFontMetrics(state->font()).height() + 14);
+            QCOMPARE(scroll->horizontalScrollBar()->maximum(), 0);
+        }
     }
 
 };

@@ -70,6 +70,10 @@ private slots:
         auto *shade=window.findChild<QPushButton *>("navigationShade");
         auto *scroll=window.findChild<QScrollArea *>("maintenanceOverviewScroll");
         QVERIFY(entry && nav && toggle && shade && scroll);
+        QCOMPARE(entry->accessibleName(), QStringLiteral("设备连接"));
+        QCOMPARE(entry->accessibleDescription(), QStringLiteral("运行状态、版本信息"));
+        QVERIFY(hasLabelText(*entry, QStringLiteral("设备连接")));
+        QVERIFY(hasLabelText(*entry, QStringLiteral("运行状态、版本信息")));
         QVERIFY(!window.findChild<QFocusFrame *>());
         QTRY_COMPARE(nav->verticalScrollBar()->maximum(), 0);
         const QRect entryGeom=entry->geometry();

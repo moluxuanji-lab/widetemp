@@ -130,7 +130,7 @@ MainWindow::MainWindow(QWidget *parent)
         connect(button, &QPushButton::clicked, panel, [=] { maintenance->setCurrentWidget(panel); back->setFocus(); });
         connect(back, &QPushButton::clicked, menu, [=] { maintenance->setCurrentWidget(menu); button->setFocus(); });
     };
-    addTool(tr("Modbus"), tr("运行状态、版本与探测器"), QStringLiteral("maintenanceModbus"), 7, modbus);
+    addTool(tr("设备连接"), tr("运行状态、版本信息"), QStringLiteral("maintenanceModbus"), 7, modbus);
     auto *files = new QScrollArea;
     files->setFrameShape(QFrame::NoFrame);
     files->setWidgetResizable(true);

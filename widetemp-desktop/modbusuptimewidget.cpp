@@ -146,6 +146,13 @@ quint32 dword(const QByteArray &bytes, int index)
 {
     return (quint32(word(bytes, index)) << 16) | word(bytes, index + 2);
 }
+QString formatApplicationVersion(quint16 raw)
+{
+    return QStringLiteral("%1.%2.%3")
+        .arg(raw / 10000u)
+        .arg((raw / 100u) % 100u)
+        .arg(raw % 100u);
+}
 QString summary(quint16 flags, std::initializer_list<QString> labels, const QString &empty)
 {
     QStringList items;
@@ -284,6 +291,7 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
         {m_connectButton, m_disconnectButton, restartButton, factoryRestoreButton},
         connection->parentWidget()));
 
+    m_appVersion->setObjectName(QStringLiteral("modbusAppVersion"));
     versions->addRow(tr("应用固件"), m_appVersion);
     m_bootVersion->setObjectName(QStringLiteral("modbusBootVersion"));
     versions->addRow(tr("Bootloader"), m_bootVersion);
@@ -399,8 +407,9 @@ void ModbusUptimeWidget::startConnection()
     m_factoryProbeRejected = false;
     m_factoryCapable = false;
     m_retryIndex = 0;
-    m_connectButton->setEnabled(false);
     m_disconnectButton->setEnabled(true);
+    keepCommandFocus(m_connectButton, m_disconnectButton);
+    m_connectButton->setEnabled(false);
     connectSocket();
 }
 
@@ -476,6 +485,7 @@ void ModbusUptimeWidget::sendRead(Read read)
             return;
         request = QByteArray::fromHex("000000000006010603100001");
         m_capable = false;
+        keepCommandFocus(m_restartButton, m_disconnectButton);
         m_restartButton->setRestartAvailable(false);
     } else if (read == Read::FactoryRestore) {
         if (!restartTargetMatches()) {
@@ -486,6 +496,7 @@ void ModbusUptimeWidget::sendRead(Read read)
             return;
         request = QByteArray::fromHex("000000000006010603110001");
         m_factoryCapable = false;
+        keepCommandFocus(m_factoryRestoreButton, m_disconnectButton);
         m_factoryRestoreButton->setFactoryRestoreAvailable(false);
     }
     if (request.isEmpty())
@@ -549,7 +560,7 @@ void ModbusUptimeWidget::receiveRead()
             m_bootVersion->setText(tr("未报告"));
             return;
         }
-        m_appVersion->setText(QString::number(word(m_response, Tags::ApplicationVersion.responseIndex(block))));
+        m_appVersion->setText(formatApplicationVersion(word(m_response, Tags::ApplicationVersion.responseIndex(block))));
         if (word(m_response, Tags::VersionFlags.responseIndex(block)) & 1)
             m_bootVersion->setText(QStringLiteral("%1.%2.%3").arg(word(m_response, Tags::BootMajor.responseIndex(block)))
                                    .arg(word(m_response, Tags::BootMinor.responseIndex(block))).arg(word(m_response, Tags::BootPatch.responseIndex(block))));
@@ -662,11 +673,14 @@ void ModbusUptimeWidget::stopConnection(const QString &status)
     m_connectionState = ConnectionState::Idle;
     m_startupDeadline.stop();
     m_retryTimer.stop();
+    m_connectButton->setEnabled(true);
+    keepCommandFocus(m_disconnectButton, m_connectButton);
+    keepCommandFocus(m_restartButton, m_connectButton);
+    keepCommandFocus(m_factoryRestoreButton, m_connectButton);
     resetSocket();
     m_session.release();
     m_value->setText(QStringLiteral("—"));
     m_state->setText(status);
-    m_connectButton->setEnabled(true);
     m_disconnectButton->setEnabled(false);
     refreshMaintenanceTarget();
 }
@@ -693,7 +707,9 @@ void ModbusUptimeWidget::refreshMaintenanceTarget()
     if (active && !matches) {
         m_targetState->setText(tr("%1（当前会话）。请断开后连接 %2，才能重启。")
                                    .arg(m_sessionAddress.toString(),target.toString()));
+        keepCommandFocus(m_restartButton, m_disconnectButton);
         m_restartButton->setRestartAvailable(false);
+        keepCommandFocus(m_factoryRestoreButton, m_disconnectButton);
         m_factoryRestoreButton->setFactoryRestoreAvailable(false);
         if (m_restartRequestId && m_pending!=Read::Restart) {
             const auto queued=m_restartRequestId;
@@ -819,9 +835,23 @@ void ModbusUptimeWidget::receiveRestartOperation()
     stopConnection(tr("Modbus 数据格式错误，数据失效"));
 }
 
+void ModbusUptimeWidget::keepCommandFocus(QWidget *disabling, QWidget *preferred)
+{
+    if (!disabling || !disabling->hasFocus())
+        return;
+    for (QWidget *candidate : {preferred, static_cast<QWidget *>(m_disconnectButton),
+                               static_cast<QWidget *>(m_connectButton)}) {
+        if (candidate && candidate != disabling && candidate->isEnabled()) {
+            candidate->setFocus(Qt::OtherFocusReason);
+            return;
+        }
+    }
+}
+
 void ModbusUptimeWidget::finishRestart()
 {
     m_capable = false;
+    keepCommandFocus(m_restartButton, m_disconnectButton);
     m_restartButton->setRestartAvailable(false);
     if (m_restartRequestId)
         m_restartButton->finishRestartRequest(m_restartRequestId);
@@ -831,6 +861,7 @@ void ModbusUptimeWidget::finishRestart()
 void ModbusUptimeWidget::finishFactoryRestore()
 {
     m_factoryCapable = false;
+    keepCommandFocus(m_factoryRestoreButton, m_disconnectButton);
     m_factoryRestoreButton->setFactoryRestoreAvailable(false);
     if (m_factoryRestoreRequestId)
         m_factoryRestoreButton->finishFactoryRestoreRequest(m_factoryRestoreRequestId);

@@ -11,6 +11,8 @@ extern "C" {
 #include <QElapsedTimer>
 #include <QLabel>
 #include <QRegularExpression>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QComboBox>
 #include <QSettings>
 #include <QScopeGuard>
@@ -617,8 +619,9 @@ private slots:
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
         ModbusUptimeWidget widget(nullptr, QHostAddress::LocalHost, server.serverPort());
+        auto *appLabel = widget.findChild<QLabel *>("modbusAppVersion");
         auto *bootLabel = widget.findChild<QLabel *>("modbusBootVersion");
-        QVERIFY(bootLabel);
+        QVERIFY(appLabel && bootLabel);
         widget.findChild<QPushButton *>("modbusUptimeConnect")->click();
 
         QTRY_VERIFY(server.hasPendingConnections());
@@ -631,11 +634,54 @@ private slots:
         struct modbus_uptime_counters counters{};
         const struct modbus_boot_version boot = {12, 34, 56};
         QCOMPARE(modbus_versioned_reply(reinterpret_cast<const uint8_t *>(request.constData()),
-                                       request.size(), 12, 101, &boot, &counters, bytes), sizeof(bytes));
+                                       request.size(), 12, 10000, &boot, &counters, bytes), sizeof(bytes));
         peer->write(reinterpret_cast<const char *>(bytes), sizeof(bytes));
+        QTRY_COMPARE(appLabel->text(), QStringLiteral("1.0.0"));
         QTRY_COMPARE(bootLabel->text(), QStringLiteral("12.34.56"));
         peer->disconnectFromHost();
+        QTRY_COMPARE(appLabel->text(), QStringLiteral("未读取"));
         QTRY_COMPARE(bootLabel->text(), QStringLiteral("未读取"));
+
+        // Verify non-10000 packed decimal version formatting (e.g. 101 -> 0.1.1).
+        QTRY_VERIFY_WITH_TIMEOUT(server.hasPendingConnections(), 4000);
+        peer = server.nextPendingConnection();
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        peer->write(reply(peer->readAll(), 13));
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        const QByteArray request2 = peer->readAll();
+        QCOMPARE(modbus_versioned_reply(reinterpret_cast<const uint8_t *>(request2.constData()),
+                                       request2.size(), 13, 101, &boot, &counters, bytes), sizeof(bytes));
+        peer->write(reinterpret_cast<const char *>(bytes), sizeof(bytes));
+        QTRY_COMPARE(appLabel->text(), QStringLiteral("0.1.1"));
+        widget.findChild<QPushButton *>("modbusUptimeDisconnect")->click();
+        QCOMPARE(appLabel->text(), QStringLiteral("未读取"));
+    }
+
+    void connectAndDisconnectKeepScrollAtTop()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        ModbusUptimeWidget widget(nullptr, QHostAddress::LocalHost, server.serverPort());
+        widget.resize(640, 480);
+        widget.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&widget));
+        auto *scroll = widget.findChild<QScrollArea *>("maintenanceOverviewScroll");
+        auto *connectButton = widget.findChild<QPushButton *>("modbusUptimeConnect");
+        auto *disconnectButton = widget.findChild<QPushButton *>("modbusUptimeDisconnect");
+        QVERIFY(scroll && connectButton && disconnectButton);
+        QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
+        QCOMPARE(scroll->verticalScrollBar()->value(), 0);
+
+        connectButton->setFocus(Qt::TabFocusReason);
+        QTest::mouseClick(connectButton, Qt::LeftButton);
+        QCoreApplication::processEvents();
+        QCOMPARE(scroll->verticalScrollBar()->value(), 0);
+        QVERIFY(disconnectButton->hasFocus());
+
+        QTest::mouseClick(disconnectButton, Qt::LeftButton);
+        QCoreApplication::processEvents();
+        QCOMPARE(scroll->verticalScrollBar()->value(), 0);
+        QVERIFY(connectButton->hasFocus());
     }
 
     void readTimeoutInvalidatesOldValue()

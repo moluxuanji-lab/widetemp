@@ -24,8 +24,6 @@ public slots:
 private slots:
     void on_pushButton_startMonitor_clicked();
 
-    void on_pushButton_stopMonitor_clicked();
-
     void onCanListenError(const QString &reason);
 
 private:

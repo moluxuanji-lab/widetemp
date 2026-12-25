@@ -269,15 +269,15 @@ void CanMonitorTest::widgetPartialTimeoutAndTones()
     QVERIFY(foundCoHeader);
 
     auto *start = page.findChild<QPushButton *>("pushButton_startMonitor");
-    auto *stop = page.findChild<QPushButton *>("pushButton_stopMonitor");
-    QVERIFY(start && stop);
+    QVERIFY(start);
+    QVERIFY(!page.findChild<QPushButton *>("pushButton_stopMonitor"));
     QCOMPARE(start->text(), QStringLiteral("开始监听"));
-    QCOMPARE(stop->text(), QStringLiteral("停止监听"));
     QVERIFY(start->isEnabled());
-    QVERIFY(!stop->isEnabled());
+    const QSize idleSize = start->size();
     start->click();
-    QVERIFY(!start->isEnabled());
-    QVERIFY(stop->isEnabled());
+    QVERIFY(start->isEnabled());
+    QCOMPARE(start->text(), QStringLiteral("停止监听"));
+    QCOMPARE(start->size(), idleSize);
     QCOMPARE(labelText(page, "label_status"), QStringLiteral("● 监听中"));
     QCOMPARE(labelTone(page, "label_status"), QStringLiteral("ok"));
 
@@ -350,9 +350,9 @@ void CanMonitorTest::widgetPartialTimeoutAndTones()
     QCOMPARE(labelText(page, "label_CANtoUDP"), QStringLiteral("▲ 已接收，公共状态未收齐"));
     QCOMPARE(labelTone(page, "label_CANtoUDP"), QStringLiteral("warning"));
 
-    stop->click();
+    start->click();
     QVERIFY(start->isEnabled());
-    QVERIFY(!stop->isEnabled());
+    QCOMPARE(start->text(), QStringLiteral("开始监听"));
 }
 
 void CanMonitorTest::commonBooleanFieldsTable()
@@ -556,8 +556,7 @@ void CanMonitorTest::endToEndUdpFilteringAndSourceSwitch()
     MainController controller;
     canreceiverwidget page(controller);
     auto *start = page.findChild<QPushButton *>("pushButton_startMonitor");
-    auto *stop = page.findChild<QPushButton *>("pushButton_stopMonitor");
-    QVERIFY(start && stop);
+    QVERIFY(start);
     start->click();
     QVERIFY(controller.networkManager()->isListeningCan());
 
@@ -567,7 +566,8 @@ void CanMonitorTest::endToEndUdpFilteringAndSourceSwitch()
     QTest::qWait(150);
     QCOMPARE(labelText(page, "lblSourceIP"), QStringLiteral("——"));
     QCOMPARE(labelText(page, "lblTemp_1"), QStringLiteral("——"));
-    stop->click();
+    start->click();
+    QCOMPARE(start->text(), QStringLiteral("开始监听"));
 
     // Reconfigure to allow LocalHost and verify invalid frames do not corrupt valid readings.
     settings.canRxAddress = QStringLiteral("127.0.0.1");
@@ -612,7 +612,8 @@ void CanMonitorTest::endToEndUdpFilteringAndSourceSwitch()
     QCOMPARE(labelTone(page, "lblSysAlarmState1"), QStringLiteral("warning"));
     QCOMPARE(labelText(page, "lblAgentLeak"), QStringLiteral("未收齐"));
     QCOMPARE(labelTone(page, "lblAgentLeak"), QStringLiteral("warning"));
-    stop->click();
+    start->click();
+    QCOMPARE(start->text(), QStringLiteral("开始监听"));
 }
 
 void CanMonitorTest::dualInstanceConflictRetryAndSocketError()
@@ -636,13 +637,13 @@ void CanMonitorTest::dualInstanceConflictRetryAndSocketError()
     MainController controller;
     canreceiverwidget page(controller);
     auto *start = page.findChild<QPushButton *>("pushButton_startMonitor");
-    auto *stop = page.findChild<QPushButton *>("pushButton_stopMonitor");
     auto *status = page.findChild<QLabel *>("label_status");
-    QVERIFY(start && stop && status);
+    QVERIFY(start && status);
     auto *network = controller.networkManager();
 
     start->click();
     QVERIFY(!network->isListeningCan());
+    QCOMPARE(start->text(), QStringLiteral("开始监听"));
     QVERIFY(status->text().contains(QStringLiteral("监听启动失败")));
     QCOMPARE(status->property("tone").toString(), QStringLiteral("danger"));
     QCOMPARE(labelText(page, "label_CANtoUDP"), QStringLiteral("■ 未监听"));
@@ -670,15 +671,14 @@ void CanMonitorTest::dualInstanceConflictRetryAndSocketError()
     QVERIFY(controller.startCanMonitoring());
     QCOMPARE(labelText(page, "lblTemp_1"), QStringLiteral("0"));
     QCOMPARE(labelText(page, "lblSwVersion"), QStringLiteral("1.0"));
-    // Widget start click while monitoring is a no-op and preserves readings.
-    start->click();
-    QCOMPARE(labelText(page, "lblTemp_1"), QStringLiteral("0"));
+    QCOMPARE(start->text(), QStringLiteral("停止监听"));
 
     // Runtime socket error tears down socket, clears UI, and allows retry.
     auto *activeSock = network->findChild<QUdpSocket *>();
     QVERIFY(activeSock);
     emit activeSock->errorOccurred(QAbstractSocket::NetworkError);
     QVERIFY(!network->isListeningCan());
+    QCOMPARE(start->text(), QStringLiteral("开始监听"));
     QVERIFY(status->text().contains(QStringLiteral("监听异常")));
     QCOMPARE(labelTone(page, "label_status"), QStringLiteral("danger"));
     QCOMPARE(labelText(page, "label_CANtoUDP"), QStringLiteral("■ 未监听"));
@@ -710,8 +710,9 @@ void CanMonitorTest::dualInstanceConflictRetryAndSocketError()
     QCOMPARE(labelText(page, "lblSysAlarmState1"), QStringLiteral("正常"));
 
     // Complete stop state assertions.
-    stop->click();
+    start->click();
     QVERIFY(!network->isListeningCan());
+    QCOMPARE(start->text(), QStringLiteral("开始监听"));
     QCOMPARE(status->text(), QStringLiteral("■ 已停止监控"));
     QCOMPARE(labelTone(page, "label_status"), QStringLiteral("muted"));
     QCOMPARE(labelText(page, "label_CANtoUDP"), QStringLiteral("■ 未监控"));

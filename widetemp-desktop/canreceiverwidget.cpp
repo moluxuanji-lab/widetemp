@@ -35,7 +35,7 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
     actions->addLayout(indicators);
     actions->addLayout(commands);
     for(auto *w : {static_cast<QWidget *>(ui->label_status),static_cast<QWidget *>(ui->label_CANtoUDP),
-                   static_cast<QWidget *>(ui->pushButton_startMonitor),static_cast<QWidget *>(ui->pushButton_stopMonitor)}) {
+                   static_cast<QWidget *>(ui->pushButton_startMonitor)}) {
         if (auto *label=qobject_cast<QLabel *>(w)) {
             label->setMinimumWidth(0);
             label->setWordWrap(true);
@@ -266,8 +266,8 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
     ui->label_11->setVisible(false);
 
     ui->pushButton_startMonitor->setText(tr("开始监听"));
+    ui->pushButton_startMonitor->setMinimumWidth(100);
     ui->pushButton_startMonitor->setProperty("primary", true);
-    ui->pushButton_stopMonitor->setText(tr("停止监听"));
 
     StyleHelper::setLabelTextColor(ui->label_status, tr("■ 尚未开始监控"), QStringLiteral("gray"));
 
@@ -278,8 +278,7 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
 
 void canreceiverwidget::syncMonitorButtons()
 {
-    ui->pushButton_startMonitor->setEnabled(!m_monitoring);
-    ui->pushButton_stopMonitor->setEnabled(m_monitoring);
+    ui->pushButton_startMonitor->setText(m_monitoring ? tr("停止监听") : tr("开始监听"));
 }
 
 canreceiverwidget::~canreceiverwidget()
@@ -462,7 +461,14 @@ void canreceiverwidget::updateUi(const CanMonitorSnapshot &snapshot)
 
 void canreceiverwidget::on_pushButton_startMonitor_clicked()
 {
-    if (m_monitoring) return;
+    if (m_monitoring) {
+        m_controller.stopCanMonitoring();
+        m_monitoring = false;
+        initCanStatusUi();
+        syncMonitorButtons();
+        StyleHelper::setLabelTextColor(ui->label_status, tr("■ 已停止监控"), QStringLiteral("gray"));
+        return;
+    }
 
     m_monitoring = m_controller.startCanMonitoring();
     initCanStatusUi();
@@ -474,17 +480,6 @@ void canreceiverwidget::on_pushButton_startMonitor_clicked()
     }
 
     StyleHelper::setLabelTextColor(ui->label_status, tr("● 监听中"), QStringLiteral("green"));
-}
-
-void canreceiverwidget::on_pushButton_stopMonitor_clicked()
-{
-    if (!m_monitoring) return;
-    m_controller.stopCanMonitoring();
-
-    m_monitoring = false;
-    initCanStatusUi();
-    syncMonitorButtons();
-    StyleHelper::setLabelTextColor(ui->label_status, tr("■ 已停止监控"), QStringLiteral("gray"));
 }
 
 void canreceiverwidget::onCanListenError(const QString &reason)

@@ -88,6 +88,7 @@ private:
     bool m_uptimeOnly = false;
     Read m_pending = Read::None;
     void receiveRestartOperation();
+    void keepCommandFocus(QWidget *disabling, QWidget *preferred = nullptr);
     void finishRestart();
     void finishFactoryRestore();
     QHostAddress requestedAddress() const;
