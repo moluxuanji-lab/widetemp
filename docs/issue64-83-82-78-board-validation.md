@@ -1,5 +1,55 @@
 # Issue #83/#82/#78/#64 实板验证记录（复审保留范围）
 
+## PR #92 最新提交实板验证（2026-12-25，`8ab8bd1`）
+
+基于当前 PR head `8ab8bd1b0981f28ac44f669aef2695fba85616d3` 的干净产物，在
+STM32F407ZE 隔离台架完成实板复测。台架条件为 J-Link SWD 4000 kHz、COM5
+115200 8N1、维护口 `192.168.123.100:502`；执行器和真实灭火输出保持隔离。
+日志与临时测试产物位于 `build/board-issues/head-8ab8bd1/`。
+
+| 干净产物 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| GCC 应用 | 359424 | `1248a9c69546f4a008f76a4252ed313a734fa08771fabdb977e45c1312736503` |
+| GCC Bootloader | 128204 | `135a8e4ddd7cc1ff6a3fe7b6c5e0f057fd4a035c09c491e9dd92a0006c45e9d8` |
+| GCC OTA `8ab8bd1.rbl` | 296928 | `886f30a4abe9368da85c1f101043dc8e9e99d60308177fc3fa1c0bb00ebc92de` |
+| Keil 应用 | 359096 | `3a2fd0ccfefb8b33e716f02d4f8752255a055874486b879aedfda1b1deeb8e5c` |
+| Keil Bootloader | 130156 | `c939f1f69e3b8bfcfb1f90c42c7179a78358ac3dbd2e8c139da3b24e97695168` |
+
+- **GCC 干净启动**：ELF/BIN 配对和 PVD 向量检查通过（`PVD_IRQHandler T`，
+  `0x0802ce9d`）。J-Link `VerifyBin` 后启动读出 Bootloader 构建时间
+  `Dec 25 2026 09:17:35`、应用 `09:17:15`，`reboot=519`，加载正式配置且没有新的
+  CRC 告警。FC03 九项为 `(65,300,80,120,0,0,0,1,8)`，`0x0310`/`0x0311` 能力均为 1。
+  见 `gcc-clean-boot.log`、`gcc-clean-config.txt`、`gcc-clean-capability.txt`。
+- **GCC OTA 自确认**：上传 `8ab8bd1.rbl` 后 Bootloader 记录
+  `pending firmware detected; trial 1/3 (crc=0xC49A1DDC)` 和
+  `Release firmware success from download to app.`，启动 `reboot=520`。读回最新槽为
+  confirmed、generation 232，应用版本与 GCC 当前提交一致；九项配置和两项能力保持不变。
+  见 `gcc-ota.log`、`gcc-ota-state.txt`、`gcc-ota-config.txt`。
+- **Keil 双镜像启动**：Keil AXF/BIN 分别配对后，J-Link `VerifyBin` 烧录 Bootloader 和应用；
+  启动读出 Bootloader 构建时间 `Dec 25 2026 08:56:13`、应用 `08:55:26`，`reboot=521`，
+  正常加载配置，FC03 九项和两项维护能力一致。见 `keil-clean-boot.log`、`keil-version.txt`。
+- **P2 专项：trial 3/3 保留合法待升级镜像**。上传不确认的合法 `diag-noconfirm.rbl` 进入
+  trial 1/3（`crc=0x1FBC2E3E`），连续复位后 `p2-trial3.log` 记录
+  `boot trial 3/3; waiting for application confirmation`。在 3/3 应用运行期间上传
+  `8ab8bd1.rbl`，Bootloader 依次记录：
+  `unconfirmed firmware reached 3/3 trials; rolling back to factory`、
+  `new valid download image differs from failed trial; skipping factory rollback`、
+  `Valid pending download image selected; skipping USB OTA scan`、
+  `pending firmware detected; trial 1/3 (crc=0xC49A1DDC)`、`Release firmware success from download to app.`。
+  新镜像启动 `reboot=526`，运行后确认 generation 237。见 `p2-trial1.log`、
+  `p2-trial3.log`、`p2-pending-selected.log`。
+- **P2 覆盖边界**：本轮 P2 实板场景未插入物理 U 盘；实板确认 3/3 已识别合法待升级镜像时
+  进入新的跳过 USB 扫描分支，不再等待挂载或调用候选加载。U 盘内旧失败/损坏候选不得覆盖
+  `download` 的组合由 `tests/usb-host/run.py` 的主机回归覆盖。
+- **最终恢复与板态**：最终板内为 GCC `8ab8bd1` Bootloader 与应用，J-Link `VerifyBin`
+  两项均成功；FC03 仍为 `(65,300,80,120,0,0,0,1,8)`，两项维护能力均为 1，最新启动槽为
+  confirmed、generation 237。见 `final-verify.log`、`final-config.txt`、
+  `final-capability.txt`、`final-state.txt`。
+
+本轮未重复真实掉电、看门狗复位、SPI NOR 编程/擦除瞬间掉电或 20 秒存储阻塞注入；这些
+路径未被 `8ab8bd1` 的 OTA 状态分流和头文件内联修改。台架仍保留既有旧设置初始化告警和
+故障字 `0x8003`，随后正常加载正式配置，不改变历史限制。
+
 ## PR #92 第三轮复审修复（2026-12-24，本地）
 
 基于 `a8dd579` 工作树，包含上一轮未提交修复。本轮记录优先于下文早期行为描述。
