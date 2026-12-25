@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "boot_ota_policy.h"
+#include "boot_state.h"
 #include "boot_rtconfig_host.h"
 #include "boot_macros.inc"
 
@@ -286,6 +287,23 @@ static rt_err_t fw_load(const char *fw_path)
     return RT_ERROR;
 }
 
+static int prepare_calls, note_calls;
+static boot_prepare_result_t mock_prepare_result;
+static bool mock_note_result;
+static boot_prepare_result_t mock_prepare(void)
+{
+    ++prepare_calls;
+    return mock_prepare_result;
+}
+static bool note_pending_download(void)
+{
+    ++note_calls;
+    return mock_note_result;
+}
+bool boot_state_blocks_app(void) { return !prepare_calls || mock_prepare_result == BOOT_PREPARE_FAIL_CLOSED; }
+#define boot_state_prepare_boot mock_prepare
+#define boot_state_note_download note_pending_download
+
 #include "boot_ota.inc"
 
 static void write_le16(uint8_t *p, uint16_t v)
@@ -364,6 +382,9 @@ static void reset_env(void)
     last_rename_dst[0] = '\0';
     fs_ops_order[0] = '\0';
     fs_ops_len = 0;
+    prepare_calls = note_calls = 0;
+    mock_prepare_result = BOOT_PREPARE_NORMAL;
+    mock_note_result = true;
 }
 
 static void add_dir_entry(int d_type, const char *name)
@@ -778,21 +799,21 @@ static void test_mount_and_nor_fallback(void)
     reset_env();
     mock_sfud_ptr = NULL;
     CHECK(fw_from_udisk() == -RT_ERROR);
-    CHECK(jump_calls == 1 && reset_calls == 1 && mock_fal_read_calls == 0);
+    CHECK(jump_calls == 0 && reset_calls == 1 && mock_fal_read_calls == 0);
     CHECK(mock_delay_total_ms == FAIL_STOP_REBOOT_DELAY_MS);
 
     /* SFUD present but init_ok == 0: jump_to_app_or_reset() */
     reset_env();
     mock_sfud.init_ok = 0;
     CHECK(fw_from_udisk() == -RT_ERROR);
-    CHECK(jump_calls == 1 && reset_calls == 1 && mock_fal_read_calls == 0);
+    CHECK(jump_calls == 0 && reset_calls == 1 && mock_fal_read_calls == 0);
     CHECK(mock_delay_total_ms == FAIL_STOP_REBOOT_DELAY_MS);
 
     /* SFUD init_ok == 1 but read probe fails: jump_to_app_or_reset() */
     reset_env();
     mock_fal_read_ret = -1;
     CHECK(fw_from_udisk() == -RT_ERROR);
-    CHECK(jump_calls == 1 && reset_calls == 1 && mock_fal_read_calls == 1);
+    CHECK(jump_calls == 0 && reset_calls == 1 && mock_fal_read_calls == 1);
     CHECK(mock_delay_total_ms == FAIL_STOP_REBOOT_DELAY_MS);
 
     /* NOR ready, no USB mounted: waits 8 x 250 ms and audits empty download partition */
@@ -802,8 +823,61 @@ static void test_mount_and_nor_fallback(void)
     CHECK(mock_delay_calls == (int)UDISK_MOUNT_RETRY_MAX && mock_fal_read_calls == 2);
 }
 
+static void test_boot_state_hooks(void)
+{
+    reset_env();
+    found_ud0_0 = &dev_ud0_0_tag;
+    mock_lookup = &mock_fs;
+    mock_fs.dev_id = &dev_ud0_0_tag;
+    mock_prepare_result = BOOT_PREPARE_RESTORE_QUEUED;
+    CHECK(fw_from_udisk() == 0);
+    CHECK(prepare_calls == 1 && note_calls == 0 && load_calls == 0 &&
+          mock_mount_checks == 0 && mock_fal_read_calls == 2);
+
+    /* 3/3 already selected a valid pending download: do not let a USB
+       candidate overwrite it, but still validate and arm its trial. */
+    reset_env();
+    found_ud0_0 = &dev_ud0_0_tag;
+    mock_lookup = &mock_fs;
+    mock_fs.dev_id = &dev_ud0_0_tag;
+    add_dir_entry(DT_REG, "old-or-damaged.rbl");
+    snprintf(load_succeed_name, sizeof(load_succeed_name), "%s/old-or-damaged.rbl",
+             expected_scan_dir());
+    mock_prepare_result = BOOT_PREPARE_DOWNLOAD_PENDING;
+    CHECK(fw_from_udisk() == 0);
+    CHECK(prepare_calls == 1 && load_calls == 0 && note_calls == 1 &&
+          mock_mount_checks == 0 && mock_fal_read_calls == 2);
+
+    reset_env();
+    found_ud0_0 = &dev_ud0_0_tag;
+    mock_lookup = &mock_fs;
+    mock_fs.dev_id = &dev_ud0_0_tag;
+    CHECK(fw_from_udisk() == 0);
+    CHECK(prepare_calls == 1 && note_calls == 1 && mock_fal_read_calls == 2);
+
+    /* State persistence failure in prepare blocks firmware release. */
+    reset_env();
+    mock_prepare_result = BOOT_PREPARE_FAIL_CLOSED;
+    CHECK(fw_from_udisk() == -RT_ERROR);
+    CHECK(prepare_calls == 1 && note_calls == 0 && load_calls == 0 &&
+          jump_calls == 0 && reset_calls == 1 &&
+          mock_delay_total_ms == FAIL_STOP_REBOOT_DELAY_MS);
+
+    /* note_download persistence failure also blocks firmware release. */
+    reset_env();
+    found_ud0_0 = &dev_ud0_0_tag;
+    mock_lookup = &mock_fs;
+    mock_fs.dev_id = &dev_ud0_0_tag;
+    mock_note_result = false;
+    CHECK(fw_from_udisk() == -RT_ERROR);
+    CHECK(prepare_calls == 1 && note_calls == 1 &&
+          jump_calls == 1 && reset_calls == 1 &&
+          mock_delay_total_ms == FAIL_STOP_REBOOT_DELAY_MS);
+}
+
 int main(void)
 {
+    test_boot_state_hooks();
     test_crc32_golden_vector();
     test_scan_dir_macro();
     test_erase_length();

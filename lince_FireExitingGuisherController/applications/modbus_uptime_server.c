@@ -6,6 +6,8 @@
 #include <lwip/inet.h>
 #include "modbus_uptime_protocol.h"
 #include "modbus_restart.h"
+#include "modbus_factory_restore.h"
+#include "boot_state.h"
 
 /* Defined by the Status active object. */
 extern uint32_t status_modbus_diagnostic_state(void);
@@ -19,6 +21,7 @@ extern uint32_t status_modbus_diagnostic_state(void);
 #include <lwip/netif.h>
 #include <lwip/tcpip.h>
 #include "config_store.h"
+#include "paras_internal.h"
 extern ConfigStoreResult paras_production_config_read(ConfigStore *);
 extern ConfigStoreResult paras_production_config_write(const ConfigStore *);
 #if IP_FORWARD || LWIP_NETIF_LOOPBACK || LWIP_HAVE_LOOPIF || !LWIP_TCPIP_CORE_LOCKING
@@ -125,20 +128,57 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
         if (length == 0 ||
             !read_exact(fd, request + MODBUS_TCP_HEADER_SIZE, length - MODBUS_TCP_HEADER_SIZE))
             return;
-        {
+        if (maintenance) {
             int restart;
             reply_length = wd_restart_reply(request, length, response, &restart);
             if (reply_length != 0) {
                 ++counters->accepted_requests;
-                if (!send_exact(fd, response, reply_length))
+                if (restart && !paras_reserve_reboot()) {
+                    response[5] = 3;
+                    response[7] |= 0x80;
+                    response[8] = 6;
+                    reply_length = 9;
+                    restart = 0;
+                }
+                if (!send_exact(fd, response, reply_length)) {
+                    if (restart)
+                        paras_cancel_reboot();
                     return;
+                }
                 modbus_uptime_response_sent(counters, response, reply_length);
                 if (restart) {
                     rt_kprintf("System reset by Modbus request\n");
-                    rt_thread_mdelay(100);
-                    rt_hw_cpu_reset();
+                    paras_start_reserved_reboot(100);
                     return;
                 }
+                continue;
+            }
+            int factory_restore;
+            const bool factory_write = length == 12 && request[7] == 6 &&
+                request[8] == (WD_FACTORY_RESTORE_REG >> 8) &&
+                request[9] == (WD_FACTORY_RESTORE_REG & 0xff);
+            const bool reserved = factory_write && paras_reserve_reboot();
+            reply_length = wd_factory_restore_reply(request, length, response,
+                reserved ? boot_state_request_factory_restore : NULL, &factory_restore);
+            if (reserved && !factory_restore)
+                paras_cancel_reboot();
+            if (factory_write && !reserved && reply_length == 9 && response[8] == 4)
+                response[8] = 6;
+            if (reply_length != 0) {
+                bool sent;
+                ++counters->accepted_requests;
+                sent = send_exact(fd, response, reply_length) != 0;
+                if (sent)
+                    modbus_uptime_response_sent(counters, response, reply_length);
+                if (factory_restore) {
+                    /* The request is already persisted; reset even if the
+                     * response could not be delivered, never leave a stale flag. */
+                    rt_kprintf("Factory firmware restore requested by Modbus\n");
+                    paras_start_reserved_reboot(100);
+                    return;
+                }
+                if (!sent)
+                    return;
                 continue;
             }
         }

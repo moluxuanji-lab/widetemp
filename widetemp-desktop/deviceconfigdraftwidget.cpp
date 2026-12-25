@@ -5,6 +5,7 @@
 #include "fluentui.h"
 
 #include <QByteArray>
+#include <QCoreApplication>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QGroupBox>
@@ -400,8 +401,13 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
     }
     connect(load, &QPushButton::clicked, this, [=] {
         if (!read->isEnabled()) return;
+        QFileDialog::Options dialogOptions = QFileDialog::Options();
+        if (QCoreApplication::instance() &&
+            QCoreApplication::instance()->testAttribute(Qt::AA_DontUseNativeDialogs))
+            dialogOptions |= QFileDialog::DontUseNativeDialog;
         const QString path = QFileDialog::getOpenFileName(this, tr("载入本机配置草稿"), {},
-                                                        tr("Widetemp 草稿 (*.wdcfg.json)"));
+                                                        tr("Widetemp 草稿 (*.wdcfg.json)"),
+                                                        nullptr, dialogOptions);
         if (path.isEmpty())
             return;
         QString error;
@@ -426,6 +432,9 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(QWidget *parent, QHostAddress a
         if (!read->isEnabled() || full->isHidden())
             return;
         QFileDialog dialog(this, tr("保存本机配置草稿"), {}, tr("Widetemp 草稿 (*.wdcfg.json)"));
+        if (QCoreApplication::instance() &&
+            QCoreApplication::instance()->testAttribute(Qt::AA_DontUseNativeDialogs))
+            dialog.setOption(QFileDialog::DontUseNativeDialog, true);
         dialog.setAcceptMode(QFileDialog::AcceptSave);
         dialog.setDefaultSuffix(QStringLiteral("wdcfg.json"));
         if (dialog.exec() != QDialog::Accepted)

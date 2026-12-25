@@ -7,6 +7,7 @@
 #include <rtthread.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include "config.h"
 #include "paras_internal.h"
 
 #define PARAS_USING_MSH
@@ -119,6 +120,8 @@ static void paras(int argc, char **argv)
     const char *cmd = argv[1];
     const bool reset = !rt_strcmp(cmd, "reset");
     if ((reset && argc == 2) || (!rt_strcmp(cmd, "set") && argc == 4)) {
+        /* tshell runs at FINSH_THREAD_PRIORITY (25) in rtconfig.h so long
+         * FlashDB compaction cannot starve lower-priority AOs. */
         const ConfigStoreResult result = reset ? shell_update(true, RT_NULL, RT_NULL)
                                                : shell_update(false, argv[2], argv[3]);
         if (result == CONFIG_STORE_OK)

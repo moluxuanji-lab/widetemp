@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <stdlib.h>
 #include <setjmp.h>
+#include <stdarg.h>
 #include "host.h"
 #include "led.h"
 #include "config_store_flashdb.h"
@@ -13,26 +14,68 @@ static unsigned posts, publications, live_requests;
 static bool fail_setting_write, skip_read, skip_read_after_write;
 static unsigned blob_reads;
 static unsigned fail_running, attempts;
+static bool fail_record;
 static void (*during_failure)(void);
+static void (*during_success)(void);
 static jmp_buf idle;
 typedef int32_t rt_int32_t;
 enum { RT_TICK_PER_SECOND = 1000, RT_ETIMEOUT = 20 };
 static uint32_t test_tick = 10000U;
 #define rt_tick_get() test_tick
 #define rt_tick_from_millisecond(ms) ((uint32_t)(ms))
-static int receive(int wait, unsigned *flags)
+static bool paras_evt = true;
+static bool boot_locked, transfer_active, state_busy;
+static unsigned resets, deferrals;
+enum { RT_EVENT_FLAG_OR = 1, RT_EVENT_FLAG_CLEAR = 2 };
+static int receive(unsigned mask, unsigned options, int wait, unsigned *flags)
 {
-    if (posts) {
-        *flags = posts;
-        posts = 0;
+    if (posts & mask) {
+        *flags = posts & mask;
+        if (options & RT_EVENT_FLAG_CLEAR)
+            posts &= ~mask;
         return RT_EOK;
     }
+    if (!wait)
+        return -RT_ETIMEOUT;
     if (wait < 0)
         longjmp(idle, 1);
     assert(wait == RT_TICK_PER_SECOND);
+    skip_read = false;
     return -RT_ETIMEOUT;
 }
-#define rt_event_recv(evt, mask, flags, wait, out) receive(wait, out)
+#define rt_event_recv(evt, mask, flags, wait, out) receive(mask, flags, wait, out)
+static unsigned critical_depth, timer_starts, forced_resets;
+static bool timer_failure;
+static struct { uint32_t BKP19R; } backup;
+#define RTC (&backup)
+#define __DSB() ((void)0)
+static unsigned backup_access_enable_count;
+#define HAL_PWR_EnableBkUpAccess() (++backup_access_enable_count)
+#define rt_enter_critical() (++critical_depth)
+#define rt_exit_critical() do { assert(critical_depth); --critical_depth; } while (0)
+enum { RT_TIMER_FLAG_ONE_SHOT = 0, RT_TIMER_FLAG_HARD_TIMER = 0 };
+struct rt_timer { void (*callback)(void *); uint32_t ticks, start; };
+static void rt_timer_init(struct rt_timer *timer, const char *name,
+                          void (*callback)(void *), void *arg, uint32_t ticks, int flags)
+{
+    assert(critical_depth && !flags && !arg && ticks == 5000);
+    timer->callback = callback;
+    timer->ticks = ticks;
+}
+static int rt_timer_start(struct rt_timer *timer)
+{
+    ++timer_starts;
+    timer->start = test_tick;
+    return timer_failure ? -RT_ERROR : RT_EOK;
+}
+#define boot_state_try_lock_for_reset() (boot_locked = !state_busy)
+#define boot_state_unlock_after_reset() (boot_locked = false)
+#define tftp_storage_busy() transfer_active
+static void simulate_reset(void);
+static void dispatch_reset(void);
+#define rt_hw_cpu_reset dispatch_reset
+static void resume_storage(unsigned delay);
+#define rt_thread_mdelay resume_storage
 static int take(rt_mutex_t lock, int wait)
 {
     if (lock->held) {
@@ -60,7 +103,11 @@ fdb_err_t __wrap_fdb_kv_set_blob(fdb_kvdb_t db, const char *key, fdb_blob_t blob
     }
     if (fail_setting_write && strcmp(key, "kv_blob_setting") == 0)
         return FDB_WRITE_ERR;
+    if (fail_record && strcmp(key, "kv_blob_record") == 0)
+        return FDB_WRITE_ERR;
     const fdb_err_t err = __real_fdb_kv_set_blob(db, key, blob);
+    if (err == FDB_NO_ERR && !strcmp(key, "kv_blob_running") && during_success)
+        during_success();
     if (err == FDB_NO_ERR && skip_read_after_write &&
         (!strcmp(key, "cfg_v1_0") || !strcmp(key, "cfg_v1_1"))) {
         skip_read = true;
@@ -81,7 +128,15 @@ size_t __wrap_fdb_blob_read(fdb_db_t db, fdb_blob_t blob)
 #define rt_mutex_init(...) RT_EOK
 #define rt_mutex_take take
 #define rt_mutex_release(lock) ((lock)->held = false)
-#define rt_event_send(evt, flags) (posts |= (flags))
+static bool event_failure;
+static int post_event(unsigned flags)
+{
+    if (event_failure)
+        return -RT_ERROR;
+    posts |= flags;
+    return RT_EOK;
+}
+#define rt_event_send(evt, flags) post_event(flags)
 #define rt_memset memset
 #define rt_memcmp memcmp
 #define rt_memcpy memcpy
@@ -95,9 +150,96 @@ size_t __wrap_fdb_blob_read(fdb_db_t db, fdb_blob_t blob)
 static void dispatch_live(QActive *ao, QEvt const *e);
 #define QACTIVE_POST(ao, e, sender) dispatch_live(ao, e)
 #define PARAS_PART_NAME "."
+static char last_log[192];
+static char log_history[1024];
+static unsigned log_count;
+static void capture_log(const char *fmt, ...)
+{
+    va_list ap;
+    size_t used = strlen(log_history);
+    ++log_count;
+    va_start(ap, fmt);
+    vsnprintf(last_log, sizeof(last_log), fmt, ap);
+    va_end(ap);
+    if (used < sizeof(log_history) - 1)
+        snprintf(log_history + used, sizeof(log_history) - used, "%s;", last_log);
+}
+static void reset_logs(void)
+{
+    log_count = 0;
+    last_log[0] = '\0';
+    log_history[0] = '\0';
+}
+#undef LOG_W
+#undef LOG_E
+#define LOG_W(...) capture_log(__VA_ARGS__)
+#define LOG_E(...) capture_log(__VA_ARGS__)
+#define RT_USING_FINSH
+#define FINSH_THREAD_NAME "tshell"
+static unsigned raw_resets;
+static int interrupt_depth;
+static struct { struct { const char *name; } parent; } reset_caller, *current_thread = &reset_caller;
+#define rt_thread_self() current_thread
+#define rt_interrupt_get_nest() interrupt_depth
 #include "paras.inc"
 
+static void dispatch_reset(void)
+{
+    if (timer_failure)
+        __wrap_rt_hw_cpu_reset();
+    else
+        simulate_reset();
+}
+
+void __real_rt_hw_cpu_reset(void)
+{
+    if (reboot_armed)
+        simulate_reset();
+    else
+        ++raw_resets;
+}
+
 static Paras *const me = &paras_inst;
+static void simulate_reset(void)
+{
+    assert(reboot_armed);
+    if (RTC->BKP19R == REBOOT_TIMEOUT_TAG) {
+        ++forced_resets;
+    } else {
+        assert(production_db_lock.held && snapshots.held && boot_locked && !transfer_active && !posts);
+        ++resets;
+    }
+    reboot_armed = false;
+}
+static void advance_ticks(uint32_t ticks)
+{
+    test_tick += ticks;
+    if (reboot_armed && test_tick - reboot_timer.start >= reboot_timer.ticks)
+        reboot_timer.callback(NULL);
+}
+static void resume_storage(unsigned delay)
+{
+    if (delay == 1000) {
+        advance_ticks(delay);
+        return;
+    }
+    assert(delay == 100 && ++deferrals <= 4 && !snapshots.held && !boot_locked);
+    production_db_lock.held = false;
+    transfer_active = false;
+    state_busy = false;
+}
+static unsigned dirty_on_failure;
+static void observe_dirty_failure(void)
+{
+    assert(wr_running_dirty);
+    ++dirty_on_failure;
+}
+static void tick_during_success_once(void)
+{
+    during_success = NULL;
+    ++me->running.run_time;
+    paras_flash_post_running(me);
+}
 static void dispatch_live(QActive *ao, QEvt const *e)
 {
     assert(ao == AO_Paras && (e->sig == PARAS_SET_REQ_SIG || e->sig == PARAS_RESET_SIG));
@@ -205,11 +347,18 @@ static void check_replacement(void)
     paras_active(me, &req.super);
     write_legacy_setting(me, &stale);
     assert(!setting_baseline_ready());
+    fail_setting_write = true;
+    reset_logs();
+    assert(write_legacy_setting(me, &wr_setting) != RT_EOK);
+    assert(log_count == 2 && strstr(log_history, "legacy setting write failed") &&
+           strstr(log_history, "kv_blob_setting"));
+    fail_setting_write = false;
+    assert(!setting_baseline_ready());
     skip_read = true;
     write_legacy_setting(me, &wr_setting);
     assert(!setting_baseline_ready());
     skip_read = false;
-    write_legacy_setting(me, &wr_setting);
+    assert(write_legacy_setting(me, &wr_setting) == RT_EOK);
     assert(setting_baseline_ready());
     assert(boot() == RT_EOK && me->setting.node == 'B' && me->setting.bright == 53);
 }
@@ -257,6 +406,89 @@ static void check_retry(void)
     drain_worker();
     during_failure = NULL;
     assert(!wr_running_dirty && boot() == RT_EOK && !me->running.run_time);
+
+    /* Issue #82: dirty must remain set across a failed write and be cleared
+     * only after the retried write succeeds. */
+    assert(boot() == RT_EOK);
+    me->running.run_time = 500;
+    dirty_on_failure = 0;
+    fail_running = 1;
+    during_failure = observe_dirty_failure;
+    paras_flash_post_running(me);
+    drain_worker();
+    during_failure = NULL;
+    assert(dirty_on_failure == 1 && !wr_running_dirty);
+    assert(boot() == RT_EOK && me->running.run_time == 500);
+
+    /* A tick posted while a write is in flight must not be cleared by that
+     * older write's success; the newer snapshot is written next. */
+    me->running.run_time = 600;
+    during_success = tick_during_success_once;
+    paras_flash_post_running(me);
+    drain_worker();
+    during_success = NULL;
+    assert(!wr_running_dirty && boot() == RT_EOK && me->running.run_time == 601);
+
+    /* A failed record write is checked and logged with its key. */
+    me->running.run_time = 700;
+    fail_record = true;
+    reset_logs();
+    paras_flash_post_reset_all(me);
+    drain_worker();
+    fail_record = false;
+    assert(log_count > 0 && strstr(log_history, "kv_blob_record"));
+    assert(boot() == RT_EOK && me->running.run_time == 700);
+}
+
+static void check_recover_lock_busy(void)
+{
+    skip_read = true;
+    assert(boot() != RT_EOK && !me->running_ready);
+    struct running prior = {.run_time = 800, .fault_time = 20, .reboot_times = 5};
+    save(KV_RUNNING_BLOB_NAME, &prior, sizeof(prior));
+    ++me->running.reboot_times;
+    paras_flash_post_running(me);
+    assert(wr_running_dirty && !wr_running_ready);
+
+    test_tick += 10 * RT_TICK_PER_SECOND;
+    production_db_lock.held = true;
+    reset_logs();
+    assert(!recover_running(me));
+    assert(!wr_running_ready && wr_running_dirty && wr_running.reboot_times == 1);
+    assert(log_count == 1 && strstr(last_log, "database busy"));
+    production_db_lock.held = false;
+    skip_read = false;
+    assert(recover_running(me));
+    assert(wr_running_ready && wr_running_dirty);
+    assert(wr_running.reboot_times == 6 && wr_running.run_time == 800);
+    assert(me->running.reboot_times == 1);
+    assert(boot() == RT_EOK && me->running.reboot_times == 5);
+}
+
+static void check_recover_database_unavailable(void)
+{
+    skip_read = true;
+    assert(boot() != RT_EOK && !me->running_ready);
+    struct running prior = {.run_time = 810, .fault_time = 21, .reboot_times = 7};
+    save(KV_RUNNING_BLOB_NAME, &prior, sizeof(prior));
+    ++me->running.reboot_times;
+    paras_flash_post_running(me);
+    assert(wr_running_dirty && !wr_running_ready);
+
+    test_tick += 10 * RT_TICK_PER_SECOND;
+    bool saved_init = me->db.parent.init_ok;
+    me->db.parent.init_ok = false;
+    reset_logs();
+    assert(!recover_running(me));
+    assert(!wr_running_ready && wr_running_dirty && wr_running.reboot_times == 1);
+    assert(log_count == 1 && strstr(last_log, "database unavailable"));
+    me->db.parent.init_ok = saved_init;
+    skip_read = false;
+    assert(recover_running(me));
+    assert(wr_running_ready && wr_running_dirty);
+    assert(wr_running.reboot_times == 8 && wr_running.run_time == 810);
+    assert(me->running.reboot_times == 1);
+    assert(boot() == RT_EOK && me->running.reboot_times == 7);
 }
 
 static void check_maintenance(void)
@@ -275,19 +507,48 @@ static void check_maintenance(void)
     save(KV_FIRST_NAME, "1", 1);
     assert(boot() != RT_EOK && allow_full_replacement);
     ConfigStore next = config_store_default, out;
+    me->super.prio = 1;
     assert(paras_production_config_read(&out) == CONFIG_STORE_IO_ERROR);
+
+    /* Issue #78: full Modbus FC16 creates the production bank from an
+     * untrusted legacy setting when the production domain is verified empty. */
+    const uint8_t fc16_bright8[] = {
+        0, 1, 0, 0, 0, 25, 1, 16, 1, 0x10, 0, 9, 18,
+        0, 'A', 1, 44, 0, 80, 0, 120, 0, 0, 0, 0, 0, 0, 0, 1, 0, 8
+    };
+    uint8_t reply[CONFIG_STORE_REPLY_CAPACITY];
+    live_requests = publications = posts = 0;
+    assert(config_store_reply(fc16_bright8, sizeof(fc16_bright8),
+                              paras_production_config_read, paras_production_config_write,
+                              reply) == 12);
+    assert(reply[7] == 16 && me->setting.bright == 8 && publications == 1 &&
+           posts == 0 && live_requests == 1 && !allow_full_replacement);
+    assert(paras_production_config_read(&out) == CONFIG_STORE_OK && out.brightness == 8);
+
+    /* A fresh untrusted-legacy/empty-production boot also accepts a single
+     * shell/app field edit, persisting defaults plus that edit as a real bank. */
+    assert(fdb_kv_del(&me->db, "cfg_v1_0") == FDB_NO_ERR);
+    save(KV_SETTING_BLOB_NAME, &bad, sizeof(bad));
+    save(KV_FIRST_NAME, "1", 1);
+    assert(boot() != RT_EOK && allow_full_replacement);
+    assert(paras_production_config_read(&out) == CONFIG_STORE_IO_ERROR);
+    me->super.prio = 1;
+    live_requests = publications = posts = 0;
+    assert(shell_update(false, "bright", "8") == CONFIG_STORE_OK);
+    assert(me->setting.bright == 8 && publications == 1 && posts == 0 &&
+           live_requests == 1 && !allow_full_replacement && setting_baseline_ready());
+    assert(paras_production_config_read(&out) == CONFIG_STORE_OK && out.brightness == 8);
+
     next.brightness = 101;
     assert(paras_production_config_write(&next) == CONFIG_STORE_INVALID);
     next.brightness = 8;
-    me->super.prio = 1;
-    assert(shell_update(false, "bright", "8") == CONFIG_STORE_IO_ERROR);
     production_db_lock.held = true;
     assert(shell_update(false, "bright", "8") == CONFIG_STORE_BUSY);
     assert(paras_production_config_write(&next) == CONFIG_STORE_BUSY);
     production_db_lock.held = false;
     assert(paras_production_config_write(&next) == CONFIG_STORE_OK);
     assert(!legacy_setting_ready && setting_baseline_ready() && !allow_full_replacement);
-    assert(me->setting.bright == 8 && publications == 1 && posts == 0);
+    assert(me->setting.bright == 8);
     assert(paras_production_config_read(&out) == CONFIG_STORE_OK && out.brightness == 8);
     assert(boot() != RT_EOK && setting_source == SETTING_PRODUCTION && me->setting.bright == 8);
     assert(!legacy_setting_ready && setting_baseline_ready());
@@ -514,6 +775,136 @@ static void check_storage_suspect_cooldown(void)
     assert(blob_reads > 0 && !production_config_cache.storage_suspect && live_requests == 0);
 }
 
+static void reboot_during_write(void)
+{
+    during_success = NULL;
+    assert(production_db_lock.held && !resets);
+    paras_request_reboot(0);
+    tick_during_success_once();
+    assert(!resets);
+}
+
+static void check_reboot_sync(void)
+{
+    assert(boot() == RT_EOK);
+    const uint64_t before = me->running.run_time;
+    during_success = reboot_during_write;
+    paras_flash_post_running(me);
+    drain_worker();
+    assert(resets == 1 && !wr_running_dirty);
+    assert(boot() == RT_EOK && me->running.run_time == before + 1);
+
+    fail_running = 1;
+    ++me->running.run_time;
+    paras_flash_post_running(me);
+    paras_request_reboot(0);
+    drain_worker();
+    assert(resets == 2 && !wr_running_dirty && boot() == RT_EOK);
+    assert(me->running.run_time == before + 2);
+    production_db_lock.held = true;
+    paras_request_reboot(0);
+    drain_worker();
+    transfer_active = true;
+    paras_request_reboot(0);
+    assert(!paras_reboot_pending());
+    transfer_active = false;
+    assert(paras_reserve_reboot() && !paras_reserve_reboot());
+    paras_start_reserved_reboot(0);
+    transfer_active = true;
+    drain_worker();
+    state_busy = true;
+    paras_request_reboot(0);
+    drain_worker();
+    assert(deferrals == 3 && resets == 5 && !boot_locked);
+
+    fail_running = 2;
+    ++me->running.run_time;
+    paras_flash_post_running(me);
+    paras_request_reboot(0);
+    drain_worker();
+    assert(resets == 6 && wr_running_dirty && strstr(last_log, "not persisted"));
+    assert(boot() == RT_EOK && me->running.run_time == before + 2);
+
+    during_success = tick_during_success_once;
+    ++me->running.run_time;
+    paras_flash_post_running(me);
+    paras_request_reboot(0);
+    paras_request_reboot(0);
+    drain_worker();
+    assert(resets == 7 && deferrals == 4 && !wr_running_dirty);
+    assert(boot() == RT_EOK && me->running.run_time == before + 4);
+    skip_read = true;
+    assert(boot() != RT_EOK);
+    ++me->running.run_time;
+    paras_flash_post_running(me);
+    fail_running = 1;
+    attempts = 0;
+    paras_request_reboot(0);
+    drain_worker();
+    assert(attempts == 2 && !wr_running_dirty && resets == 8);
+    assert(boot() == RT_EOK && me->running.run_time == before + 5);
+}
+
+static void check_reboot_deadline(void)
+{
+    const unsigned starts = timer_starts;
+    const uint32_t saved_tick = test_tick;
+    const int saved_prio = me->super.prio;
+    assert(boot() == RT_EOK);
+    test_tick = UINT32_MAX - 2000;
+    production_db_lock.held = true;
+    paras_request_reboot(1000);
+    advance_ticks(3999);
+    paras_request_reboot(0);
+    assert(timer_starts == starts + 1 && !forced_resets && paras_reboot_pending());
+    assert(paras_production_config_write(&config_store_default) == CONFIG_STORE_BUSY);
+    production_db_lock.held = false;
+    assert(paras_production_config_write(&config_store_default) == CONFIG_STORE_BUSY);
+    me->super.prio = 1;
+    assert(paras_shell_commit(true, NULL, NULL, NULL) == CONFIG_STORE_BUSY);
+    const uint64_t before = me->running.run_time;
+    QEvt tick = {PARAS_TICK_SIG};
+    paras_active(me, &tick);
+    assert(me->running.run_time == before);
+    production_db_lock.held = true;
+    advance_ticks(1);
+    assert(forced_resets == 1 && RTC->BKP19R == REBOOT_TIMEOUT_TAG);
+    production_db_lock.held = false;
+    reset_logs();
+    assert(boot() == RT_EOK && !RTC->BKP19R && strstr(log_history, "deadline expired"));
+    paras_evt = false;
+    paras_request_reboot(0);
+    advance_ticks(5000);
+    assert(forced_resets == 2);
+    paras_evt = true;
+    assert(boot() == RT_EOK);
+    timer_failure = true;
+    reset_caller.parent.name = FINSH_THREAD_NAME;
+    __wrap_rt_hw_cpu_reset();
+    assert(forced_resets == 3 && !critical_depth && !paras_reboot_pending());
+    timer_failure = false;
+    assert(boot() == RT_EOK);
+    reset_caller.parent.name = "worker";
+    __wrap_rt_hw_cpu_reset();
+    reset_caller.parent.name = FINSH_THREAD_NAME;
+    interrupt_depth = 1;
+    __wrap_rt_hw_cpu_reset();
+    interrupt_depth = 0;
+    current_thread = NULL;
+    __wrap_rt_hw_cpu_reset();
+    current_thread = &reset_caller;
+    assert(raw_resets == 3 && !paras_reboot_pending());
+    event_failure = true;
+    __wrap_rt_hw_cpu_reset();
+    event_failure = false;
+    assert(paras_reboot_pending() && strstr(last_log, "worker unavailable"));
+    advance_ticks(5000);
+    assert(forced_resets == 4 && raw_resets == 3);
+    assert(boot() == RT_EOK);
+    me->super.prio = saved_prio;
+    test_tick = saved_tick;
+}
+
 int main(void)
 {
 #ifdef _WIN32
@@ -522,6 +913,10 @@ int main(void)
     paras_wlock = &snapshots;
     check_boot();
     check_retry();
+    check_reboot_sync();
+    check_reboot_deadline();
+    check_recover_lock_busy();
+    check_recover_database_unavailable();
     check_replacement();
     check_maintenance();
     check_production();

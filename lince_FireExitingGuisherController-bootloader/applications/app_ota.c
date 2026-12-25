@@ -14,6 +14,7 @@
 
 #include <fal.h>
 #include <dirent.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -50,7 +51,9 @@
 #endif
 #include <qboot.h>
 #include "dev_led.h"
+#include "boot_image_check.h"
 #include "boot_ota_policy.h"
+#include "boot_state.h"
 
 #define CPU_ID_BASE_ADDR            (u32*)(0x1FFF7A10)
 
@@ -345,6 +348,26 @@ static rt_err_t audit_download_partition(void)
     return RT_EOK;
 }
 
+typedef struct {
+    FILE *file;
+    size_t next_offset;
+} firmware_file_reader_t;
+
+static bool read_firmware_at(void *context, size_t offset, uint8_t *buf, size_t size)
+{
+    firmware_file_reader_t *reader = context;
+    if (reader == RT_NULL || reader->file == RT_NULL ||
+        offset > (size_t)LONG_MAX || size > SIZE_MAX - offset)
+        return false;
+    if (offset != reader->next_offset &&
+        fseek(reader->file, (long)offset, SEEK_SET) != 0)
+        return false;
+    if (fread(buf, 1, size, reader->file) != size)
+        return false;
+    reader->next_offset = offset + size;
+    return true;
+}
+
 static rt_err_t fw_load(const char *fw_path)
 {
     rt_err_t ret = RT_ERROR;
@@ -426,6 +449,23 @@ static rt_err_t fw_load(const char *fw_path)
     }
     if (fseek(f, 0, SEEK_SET) != 0)
     {
+        LOG_E("Cannot rewind firmware file before full validation");
+        goto _exit;
+    }
+    {
+        firmware_file_reader_t reader = { f, 0U };
+        const boot_image_status_t image_status =
+            boot_image_validate_reader((size_t)file_size, dl_part->len, app_part->len,
+                                       EXPECTED_PROD_CODE, read_firmware_at, &reader,
+                                       RT_NULL);
+        if (image_status != BOOT_IMAGE_OK)
+        {
+            LOG_E("Rejected firmware (%s)", boot_image_status_str(image_status));
+            goto _exit;
+        }
+    }
+    if (fseek(f, 0, SEEK_SET) != 0)
+    {
         LOG_E("Cannot rewind firmware file after verify");
         goto _exit;
     }
@@ -488,7 +528,8 @@ _exit:
 
 static void jump_to_app_or_reset(const char *reason)
 {
-    qbt_jump_to_app();
+    if (!boot_state_blocks_app())
+        qbt_jump_to_app();
 
     /*
      * qbt_jump_to_app() only returns when the app vector table is empty or
@@ -496,7 +537,7 @@ static void jump_to_app_or_reset(const char *reason)
      * ignores user_func()'s return value and would fall through into
      * qbt_release_from_part(QBOOT_DOWNLOAD_PART_NAME, true).
      */
-    LOG_E("%s; no legitimate application to jump to, resetting in %lu ms",
+    LOG_E("%s; application jump blocked or failed, resetting in %lu ms",
           reason, (unsigned long)FAIL_STOP_REBOOT_DELAY_MS);
     rt_thread_mdelay(FAIL_STOP_REBOOT_DELAY_MS);
     rt_hw_cpu_reset();
@@ -521,60 +562,86 @@ int fw_from_udisk(void)
 
     if (!is_nor_flash_ready())
     {
-        LOG_W("External NOR flash (%s) unavailable; jumping directly to app",
+        LOG_W("External NOR flash (%s) unavailable; cannot verify boot state",
               FAL_USING_NOR_FLASH_DEV_NAME);
         jump_to_app_or_reset("External NOR flash unavailable");
         return -RT_ERROR;
     }
 
-    if (wait_for_udisk_mount() == RT_EOK)
+    const boot_prepare_result_t prepare = boot_state_prepare_boot();
+    if (prepare == BOOT_PREPARE_FAIL_CLOSED)
     {
-        scan_dir = fw_scan_dir();
-        last_name[0] = '\0';
-        LOG_I("Scanning %s for .rbl ...", scan_dir);
-
-        while (tried < UDISK_MAX_RBL_CANDIDATES)
+        LOG_E("Boot state preparation failed closed; blocking firmware release");
+        jump_to_app_or_reset("Boot state preparation failed closed");
+        return -RT_ERROR;
+    }
+    const bool restore_queued = prepare == BOOT_PREPARE_RESTORE_QUEUED;
+    const bool download_pending = prepare == BOOT_PREPARE_DOWNLOAD_PENDING;
+    if (!restore_queued)
+    {
+        if (download_pending)
         {
-            if (find_next_rbl_file(scan_dir, last_name, cand_name, sizeof(cand_name),
-                                   fw_path, sizeof(fw_path)) != RT_EOK)
-            {
-                if (tried == 0U)
-                {
-                    LOG_W("No .rbl found in %s", scan_dir);
-                }
-                else
-                {
-                    LOG_E("All %lu .rbl candidates in %s failed validation",
-                          (unsigned long)tried, scan_dir);
-                }
-                break;
-            }
-
-            ++tried;
-            if (fw_load(fw_path) == RT_EOK)
-            {
-                LOG_I("Firmware load OK: %s", fw_path);
-                mark_rbl_file_done(fw_path, done_path, sizeof(done_path));
-                loaded = RT_TRUE;
-                break;
-            }
-
-            LOG_E("Firmware load FAILED: %s; skipping without modifying file", fw_path);
-            rt_strncpy(last_name, cand_name, sizeof(last_name) - 1U);
-            last_name[sizeof(last_name) - 1U] = '\0';
+            LOG_W("Valid pending download image selected; skipping USB OTA scan");
         }
-
-        if (!loaded && tried >= UDISK_MAX_RBL_CANDIDATES)
+        else if (wait_for_udisk_mount() == RT_EOK)
         {
-            LOG_W("Reached %lu .rbl candidate limit in %s; stopping USB OTA scan",
-                  (unsigned long)UDISK_MAX_RBL_CANDIDATES, scan_dir);
+            scan_dir = fw_scan_dir();
+            last_name[0] = '\0';
+            LOG_I("Scanning %s for .rbl ...", scan_dir);
+
+            while (tried < UDISK_MAX_RBL_CANDIDATES)
+            {
+                if (find_next_rbl_file(scan_dir, last_name, cand_name, sizeof(cand_name),
+                                       fw_path, sizeof(fw_path)) != RT_EOK)
+                {
+                    if (tried == 0U)
+                    {
+                        LOG_W("No .rbl found in %s", scan_dir);
+                    }
+                    else
+                    {
+                        LOG_E("All %lu .rbl candidates in %s failed validation",
+                              (unsigned long)tried, scan_dir);
+                    }
+                    break;
+                }
+
+                ++tried;
+                if (fw_load(fw_path) == RT_EOK)
+                {
+                    LOG_I("Firmware load OK: %s", fw_path);
+                    mark_rbl_file_done(fw_path, done_path, sizeof(done_path));
+                    loaded = RT_TRUE;
+                    break;
+                }
+
+                LOG_E("Firmware load FAILED: %s; skipping without modifying file", fw_path);
+                rt_strncpy(last_name, cand_name, sizeof(last_name) - 1U);
+                last_name[sizeof(last_name) - 1U] = '\0';
+            }
+
+            if (!loaded && tried >= UDISK_MAX_RBL_CANDIDATES)
+            {
+                LOG_W("Reached %lu .rbl candidate limit in %s; stopping USB OTA scan",
+                      (unsigned long)UDISK_MAX_RBL_CANDIDATES, scan_dir);
+            }
+        }
+        else
+        {
+            LOG_W("USB disk not mounted at %s after %lu ms; skipping USB OTA",
+                  UDISK_MOUNTPOINT,
+                  (unsigned long)UDISK_MOUNT_RETRY_MAX * UDISK_MOUNT_RETRY_DELAY_MS);
+        }
+        if (!boot_state_note_download())
+        {
+            LOG_E("Download validation or trial persistence failed; blocking firmware release");
+            jump_to_app_or_reset("Boot state persistence failed");
+            return -RT_ERROR;
         }
     }
     else
     {
-        LOG_W("USB disk not mounted at %s after %lu ms; skipping USB OTA",
-              UDISK_MOUNTPOINT,
-              (unsigned long)UDISK_MOUNT_RETRY_MAX * UDISK_MOUNT_RETRY_DELAY_MS);
+        LOG_W("Factory restore image queued; skipping USB OTA scan");
     }
 
     /*

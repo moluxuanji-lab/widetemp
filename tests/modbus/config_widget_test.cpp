@@ -12,6 +12,7 @@ extern "C" {
 #include <QElapsedTimer>
 #include <QFileDialog>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QTcpServer>
@@ -20,6 +21,9 @@ extern "C" {
 #include <QSpinBox>
 #include <QSettings>
 #include <QTimer>
+#include <QPointer>
+#include <functional>
+#include <memory>
 
 #undef NDEBUG
 #include <cassert>
@@ -37,11 +41,65 @@ ConfigStoreResult saveFull(const ConfigStore *c)
         full = *c;
     return fullWriteResult;
 }
+
+/* Static QFileDialog reuses its last directory; on repeated opens in headless
+ * runners selectFile() can leave selectedFiles() empty. Drive the filename edit
+ * and let the picker timer wait until the selection resolves before accept(). */
+void setFileDialogName(QFileDialog *dialog, const QString &path)
+{
+    if (auto *edit = dialog->findChild<QLineEdit *>(QStringLiteral("fileNameEdit")))
+        edit->setText(path);
+    else
+        dialog->selectFile(path);
+}
+
+void respondToModal(int timeoutMs, std::function<bool(QMessageBox *)> handler)
+{
+    auto clock = std::make_shared<QElapsedTimer>();
+    clock->start();
+    auto *timer = new QTimer;
+    QObject::connect(timer, &QTimer::timeout, timer, [timer, clock, timeoutMs, handler] {
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        if (box && handler(box)) {
+            timer->stop();
+            timer->deleteLater();
+            return;
+        }
+        if (clock->elapsed() >= timeoutMs) {
+            timer->stop();
+            timer->deleteLater();
+            qFatal("Expected modal response timed out");
+        }
+    });
+    timer->start(5);
+}
 }
 
 int main(int argc, char **argv)
 {
+    /* Keep automated dialog handling deterministic on headless CI runners:
+     * never let Windows choose a native file dialog while the test drives it. */
+    qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication app(argc, argv);
+    // Fail-safe: a modal dialog that is not answered by a test responder must
+    // never block a headless CI runner indefinitely.
+    QTimer modalWatchdog;
+    QElapsedTimer modalAge;
+    QPointer<QWidget> watchedModal;
+    modalWatchdog.setInterval(100);
+    QObject::connect(&modalWatchdog, &QTimer::timeout, &modalWatchdog, [&] {
+        auto *modal = QApplication::activeModalWidget();
+        if (modal != watchedModal) {
+            watchedModal = modal;
+            modalAge.start();
+            return;
+        }
+        if (modal && modalAge.elapsed() > 15000) {
+            qFatal("Unhandled modal dialog timed out");
+        }
+    });
+    modalWatchdog.start();
     {
         using namespace DeviceConfigDraft;
         QTemporaryDir dir;
@@ -76,6 +134,7 @@ int main(int argc, char **argv)
     bool fullSupport = false;
     int requests = 0;
     int wholeAckDelay = 0;
+    bool holdReadReply = false;
     bool dropWholeAck = false;
     bool mismatch = false;
     int peerDisconnects = 0;
@@ -115,6 +174,8 @@ int main(int argc, char **argv)
                 assert(n >= 9);
                 const QByteArray bytes(reinterpret_cast<const char *>(response), qsizetype(n));
                 const bool wholeWrite = pdu.at(7) == 16;
+                if (!wholeWrite && holdReadReply)
+                    return;
                 if (wholeWrite && dropWholeAck) {
                     peer->disconnectFromHost();
                     return;
@@ -151,12 +212,16 @@ int main(int argc, char **argv)
     assert(view.findChild<QComboBox *>("configPosition") == nullptr);
     assert(view.findChild<QSpinBox *>("configField6") == nullptr);
     const auto done = [&] { return QTest::qWaitFor([&] { return read->isEnabled(); }, 2500); };
-    const auto select = [](QMessageBox::StandardButton button) {
-        QTimer::singleShot(0, [button] {
-            auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-            assert(box != nullptr);
-            assert(box->button(button) != nullptr);
-            box->button(button)->click();
+    bool handled = false;
+    const auto select = [&](QMessageBox::StandardButton button) {
+        handled = false;
+        respondToModal(10000, [button, &handled](QMessageBox *box) {
+            auto *target = box->button(button);
+            if (!target)
+                return false;
+            handled = true;
+            target->click();
+            return true;
         });
     };
 
@@ -190,6 +255,8 @@ int main(int argc, char **argv)
     // Cancel write confirmation -> no FC16 sent.
     select(QMessageBox::Cancel);
     write->click();
+    assert(handled);
+    QTest::qWait(100);
     assert(fullWrites == 0);
     // Confirm write -> FC16 sent and read back.
     wholeAckDelay = 16000;
@@ -204,6 +271,8 @@ int main(int argc, char **argv)
     assert(status->text().contains(QStringLiteral("整组配置已保存并读回确认")));
     select(QMessageBox::Cancel);
     restore->click();
+    assert(handled);
+    QTest::qWait(100);
     assert(fullWrites == 1);
     select(QMessageBox::Yes);
     restore->click();
@@ -268,29 +337,17 @@ int main(int argc, char **argv)
     assert(!saveDraft->isEnabled());
 
     // Draft overwrite confirmation: keeping draft preserves edits; accepting overwrites.
-    auto selectAsync = [](QMessageBox::StandardButton button) {
-        auto *timer = new QTimer;
-        QObject::connect(timer, &QTimer::timeout, timer, [timer, button] {
-            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
-                assert(box->button(button) != nullptr);
-                timer->stop();
-                timer->deleteLater();
-                box->button(button)->click();
-            }
-        });
-        timer->start(5);
-    };
     fullReadResult = CONFIG_STORE_OK;
     full.smoke = 300;
     read->click();
     assert(done() && write->isEnabled() && saveDraft->isEnabled());
     smoke->setValue(410);
     full.smoke = 333;
-    selectAsync(QMessageBox::Cancel); // 保留草稿
+    select(QMessageBox::Cancel); // 保留草稿
     read->click();
-    assert(done() && smoke->value() == 410);
+    assert(done() && handled && smoke->value() == 410);
     assert(status->text().contains(QStringLiteral("保留当前草稿")));
-    selectAsync(QMessageBox::Yes); // 覆盖为设备值
+    select(QMessageBox::Yes); // 覆盖为设备值
     read->click();
     assert(done() && smoke->value() == 333);
 
@@ -338,7 +395,7 @@ int main(int argc, char **argv)
     assert(socketDetachedBeforeModal);
     assert(done() && smoke->value() == 410 && write->isEnabled());
     assert(status->text().contains(QStringLiteral("保留当前草稿")));
-    selectAsync(QMessageBox::Yes);
+    select(QMessageBox::Yes);
     read->click();
     assert(done() && smoke->value() == 350);
 
@@ -357,11 +414,11 @@ int main(int argc, char **argv)
     assert(!smoke->isVisible());
     fullWriteResult = CONFIG_STORE_OK;
     full.smoke = 333;
-    selectAsync(QMessageBox::Cancel);
+    select(QMessageBox::Cancel);
     read->click();
-    assert(done() && smoke->value() == 420 && smoke->isVisible());
+    assert(done() && handled && smoke->value() == 420 && smoke->isVisible());
     assert(status->text().contains(QStringLiteral("保留当前草稿")));
-    selectAsync(QMessageBox::Yes);
+    select(QMessageBox::Yes);
     read->click();
     assert(done() && smoke->value() == 333);
 
@@ -376,19 +433,15 @@ int main(int argc, char **argv)
     assert(done() && write->isEnabled());
     smoke->setValue(310);
     QString writePrompt;
-    QTimer writeConfirm;
-    writeConfirm.setSingleShot(true);
-    QObject::connect(&writeConfirm, &QTimer::timeout, &writeConfirm, [&] {
-        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-        assert(box != nullptr);
+    respondToModal(10000, [&](QMessageBox *box) {
         writePrompt = box->text();
         auto *confirmButton = box->button(QMessageBox::Yes);
         assert(confirmButton != nullptr && confirmButton->text() == QStringLiteral("确认写入"));
         assert(qobject_cast<QPushButton *>(box->button(QMessageBox::Cancel))->isDefault());
         confirmButton->click();
+        return true;
     });
     beforeWrites = fullWrites;
-    writeConfirm.start(0);
     write->click();
     assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 2500));
     assert(fullWrites == beforeWrites + 1);
@@ -399,31 +452,29 @@ int main(int argc, char **argv)
     assert(!writePrompt.contains(QStringLiteral("重启后生效")));
 
     QString restorePrompt;
-    QTimer restoreCancel;
-    restoreCancel.setSingleShot(true);
-    QObject::connect(&restoreCancel, &QTimer::timeout, &restoreCancel, [&] {
-        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-        assert(box != nullptr);
+    respondToModal(10000, [&](QMessageBox *box) {
         restorePrompt = box->text();
-        assert(qobject_cast<QPushButton *>(box->button(QMessageBox::Cancel))->isDefault());
-        box->button(QMessageBox::Cancel)->click();
+        auto *cancel = qobject_cast<QPushButton *>(box->button(QMessageBox::Cancel));
+        if (!cancel)
+            return false;
+        assert(cancel->isDefault());
+        cancel->click();
+        return true;
     });
     beforeWrites = fullWrites;
-    restoreCancel.start(0);
     restore->click();
     assert(fullWrites == beforeWrites && full.node == 'B' && full.cabinet == 2);
     assert(restorePrompt.contains(QStringLiteral("隐藏")));
     assert(restorePrompt.contains(QStringLiteral("立即生效")));
     assert(restorePrompt.contains(QStringLiteral("重启后保留")));
 
-    QTimer restoreConfirm;
-    restoreConfirm.setSingleShot(true);
-    QObject::connect(&restoreConfirm, &QTimer::timeout, &restoreConfirm, [&] {
-        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-        assert(box != nullptr);
-        box->button(QMessageBox::Yes)->click();
+    respondToModal(10000, [](QMessageBox *box) {
+        auto *button = box->button(QMessageBox::Yes);
+        if (!button)
+            return false;
+        button->click();
+        return true;
     });
-    restoreConfirm.start(0);
     restore->click();
     assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 2500));
     assert(fullWrites == beforeWrites + 1);
@@ -439,35 +490,44 @@ int main(int argc, char **argv)
     auto *loadDraftButton = view.findChild<QPushButton *>("configLoadDraft");
     assert(loadDraftButton && loadDraftButton->isEnabled());
     QTimer picker;
-    picker.setInterval(10);
+    picker.setInterval(20);
     bool pickedDraft = false;
+    bool pickerPrepared = false;
+    const auto loadedPath = draftDir.filePath(QStringLiteral("loaded.wdcfg.json"));
     QObject::connect(&picker, &QTimer::timeout, &view, [&] {
         auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
         if (!dialog)
             return;
-        picker.stop();
-        dialog->setDirectory(draftDir.path());
-        dialog->selectFile(QStringLiteral("loaded.wdcfg.json"));
-        static_cast<QDialog *>(dialog)->accept();
         pickedDraft = true;
+        if (!pickerPrepared) {
+            pickerPrepared = true;
+            dialog->setDirectory(draftDir.path());
+            setFileDialogName(dialog, loadedPath);
+            return;
+        }
+        if (dialog->selectedFiles().isEmpty()) {
+            setFileDialogName(dialog, loadedPath);
+            return;
+        }
+        static_cast<QDialog *>(dialog)->accept();
     });
     picker.start();
     loadDraftButton->click();
+    picker.stop();
     assert(pickedDraft);
     assert(smoke->value() == 444 && brightness->value() == 12);
     assert(write->isEnabled() && saveDraft->isEnabled());
     smoke->setValue(445);
     QString hiddenPrompt;
-    QTimer writeLoaded;
-    writeLoaded.setSingleShot(true);
-    QObject::connect(&writeLoaded, &QTimer::timeout, &writeLoaded, [&] {
-        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-        assert(box != nullptr);
+    respondToModal(10000, [&](QMessageBox *box) {
         hiddenPrompt = box->text();
-        box->button(QMessageBox::Yes)->click();
+        auto *button = box->button(QMessageBox::Yes);
+        if (!button)
+            return false;
+        button->click();
+        return true;
     });
     beforeWrites = fullWrites;
-    writeLoaded.start(0);
     write->click();
     assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 2500));
     assert(fullWrites == beforeWrites + 1);
@@ -483,38 +543,56 @@ int main(int argc, char **argv)
     assert(saveDraftButton && saveDraftButton->isEnabled());
     const auto savedPath = draftDir.filePath("saved.wdcfg.json");
     QTimer savePicker;
-    savePicker.setInterval(10);
+    savePicker.setInterval(20);
     bool savedPicked = false;
+    bool savePrepared = false;
     QObject::connect(&savePicker, &QTimer::timeout, &view, [&] {
         auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
         if (!dialog)
             return;
-        savePicker.stop();
-        dialog->setDirectory(draftDir.path());
-        dialog->selectFile(QStringLiteral("saved.wdcfg.json"));
-        static_cast<QDialog *>(dialog)->accept();
         savedPicked = true;
+        if (!savePrepared) {
+            savePrepared = true;
+            dialog->setDirectory(draftDir.path());
+            setFileDialogName(dialog, savedPath);
+            return;
+        }
+        if (dialog->selectedFiles().isEmpty()) {
+            setFileDialogName(dialog, savedPath);
+            return;
+        }
+        static_cast<QDialog *>(dialog)->accept();
     });
     const auto loadDraftAgain = view.findChild<QPushButton *>("configLoadDraft");
     assert(loadDraftAgain);
     bool reloaded = false;
     QTimer reloadPicker;
-    reloadPicker.setInterval(10);
+    reloadPicker.setInterval(20);
+    bool reloadPrepared = false;
     QObject::connect(&reloadPicker, &QTimer::timeout, &view, [&] {
         auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
         if (!dialog)
             return;
-        reloadPicker.stop();
-        dialog->setDirectory(draftDir.path());
-        dialog->selectFile(QStringLiteral("loaded.wdcfg.json"));
-        static_cast<QDialog *>(dialog)->accept();
         reloaded = true;
+        if (!reloadPrepared) {
+            reloadPrepared = true;
+            dialog->setDirectory(draftDir.path());
+            setFileDialogName(dialog, loadedPath);
+            return;
+        }
+        if (dialog->selectedFiles().isEmpty()) {
+            setFileDialogName(dialog, loadedPath);
+            return;
+        }
+        static_cast<QDialog *>(dialog)->accept();
     });
     reloadPicker.start();
     loadDraftAgain->click();
+    reloadPicker.stop();
     assert(reloaded && smoke->value() == 444 && brightness->value() == 12);
     savePicker.start();
     saveDraftButton->click();
+    savePicker.stop();
     assert(savedPicked);
     bool savedMessage = false;
     for (auto *label : view.findChildren<QLabel *>())
@@ -538,4 +616,35 @@ int main(int argc, char **argv)
     modalGuard.stop();
     assert(!unexpectedModal);
     assert(status->text().contains(QStringLiteral("已读取当前整组配置")));
+
+    holdReadReply = true;
+    const int beforeRead = requests;
+    QElapsedTimer readWait;
+    readWait.start();
+    read->click();
+    assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 5000));
+    assert(requests == beforeRead + 1 && readWait.elapsed() >= 2700);
+    assert(status->text().contains(QStringLiteral("读取失败")));
+    assert(!write->isEnabled() && !restore->isEnabled());
+    holdReadReply = false;
+    read->click();
+    assert(done() && write->isEnabled() && smoke->value() == 333);
+
+    wholeAckDelay = 70000;
+    const int writesBeforeTimeout = fullWrites;
+    smoke->setValue(444);
+    select(QMessageBox::Yes);
+    write->click();
+    assert(QTest::qWaitFor([&] { return fullWrites == writesBeforeTimeout + 1; }, 2500));
+    assert(full.smoke == 444 && !read->isEnabled());
+    QElapsedTimer writeWait;
+    writeWait.start();
+    assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 66000));
+    assert(writeWait.elapsed() >= 56000);
+    assert(!write->isEnabled() && !restore->isEnabled());
+    assert(status->text().contains(QStringLiteral("写入结果未知")));
+    assert(status->text().contains(QStringLiteral("请先读取设备")));
+    read->click();
+    assert(done() && write->isEnabled() && smoke->value() == 444);
+    assert(fullWrites == writesBeforeTimeout + 1);
 }

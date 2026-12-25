@@ -17,6 +17,7 @@ class DetectorPanel;
 #include <QWidget>
 
 class DeviceRestartButton;
+class DeviceFactoryRestoreButton;
 class QLabel;
 class QPushButton;
 
@@ -41,7 +42,7 @@ signals:
 private:
     enum class ConnectionState { Idle, Connecting, Connected, RetryWait };
 
-    enum class Read { None, Uptime, Detectors, Versions, Capability, Restart };
+    enum class Read { None, Uptime, Detectors, Versions, Capability, Restart, FactoryCapability, FactoryRestore };
 
     void startConnection();
     void connectSocket();
@@ -88,12 +89,18 @@ private:
     Read m_pending = Read::None;
     void receiveRestartOperation();
     void finishRestart();
+    void finishFactoryRestore();
     QHostAddress requestedAddress() const;
     bool restartTargetMatches() const;
     DeviceRestartButton *m_restartButton = nullptr;
+    DeviceFactoryRestoreButton *m_factoryRestoreButton = nullptr;
     bool m_probeSupported = true;
     bool m_capable = false;
     quint64 m_restartRequestId = 0;
+    bool m_factoryProbeSupported = true;
+    bool m_factoryProbeRejected = false;
+    bool m_factoryCapable = false;
+    quint64 m_factoryRestoreRequestId = 0;
 };
 
 #endif

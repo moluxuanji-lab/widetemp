@@ -16,7 +16,8 @@ ${PROJECT_SOURCE_DIR}
 ${PROJECT_SOURCE_DIR}/Header\ Files
 )
 
-set(RESTART_UI_SOURCES devicerestartbutton.h devicerestartbutton.cpp)
+set(RESTART_UI_SOURCES devicerestartbutton.h devicerestartbutton.cpp
+        devicefactoryrestorebutton.h devicefactoryrestorebutton.cpp)
 set(MODBUS_QT_SOURCES
         modbusuptimewidget.h modbusuptimewidget.cpp
         detectortelemetry.h detectortelemetry.cpp
@@ -139,7 +140,7 @@ if(WIDETEMP_BUILD_MODBUS_TESTS)
     target_link_libraries(modbus_config_widget_test PRIVATE Qt6::Widgets
         Qt6::Network Qt6::Test)
     add_test(NAME modbus_config_widget COMMAND modbus_config_widget_test)
-    set_tests_properties(modbus_config_widget PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    set_tests_properties(modbus_config_widget PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
 endif()
 
 option(WIDETEMP_BUILD_RESTART_TESTS "Build Qt restart UI tests (no hardware or transport)" OFF)

@@ -425,7 +425,7 @@ static void Detector_processRx(Detector * const me, CanRxEvt const * const e){
    }
 
    if (e->port != CAN_PORT_1 && e->port != CAN_PORT_2) {
-       LOG_D("rx unknown port=%d", (int)e->port);
+       can_rx_reject_port(detector_drops, e);
        return;
    }
 

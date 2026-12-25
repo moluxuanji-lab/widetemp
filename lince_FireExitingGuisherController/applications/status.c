@@ -16,6 +16,7 @@
 #include "events.h"
 #include "modbus_uptime_protocol.h"
 #include "status_logic.h"
+#include "paras_internal.h"
 
 typedef char StatusValidBitMatch[(STATUS_MODBUS_VALID_BIT == MODBUS_CCU_SNAPSHOT_VALID) ? 1 : -1];
 typedef char StatusFireChMatch[(FIRE_CH_NUM == 2) ? 1 : -1];
@@ -225,13 +226,16 @@ static QState Status_active(Status *me, QEvt const * const e) {
             if(evt->code != BUTTON_LONG){
                 return Q_HANDLED();
             }
+            if (!paras_reserve_reboot()) {
+                LOG_W("Button reset busy");
+                return Q_HANDLED();
+            }
             if(AO_Led != RT_NULL && AO_Led->prio != 0){
                 QEvt *ledEvt = Q_NEW(QEvt, LED_CLOSE_SIG);
                 QACTIVE_POST(AO_Led, ledEvt, AO_Status);
             }
             LOG_W("System reset by button");
-            rt_thread_mdelay(100);
-            rt_hw_cpu_reset();
+            paras_start_reserved_reboot(100);
             return Q_HANDLED();
         }
         

@@ -404,6 +404,16 @@
               <FileType>1</FileType>
               <FilePath>applications\boot_ota_policy.c</FilePath>
             </File>
+            <File>
+              <FileName>boot_image_check.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>applications\boot_image_check.c</FilePath>
+            </File>
+            <File>
+              <FileName>boot_state.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>applications\boot_state.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
