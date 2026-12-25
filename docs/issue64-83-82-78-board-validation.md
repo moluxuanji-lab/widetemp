@@ -1,5 +1,62 @@
 # Issue #83/#82/#78/#64 实板验证记录（复审保留范围）
 
+## PR #92 复审 P2 #3/#5 与 P3 #8 修复（2026-12-25，基于 `648fab9` 的本地修改）
+
+本轮在 `648fab9` 工作树上修复最新复审提出的问题，实板条件继续为 STM32F407ZE、
+J-Link SWD 4000 kHz、COM5 115200 8N1、维护口 `192.168.123.100:502`，执行器和
+真实灭火输出隔离。日志与临时产物位于 `build/board-issues/review3-board/`。
+
+| 产物 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| GCC 应用 `app-gcc.bin` | 359424 | `8cd73310b2fd415ffa1ec8b7f8ff09a56df370016d208431d3a2386301592b71` |
+| GCC Bootloader `boot-gcc.bin` | 128500 | `978b8664916747db2aaa25dcedf978b6551149506b7290d653af638185775388` |
+| OTA `review3.rbl` | 296928 | `ef260e169f4383456ad3e5a758038849be12eabe16c2d633543111eff939dd82` |
+| Keil 应用 `app-keil.bin` | 359096 | `a36f619ba19745d3a7309bb6628b9ef94bea8a43b7df6fc1e68173bc6a5c3021` |
+| Keil Bootloader `boot-keil.bin` | 130468 | `02b88aa246cd8b75a5ce4d01e788f9c14a37d9e490de8db6412845d192bc7625` |
+
+- **#3 完整校验前置**。`fw_load()` 现在在擦除 `download` 前调用通用
+  `boot_image_validate_reader()`，完成 RBL 头、包 CRC、QuickLZ 解压、`raw_size` 与
+  `raw_crc` 校验。新增 `tests/usb-host/run.py::storage_validation` 用真实 `fw_load()`、
+  真实 QuickLZ 和模拟 U 盘文件，先放入一份有效当前 trial 镜像，再尝试 `raw_crc` 损坏与
+  QuickLZ 损坏但头部/包 CRC 合法的候选；修复前测试在成功擦写后失败，修复后两个候选均在
+  擦除前被拒绝，原镜像字节保持不变且再次完整校验通过。既有 `storage` 事件覆盖解压、raw size、
+  raw CRC 失败时 `erases=0,writes=0`。`boot_state` 全量分区校验用例通过。
+- **#5 破坏性操作互斥**。`ModbusUptimeWidget` 在任一重启或恢复出厂请求等待应答期间禁用另一
+  按钮并拒绝排队。新增 Qt 回环数据驱动回归覆盖 `restart` 与 `factory-restore` 两个方向：
+  修复前 `!factory->isEnabled()` / `!restart->isEnabled()` 失败，修复后两项通过，第二操作
+  无确认框、无 FC06 发送。既有 `widetemp_restart_button`、`modbus_uptime_widget`、
+  `modbus_config_widget` 单独重跑均通过。
+- **#8 魔数落盘字节**。两份 `applications/boot_state.h` 与设计文档明确写明 `0x57544253`
+  落盘字节为 `53 42 54 57`（ASCII `SBTW`），不再使用易误解的 `WTBS + 小端` 表述。实板
+  `fal read` 的槽 0/1 首四字节均为 `53 42 54 57`，与文档一致。
+- **构建**。GCC 应用/Bootloader 全量重建通过，ELF/BIN 配对和应用 PVD 向量
+  `0x0802ce9d` 通过；Keil 应用 `0 Error(s), 0 Warning(s)`；Keil Bootloader
+  `0 Error(s), 96 Warning(s)`，均为既有第三方 QBoot/RT-Thread/QuickLZ 警告。
+- **GCC OTA**。烧录后的 GCC 干净启动显示 Bootloader 构建时间 `Dec 25 2026 10:55:56`、
+  应用 `10:55:28`，配置和能力正常。上传 `review3.rbl` 后记录
+  `RBL valid`、`pending firmware detected; trial 1/3 (crc=0x0D245AFD)`、
+  `Release firmware success from download to app.`，`reboot=528`，应用确认 generation 239。
+  见 `gcc-ota.log`、`gcc-clean-boot.log`、`final-config.txt`、`final-capability.txt`。
+- **P2 3/3 回归**。再次上传 `diag-noconfirm.rbl` 进入 trial 1/3（crc=`0x1FBC2E3E`），
+  连续复位记录 `boot trial 2/3`（`reboot=530`）和 `boot trial 3/3`（`reboot=531`）。
+  在 3/3 上传 `review3.rbl`，记录
+  `Valid pending download image selected; skipping USB OTA scan`、新镜像 trial 1/3、
+  释放、`reboot=532` 和确认 generation 244。见 `p2-trial1.log`、`p2-trial2.log`、
+  `p2-trial3.log`、`p2-pending-selected.log`。
+- **Keil 双镜像**。烧录并 `VerifyBin` 当前 Keil Bootloader/应用后启动，日志显示
+  Bootloader `Dec 25 2026 10:58:29`、应用 `10:57:31`、`reboot=533`，FC03 九项与两项
+  维护能力正常。见 `keil-clean-boot.log`、`keil-config.txt`、`keil-capability.txt`。
+- **最终恢复与板态**。恢复 GCC 当前修复双镜像并复位，`reboot=534`，配置和两项能力正常；
+  J-Link 对 Bootloader/应用再次 `VerifyBin` 均成功。启动槽 0 为 trial 1/3 generation 243，
+  槽 1 为 confirmed generation 244，最新槽已确认。见 `final-gcc-boot.log`、
+  `final-verify.log`、`final-config.txt`、`final-state.txt`。
+
+本轮 #3 的损坏文件路径通过真实 `fw_load()` 主机回归验证；实板未插入物理 U 盘，因此未在
+物理 U 盘上复现文件候选损坏；分区校验和 OTA/P2 路径已实板复测。#5 为上位机状态机，
+通过 Qt 回环回归验证，未在图形界面连接实板执行双按钮点击。未重复真实掉电、看门狗、
+SPI NOR 瞬间掉电或 20 秒存储阻塞注入。一次 Qt 全套复跑中既有 `modbus_config_widget`
+在异步读取等待点失败，单独重跑通过；该测试与本次改动文件无交集。
+
 ## PR #92 最新提交实板验证（2026-12-25，`8ab8bd1`）
 
 基于当前 PR head `8ab8bd1b0981f28ac44f669aef2695fba85616d3` 的干净产物，在

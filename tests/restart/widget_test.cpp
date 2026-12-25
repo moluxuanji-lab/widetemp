@@ -506,6 +506,101 @@ private slots:
         QVERIFY(!button.isEnabled());
     }
 
+    void pendingDestructiveOperationBlocksTheOther_data()
+    {
+        QTest::addColumn<int>("firstOperation");
+        QTest::newRow("restart") << 0;
+        QTest::newRow("factory-restore") << 1;
+    }
+
+    void pendingDestructiveOperationBlocksTheOther()
+    {
+        QFETCH(int, firstOperation);
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        int restartWrites = 0;
+        int factoryWrites = 0;
+        QByteArray pending;
+        QByteArray heldReply;
+        QTcpSocket *peer = nullptr;
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+            peer = server.nextPendingConnection();
+            QObject::connect(peer, &QTcpSocket::readyRead, &server, [&, peer] {
+                pending += peer->readAll();
+                while (pending.size() >= 12) {
+                    const QByteArray frame = pending.left(12);
+                    pending.remove(0, 12);
+                    const auto operation = frame.mid(7, 5).toHex();
+                    if (operation == "0300420002")
+                        peer->write(frame.left(2) + QByteArray::fromHex("000000070103040000002a"));
+                    else if (operation == "0300400004")
+                        peer->write(frame.left(2) + QByteArray::fromHex("0000000b010308800080000000002a"));
+                    else if (operation == "0300040006")
+                        peer->write(frame.left(2) + QByteArray::fromHex("00000003018302"));
+                    else if (operation == "030080002a") {
+                        QByteArray payload(DetectorTelemetry::PayloadBytes, '\0');
+                        payload[1] = 1;
+                        payload[3] = 8;
+                        peer->write(frame.left(2) + QByteArray::fromHex("00000057010354") + payload);
+                    } else if (operation == "0303100001" || operation == "0303110001")
+                        peer->write(frame.left(2) + QByteArray::fromHex("000000050103020001"));
+                    else if (operation == "0603100001") {
+                        ++restartWrites;
+                        if (firstOperation == 0)
+                            heldReply = frame;
+                        else
+                            peer->write(frame);
+                    } else if (operation == "0603110001") {
+                        ++factoryWrites;
+                        if (firstOperation == 1)
+                            heldReply = frame;
+                        else
+                            peer->write(frame);
+                    }
+                }
+            });
+        });
+        ModbusUptimeWidget page(nullptr, QHostAddress::LocalHost, server.serverPort());
+        page.show();
+        auto *connectButton = page.findChild<QPushButton *>("modbusUptimeConnect");
+        auto *restart = page.findChild<DeviceRestartButton *>();
+        auto *factory = page.findChild<DeviceFactoryRestoreButton *>();
+        auto *state = page.findChild<QLabel *>("modbusUptimeState");
+        QVERIFY(connectButton && restart && factory && state);
+        connectButton->click();
+        QTRY_VERIFY(restart->isEnabled());
+        QTRY_VERIFY(factory->isEnabled());
+
+        if (firstOperation == 0) {
+            restart->click();
+            auto *dialog = confirmation(*restart);
+            QVERIFY(dialog);
+            dialog->button(QMessageBox::Ok)->click();
+            QTRY_COMPARE(restartWrites, 1);
+            QVERIFY(!factory->isEnabled());
+            factory->click();
+            QVERIFY(confirmation(*factory) == nullptr);
+            QCOMPARE(factoryWrites, 0);
+        } else {
+            factory->click();
+            auto *dialog = confirmation(*factory);
+            QVERIFY(dialog);
+            dialog->button(QMessageBox::Ok)->click();
+            QTRY_COMPARE(factoryWrites, 1);
+            QVERIFY(!restart->isEnabled());
+            restart->click();
+            QVERIFY(confirmation(*restart) == nullptr);
+            QCOMPARE(restartWrites, 0);
+        }
+
+        QVERIFY(peer != nullptr);
+        QVERIFY(!heldReply.isEmpty());
+        peer->write(heldReply);
+        QTRY_VERIFY(state->text().contains(firstOperation == 0
+            ? QStringLiteral("设备已接受重启请求")
+            : QStringLiteral("设备已接受恢复出厂固件请求")));
+    }
+
     void factoryRestoreReconnect()
     {
         QTcpServer server;

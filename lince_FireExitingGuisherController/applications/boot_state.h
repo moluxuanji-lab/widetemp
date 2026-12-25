@@ -12,7 +12,7 @@
  * It lives in the first two erase sectors of the "system" partition so the
  * application and bootloader never depend on each other's build.
  */
-#define BOOT_STATE_MAGIC        UINT32_C(0x57544253) /* "WTBS" in little-endian */
+#define BOOT_STATE_MAGIC        UINT32_C(0x57544253) /* stored bytes: 53 42 54 57 ("SBTW") */
 #define BOOT_STATE_VERSION      UINT16_C(1)
 #define BOOT_STATE_RECORD_SIZE  24U
 #define BOOT_STATE_SLOT_SIZE    4096U

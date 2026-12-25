@@ -14,6 +14,7 @@
 
 #include <fal.h>
 #include <dirent.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -50,6 +51,7 @@
 #endif
 #include <qboot.h>
 #include "dev_led.h"
+#include "boot_image_check.h"
 #include "boot_ota_policy.h"
 #include "boot_state.h"
 
@@ -346,6 +348,26 @@ static rt_err_t audit_download_partition(void)
     return RT_EOK;
 }
 
+typedef struct {
+    FILE *file;
+    size_t next_offset;
+} firmware_file_reader_t;
+
+static bool read_firmware_at(void *context, size_t offset, uint8_t *buf, size_t size)
+{
+    firmware_file_reader_t *reader = context;
+    if (reader == RT_NULL || reader->file == RT_NULL ||
+        offset > (size_t)LONG_MAX || size > SIZE_MAX - offset)
+        return false;
+    if (offset != reader->next_offset &&
+        fseek(reader->file, (long)offset, SEEK_SET) != 0)
+        return false;
+    if (fread(buf, 1, size, reader->file) != size)
+        return false;
+    reader->next_offset = offset + size;
+    return true;
+}
+
 static rt_err_t fw_load(const char *fw_path)
 {
     rt_err_t ret = RT_ERROR;
@@ -424,6 +446,23 @@ static rt_err_t fw_load(const char *fw_path)
     {
         LOG_E("Rejected firmware (%s)", boot_ota_status_str(BOOT_RBL_ERR_PKG_CRC));
         goto _exit;
+    }
+    if (fseek(f, 0, SEEK_SET) != 0)
+    {
+        LOG_E("Cannot rewind firmware file before full validation");
+        goto _exit;
+    }
+    {
+        firmware_file_reader_t reader = { f, 0U };
+        const boot_image_status_t image_status =
+            boot_image_validate_reader((size_t)file_size, dl_part->len, app_part->len,
+                                       EXPECTED_PROD_CODE, read_firmware_at, &reader,
+                                       RT_NULL);
+        if (image_status != BOOT_IMAGE_OK)
+        {
+            LOG_E("Rejected firmware (%s)", boot_image_status_str(image_status));
+            goto _exit;
+        }
     }
     if (fseek(f, 0, SEEK_SET) != 0)
     {

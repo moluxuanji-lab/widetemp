@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "boot_image_check.h"
 #include "boot_ota_policy.h"
 #include "boot_rtconfig_host.h"
 #include "boot_macros.inc"
@@ -161,6 +162,28 @@ static int fal_partition_write(const struct fal_partition *p, size_t offset, uin
     return (int)n;
 }
 
+static boot_image_status_t validation_status;
+static int validation_calls;
+
+boot_image_status_t boot_image_validate_reader(size_t image_size,
+                                                size_t image_capacity,
+                                                size_t app_part_len,
+                                                const char *expected_prod_code,
+                                                boot_image_read_fn read,
+                                                void *context,
+                                                boot_image_info_t *out)
+{
+    (void)image_size;
+    (void)image_capacity;
+    (void)app_part_len;
+    (void)expected_prod_code;
+    (void)read;
+    (void)context;
+    (void)out;
+    ++validation_calls;
+    return validation_status;
+}
+
 #include "storage.inc"
 
 static void write_le16(uint8_t *p, uint16_t v)
@@ -230,6 +253,8 @@ static void reset_state(int failure)
     file_pos = 0;
     reads = erases = writes = closed = erase_count_log = 0;
     written = 0;
+    validation_status = BOOT_IMAGE_OK;
+    validation_calls = 0;
     memset(erase_sizes, 0, sizeof(erase_sizes));
 }
 
@@ -308,6 +333,25 @@ int main(void)
                     "app", EXPECTED_PROD_CODE, 256U, false, true);
     reset_state(OK);
     CHECK(fw_load("fw.rbl") == RT_ERROR && erases == 0 && writes == 0 && led == 0 && closed == 1);
+
+    /* Full payload failures are rejected before the current download is erased. */
+    {
+        static const boot_image_status_t invalid_statuses[] = {
+            BOOT_IMAGE_ERR_DECOMPRESS,
+            BOOT_IMAGE_ERR_RAW_SIZE,
+            BOOT_IMAGE_ERR_RAW_CRC
+        };
+        for (size_t i = 0U; i < sizeof(invalid_statuses) / sizeof(invalid_statuses[0]); ++i)
+        {
+            build_rbl_image(128U, "RBL", BOOT_RBL_ALGO_QUICKLZ, BOOT_RBL_ALGO2_CRC,
+                            "app", EXPECTED_PROD_CODE, 256U, false, false);
+            reset_state(OK);
+            validation_status = invalid_statuses[i];
+            CHECK(fw_load("fw.rbl") == RT_ERROR);
+            CHECK(validation_calls == 1 && erases == 0 && writes == 0 &&
+                  led == 0 && closed == 1);
+        }
+    }
 
     /* Short read during Pass 1 verify -> 0 erases */
     build_rbl_image(4097U, "RBL", BOOT_RBL_ALGO_QUICKLZ, BOOT_RBL_ALGO2_CRC,

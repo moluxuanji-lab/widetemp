@@ -78,11 +78,11 @@ with tempfile.TemporaryDirectory() as tmp:
     (work / "rtconfig.h").write_text("/* host stub for package headers */\n", encoding="utf-8")
     (work / "fal_cfg.h").write_text("/* host stub for qboot.h */\n", encoding="utf-8")
     (work / "storage.inc").write_text(
-        section(BOOT / "applications/app_ota.c", "static rt_err_t fw_load(", "static void jump_to_app_or_reset(")
+        section(BOOT / "applications/app_ota.c", "typedef struct {\n    FILE *file;", "static void jump_to_app_or_reset(")
         + section(APP / "applications/logxfer.c", "static ml_bool check_is_mounted(", "static int write_all("),
         encoding="utf-8")
     (work / "boot_ota.inc").write_text(
-        section(BOOT / "applications/app_ota.c", "static const char *fw_scan_dir(", "static rt_err_t fw_load(")
+        section(BOOT / "applications/app_ota.c", "static const char *fw_scan_dir(", "typedef struct {\n    FILE *file;")
         + section(BOOT / "applications/app_ota.c", "static void jump_to_app_or_reset(", "int fw_copy_init("),
         encoding="utf-8")
 
@@ -92,6 +92,13 @@ with tempfile.TemporaryDirectory() as tmp:
     builds = (
         ("driver", [HERE / "driver.c"], []),
         ("storage", [HERE / "storage.c", policy_src], ["-DBOOT_OTA_HOST_TEST"]),
+        ("storage_validation",
+         [HERE / "storage_validation.c", BOOT / "applications/boot_image_check.c",
+          policy_src, BOOT / "packages/qboot-latest/src/qboot_quicklz.c",
+          BOOT / "packages/quicklz-latest/quicklz.c"],
+         ["-DBOOT_OTA_HOST_TEST", "-DBOOT_STATE_HOST_TEST", "-DQBOOT_USING_QUICKLZ",
+          "-include", str(work / "boot_rtconfig_host.h"), "-I", str(HERE),
+          "-I", str(qboot_inc), "-I", str(quicklz_inc)]),
         ("boot_ota", [HERE / "boot_ota.c", policy_src], ["-DBOOT_OTA_HOST_TEST"]),
         ("boot_ota_nonroot", [HERE / "boot_ota.c", policy_src],
          ["-DBOOT_OTA_HOST_TEST", '-DUDISK_MOUNTPOINT="/usb"']),

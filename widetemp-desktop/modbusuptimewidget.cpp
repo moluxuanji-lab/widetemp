@@ -209,12 +209,14 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     m_restartButton = restartButton;
     connect(m_restartButton, &DeviceRestartButton::restartRequested, this, [this](quint64 id) {
         if (m_connectionState != ConnectionState::Connected || !m_capable ||
-            m_socket.state() != QAbstractSocket::ConnectedState || !restartTargetMatches()) {
+            m_socket.state() != QAbstractSocket::ConnectedState || !restartTargetMatches() ||
+            m_factoryRestoreRequestId != 0 || m_pending == Read::FactoryRestore) {
             m_restartButton->finishRestartRequest(id);
             refreshMaintenanceTarget();
             return;
         }
         m_restartRequestId = id;
+        refreshMaintenanceTarget();
         if (m_pending == Read::None)
             sendRead(Read::Restart);
     });
@@ -222,12 +224,14 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     connect(m_factoryRestoreButton, &DeviceFactoryRestoreButton::factoryRestoreRequested,
             this, [this](quint64 id) {
         if (m_connectionState != ConnectionState::Connected || !m_factoryCapable ||
-            m_socket.state() != QAbstractSocket::ConnectedState || !restartTargetMatches()) {
+            m_socket.state() != QAbstractSocket::ConnectedState || !restartTargetMatches() ||
+            m_restartRequestId != 0 || m_pending == Read::Restart) {
             m_factoryRestoreButton->finishFactoryRestoreRequest(id);
             refreshMaintenanceTarget();
             return;
         }
         m_factoryRestoreRequestId = id;
+        refreshMaintenanceTarget();
         if (m_pending == Read::None)
             sendRead(Read::FactoryRestore);
     });
@@ -687,9 +691,12 @@ void ModbusUptimeWidget::refreshMaintenanceTarget()
     } else {
         m_targetState->setText(active ? target.toString() : QStringLiteral("—"));
         m_restartButton->setRestartAvailable(matches && m_capable &&
-                                             m_connectionState==ConnectionState::Connected);
+                                             m_connectionState==ConnectionState::Connected &&
+                                             m_factoryRestoreRequestId == 0 &&
+                                             m_pending != Read::FactoryRestore);
         m_factoryRestoreButton->setFactoryRestoreAvailable(
-            matches && m_factoryCapable && m_connectionState==ConnectionState::Connected);
+            matches && m_factoryCapable && m_connectionState==ConnectionState::Connected &&
+            m_restartRequestId == 0 && m_pending != Read::Restart);
     }
 }
 
@@ -725,9 +732,11 @@ void ModbusUptimeWidget::receiveRestartOperation()
         m_deadline.stop();
         if (restart) {
             finishRestart();
+            refreshMaintenanceTarget();
             m_state->setText(tr("设备拒绝重启请求"));
         } else if (factoryRestore) {
             finishFactoryRestore();
+            refreshMaintenanceTarget();
             const auto code = octet(m_response, 8);
             m_state->setText(code == 6
                 ? tr("设备忙，恢复出厂固件请求未受理，请稍后重试")
@@ -766,8 +775,7 @@ void ModbusUptimeWidget::receiveRestartOperation()
             m_probeSupported = false;
         if (!m_capable)
             finishRestart();
-        else
-            refreshMaintenanceTarget();
+        refreshMaintenanceTarget();
         if (m_restartRequestId && m_capable)
             sendRead(Read::Restart);
         else if (m_factoryProbeSupported) {

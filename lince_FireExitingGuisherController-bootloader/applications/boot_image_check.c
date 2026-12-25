@@ -27,6 +27,15 @@
 static uint8_t boot_image_comp_buf[BOOT_IMAGE_COMP_BUF_SIZE];
 static uint8_t boot_image_raw_buf[BOOT_IMAGE_RAW_BUF_SIZE];
 
+static bool partition_read(void *context, size_t offset, uint8_t *buf, size_t size)
+{
+    const struct fal_partition *part = context;
+    if (part == NULL || offset > UINT32_MAX || size > UINT32_MAX - offset ||
+        offset > part->len || size > part->len - offset)
+        return false;
+    return fal_partition_read(part, (uint32_t)offset, buf, size) == (int)size;
+}
+
 static uint32_t read_be32(const uint8_t *p)
 {
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
@@ -93,6 +102,21 @@ boot_image_status_t boot_image_validate_partition(const struct fal_partition *pa
                                                    const char *expected_prod_code,
                                                    boot_image_info_t *out)
 {
+    if (part == NULL)
+        return BOOT_IMAGE_ERR_BOUNDS;
+    return boot_image_validate_reader(0U, part->len, app_part_len,
+                                      expected_prod_code,
+                                      partition_read, (void *)part, out);
+}
+
+boot_image_status_t boot_image_validate_reader(size_t image_size,
+                                                size_t image_capacity,
+                                                size_t app_part_len,
+                                                const char *expected_prod_code,
+                                                boot_image_read_fn read,
+                                                void *context,
+                                                boot_image_info_t *out)
+{
     boot_image_info_t info;
     boot_image_status_t result = BOOT_IMAGE_OK;
     boot_rbl_status_t hdr_status;
@@ -105,24 +129,27 @@ boot_image_status_t boot_image_validate_partition(const struct fal_partition *pa
 
     if (out != NULL)
         memset(out, 0, sizeof(*out));
-    if (part == NULL || part->len < BOOT_RBL_HEADER_SIZE)
+    if (read == NULL || image_capacity < BOOT_RBL_HEADER_SIZE ||
+        (image_size != 0U && image_size < BOOT_RBL_HEADER_SIZE))
         return BOOT_IMAGE_ERR_BOUNDS;
     memset(&info, 0, sizeof(info));
-    if (fal_partition_read(part, 0U, hdr_bytes, sizeof(hdr_bytes)) !=
-        (int)sizeof(hdr_bytes)) {
-        LOG_E("image check: cannot read header from %s", part->name);
+    if (!read(context, 0U, hdr_bytes, sizeof(hdr_bytes))) {
+        LOG_E("image check: cannot read header");
         return BOOT_IMAGE_ERR_IO;
     }
-    hdr_status = boot_ota_validate_rbl_header(hdr_bytes, 0U, app_part_len, part->len,
-                                              expected_prod_code, &info.hdr, &erase_len);
+    hdr_status = boot_ota_validate_rbl_header(hdr_bytes, image_size,
+                                              app_part_len, image_capacity,
+                                              expected_prod_code, &info.hdr,
+                                              &erase_len);
     if (hdr_status != BOOT_RBL_OK) {
         LOG_E("image check: invalid header (%s)", boot_ota_status_str(hdr_status));
         return BOOT_IMAGE_ERR_HEADER;
     }
     info.total_size = (size_t)BOOT_RBL_HEADER_SIZE + (size_t)info.hdr.pkg_size;
-    if (info.total_size > part->len || info.total_size < (size_t)BOOT_RBL_HEADER_SIZE) {
-        LOG_E("image check: image size %u exceeds %s (%u)",
-              (unsigned)info.total_size, part->name, (unsigned)part->len);
+    if (info.total_size > image_capacity ||
+        info.total_size < (size_t)BOOT_RBL_HEADER_SIZE) {
+        LOG_E("image check: image size %u exceeds capacity (%u)",
+              (unsigned)info.total_size, (unsigned)image_capacity);
         return BOOT_IMAGE_ERR_BOUNDS;
     }
 
@@ -143,8 +170,8 @@ boot_image_status_t boot_image_validate_partition(const struct fal_partition *pa
             result = BOOT_IMAGE_ERR_BLOCK;
             goto done;
         }
-        if (fal_partition_read(part, (uint32_t)(BOOT_RBL_HEADER_SIZE + pos),
-                               block_hdr, sizeof(block_hdr)) != (int)sizeof(block_hdr)) {
+        if (!read(context, BOOT_RBL_HEADER_SIZE + pos,
+                  block_hdr, sizeof(block_hdr))) {
             LOG_E("image check: block header read failed at %u", (unsigned)pos);
             result = BOOT_IMAGE_ERR_IO;
             goto done;
@@ -161,8 +188,8 @@ boot_image_status_t boot_image_validate_partition(const struct fal_partition *pa
             result = BOOT_IMAGE_ERR_BLOCK;
             goto done;
         }
-        if (fal_partition_read(part, (uint32_t)(BOOT_RBL_HEADER_SIZE + pos),
-                               boot_image_comp_buf, block_size) != (int)block_size) {
+        if (!read(context, BOOT_RBL_HEADER_SIZE + pos,
+                  boot_image_comp_buf, block_size)) {
             LOG_E("image check: compressed block read failed at %u", (unsigned)pos);
             result = BOOT_IMAGE_ERR_IO;
             goto done;
