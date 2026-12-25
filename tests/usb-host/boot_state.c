@@ -410,7 +410,7 @@ static void test_trial3_new_download(void)
 
     /* New valid pending image must not be overwritten by factory rollback. */
     newer = put_download(23U, 501U, 0U);
-    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_DOWNLOAD_PENDING);
     assert(boot_state_load(&state) && state.mode == BOOT_STATE_TRIAL &&
            state.trial_count == 3U && state.image_timestamp == 500U);
     {
@@ -600,7 +600,7 @@ static void test_rollback_failure(void)
     reset_faults();
     assert(boot_state_load(&state) && state.mode == BOOT_STATE_TRIAL &&
            state.trial_count == 3U && state.image_timestamp == 703U);
-    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_DOWNLOAD_PENDING);
     assert(boot_state_note_download());
     assert(boot_state_load(&state) && state.mode == BOOT_STATE_TRIAL &&
            state.trial_count == 1U && state.image_timestamp == 1003U);

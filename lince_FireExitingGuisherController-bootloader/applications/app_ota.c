@@ -537,9 +537,14 @@ int fw_from_udisk(void)
         return -RT_ERROR;
     }
     const bool restore_queued = prepare == BOOT_PREPARE_RESTORE_QUEUED;
+    const bool download_pending = prepare == BOOT_PREPARE_DOWNLOAD_PENDING;
     if (!restore_queued)
     {
-        if (wait_for_udisk_mount() == RT_EOK)
+        if (download_pending)
+        {
+            LOG_W("Valid pending download image selected; skipping USB OTA scan");
+        }
+        else if (wait_for_udisk_mount() == RT_EOK)
         {
             scan_dir = fw_scan_dir();
             last_name[0] = '\0';

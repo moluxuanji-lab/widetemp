@@ -49,6 +49,21 @@ def extract_app_ota_macros(app_ota_path):
     ) + "\n"
 
 
+def boot_state_record_block(path, end_marker):
+    text = path.read_text(encoding="utf-8")
+    start = text.index("#define BOOT_STATE_MAGIC")
+    end = text.index(end_marker, start)
+    return text[start:end].rstrip()
+
+
+app_record = boot_state_record_block(
+    APP / "applications/boot_state.h", '\n/* Persist "this firmware booted successfully"')
+boot_record = boot_state_record_block(
+    BOOT / "applications/boot_state.h", "\ntypedef enum {\n    BOOT_PREPARE_NORMAL")
+if app_record != boot_record:
+    raise RuntimeError("Application and bootloader boot-state record layouts differ")
+
+
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
     usb = driver(APP)

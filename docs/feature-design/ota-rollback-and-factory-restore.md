@@ -2,12 +2,13 @@
 
 本功能解决两类现场问题：OTA 后应用只要能通过向量表检查但启动即崩溃时会无限重启；
 以及现场没有串口时无法触发 Bootloader 从 `factory` 分区恢复应用。实现只修改项目自有
-的 `applications/`、`shared/` 与配置层，不改动 QBoot、RT-Thread、FlashDB 等第三方源码。
+的 `applications/` 与配置层，不改动 QBoot、RT-Thread、FlashDB 等第三方源码。
 
 ## 启动状态存储
 
 应用与 Bootloader 共用 `system` 分区起始的前两个 4 KB 扇区（槽 0/1），各保存一条
-24 字节定长记录，布局定义在 `shared/boot_state.h`：
+24 字节定长记录，布局同时定义在应用与 Bootloader 的 `applications/boot_state.h`，
+两端必须保持一致：
 
 | 偏移 | 内容 |
 | --- | --- |
@@ -55,7 +56,8 @@ Bootloader 自有钩子 `applications/app_ota.c:fw_from_udisk()` 在 QBoot 释�
   `raw_size`、`raw_crc`；
 - 区分镜像无效（头/CRC/解压/尺寸/raw CRC 错误）与瞬时 FAL I/O 错误。
 
-`boot_state_prepare_boot()` 返回 `NORMAL` / `RESTORE_QUEUED` / `FAIL_CLOSED`，流程如下：
+`boot_state_prepare_boot()` 返回 `NORMAL` / `RESTORE_QUEUED` / `FAIL_CLOSED` /
+`DOWNLOAD_PENDING`，流程如下：
 
 1. 若状态为“待恢复出厂”：
    - 先完整校验 `factory`（含 `total_size <= factory->len` 前置边界检查）；镜像无效时
@@ -67,18 +69,18 @@ Bootloader 自有钩子 `applications/app_ota.c:fw_from_udisk()` 在 QBoot 释�
    - 状态持久化失败同样返回 `FAIL_CLOSED`。
 2. 若状态为“试运行”且启动计数已达到 3：
    - 先完整校验当前 `download`。若存在与当前失败镜像不同的合法、未释放待升级镜像，
-     跳过 factory 回滚并返回 `NORMAL`，由后续 `note_download()` 以新镜像重新开始试运行，
-     避免覆盖并丢弃新固件；
+     跳过 factory 回滚并返回 `DOWNLOAD_PENDING`；调用方必须跳过 USB 扫描，避免 U 盘中的
+     旧失败或损坏候选覆盖已选镜像，再由后续 `note_download()` 以新镜像重新开始试运行；
    - 回滚时校验并复制 `factory` 到 `download`，状态置为新的“试运行 1/3”；
    - factory 无效、读写失败或回滚复制失败时保留试运行状态，禁止跳转当前应用，延时复位重试。
-     若检测到新镜像，USB 扫描后仍要求镜像未释放且区别于失败版本。
    - 状态持久化失败返回 `FAIL_CLOSED`。
 3. 若状态为“试运行”且未达上限：计数加一并写回，记录
    `boot trial N/3; waiting for application confirmation`；写入失败返回 `FAIL_CLOSED`。
 4. 其他情况继续原有 USB OTA 扫描流程。
-5. USB 扫描结束后 `boot_state_note_download()`（返回 `bool`）检查 `download`：若尚未
-   写入 QBoot 释放标记且目标为合法 RBL，则先完成完整 QuickLZ/raw CRC 校验；通过后置为
-   “试运行 1/3”并记录镜像 CRC/时间戳（相同镜像重复出现不重置计数）。非法头交由分区审计处理。
+5. USB 扫描结束后（3/3 保留已选待升级镜像时跳过扫描）`boot_state_note_download()`（返回
+   `bool`）检查 `download`：若尚未写入 QBoot 释放标记且目标为合法 RBL，则先完成完整
+   QuickLZ/raw CRC 校验；通过后置为“试运行 1/3”并记录镜像 CRC/时间戳（相同镜像重复出现
+   不重置计数）。非法头交由分区审计处理。
    完整载荷校验失败直接阻止释放。已有释放标记但没有匹配启动记录时禁止直接启动当前应用。
    若一槽损坏且另一槽为不同镜像的旧确认记录，Bootloader 完整复核已释放镜像，
    将已发生的首次启动计入次数，持久化试运行 2/3 成功后才继续。随后仍未确认时进入 3/3 和回滚流程。

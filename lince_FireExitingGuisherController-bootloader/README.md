@@ -16,7 +16,7 @@
 - `applications/boot_ota_policy.c` / `applications/boot_ota_policy.h`：Bootloader 端纯 C11 OTA 策略与校验模块（IEEE CRC-32、QuickLZ 无加密 RBL 头校验、`part_name == "app"` 与 `raw_size <= app_part->len - 96` 边界校验、`align8(file_size) + 4` 擦除长度计算、`download` 分区释放前审计、`.rbl` 确定性文件名选择与 `.done` 路径格式化），支持主机端单元测试。
 - `applications/app_ota.c`：外置 NOR (`W25Q01`) 不可用时无法验证启动状态，禁止跳转应用并延时复位重试；USB 挂载同时兼容 `ud0-0` 与 `udisk0` 并校验挂载点设备归属（含启动重试与超时日志）；按字典序依次尝试 `.rbl` 候选（被拒候选跳过且不修改文件，达到 16 候选上限输出告警）；擦写 `download` 前完成完整 RBL 头 + 载荷 CRC-32 校验，失败清理擦除检查返回值并重试一次；擦除长度覆盖 QBoot 释放标记；成功后重命名为 `.done` 防止重复刷写；退出前以失败关闭（fail-closed）策略审计 `download` 分区头部，读/擦除均重试 3 次，无法清除非法镜像时调用 `jump_to_app_or_reset()`（若 `qbt_jump_to_app()` 因应用向量无效返回，则延时 3000 ms 并执行 `rt_hw_cpu_reset()` 及兜底死循环），确保 `qboot.c:1237` 释放路径不可达。
 - `applications/boot_image_check.c` / `applications/boot_image_check.h`：项目自有 RBL 完整校验模块，复用 QBoot 已链接的公开 QuickLZ 解压接口逐块校验 `pkg_crc`、压缩块布局、解压后 `raw_size`/`raw_crc`；不修改 QBoot 源码。
-- `applications/boot_state.c` / `applications/boot_state.h`：在 `system` 分区前两个 4 KB 槽保存启动确认/试运行/恢复出厂状态（布局见仓库根 `shared/boot_state.h`）。在 QBoot 释放 `download` 前处理待恢复请求和 3 次试运行失败后的自动回滚：完整校验并复制 `factory` 分区 RBL 到 `download`；3/3 回滚前检查新上传的合法待释放镜像；USB 扫描后识别尚未释放的合法 `download` 镜像并开始试运行。3/3 回滚失败禁止跳转，保留状态复位重试。应用侧运行满 10 秒后核对试运行镜像和释放标记再确认。
+- `applications/boot_state.c` / `applications/boot_state.h`：在 `system` 分区前两个 4 KB 槽保存启动确认/试运行/恢复出厂状态（布局定义在 `applications/boot_state.h`，与应用侧同名头文件保持一致）。在 QBoot 释放 `download` 前处理待恢复请求和 3 次试运行失败后的自动回滚：完整校验并复制 `factory` 分区 RBL 到 `download`；3/3 回滚前检查新上传的合法待释放镜像，若已选中则跳过 USB 扫描，避免被旧失败或损坏候选覆盖；其他情况在 USB 扫描后识别尚未释放的合法 `download` 镜像并开始试运行。3/3 回滚失败禁止跳转，保留状态复位重试。应用侧运行满 10 秒后核对试运行镜像和释放标记再确认。
 
 ### 第三方目录就地改动清单
 

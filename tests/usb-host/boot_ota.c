@@ -834,6 +834,20 @@ static void test_boot_state_hooks(void)
     CHECK(prepare_calls == 1 && note_calls == 0 && load_calls == 0 &&
           mock_mount_checks == 0 && mock_fal_read_calls == 2);
 
+    /* 3/3 already selected a valid pending download: do not let a USB
+       candidate overwrite it, but still validate and arm its trial. */
+    reset_env();
+    found_ud0_0 = &dev_ud0_0_tag;
+    mock_lookup = &mock_fs;
+    mock_fs.dev_id = &dev_ud0_0_tag;
+    add_dir_entry(DT_REG, "old-or-damaged.rbl");
+    snprintf(load_succeed_name, sizeof(load_succeed_name), "%s/old-or-damaged.rbl",
+             expected_scan_dir());
+    mock_prepare_result = BOOT_PREPARE_DOWNLOAD_PENDING;
+    CHECK(fw_from_udisk() == 0);
+    CHECK(prepare_calls == 1 && load_calls == 0 && note_calls == 1 &&
+          mock_mount_checks == 0 && mock_fal_read_calls == 2);
+
     reset_env();
     found_ud0_0 = &dev_ud0_0_tag;
     mock_lookup = &mock_fs;

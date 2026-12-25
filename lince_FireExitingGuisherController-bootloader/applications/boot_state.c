@@ -396,7 +396,7 @@ boot_prepare_result_t boot_state_prepare_boot(void)
                 if (pending == DOWNLOAD_PENDING_YES) {
                     require_new_image = true;
                     LOG_W("new valid download image differs from failed trial; skipping factory rollback");
-                    return BOOT_PREPARE_NORMAL;
+                    return BOOT_PREPARE_DOWNLOAD_PENDING;
                 }
                 if (pending == DOWNLOAD_PENDING_IO) {
                     LOG_E("rollback: cannot inspect download image; failing closed");
