@@ -1,16 +1,18 @@
 # Issue #83/#82/#78/#64 实板验证记录（复审保留范围）
 
-## PR #92 复审 P2 #3/#5 与 P3 #8 修复（2026-12-25，基于 `648fab9` 的本地修改）
+## PR #92 复审 P2 #3/#5 与 P3 #8 修复（2026-12-25，`48d3eae`）
 
-本轮在 `648fab9` 工作树上修复最新复审提出的问题，实板条件继续为 STM32F407ZE、
-J-Link SWD 4000 kHz、COM5 115200 8N1、维护口 `192.168.123.100:502`，执行器和
-真实灭火输出隔离。日志与临时产物位于 `build/board-issues/review3-board/`。
+本轮在 `648fab9` 基础上修复最新复审提出的问题并提交为 `48d3eae`；后续 `43accd6`
+仅为两个 USB 主机测试补充 `<limits.h>`。实板条件继续为 STM32F407ZE、J-Link SWD
+4000 kHz、COM5 115200 8N1、维护口 `192.168.123.100:502`，执行器和真实灭火输出隔离。
+日志与临时产物位于 `build/board-issues/review3-board/`。
 
 | 产物 | 字节 | SHA-256 |
 | --- | ---: | --- |
 | GCC 应用 `app-gcc.bin` | 359424 | `8cd73310b2fd415ffa1ec8b7f8ff09a56df370016d208431d3a2386301592b71` |
 | GCC Bootloader `boot-gcc.bin` | 128500 | `978b8664916747db2aaa25dcedf978b6551149506b7290d653af638185775388` |
 | OTA `review3.rbl` | 296928 | `ef260e169f4383456ad3e5a758038849be12eabe16c2d633543111eff939dd82` |
+| U 盘损坏候选 `badraw-review3.rbl` | 296928 | `484a83233f9a55c41cfa89151cabc42cf0ac2467f26485eb0aeb3792e0154d49` |
 | Keil 应用 `app-keil.bin` | 359096 | `a36f619ba19745d3a7309bb6628b9ef94bea8a43b7df6fc1e68173bc6a5c3021` |
 | Keil Bootloader `boot-keil.bin` | 130468 | `02b88aa246cd8b75a5ce4d01e788f9c14a37d9e490de8db6412845d192bc7625` |
 
@@ -21,11 +23,29 @@ J-Link SWD 4000 kHz、COM5 115200 8N1、维护口 `192.168.123.100:502`，执行
   QuickLZ 损坏但头部/包 CRC 合法的候选；修复前测试在成功擦写后失败，修复后两个候选均在
   擦除前被拒绝，原镜像字节保持不变且再次完整校验通过。既有 `storage` 事件覆盖解压、raw size、
   raw CRC 失败时 `erases=0,writes=0`。`boot_state` 全量分区校验用例通过。
+- **#3 物理 U 盘实板验证**。FAT32 U 盘根目录 `/app/badraw-review3.rbl` 的头部 CRC 与
+  包 CRC 合法、`raw_crc` 损坏。板卡先通过 TFTP 进入 trial 1/3（`crc=0x1FBC2E3E`），
+  插入 U 盘后复位。`usb-physical-trial2.log` 记录 U 盘识别（3.767 GiB）、
+  `boot trial 2/3`、`Scanning /app`、`Found: /app/badraw-review3.rbl`、
+  `image check: raw CRC mismatch`、
+  `Rejected firmware (decompressed raw CRC-32 mismatch)`、
+  `Firmware load FAILED: /app/badraw-review3.rbl; skipping without modifying file`、
+  `All 1 .rbl candidates in /app failed validation`，随后继续启动原 `diag-noconfirm`
+  应用（`reboot=542`），证明原有效 `download` 未被擦除。恢复 clean GCC 内部镜像后再次
+  启动，U 盘候选仍被拒绝并启动 clean 应用（`reboot=543`，
+  `usb-test-restore-boot-serial.log`）。上传 `review3.rbl` 后候选再次被拒绝，clean 镜像
+  完成 trial 1/3、释放并确认 generation 253（`usb-test-final-confirm.log`、`reboot=544`）。
 - **#5 破坏性操作互斥**。`ModbusUptimeWidget` 在任一重启或恢复出厂请求等待应答期间禁用另一
   按钮并拒绝排队。新增 Qt 回环数据驱动回归覆盖 `restart` 与 `factory-restore` 两个方向：
   修复前 `!factory->isEnabled()` / `!restart->isEnabled()` 失败，修复后两项通过，第二操作
   无确认框、无 FC06 发送。既有 `widetemp_restart_button`、`modbus_uptime_widget`、
-  `modbus_config_widget` 单独重跑均通过。
+  `modbus_config_widget` 单独重跑均通过。另以 `QT_QPA_PLATFORM=windows` 运行真实
+  `ModbusUptimeWidget` 图形界面并连接实板：重启确认后
+  `restart_pending_factory_disabled=1`、`factory_click_no_dialog=1`，板卡真实重启并重连；
+  恢复出厂确认后 `factory_pending_restart_disabled=1`、`restart_click_no_dialog=1`，
+  板卡真实执行恢复出厂。日志为 `real-ui/build/real-board-gui.log`，打印
+  `real board Qt GUI mutual exclusion passed`，同目录保留三张 GUI 截图。测试后重新烧录
+  当前 GCC 双镜像并通过 `VerifyBin`。
 - **#8 魔数落盘字节**。两份 `applications/boot_state.h` 与设计文档明确写明 `0x57544253`
   落盘字节为 `53 42 54 57`（ASCII `SBTW`），不再使用易误解的 `WTBS + 小端` 表述。实板
   `fal read` 的槽 0/1 首四字节均为 `53 42 54 57`，与文档一致。
@@ -50,12 +70,17 @@ J-Link SWD 4000 kHz、COM5 115200 8N1、维护口 `192.168.123.100:502`，执行
   J-Link 对 Bootloader/应用再次 `VerifyBin` 均成功。启动槽 0 为 trial 1/3 generation 243，
   槽 1 为 confirmed generation 244，最新槽已确认。见 `final-gcc-boot.log`、
   `final-verify.log`、`final-config.txt`、`final-state.txt`。
+- **物理 U 盘与真实 GUI 测试后的最终恢复**。物理 U 盘测试和真实 GUI 恢复出厂后，重新
+  烧录当前 GCC Bootloader/应用并通过 J-Link `VerifyBin`；最终 clean 应用为
+  `Dec 25 2026 10:55:28`，`reboot=544`，FC03 九项仍为
+  `(65,300,80,120,0,0,0,1,8)`，`0x0310`/`0x0311` 能力均为 1。启动槽 0 为 confirmed
+  generation 253，槽 1 为 trial 1/3 generation 252，最新槽已确认。见
+  `post-usb-final-verify.log`、`post-usb-final-config.txt`、`post-usb-final-state.txt`。
 
-本轮 #3 的损坏文件路径通过真实 `fw_load()` 主机回归验证；实板未插入物理 U 盘，因此未在
-物理 U 盘上复现文件候选损坏；分区校验和 OTA/P2 路径已实板复测。#5 为上位机状态机，
-通过 Qt 回环回归验证，未在图形界面连接实板执行双按钮点击。未重复真实掉电、看门狗、
-SPI NOR 瞬间掉电或 20 秒存储阻塞注入。一次 Qt 全套复跑中既有 `modbus_config_widget`
-在异步读取等待点失败，单独重跑通过；该测试与本次改动文件无交集。
+#3 的损坏物理 U 盘路径和 #5 的真实 Qt 图形界面连接实板路径均已完成。未重复真实掉电、
+看门狗、SPI NOR 瞬间掉电或 20 秒存储阻塞注入；这些路径未被本次改动修改。一次 Qt 全套
+复跑中既有 `modbus_config_widget` 在异步读取等待点失败，单独重跑通过；该测试与本次改动
+文件无交集。
 
 ## PR #92 最新提交实板验证（2026-12-25，`8ab8bd1`）
 
