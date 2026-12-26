@@ -50,6 +50,7 @@ void DeviceFactoryRestoreButton::confirmFactoryRestore()
     auto *dialog = new QMessageBox(QMessageBox::Warning, tr("确认恢复出厂固件"), message,
                                    QMessageBox::Ok | QMessageBox::Cancel, this);
     dialog->setTextFormat(Qt::PlainText);
+    const bool hadFocus = hasFocus();
     m_confirmation = dialog;
     dialog->setObjectName(QStringLiteral("deviceFactoryRestoreConfirmation"));
     dialog->setWindowModality(Qt::WindowModal);
@@ -57,7 +58,7 @@ void DeviceFactoryRestoreButton::confirmFactoryRestore()
     dialog->button(QMessageBox::Cancel)->setText(tr("取消"));
     dialog->setDefaultButton(QMessageBox::Cancel);
     dialog->setEscapeButton(QMessageBox::Cancel);
-    connect(dialog, &QMessageBox::finished, this, [this, dialog](int result) {
+    connect(dialog, &QMessageBox::finished, this, [this, dialog, hadFocus](int result) {
         const bool confirmed = result == QMessageBox::Ok &&
                                dialog->clickedButton() == dialog->button(QMessageBox::Ok);
         m_confirmation.clear();
@@ -68,6 +69,8 @@ void DeviceFactoryRestoreButton::confirmFactoryRestore()
         if (++m_lastRequestId == 0)
             ++m_lastRequestId;
         m_pendingRequestId = m_lastRequestId;
+        if (hadFocus)
+            emit confirmationFocusHandoffRequested();
         updateAvailability();
         emit factoryRestoreRequested(m_pendingRequestId);
     });

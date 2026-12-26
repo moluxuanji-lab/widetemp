@@ -448,8 +448,11 @@ void TftpClientWidget::on_btnSend_clicked()
     const QString consequence = type == QLatin1String("download")
         ? tr("校验通过约 1 秒后重启并安装；校验失败则不会安装或重启。")
         : tr("仅写备份分区，不立即生效、不重启；校验失败时设备拒绝写入。");
-    const QString confirmText = tr("目标分区：%1\n文件：%2\n大小：%3 字节\nSHA-256：%4\n\n%5")
-        .arg(targetDesc, fi.fileName()).arg(fileSize).arg(QString::fromLatin1(sha256), consequence);
+    // Bind the confirmed file snapshot and destination to the same operation.
+    const auto uploadTarget = WidetempMaintenance::savedAddress();
+    const QString confirmText = tr("目标设备：%1\n目标分区：%2\n文件：%3\n大小：%4 字节\nSHA-256：%5\n\n%6")
+        .arg(uploadTarget.toString(), targetDesc, fi.fileName()).arg(fileSize)
+        .arg(QString::fromLatin1(sha256), consequence);
     if (!UiDialogs::confirm(this, tr("确认上传固件"), confirmText,
                             tr("确认上传"), tr("取消"), QMessageBox::Warning)) {
         onLogMessage(tr("已取消上传操作。"));
@@ -461,7 +464,7 @@ void TftpClientWidget::on_btnSend_clicked()
     m_lastUploadTypeText = type == QLatin1String("factory") ? tr("出厂恢复备份") : tr("应用程序");
     const QString remotePath = type + QLatin1Char('/') + fi.fileName();
 
-    m_worker->setServer(WidetempMaintenance::savedAddress(), m_serverPort);
+    m_worker->setServer(uploadTarget, m_serverPort);
     m_worker->setMaxUploadBytes(MAX_RBL_FILE_BYTES);
     setTransferActive(true);
     onLogMessage(tr("开始上传（已校验 RBL）：%1 -> %2").arg(localFile, remotePath));

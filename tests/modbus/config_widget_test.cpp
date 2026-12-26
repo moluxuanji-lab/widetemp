@@ -10,6 +10,7 @@ extern "C" {
 #include <QFile>
 #include <QComboBox>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFileDialog>
 #include <QLabel>
 #include <QLineEdit>
@@ -596,8 +597,25 @@ int main(int argc, char **argv)
             unexpectedModal = true;
     });
     modalGuard.start();
+    QElapsedTimer probeClock;
+    probeClock.start();
     read->click();
-    assert(done() && smoke->value() == 333);
+    // Drive a real Qt event loop here after the modal file picker. The
+    // offscreen Windows qWaitFor path can stall socket/timer dispatch.
+    // Preserve the original 2500 ms bound and all result assertions.
+    QEventLoop probeLoop;
+    QTimer probeDeadline;
+    probeDeadline.setSingleShot(true);
+    probeDeadline.setTimerType(Qt::PreciseTimer);
+    bool probeExpired = false;
+    QObject::connect(&probeDeadline, &QTimer::timeout, &probeLoop, [&] { probeExpired = true; probeLoop.quit(); });
+    QObject::connect(&modalGuard, &QTimer::timeout, &probeLoop, [&] { if (read->isEnabled()) probeLoop.quit(); });
+    if (!read->isEnabled()) {
+        probeDeadline.start(2500);
+        probeLoop.exec();
+        probeDeadline.stop();
+    }
+    assert(!probeExpired && read->isEnabled() && probeClock.elapsed() <= 2500 && smoke->value() == 333);
     modalGuard.stop();
     assert(!unexpectedModal);
     assert(status->text().contains(QStringLiteral("已读取当前整组配置")));

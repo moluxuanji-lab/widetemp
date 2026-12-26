@@ -240,6 +240,23 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
         button->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Preferred);
     }
     m_restartButton = restartButton;
+    const auto handoffCommandFocus = [this] {
+        if (m_disconnectButton->isEnabled())
+            m_disconnectButton->setFocus(Qt::OtherFocusReason);
+        // QMessageBox's window-modal dismissal can restore its old focus
+        // after finished() runs. Repeat the handoff once after dismissal,
+        // only for an originally focused command on this active page.
+        QTimer::singleShot(0, this, [this] {
+            if (!isVisible() || !window()->isActiveWindow())
+                return;
+            if (m_disconnectButton->isEnabled())
+                m_disconnectButton->setFocus(Qt::OtherFocusReason);
+            else if (m_connectButton->isEnabled())
+                m_connectButton->setFocus(Qt::OtherFocusReason);
+        });
+    };
+    connect(m_restartButton, &DeviceRestartButton::confirmationFocusHandoffRequested,
+            this, handoffCommandFocus);
     connect(m_restartButton, &DeviceRestartButton::restartRequested, this, [this](quint64 id) {
         if (m_config || m_connectionState != ConnectionState::Connected || !m_capable ||
             m_socket.state() != QAbstractSocket::ConnectedState || !restartTargetMatches() ||
@@ -254,6 +271,8 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
             sendRead(Read::Restart);
     });
     m_factoryRestoreButton = factoryRestoreButton;
+    connect(m_factoryRestoreButton, &DeviceFactoryRestoreButton::confirmationFocusHandoffRequested,
+            this, handoffCommandFocus);
     connect(m_factoryRestoreButton, &DeviceFactoryRestoreButton::factoryRestoreRequested,
             this, [this](quint64 id) {
         if (m_config || m_connectionState != ConnectionState::Connected || !m_factoryCapable ||

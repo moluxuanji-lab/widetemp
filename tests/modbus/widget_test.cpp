@@ -758,6 +758,68 @@ private slots:
         QVERIFY(connectButton->hasFocus());
     }
 
+    void confirmedCommandKeepsConnectionControlsVisible_data()
+    {
+        QTest::addColumn<bool>("factory");
+        QTest::newRow("restart") << false;
+        QTest::newRow("factory-restore") << true;
+    }
+
+    void confirmedCommandKeepsConnectionControlsVisible()
+    {
+        QFETCH(bool, factory);
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QTcpSocket *peer = nullptr;
+        QByteArray command;
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+            peer = server.nextPendingConnection();
+            QObject::connect(peer, &QTcpSocket::readyRead, peer, [&] {
+                while (peer->bytesAvailable() >= 12) {
+                    const auto request = peer->read(12);
+                    if (request.at(7) == 6) {
+                        command = request;
+                    } else if (request.mid(8, 2) == QByteArray::fromHex("0310") ||
+                               request.mid(8, 2) == QByteArray::fromHex("0311")) {
+                        peer->write(request.left(4) + QByteArray::fromHex("00050103020001"));
+                    } else {
+                        peer->write(reply(request, 123));
+                    }
+                }
+            });
+        });
+        ModbusUptimeWidget widget(nullptr, QHostAddress::LocalHost, server.serverPort());
+        widget.resize(640, 480);
+        widget.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&widget));
+        auto *scroll = widget.findChild<QScrollArea *>("maintenanceOverviewScroll");
+        auto *connectButton = widget.findChild<QPushButton *>("modbusUptimeConnect");
+        auto *disconnectButton = widget.findChild<QPushButton *>("modbusUptimeDisconnect");
+        auto *button = widget.findChild<QPushButton *>(factory ? "deviceFactoryRestoreButton" : "deviceRestartButton");
+        QVERIFY(scroll && connectButton && disconnectButton && button);
+        QTest::mouseClick(connectButton, Qt::LeftButton);
+        QTRY_VERIFY(button->isEnabled());
+        QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
+        button->setFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(button->hasFocus());
+        const int initialScroll = scroll->verticalScrollBar()->value();
+        QTest::mouseClick(button, Qt::LeftButton);
+        QTRY_VERIFY(qobject_cast<QMessageBox *>(QApplication::activeModalWidget()));
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        QVERIFY(box->button(QMessageBox::Ok));
+        QTest::mouseClick(box->button(QMessageBox::Ok), Qt::LeftButton);
+        QTRY_VERIFY(!command.isEmpty());
+        QCOMPARE(command.mid(7).toHex(), factory ? QByteArray("0603110001") : QByteArray("0603100001"));
+        QCOMPARE(widget.focusWidget(), static_cast<QWidget *>(disconnectButton));
+        widget.activateWindow();
+        QTRY_VERIFY(disconnectButton->hasFocus());
+        QCOMPARE(scroll->verticalScrollBar()->value(), initialScroll);
+        QCOMPARE(peer->write(command), qint64(command.size()));
+        QTRY_VERIFY(connectButton->isEnabled());
+        QTRY_VERIFY(connectButton->hasFocus());
+        QCOMPARE(scroll->verticalScrollBar()->value(), 0);
+    }
+
     void readTimeoutInvalidatesOldValue()
     {
         QTcpServer server;

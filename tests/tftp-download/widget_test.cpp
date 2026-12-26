@@ -755,7 +755,11 @@ private slots:
         QTimer::singleShot(10, &widget, [&] {
             auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
             assert(box != nullptr);
-            confirmationSeen = box->text().contains(QStringLiteral("SHA-256"));
+            confirmationSeen = box->text().contains(QStringLiteral("SHA-256")) &&
+                               box->text().contains(QStringLiteral("127.0.0.1"));
+            // A settings change during confirmation must not redirect a
+            // write that the user reviewed for the original board.
+            assert(WidetempMaintenance::saveAddress(QStringLiteral("127.0.0.2")).isEmpty());
             QFile changed(file.fileName());
             assert(changed.open(QIODevice::WriteOnly | QIODevice::Truncate));
             assert(changed.write(replaced) == replaced.size());
