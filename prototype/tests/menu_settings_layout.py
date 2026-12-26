@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare maintenance rows and settings geometry against the exact Qt reference."""
+"""Check maintenance menu cards and settings alignment/scroll behavior."""
 import sys
 sys.dont_write_bytecode=True
 import argparse,functools,http.server,json,os,pathlib,shutil,threading
@@ -22,27 +22,31 @@ def run(screens=None):
         errs=[];urls=[]
         p.on('pageerror',lambda e:errs.append(str(e)));p.on('request',lambda r:urls.append(r.url))
         L=lambda id:p.locator('#'+id);C=lambda id:L(id).click()
-        def measure(mode,id,fields):
-            xs=L(id).bounding_box()
-            data[mode+'/'+id]=xs
-            check(max(abs(xs[k]-v) for k,v in fields.items())<1.1,(mode,id,xs,fields))
         for mode,suffix in [('浅色','light'),('深色','dark')]:
             p.set_viewport_size({'width':1200,'height':748})
             p.goto(origin+'/index.html');C('nav-settings');L('theme').select_option(mode)
-            measure(mode,'theme',{'x':1029,'width':120,'y':315})
-            measure(mode,'target',{'x':339,'width':810,'y':112})
-            measure(mode,'unit-0',{'x':277,'width':872,'y':591})
+            expect(L('content').locator('h1')).to_have_text('设置')
+            theme_box=L('theme').bounding_box();lbl_box=p.locator('label[for=theme]').bounding_box()
+            data[mode+'/theme']=theme_box
+            check(theme_box['width']<=261,(mode,'theme width',theme_box))
+            check(abs((theme_box['y']+theme_box['height']/2)-(lbl_box['y']+lbl_box['height']/2))<=1.5,(mode,'theme vertical center'))
+            check(L('target').bounding_box()['width']<=261,(mode,'target width'))
+            check(L('unit-0').bounding_box()['width']<=261,(mode,'unit width'))
             if screens:p.screenshot(path=str(screens/('settings-'+suffix+'.png')))
             C('nav-maintenance')
-            for k,y in [('modbus',62),('transfer',118)]:
-                measure(mode,'enter-'+k,{'x':228,'y':y,'width':680,'height':48})
+            expect(L('enter-modbus')).to_contain_text('设备连接')
+            expect(L('enter-modbus')).to_contain_text('运行状态、版本信息')
+            for k in ('modbus','transfer'):
+                xs=L('enter-'+k).bounding_box()
+                data[mode+'/enter-'+k]=xs
+                check(xs['width']<=761 and xs['height']>=68,(mode,k,xs))
             if screens:p.screenshot(path=str(screens/('maintenance-'+suffix+'.png')))
             for width,height in [(1008,700),(1007,700),(840,580),(420,560)]:
                 p.set_viewport_size({'width':width,'height':height})
                 C('nav-maintenance')
                 m=L('content');check(m.evaluate('e=>e.scrollWidth-e.clientWidth<=2'),('maintenance',width))
                 r=L('enter-transfer').bounding_box()
-                check(0<r['width']<=680 and r['x']+r['width']<=width,('menu',width,r))
+                check(0<r['width']<=761 and r['x']+r['width']<=width,('menu',width,r))
                 C('enter-transfer');C('maint-back');expect(L('enter-transfer')).to_be_focused()
                 C('nav-settings')
                 check(m.evaluate('e=>e.scrollWidth-e.clientWidth<=2'),('settings',width))

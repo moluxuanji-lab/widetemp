@@ -32,7 +32,8 @@ def run(screens=None):
   def card(i):return L('detectorCard'+str(i))
   start('detector-states');N('settings');L('count').fill('8');L('count').press('Tab')
   for i,u in enumerate(['摄氏度','毫克/立方米','百万分之一']):L('unit-'+str(i)).select_option(u)
-  C('save-units');go('modbus');C('mb-connect');txt('在线，数据有效')
+  C('save-units');go('modbus');C('mb-connect');txt('在线，数据有效');txt('1.0.0')
+  expect(L('det-state')).to_contain_text('快照时间（')
   for i,v in {2:'已屏蔽',3:'无此槽',4:'在线',5:'未知'}.items():
    expect(card(i).locator('.badge')).to_have_text(v)
    check(card(i).locator('.datum strong').all_text_contents()==['—']*3,('missing values',i))
@@ -52,6 +53,8 @@ def run(screens=None):
     check(all(z['overflow']<=1 and z['uo']<=1 and z['d']<0 for z in ds),(mode,w,ds))
     check(card(1).bounding_box()['height']==129,(mode,w,'fixed card height'))
     shot(('dark' if mode=='深色' else 'light')+'-range-'+str(w))
+  p.set_viewport_size({'width':640,'height':480});go('modbus');C('mb-disconnect');C('mb-connect')
+  check(L('content').evaluate('e=>e.scrollTop')==0,'connect keeps scroll at top')
   p.set_viewport_size({'width':1200,'height':748});start('reconnect');go('modbus');C('mb-connect')
   txt('在线，数据有效');txt('连接已中断，数据失效，1 秒后重连');expect(L('mb-restart')).to_be_disabled()
   txt('连接超时，数据失效，2 秒后重连');txt('连接超时，数据失效，4 秒后重连');shot('retry');txt('在线，数据有效',7000)

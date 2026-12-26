@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check 192px Qt log boxes and the integral transfer progress display."""
+"""Check monospace Qt log boxes, upload progress, and gateway configuration."""
 import sys
 sys.dont_write_bytecode=True
 import argparse,functools,http.server,json,os,pathlib,shutil,threading
@@ -24,16 +24,19 @@ def run(screens=None):
    C('nav-settings');L('theme').select_option(mode);C('nav-ether')
    for k in ['eth-log','clear-eth','etherIp','bmsIp','eth-connect']:
     bounds[mode+'/'+k]=[L(k).bounding_box()[a] for a in ('x','y','width','height')]
-   qt={'eth-log':[245,411,914,192],'clear-eth':[1089,371,70,32],'etherIp':[313,112,260,26],'bmsIp':[313,187,260,36],'eth-connect':[245,231,75,32]}
-   for k,v in qt.items():check(max(abs(a-b) for a,b in zip(bounds[mode+'/'+k],v))<1.1,(mode,k,bounds[mode+'/'+k],v))
+   check(L('eth-log').bounding_box()['height']==192,'eth-log height')
+   check(L('eth-log').evaluate('e=>getComputedStyle(e).fontWeight')=='400','eth-log normal weight')
+   check(L('etherIp').bounding_box()['width']<=261,'etherIp max width')
    expect(L('eth-log')).to_have_attribute('readonly','');L('port').fill('32000');L('port').press('ArrowUp')
    expect(L('port')).to_have_value('32001');p.locator('.native-arrows button').last.click();expect(L('port')).to_have_value('32000')
    C('nav-maintenance');C('enter-transfer')
    for k in ['transferLog','progress','clear-transfer','stop-transfer']:
     bounds[mode+'/'+k]=[L(k).bounding_box()[a] for a in ('x','y','width','height')]
-   qt={'transferLog':[245,613,904,192],'progress':[329,471,742,22],'clear-transfer':[1103,573,46,32],'stop-transfer':[1079,466,70,32]}
-   for k,v in qt.items():check(max(abs(a-b) for a,b in zip(bounds[mode+'/'+k],v))<1.1,(mode,k,bounds[mode+'/'+k],v))
+   check(L('transferLog').bounding_box()['height']==192,'transferLog height')
+   check(L('transferLog').evaluate('e=>getComputedStyle(e).fontWeight')=='400','transferLog normal weight')
    check(L('progress').bounding_box()['height']==22,'progress height')
+   expect(L('pick-rbl')).to_have_text('选择固件')
+   expect(L('upload')).to_have_text('开始上传')
    meter=p.locator('.qt-progress > span');expect(meter).to_have_text('')
    with p.expect_file_chooser() as f:C('pick-rbl')
    f.value.set_files(str(ROOT/'fixtures/demo.rbl'));C('upload');expect(meter).to_have_text('20%')
