@@ -253,11 +253,11 @@ int main(int argc, char **argv)
     assert(status->text() == QStringLiteral("已读取当前整组配置，尚未验证是否已保存。"));
     auto *smoke = view.findChild<QSpinBox *>("configField0");
     auto *brightness = view.findChild<QSpinBox *>("configField5");
-    assert(smoke && smoke->value() == 300 && smoke->maximumWidth() <= 160);
-    assert(brightness && brightness->value() == 7 && brightness->maximumWidth() <= 160);
+    assert(smoke && smoke->value() == 300 && smoke->parentWidget()->maximumWidth() <= 160);
+    assert(brightness && brightness->value() == 7 && brightness->parentWidget()->maximumWidth() <= 160);
     for (int i = 0; i < 6; ++i) {
         auto *field = view.findChild<QSpinBox *>(QStringLiteral("configField%1").arg(i));
-        assert(field && field->maximumWidth() <= 160);
+        assert(field && field->parentWidget()->maximumWidth() <= 160);
     }
     smoke->setValue(520);
     brightness->setValue(45);
@@ -394,12 +394,14 @@ int main(int argc, char **argv)
     select(QMessageBox::Yes);
     write->click();
     assert(done() && fullWrites == beforeWrites + 1 && !write->isEnabled() && !restore->isEnabled());
-    assert(!smoke->isVisible());
+    assert(!smoke->parentWidget()->isVisible());
     fullWriteResult = CONFIG_STORE_OK;
     full.smoke = 333;
     select(QMessageBox::Cancel);
     read->click();
-    assert(done() && handled && smoke->value() == 420 && smoke->isVisible());
+    assert(done() && handled && smoke->value() == 420 && smoke->parentWidget()->isVisible());
+    auto *smokeEdit = view.findChild<QLineEdit *>("configField0");
+    assert(smokeEdit && smokeEdit->isVisible());
     assert(status->text().contains(QStringLiteral("保留当前草稿")));
     select(QMessageBox::Yes);
     read->click();

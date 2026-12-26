@@ -213,10 +213,6 @@ private slots:
         auto *fake=driver.get();
         CanBus bus(nullptr,std::move(driver));
         CanSender sender(&bus);
-        bus.openDevice(0);
-        QTRY_VERIFY(bus.deviceOpen());
-        bus.openChannel({});
-        QTRY_VERIFY(bus.writable());
         cansenderwidget widget;
         widget.setSender(&sender);
 
@@ -230,6 +226,12 @@ private slots:
         auto *status = widget.findChild<QLabel *>(QStringLiteral("lblSendStatus"));
         auto *status1 = widget.findChild<QLabel *>(QStringLiteral("lblSendStatus1"));
         QVERIFY(warn && chkSim && chkHigh && spinTemp && comboCab && btnStart && btnStop && status && status1);
+        QVERIFY(!chkSim->isEnabled() && !chkHigh->isEnabled());
+        bus.openDevice(0);
+        QTRY_VERIFY(bus.deviceOpen());
+        bus.openChannel({});
+        QTRY_VERIFY(bus.writable());
+        QVERIFY(chkSim->isEnabled() && chkHigh->isEnabled());
         QVERIFY(warn->text().contains(QStringLiteral("▲ 警示")));
         QVERIFY(!chkSim->isChecked());
         QVERIFY(!chkHigh->isChecked());
@@ -297,6 +299,8 @@ private slots:
         QVERIFY(btnStop->isEnabled());
         bus.close();
         QVERIFY(!chkSim->isChecked());
+        QVERIFY(!chkHigh->isChecked());
+        QVERIFY(!chkSim->isEnabled() && !chkHigh->isEnabled());
         QVERIFY(!btnStart->isEnabled());
         QVERIFY(!btnStop->isEnabled());
         QTRY_VERIFY(!bus.busy());
@@ -304,7 +308,7 @@ private slots:
         QTRY_VERIFY(bus.deviceOpen());
         bus.openChannel({1,250,true});
         QTRY_VERIFY(bus.ready());
-        QVERIFY(!chkSim->isEnabled());
+        QVERIFY(!chkSim->isEnabled() && !chkHigh->isEnabled());
         QVERIFY(!btnStart->isEnabled());
     }
 };

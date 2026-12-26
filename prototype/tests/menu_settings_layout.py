@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check maintenance menu cards and settings alignment/scroll behavior."""
+"""Check maintenance/CAN menu cards and settings alignment/scroll behavior."""
 import sys
 sys.dont_write_bytecode=True
 import argparse,functools,http.server,json,os,pathlib,shutil,threading
@@ -35,12 +35,16 @@ def run(screens=None):
             if screens:p.screenshot(path=str(screens/('settings-'+suffix+'.png')))
             C('nav-maintenance')
             expect(L('enter-modbus')).to_contain_text('设备连接')
-            expect(L('enter-modbus')).to_contain_text('运行状态、版本信息')
+            expect(L('enter-modbus')).to_contain_text('运行状态、版本信息、设备配置')
             for k in ('modbus','transfer'):
                 xs=L('enter-'+k).bounding_box()
                 data[mode+'/enter-'+k]=xs
                 check(xs['width']<=761 and xs['height']>=68,(mode,k,xs))
             if screens:p.screenshot(path=str(screens/('maintenance-'+suffix+'.png')))
+            C('nav-can')
+            for k in ('gateway','rx','tx'):
+                xs=L('enter-'+k).bounding_box()
+                check(xs['width']<=761 and xs['height']>=68,(mode,'can-'+k,xs))
             for width,height in [(1008,700),(1007,700),(840,580),(420,560)]:
                 p.set_viewport_size({'width':width,'height':height})
                 C('nav-maintenance')
@@ -52,7 +56,7 @@ def run(screens=None):
                 check(m.evaluate('e=>e.scrollWidth-e.clientWidth<=2'),('settings',width))
                 L('save-net').scroll_into_view_if_needed()
                 check(m.evaluate('e=>e.scrollTop>0'),('vertical scroll',width))
-                r=L('net-canTxAddress').bounding_box()
+                r=L('net-canTimeoutSec').bounding_box()
                 check(r['x']+r['width']<=width,('setting field',width,r))
         check(not errs,errs);check(all(u.startswith(origin+'/') for u in urls),'no external URLs')
         b.close()

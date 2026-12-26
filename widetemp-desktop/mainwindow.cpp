@@ -443,7 +443,7 @@ MainWindow::MainWindow(QWidget *parent)
     railLayout->addWidget(nav, 1);
     auto *gear = new QPushButton(FluentUI::gear(qApp->palette().windowText().color()), tr("设置"), rail);
     gear->setObjectName(QStringLiteral("settingsNav"));
-    gear->setAccessibleName(tr("上位机设置"));
+    gear->setAccessibleName(tr("设置"));
     gear->setToolTip(gear->accessibleName());
     gear->setCheckable(true);
     gear->setMinimumHeight(36);

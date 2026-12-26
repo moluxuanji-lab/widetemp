@@ -799,9 +799,12 @@ bool HistoryWidget::refreshLocal()
         if (topIndex.isValid()) m_localView->scrollTo(topIndex, QAbstractItemView::PositionAtTop);
     }
     if (!m_appendError) {
-        m_localHint->setText((m_gotLocalSample
+        const QString sampleHint = m_gotLocalSample
             ? tr("仅记录通过校验的数据，缺测留空。")
-            : tr("暂无有效样本；不记录旧 UDP 或运行时间。")) +
+            : (m_localTable->rows.isEmpty()
+                ? tr("暂无有效样本；不记录旧 UDP 或运行时间。")
+                : tr("本次会话暂无新样本；不记录旧 UDP 或运行时间。"));
+        m_localHint->setText(sampleHint +
             tr(" 显示最近 %1 行（当前 %2 行）；CSV 导出全部记录。")
                 .arg(History::LatestLocalRows).arg(m_localTable->rows.size()));
     }

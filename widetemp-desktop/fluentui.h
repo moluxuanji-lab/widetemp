@@ -502,7 +502,7 @@ QPushButton[primary="true"]:enabled:pressed { background:%19; border-color:%19; 
 QPushButton:disabled,QToolButton:disabled { background:%2; color:%21; border-color:%6; }
 QMessageBox QPushButton { min-width:76px; }
 QMessageBox QPushButton:default { border:2px solid %7; padding:2px 9px; }
-QLabel#canSenderSimWarning,QLabel#maintenanceTargetMessage,QLabel#uploadError { padding:6px 8px; }
+QLabel#canSenderSimWarning,QLabel#maintenanceTargetMessage,QLabel#uploadError,QLabel#canGatewayError { padding:6px 8px; }
 QLabel[tone="danger"] { background:%22; border-radius:4px; }
 QLabel[tone="warning"] { background:%23; border-radius:4px; }
 QLabel[tone="ok"] { background:%24; border-radius:4px; }

@@ -42,11 +42,13 @@ cansenderwidget::cansenderwidget(QWidget *parent)
     m_chkEnableSimulation = new QCheckBox(tr("启用仿真发送（需确认）"), this);
     m_chkEnableSimulation->setObjectName(QStringLiteral("chkEnableSimulation"));
     m_chkEnableSimulation->setChecked(false);
+    m_chkEnableSimulation->setEnabled(false);
     config->addWidget(m_chkEnableSimulation);
 
     m_chkAllowHighTemp = new QCheckBox(tr("允许 ≥ 80 ℃ 高温仿真（需确认）"), this);
     m_chkAllowHighTemp->setObjectName(QStringLiteral("chkAllowHighTemp"));
     m_chkAllowHighTemp->setChecked(false);
+    m_chkAllowHighTemp->setEnabled(false);
     config->addWidget(m_chkAllowHighTemp);
 
     // 温度设置控件初始化（默认常温 25 ℃，未勾选高温许可时限制在 0..79 ℃）
@@ -166,6 +168,7 @@ void cansenderwidget::setSender(CanSender *sender)
             m_chkAllowHighTemp->setChecked(false);
         }
         m_chkEnableSimulation->setEnabled(bus->writable());
+        m_chkAllowHighTemp->setEnabled(bus->writable());
         ui->lblSendStatus1->setText(bus->ready() ? bus->status() : tr("请先在 CAN 网关打开通道"));
         syncControls();
     };

@@ -47,6 +47,7 @@ inline QWidget *canGateway(CanBus *bus)
     list->setObjectName("canChannelList");
     layout->addWidget(list);
     auto *problem=FluentUI::title({}, "body", page);
+    problem->setObjectName(QStringLiteral("canGatewayError"));
     problem->setProperty("tone","danger");
     problem->setWordWrap(true);
     layout->addWidget(problem);

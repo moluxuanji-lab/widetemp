@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check monospace Qt log boxes, upload progress, and gateway configuration."""
+"""Check monospace Qt log box and upload progress layout."""
 import sys
 sys.dont_write_bytecode=True
 import argparse,functools,http.server,json,os,pathlib,shutil,threading
@@ -21,17 +21,11 @@ def run(screens=None):
   L=lambda k:p.locator('#'+k);C=lambda k:L(k).click()
   for mode in ['浅色','深色']:
    p.goto('http://127.0.0.1:'+str(srv.server_port)+'/index.html')
-   C('nav-settings');L('theme').select_option(mode);C('nav-ether')
-   for k in ['eth-log','clear-eth','etherIp','bmsIp','eth-connect']:
-    bounds[mode+'/'+k]=[L(k).bounding_box()[a] for a in ('x','y','width','height')]
-   check(L('eth-log').bounding_box()['height']==192,'eth-log height')
-   check(L('eth-log').evaluate('e=>getComputedStyle(e).fontWeight')=='400','eth-log normal weight')
-   check(L('etherIp').bounding_box()['width']<=261,'etherIp max width')
-   expect(L('eth-log')).to_have_attribute('readonly','');L('port').fill('32000');L('port').press('ArrowUp')
-   expect(L('port')).to_have_value('32001');p.locator('.native-arrows button').last.click();expect(L('port')).to_have_value('32000')
+   C('nav-settings');L('theme').select_option(mode)
    C('nav-maintenance');C('enter-transfer')
-   for k in ['transferLog','progress','clear-transfer','stop-transfer']:
+   for k in ['transferLog','progress','clear-transfer','stop-transfer','progType']:
     bounds[mode+'/'+k]=[L(k).bounding_box()[a] for a in ('x','y','width','height')]
+   check(L('progType').bounding_box()['width']<=261,'progType max width')
    check(L('transferLog').bounding_box()['height']==192,'transferLog height')
    check(L('transferLog').evaluate('e=>getComputedStyle(e).fontWeight')=='400','transferLog normal weight')
    check(L('progress').bounding_box()['height']==22,'progress height')

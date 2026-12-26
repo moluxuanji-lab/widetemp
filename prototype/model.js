@@ -1,19 +1,17 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later. Offline simulation; no equipment I/O. */
 'use strict';
 const PRESETS=[['℃','°C','摄氏度'],['mg/m³','mg/m^3','毫克/立方米','%'],['ppm','百万分之一','%']];
-const NETWORK={canRxAddress:'192.168.60.100',canRxPort:17224,canTxAddress:'192.168.60.100',canTxPort:4001,canTxBindAddress:'',canTimeoutSec:3};
+const CAN_RATES=[100,125,250,500,800,1000];
+const NETWORK={canTimeoutSec:3};
 const DEFS={schema:'widetemp-device-configuration',version:1,businessEthernetPosition:'A',smokeThreshold:300,temperatureWarning:80,temperatureAlarm:120,detectorMask:0,bmsMask:0,cabinet:1,brightness:7};
-const RANGES={smokeThreshold:[1,520,'烟雾阈值'],temperatureWarning:[1,200,'一级温度阈值'],temperatureAlarm:[1,200,'二级温度阈值'],detectorMask:[0,255,'探测器屏蔽位图'],bmsMask:[0,1,'BMS 屏蔽'],cabinet:[1,3,'电池柜编号'],brightness:[0,100,'亮度']};
+const RANGES={smokeThreshold:[1,520,'烟雾阈值'],temperatureWarning:[1,200,'一级温度阈值'],temperatureAlarm:[1,200,'二级温度阈值'],detectorMask:[0,255,'探测器屏蔽位图'],bmsMask:[0,1,'BMS 屏蔽'],brightness:[0,100,'亮度']};
 const clone=o=>JSON.parse(JSON.stringify(o));
 const key=k=>'widetemp.prototype.1.'+k;
 function stored(k,v){try{return JSON.parse(localStorage.getItem(key(k)))??clone(v)}catch{return clone(v)}}
 function save(k,v){try{localStorage.setItem(key(k),JSON.stringify(v));return true}catch{return false}}
 function ip(v){const a=String(v).trim().split('.');return a.length===4&&a.every(n=>/^(0|[1-9][0-9]{0,2})$/.test(n)&&+n<=255)}
 function validNetwork(n){
- if(!['canRxPort','canTxPort'].every(k=>Number.isInteger(+n[k])&&+n[k]>=1&&+n[k]<=65535))return '端口必须在 1 至 65535 之间。';
  if(!Number.isInteger(+n.canTimeoutSec)||+n.canTimeoutSec<1||+n.canTimeoutSec>86400)return '超时必须在 1 至 86400 秒之间。';
- if(!ip(n.canRxAddress)||!ip(n.canTxAddress))return 'CAN 地址必须是有效的 IPv4 地址。';
- if(n.canTxBindAddress&&!ip(n.canTxBindAddress))return '发送网卡必须是有效的 IPv4 地址或自动。';
  return '';
 }
 function customError(i,s){
@@ -32,6 +30,7 @@ function validCfg(o){
   if(!Number.isInteger(o[k])||o[k]<0||o[k]>65535)return '整组配置含缺失或无效的整数参数。';
   if(o[k]<lo||o[k]>hi)return label+'超出允许范围。';
  }
+ if(!Number.isInteger(o.cabinet)||o.cabinet<1||o.cabinet>3)return '电池柜编号超出允许范围。';
  return o.temperatureWarning>=o.temperatureAlarm?'二级温度阈值必须高于一级。':'';
 }
 function parseMcu(text,file){
@@ -52,18 +51,28 @@ function csv(rows){
 }
 const stamp=()=>new Date().toLocaleString('sv-SE');
 const FIXLOG=(k=0)=>new Date(Date.UTC(2026,1,4,13,1,2+k)).toISOString().slice(0,19).replace('T',' ')+',-4,0,12,2,13,3,14,4,15,5,16,6,17,7,-32768,65535,-50\r\n';
-const defaults={theme:'跟随系统',count:8,target:'192.168.123.100',units:PRESETS.map(x=>({pick:x[0],custom:''})),net:NETWORK};
+const defaults={theme:'跟随系统',count:8,target:'192.168.123.100',units:PRESETS.map(x=>({pick:x[0],custom:''})),net:NETWORK,can:{index:0,can0:{rate:250,listenOnly:false},can1:{rate:250,listenOnly:false}}};
 const rawPref=stored('preferences',defaults);
-const normalizeNet=n=>Object.fromEntries(Object.keys(NETWORK).map(k=>[k,n&&n[k]!==undefined?n[k]:NETWORK[k]]));
-const pref={...defaults,...rawPref,count:Math.max(1,Math.min(8,Number(rawPref?.count)||8)),net:normalizeNet(rawPref?.net)};
+const normalizeNet=n=>({canTimeoutSec:Math.max(1,Math.min(86400,Number(n?.canTimeoutSec)||NETWORK.canTimeoutSec))});
+const normalizeCan=c=>({
+ index:Math.max(0,Math.min(7,Number(c?.index)||0)),
+ can0:{rate:CAN_RATES.includes(Number(c?.can0?.rate))?Number(c.can0.rate):250,listenOnly:Boolean(c?.can0?.listenOnly)},
+ can1:{rate:CAN_RATES.includes(Number(c?.can1?.rate))?Number(c.can1.rate):250,listenOnly:Boolean(c?.can1?.listenOnly)}
+});
+const pref={...defaults,...rawPref,count:Math.max(1,Math.min(8,Number(rawPref?.count)||8)),net:normalizeNet(rawPref?.net),can:normalizeCan(rawPref?.can)};
 const unit=i=>pref.units[i].pick==='自定义标签'?pref.units[i].custom.trim():pref.units[i].pick;
+const canReady=()=>S.canOpen&&S.canRunning!==0;
+const canCfg=ch=>S.canConfigs[ch]||{rate:250,listenOnly:false};
+const canWritable=()=>canReady()&&!canCfg(S.canSelected).listenOnly;
+const canSource=()=>canReady()?('设备 '+S.canIndex+' · CAN'+S.canSelected):'——';
+const canStatusText=()=>canReady()?(canSource()+' · '+canCfg(S.canSelected).rate+' kbit/s · '+(canCfg(S.canSelected).listenOnly?'只听':'正常')):'请先在 CAN 网关打开通道';
 const S={
- page:'maintenance',maint:'maintenance',ht:'local',compact:innerWidth<1008,net:{...pref.net},editUnits:clone(pref.units),target:pref.target,note:{},
+ page:'maintenance',maint:'maintenance',canSub:'menu',ht:'local',compact:innerWidth<1008,net:{...pref.net},editUnits:clone(pref.units),target:pref.target,note:{},
+ canOpen:false,canIndex:pref.can.index,canRunning:0,canSelected:0,canConfigs:{0:{...pref.can.can0},1:{...pref.can.can1}},canError:'',
  rx:false,rxReady:false,rxStatus:'■ 尚未开始监听',rxTone:'quiet',
- temp:25,cab:1,tx:false,txSim:false,txHigh:false,txIface:'',txStatus:'■ 已停止发送',txDetail:'',
+ temp:25,cab:1,tx:false,txSim:false,txHigh:false,txStatus:'■ 未开始发送',txDetail:'',
  mb:'off',mbStatus:'未连接',mbTarget:'',detState:'未连接',sessionSample:false,ticks:0,slot:1,metric:0,samples:[],
- files:[],logTarget:'',payload:null,progType:0,progress:0,progressStarted:false,busy:false,transferToken:0,transferLog:'',result:'',uploadError:'',downloads:[],
- etherIp:'192.168.60.100',port:22080,bmsIp:'192.168.60.11',eth:false,ethSeen:false,ethLog:'',
- history:stored('history',[]),mcu:[],mcuHint:'先用文件传输功能按需下载 data.log 或 data_0.log–data_94.log，再选择本地文件。这里只读取原值，不主动访问设备；MCU 日志未记录 CO 或状态。',filters:{local:[1,0],mcu:[1,0]},sel:{local:-1,mcu:-1},
- cfg:{...DEFS,businessEthernetPosition:''},cfgShown:false,cfgRead:'',cfgStatus:'尚未读取设备',draftStatus:'载入文件不会写入设备。',devices:{},names:new Set()
+ files:[],logTarget:'',payload:null,progType:1,progress:0,progressStarted:false,busy:false,transferToken:0,transferLog:'',result:'',uploadError:'',downloads:[],
+ history:stored('history',[]),mcu:[],mcuHint:'先在“文件传输”下载 data.log 或 data_0…94.log，再导入。仅读本地原值；无时区、CO 和状态。',filters:{local:[1,0],mcu:[1,0]},sel:{local:-1,mcu:-1},
+ cfg:{...DEFS},cfgShown:false,cfgRead:'',cfgBusy:false,cfgStatus:'尚未读取设备',draftStatus:'仅保存在本机，不写入设备。',devices:{},names:new Set()
 };

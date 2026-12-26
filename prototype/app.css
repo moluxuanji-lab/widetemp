@@ -11,7 +11,7 @@ nav button[aria-current=page]{background:var(--card);font-weight:600}nav button[
 .ico{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round;flex:none}
 button,input:not([type=checkbox]),select,textarea{min-height:32px;border:1px solid var(--rule);border-radius:4px;background:var(--card);padding:4px 10px}
 button{cursor:pointer;white-space:nowrap}button:hover:not(:disabled){background:var(--hover);color:var(--text)}button:active:not(:disabled){background:var(--press)}
-button:disabled,input:disabled,select:disabled{color:var(--disabled);background:var(--rail);border-color:var(--edge);cursor:default}
+button:disabled,input:disabled,select:disabled{color:var(--disabled);background-color:var(--rail);border-color:var(--edge);cursor:default}
 button.primary:not(:disabled){background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
 button.primary:hover:not(:disabled){filter:brightness(1.06)}
 button:focus-visible{border:2px solid var(--accent);padding:3px 9px;outline:none}
@@ -70,21 +70,27 @@ main[data-page=maintenance] h1{margin-bottom:8px}
 #rx-status.danger{background:var(--danger-fill);color:var(--danger)}
 @media(max-width:600px){.rx-actions{flex-direction:column;align-items:flex-start;gap:8px}}
 
+main[data-page=gateway]{max-width:984px}main[data-page=gateway] .field label{width:64px;flex-shrink:0}main[data-page=gateway] .field>select{width:280px;max-width:calc(100% - 72px)}
+.can-ch-row{display:flex;align-items:center;gap:8px;justify-content:space-between}.can-ch-actions{display:flex;gap:8px}
 main[data-page=tx] .field label{width:78px;flex-shrink:0}main[data-page=tx] .spin{width:160px}#tx-start,#tx-stop{min-width:92px}
-main[data-page=ether]{max-width:984px}main[data-page=ether] .field label{width:72px;flex-shrink:0}main[data-page=ether] .field>input,main[data-page=ether] .field>select{width:260px;max-width:calc(100% - 80px)}main[data-page=ether] .spin{width:160px}
-main[data-page=device] .field{margin:6px 0}main[data-page=device] .field label{width:96px;flex-shrink:0}
-main[data-page=device] .field>select,main[data-page=device] .field>.spin{flex:1;max-width:260px}
-main[data-page=device] fieldset{padding:12px 17px 8px}main[data-page=device] fieldset:first-of-type .actions{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}#cfg-load,#cfg-save{min-width:104px}
+#cfg-section .cfg-actions{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between}
+#cfg-section .cfg-group{display:flex;flex-direction:column;gap:6px}
+#cfg-section .cfg-full{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 16px;margin-top:8px}
+#cfg-section .field label{width:96px;flex-shrink:0}
+#cfg-section .field>.spin{flex:1;max-width:160px}
+#cfg-load,#cfg-save{min-width:104px}
+@media(max-width:720px){#cfg-section .cfg-full{grid-template-columns:1fr}}
 main[data-page=transfer]{padding-top:12px}main[data-page=transfer] .back{margin:0 0 16px}main[data-page=transfer] .field label{width:54px;flex-shrink:0}main[data-page=transfer] #progType{width:260px;max-width:calc(100% - 62px)}
 main[data-page=transfer] .card:has(#progress)>p:empty{display:none}
 main[data-page=modbus]{padding:12px 20px 24px}main[data-page=modbus] .back{margin:0 0 12px}
-.mb-summary{display:grid;grid-template-columns:1fr;gap:12px}
-@media(min-width:896px){.mb-summary{grid-template-columns:3fr 2fr;gap:16px}}
+.mb-summary-grid{display:grid;grid-template-columns:1fr;gap:7px}
+@media(min-width:896px){.mb-summary-grid{grid-template-columns:3fr 2fr;gap:12px}}
 .mb-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .pill-state{background:var(--rail);color:var(--quiet);border-radius:5px;padding:4px 8px;line-height:16px}
 .det-state{white-space:nowrap;flex:none}
 main[data-page=modbus] .card{padding:13px 16px 15px;gap:8px}main[data-page=modbus] .card h2{line-height:25px}main[data-page=modbus] .kv{align-items:start}
 main[data-page=modbus] .card .quiet{color:var(--text)}
+@media(max-width:895px){.mb-summary-grid .kv span.quiet{min-width:84px}}
 #mb-connect,#mb-disconnect,#mb-restart,#mb-factory{min-width:106px}
 .power:before{content:"";display:inline-block;vertical-align:-3px;background:currentColor;width:16px;height:16px;margin-right:5px;mask:url('icons/power.svg') center/contain no-repeat}
 .det-panel,.det{container-type:inline-size}.det-summary{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:26px;margin-bottom:6px;flex-wrap:nowrap}
@@ -134,8 +140,7 @@ select:focus-visible{outline:0;box-shadow:inset 0 0 0 1px var(--accent);border-c
  option:hover,option:focus{background:var(--rail);color:var(--text)}option:checked{background:var(--sel);color:var(--text)}option::checkmark{order:1;color:var(--accent)}
 }
 @media(forced-colors:active){select{background-image:none;appearance:auto}option:hover,option:focus,option:checked{background:Highlight;color:HighlightText}option::checkmark{color:HighlightText}}
-#eth-log,#transferLog{height:192px;min-height:100px;resize:none;font-family:Consolas,"Cascadia Mono","Courier New",monospace;font-weight:400}
-#eth-log{max-height:260px}#transferLog{max-height:220px}
+#transferLog{height:192px;min-height:100px;max-height:220px;resize:none;font-family:Consolas,"Cascadia Mono","Courier New",monospace;font-weight:400}
 .native-spin{display:grid;position:relative;height:31px}
 .native-spin:focus-within input{border-color:var(--accent)}
 .native-spin input{height:31px;min-height:31px;text-align:left;padding:4px 24px 4px 6px}

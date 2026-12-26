@@ -63,7 +63,7 @@ def run(screens=None):
   p.wait_for_timeout(1600);expect(L('mb-connect')).to_be_enabled();expect(L('mb-restart')).to_be_disabled()
   start('legacy');go('modbus');C('mb-connect');txt('旧版固件不支持');txt('当前固件未提供探测器数据');expect(L('mb-restart')).to_be_disabled()
   for f,v in [('legacy','此固件不支持整组配置。'),('config-invalid','设备原有配置缺失或无效。请先核对设备配置，禁止写入。'),('config-busy','设备忙，请读取后再操作。'),('config-write-rejected','设备拒绝写入或未能确认持久化，请重新读取。')]:
-   start(f);N('device');C('cfg-read')
+   start(f);go('modbus');C('mb-connect');txt('在线，数据有效');C('cfg-read')
    if f in ('config-busy','config-write-rejected'):expect(L('cfg-write')).to_be_enabled();C('cfg-write')
    txt(v);expect(L('cfg-write')).to_be_disabled()
   start('timeout');go('modbus');C('mb-connect');txt('连接超时，请检查网线和设备后手动重试')

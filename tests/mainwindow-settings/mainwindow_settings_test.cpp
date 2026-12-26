@@ -62,6 +62,11 @@ private slots:
         QVERIFY(type);
         QCOMPARE(type->itemText(type->findData(QStringLiteral("download"))), QStringLiteral("应用程序"));
         QCOMPARE(type->itemText(type->findData(QStringLiteral("factory"))), QStringLiteral("出厂备份"));
+        QVERIFY(type->maximumWidth() <= 260);
+        auto *settingsNav = window.findChild<QPushButton *>(QStringLiteral("settingsNav"));
+        QVERIFY(settingsNav);
+        QCOMPARE(settingsNav->accessibleName(), QStringLiteral("设置"));
+        QVERIFY(window.findChild<QLabel *>(QStringLiteral("canGatewayError")) != nullptr);
     }
 
     void narrowMaintenanceAndAccessibleNames()

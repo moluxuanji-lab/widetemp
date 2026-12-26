@@ -8,6 +8,7 @@
 #include "fluentui.h"
 
 #include <array>
+#include <memory>
 #include <utility>
 
 #include <QFormLayout>
@@ -202,7 +203,9 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     summary->addLayout(versions);
     connectionLayout->addLayout(summary);
     panels->addWidget(connectionCard);
-    new FluentUI::ResizeObserver(page, [page, panels, summary] {
+    auto connectionLabels = std::make_shared<std::array<QLabel *, 4>>();
+    auto versionLabels = std::make_shared<std::array<QLabel *, 2>>();
+    const auto updateSummaryLayout = [page, panels, summary, connectionLabels, versionLabels] {
         const int edge = page->width()<600 ? 16 : page->width()<896 ? 20 : 24;
         panels->setContentsMargins(edge, 12, edge, edge);
         const bool wide = page->width()-2*edge >= 720;
@@ -210,7 +213,17 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
         summary->setSpacing(wide ? 12 : 7);
         summary->setStretch(0, wide ? 3 : 0);
         summary->setStretch(1, wide ? 2 : 0);
-    });
+        int maxLabelWidth = 0;
+        if (!wide) {
+            for (auto *label : *connectionLabels) {
+                if (label) maxLabelWidth = qMax(maxLabelWidth, label->sizeHint().width());
+            }
+        }
+        for (auto *label : *versionLabels) {
+            if (label) label->setMinimumWidth(wide ? 0 : maxLabelWidth);
+        }
+    };
+    new FluentUI::ResizeObserver(page, updateSummaryLayout);
     m_configPanel = new DeviceConfigDraftWidget(*this, page);
     panels->addWidget(m_configPanel);
     panels->addWidget(m_detectorPanel);
@@ -280,19 +293,30 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     m_targetState->setObjectName(QStringLiteral("modbusMaintenanceTarget"));
     m_targetState->setTextFormat(Qt::PlainText);
     m_targetState->setWordWrap(true);
-    connection->addRow(tr("连接目标"),m_targetState);
+    *connectionLabels = {
+        new QLabel(tr("连接目标"), connectionCard),
+        new QLabel(tr("运行时间（秒）"), connectionCard),
+        new QLabel(tr("板卡状态"), connectionCard),
+        new QLabel(tr("板卡故障"), connectionCard),
+    };
+    connection->addRow((*connectionLabels)[0], m_targetState);
     refreshMaintenanceTarget();
-    connection->addRow(tr("运行时间（秒）"), m_value);
-    connection->addRow(tr("板卡状态"), m_boardStatus);
-    connection->addRow(tr("板卡故障"), m_boardFaults);
+    connection->addRow((*connectionLabels)[1], m_value);
+    connection->addRow((*connectionLabels)[2], m_boardStatus);
+    connection->addRow((*connectionLabels)[3], m_boardFaults);
     connectionLayout->addWidget(new MaintenanceCommands(
         {m_connectButton, m_disconnectButton, restartButton, factoryRestoreButton},
         connectionCard));
 
     m_appVersion->setObjectName(QStringLiteral("modbusAppVersion"));
-    versions->addRow(tr("应用固件"), m_appVersion);
+    *versionLabels = {
+        new QLabel(tr("应用固件"), connectionCard),
+        new QLabel(tr("Bootloader"), connectionCard),
+    };
+    versions->addRow((*versionLabels)[0], m_appVersion);
     m_bootVersion->setObjectName(QStringLiteral("modbusBootVersion"));
-    versions->addRow(tr("Bootloader"), m_bootVersion);
+    versions->addRow((*versionLabels)[1], m_bootVersion);
+    updateSummaryLayout();
 
     QWidget::setTabOrder(m_connectButton, m_disconnectButton);
     QWidget::setTabOrder(m_disconnectButton, restartButton);

@@ -180,6 +180,8 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
     m_uploadError->setProperty("tone", "danger");
     m_uploadError->hide();
     upload->addWidget(m_uploadError);
+    ui->cmbProgramType->setMinimumWidth(120);
+    ui->cmbProgramType->setMaximumWidth(260);
     ui->cmbProgramType->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     ui->cmbProgramType->setMinimumContentsLength(12);
     auto *programHint = FluentUI::title({}, "bodyQuiet", this);

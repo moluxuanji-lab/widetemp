@@ -77,14 +77,20 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         tr("探测器屏蔽位图"), tr("BMS 屏蔽"), tr("亮度")};
     const std::array<int, 6> lo{1, 1, 1, 0, 0, 0}, hi{520, 200, 200, 255, 1, 100};
     const std::array<int, 6> offsets{1, 2, 3, 5, 6, 8};
+    const std::array<QString, 6> prefixes{
+        QStringLiteral("configSmoke"), QStringLiteral("configTempWarn"),
+        QStringLiteral("configTempAlarm"), QStringLiteral("configDetectorMask"),
+        QStringLiteral("configBmsMask"), QStringLiteral("configBrightness")};
     std::array<QSpinBox *, 6> fields{};
     for (size_t i = 0; i < fields.size(); ++i) {
         fields[i] = new QSpinBox(full);
         fields[i]->setRange(lo[i], hi[i]);
-        fields[i]->setMaximumWidth(160);
         fields[i]->setObjectName(QStringLiteral("configField%1").arg(static_cast<int>(i)));
-        fields[i]->setAccessibleName(names[i]);
-        FluentUI::addFormRow(forms[i / 3], names[i], fields[i])->setBuddy(fields[i]);
+        auto *box = FluentUI::numberBox(
+            fields[i], tr("减小%1").arg(names[i]), tr("增大%1").arg(names[i]), prefixes[i]);
+        box->focusProxy()->setAccessibleName(names[i]);
+        box->setMaximumWidth(160);
+        FluentUI::addFormRow(forms[i / 3], names[i], box)->setBuddy(box->focusProxy());
     }
     full->hide();
 
