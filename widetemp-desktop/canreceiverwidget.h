@@ -26,6 +26,7 @@ private slots:
 
     void onCanListenError(const QString &reason);
     void onCanRouteChanged();
+    void onCanStopped();
 
 private:
     void syncMonitorButtons();

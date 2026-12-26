@@ -35,7 +35,6 @@ function deviceConfigCard(){
 }
 function modbus(){
  let on=S.mb==='on',capable=on&&FIX!=='legacy',busy=S.mb!=='off',same=S.mbTarget===pref.target,
-  metrics=['温度','烟雾','CO'].map((s,i)=>s+'（'+unit(i)+'）').concat('自报故障位码（十进制）'),
   n=Math.min(pref.count,8);
  return back(41)+title('设备连接')+
   '<section class="card">'+
@@ -50,10 +49,6 @@ function modbus(){
   '<section class="card det-panel">'+
    '<div class="det-summary"><h2>探测器数据</h2><span id="det-state" class="pill-state det-state">'+e(S.detState)+'</span></div>'+
    '<div class="detgrid">'+seq(n,i=>detector(i+1))+'</div>'+
-   field('曲线探测器','slot',sel('slot',ar(8,i=>[i+1,'探测器 '+(i+1)]),S.slot,47))+
-   field('曲线字段','metric',sel('metric',metrics.map((t,i)=>[i,t]),S.metric,48))+
-   drawTrend(livePoints(S.samples[S.slot-1]?.series||[],S.metric),metrics[S.metric],'暂无所选字段的有效数据','live')+
-   quiet('横轴：PC 接收时刻')+
   '</section>'
 }
 function transfer(){
@@ -74,19 +69,29 @@ function transfer(){
   )+
   card('传输日志',act(btn('clear-transfer','清空日志',56,false,'right'))+'<textarea id="transferLog" aria-label="传输日志"'+q(64)+'>'+e(S.transferLog)+'</textarea>'+S.downloads.map((name,i)=>btn('save-log-'+i,name)).join(' '))
 }
-const lhead=['时间 (UTC)','探测器','温度 (°C)','烟雾 (mg/m³)','CO (ppm)','状态码','状态说明'],mhead=['来源文件','行号','MCU 时间（无时区）',...ar(8,i=>['探测器 '+(i+1)+' 温度原值','探测器 '+(i+1)+' 烟雾原值']).flat(),'BMS 温度原值'];
+const lhead=['时间 (UTC)','探测器','温度 (℃)','烟雾 (mg/m³)','CO (ppm)','状态码','状态说明'],mhead=['来源文件','行号','MCU 时间（无时区）',...ar(8,i=>['探测器 '+(i+1)+' 温度原值','探测器 '+(i+1)+' 烟雾原值']).flat(),'BMS 温度原值'];
 function historyPage(){
- const local=S.ht==='local',data=local?S.history:S.mcu,[n,j]=S.filters[S.ht];
- const names=local?['温度 (°C)','烟雾 (mg/m³)','CO (ppm)']:['温度原值','烟雾原值','BMS 温度原值'];
+ const live=S.ht==='live',local=S.ht==='local';
+ const tabBar='<div role="tablist" class="tabs">'+[['live','实时曲线',85],['local','本机历史',84],['mcu','MCU 日志',83]].map(([k,t,qId])=>btn('ht-'+k,t,qId,false,'','role="tab" aria-selected="'+(S.ht===k)+'"')).join('')+'</div>';
+ if(live){
+  const metrics=['温度','烟雾','CO'].map((s,i)=>s+'（'+unit(i)+'）').concat('自报故障位码');
+  return title('数据曲线')+tabBar+
+   '<section class="history-pane">'+
+    row('<label for="slot">探测器</label>'+sel('slot',ar(8,i=>[i+1,'探测器 '+(i+1)]),S.slot,47,false,'曲线探测器')+'<label for="metric">指标</label>'+sel('metric',metrics.map((t,i)=>[i,t]),S.metric,48,false,'曲线指标')+'<span class="quiet right">横轴：PC 接收时刻</span>')+
+    drawTrend(livePoints(S.samples[S.slot-1]?.series||[],S.metric),'探测器 '+S.slot+' · '+metrics[S.metric],'暂无所选字段的有效数据','live')+
+   '</section>';
+ }
+ const data=local?S.history:S.mcu,[n,j]=S.filters[S.ht];
+ const names=local?['温度 (℃)','烟雾 (mg/m³)','CO (ppm)']:['温度原值','烟雾原值','BMS 温度原值'];
  const points=historyPoints(local,n,j);
- const sampleHint=S.sessionSample?'仅记录通过校验的数据，缺测留空。':(S.history.length?'本次会话暂无新样本；不记录旧 UDP 或运行时间。':'暂无有效样本；不记录旧 UDP 或运行时间。');
- return title('历史记录')+
-  '<div role="tablist" class="tabs">'+['本机历史','MCU 日志'].map((t,i)=>btn('ht-'+(i?'mcu':'local'),t,i?83:84,false,'','role="tab" aria-selected="'+(local===(i===0))+'"')).join('')+'</div>'+
+ const localHint=S.historyError||(S.history.length?'显示最近 '+Math.min(S.history.length,1000)+' 行（上限 1000 行 · 自动保留 30 天 · 导出含全部）':'暂无记录 · 自动保留 30 天，最多显示 1000 行，导出含全部');
+ const cap=(!local&&j===2)?names[j]:('探测器 '+n+' · '+names[j]);
+ return title('数据曲线')+tabBar+
   '<section class="history-pane">'+
-   quiet(local?(S.historyError||sampleHint)+' 显示最近 1000 行（当前 '+Math.min(S.history.length,1000)+' 行）；CSV 导出全部记录。':S.mcuHint)+
-   act(local?btn('refresh-history','刷新本机历史',73)+btn('export-local','导出本机历史 CSV…',74):btn('import-mcu','导入已下载的 MCU 日志…',78)+btn('export-mcu','导出当前 MCU 日志 CSV…',82,!data.length))+
-   row('<b>历史曲线</b>'+sel('h-slot',ar(8,i=>[i+1,'探测器 '+(i+1)]),n,local?75:79,!local&&j===2,'探测器')+sel('h-field',names.map((t,i)=>[i,t]),j,local?76:80,false,'历史曲线字段'))+
-   drawTrend(points,names[j],'暂无所选指标的记录',local?'utc':'mcu')+
+   quiet(local?localHint:S.mcuHint)+
+   act(local?btn('refresh-history','刷新',73)+btn('export-local','导出 CSV…',74):btn('import-mcu','导入日志…',78)+btn('export-mcu','导出 CSV…',82,!data.length))+
+   row('<label for="h-slot">探测器</label>'+sel('h-slot',ar(8,i=>[i+1,'探测器 '+(i+1)]),n,local?75:79,!local&&j===2,'曲线探测器')+'<label for="h-field">指标</label>'+sel('h-field',names.map((t,i)=>[i,t]),j,local?76:80,false,'曲线指标'))+
+   drawTrend(points,cap,'暂无所选指标的记录',local?'utc':'mcu')+
    table(local?lhead:mhead,local?data.slice(0,1000):data,'history-table',S.sel[S.ht])+
   '</section>';
 }

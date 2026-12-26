@@ -28,6 +28,8 @@ public:
 
     void updateFromPacket(const CanProbePacket &pkt, const QString &source);
     void resetSession();
+    void setCanTimeoutSec(int seconds);
+    int canTimeoutSec() const { return m_canTimeoutSec; }
 
 signals:
     void signalUpdateCanUi(const CanMonitorSnapshot &snapshot);

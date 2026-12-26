@@ -43,7 +43,8 @@ public:
     bool send(quint32 id, const QByteArray &payload);
     bool ready() const { return active; }
     bool busy() const { return changing; }
-    bool routeSwitching() const { return switchingRoute; }
+    bool routeSwitching() const { return stopCause == StopCause::RouteSwitch; }
+    bool userStopped() const { return stopCause == StopCause::UserStop; }
     bool writable() const { return active && !current.listenOnly; }
     bool pending() const { return sending; }
     QString status() const { return message; }
@@ -66,7 +67,9 @@ private:
     void setRoute(int ch);
     int deviceIndex = -1;
     QString message, error;
-    bool changing = false, active = false, sending = false, switchingRoute = false;
+    enum class StopCause { None, RouteSwitch, UserStop, Fault };
+    bool changing = false, active = false, sending = false;
+    StopCause stopCause = StopCause::None;
     quint64 generation = 0;
     void poll(quint64 session, int mask, int selected);
     void shutdown(QString reason);

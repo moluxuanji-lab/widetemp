@@ -29,6 +29,7 @@
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QStatusBar>
+#include <memory>
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -168,7 +169,7 @@ MainWindow::MainWindow(QWidget *parent)
     };
     const QVector<NavPage> navPages = {
         {maintenance, tr("设备维护"), 7, false},
-        {history, tr("历史记录"), 6, true},
+        {history, tr("数据曲线"), 6, true},
         {can, tr("CAN 通信"), 1, false},
     };
     for (const auto &entry : navPages) {
@@ -191,8 +192,9 @@ MainWindow::MainWindow(QWidget *parent)
     ui->tabWidget->tabBar()->setFocusPolicy(Qt::NoFocus);
     ui->tabWidget->tabBar()->hide();
 
-    const auto applyUnits = [modbus](const DetectorReadoutStyle::Units &units) {
+    const auto applyUnits = [modbus, history](const DetectorReadoutStyle::Units &units) {
         modbus->setReadoutUnits(units);
+        history->setReadoutUnits(units);
     };
     applyUnits(DetectorReadoutStyle::saved());
 
@@ -203,9 +205,11 @@ MainWindow::MainWindow(QWidget *parent)
     settings->setSpacing(12);
     settings->addWidget(FluentUI::title(tr("设置"), "page", settingsPage));
 
-    auto *appearance = FluentUI::card(tr("外观"), settingsPage);
-    auto *appearanceForm = new QFormLayout;
-    appearanceForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    // Card 1: 常规与通信 (Theme, Controller Maintenance IP, CAN Offline Timeout)
+    auto *generalCard = FluentUI::card(tr("常规与通信"), settingsPage);
+    auto *generalForm = new QFormLayout;
+    generalForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
+
     auto *theme = new QComboBox;
     theme->setObjectName(QStringLiteral("workbenchTheme"));
     theme->addItems({tr("浅色"), tr("深色"), tr("跟随系统")});
@@ -214,67 +218,39 @@ MainWindow::MainWindow(QWidget *parent)
     theme->setCurrentIndex(FluentUI::choice());
     auto *themeLabel = new QLabel(tr("主题"), settingsPage);
     themeLabel->setBuddy(theme);
-    FluentUI::addFormRow(appearanceForm, themeLabel, theme);
-    appearance->addLayout(appearanceForm);
-    settings->addWidget(appearance->parentWidget());
+    FluentUI::addFormRow(generalForm, themeLabel, theme);
 
-    auto *endpoint = FluentUI::card(tr("维护连接"), settingsPage);
-    auto *endpointForm = new QFormLayout;
-    endpointForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
     auto *targetIp = new QLineEdit(WidetempMaintenance::savedAddress().toString());
     targetIp->setObjectName(QStringLiteral("maintenanceTargetIp"));
     targetIp->setMaximumWidth(260);
-    auto *targetLabel = new QLabel(tr("控制器维护口 IP"));
+    auto *targetLabel = new QLabel(tr("控制器维护口 IP"), settingsPage);
     targetLabel->setBuddy(targetIp);
     targetIp->setAccessibleName(targetLabel->text());
-    FluentUI::addFormRow(endpointForm, targetLabel, targetIp);
-    endpoint->addLayout(endpointForm);
-    auto *targetResult = FluentUI::title({}, "body", settingsPage);
-    targetResult->hide();
-    targetResult->setObjectName(QStringLiteral("maintenanceTargetMessage"));
-    targetResult->setWordWrap(true);
-    endpoint->addWidget(targetResult);
-    auto *saveTarget = new QPushButton(tr("保存目标 IP"));
-    saveTarget->setObjectName(QStringLiteral("saveMaintenanceTargetIp"));
-    endpoint->addWidget(saveTarget, 0, Qt::AlignLeft);
-    // A result belongs to the submitted text only. Editing never persists a target.
-    const auto setInvalid = [targetIp](bool invalid) {
-        if (targetIp->property("invalid").toBool() == invalid) return;
-        targetIp->setProperty("invalid", invalid);
-        targetIp->style()->unpolish(targetIp);
-        targetIp->style()->polish(targetIp);
-        targetIp->update();
-    };
-    connect(targetIp, &QLineEdit::textChanged, targetResult, [=] {
-        targetResult->hide();
-        targetResult->clear();
-        targetResult->setProperty("tone", QVariant());
-        targetIp->setAccessibleDescription({});
-        setInvalid(false);
-    });
-    connect(saveTarget, &QPushButton::clicked, this, [=] {
-        const auto error = WidetempMaintenance::saveAddress(targetIp->text());
-        if (error.isEmpty()) {
-            targetIp->setText(WidetempMaintenance::savedAddress().toString());
-            modbus->refreshMaintenanceTarget();
-        }
-        const bool invalid = !error.isEmpty() && WidetempMaintenance::parseAddress(targetIp->text()).isNull();
-        setInvalid(invalid);
-        targetResult->setProperty("tone", error.isEmpty() ? "ok" : "danger");
-        targetResult->style()->unpolish(targetResult);
-        targetResult->style()->polish(targetResult);
-        targetResult->setText(error.isEmpty()
-            ? tr("已保存。重连 Modbus 后生效；配置前先读取新设备。进行中的操作仍用旧目标。")
-            : tr("⚠ %1").arg(error));
-        targetResult->show();
-        targetIp->setAccessibleDescription(targetResult->text());
-        if (invalid) targetIp->setFocus(Qt::OtherFocusReason);
-    });
-    settings->addWidget(endpoint->parentWidget());
+    FluentUI::addFormRow(generalForm, targetLabel, targetIp);
 
-    auto *display = FluentUI::card(tr("探测器显示"), settingsPage);
-    auto *displayForm = new QFormLayout;
-    displayForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    const auto savedNet = ConfigManager::savedNetworkSettings();
+    auto *canTimeout = new QSpinBox;
+    canTimeout->setRange(1, ConfigManager::maxTimeoutSec);
+    canTimeout->setValue(savedNet.canTimeoutSec);
+    const QString timeoutLabelText = tr("CAN 离线超时（秒）");
+    auto *canTimeoutBox = FluentUI::numberBox(canTimeout, tr("减小%1").arg(timeoutLabelText),
+                                              tr("增大%1").arg(timeoutLabelText),
+                                              QStringLiteral("localCanTimeout"));
+    canTimeoutBox->setMaximumWidth(160);
+    auto *canTimeoutLabel = new QLabel(timeoutLabelText, settingsPage);
+    canTimeoutLabel->setBuddy(canTimeoutBox->focusProxy());
+    canTimeoutBox->focusProxy()->setAccessibleName(timeoutLabelText);
+    FluentUI::addFormRow(generalForm, canTimeoutLabel, canTimeoutBox);
+
+    generalCard->addLayout(generalForm);
+    settings->addWidget(generalCard->parentWidget());
+
+    // Card 2: 探测器显示 (Display Count + Unit Labels)
+    namespace Readout = DetectorReadoutStyle;
+    auto *detectorCard = FluentUI::card(tr("探测器显示"), settingsPage);
+    auto *detectorForm = new QFormLayout;
+    detectorForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
+
     auto *count = new QSpinBox;
     count->setObjectName(QStringLiteral("modbusDetectorDisplayCount"));
     count->setRange(1, DetectorTelemetry::MaxDetectors);
@@ -285,14 +261,8 @@ MainWindow::MainWindow(QWidget *parent)
     countLabel->setBuddy(countBox->focusProxy());
     countBox->focusProxy()->setAccessibleName(countLabel->text());
     countBox->setMaximumWidth(160);
-    FluentUI::addFormRow(displayForm, countLabel, countBox);
-    display->addLayout(displayForm);
-    settings->addWidget(display->parentWidget());
+    FluentUI::addFormRow(detectorForm, countLabel, countBox);
 
-    namespace Readout = DetectorReadoutStyle;
-    auto *unitCard = FluentUI::card(tr("探测器读数单位"), settingsPage);
-    auto *unitForm = new QFormLayout;
-    unitForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
     const auto preferences = Readout::saved();
     const std::array<QString, Readout::Count> names{tr("温度"), tr("烟雾"), tr("CO")};
     const std::array<QString, Readout::Count> ids{QStringLiteral("Temperature"), QStringLiteral("Smoke"), QStringLiteral("Co")};
@@ -325,82 +295,42 @@ MainWindow::MainWindow(QWidget *parent)
                 [input, presetCount = int(presets.size())](int index) { input->setVisible(index == presetCount); });
         stack->addWidget(combo);
         stack->addWidget(input);
-        auto *caption = new QLabel(names[i]);
+        auto *caption = new QLabel(tr("%1单位").arg(names[i]), settingsPage);
         caption->setBuddy(combo);
-        FluentUI::addFormRow(unitForm, caption, controls, combo);
+        FluentUI::addFormRow(detectorForm, caption, controls, combo);
     }
-    unitCard->addLayout(unitForm);
-    auto *unitResult = FluentUI::title(QString(), "bodyQuiet", settingsPage);
-    unitResult->setObjectName(QStringLiteral("detectorUnitResult"));
-    unitResult->setWordWrap(true);
-    unitResult->hide();
-    unitCard->addWidget(unitResult);
-    auto *saveUnits = new QPushButton(tr("保存单位标签"));
-    saveUnits->setObjectName(QStringLiteral("saveDetectorUnits"));
-    unitCard->addWidget(saveUnits, 0, Qt::AlignLeft);
-    connect(saveUnits, &QPushButton::clicked, this, [=] {
-        unitResult->show();
-        Readout::Units units{};
-        for (int i = 0; i < Readout::Count; ++i) {
-            units[i] = {choices[i]->currentIndex(), custom[i]->text()};
-            const auto metric = static_cast<Readout::Metric>(i);
-            if (units[i].selection == int(Readout::presets(metric).size())) {
-                const auto error = Readout::validateCustom(metric, units[i].custom);
-                if (!error.isEmpty()) {
-                    unitResult->setText(tr("%1：%2").arg(names[i], error));
-                    custom[i]->setFocus();
-                    return;
-                }
-            }
-        }
-        const auto error = Readout::save(units);
-        if (error.isEmpty())
-            applyUnits(units);
-        unitResult->setText(error.isEmpty() ? tr("已保存。仅标签更新，数值不变。") : error);
-    });
-    settings->addWidget(unitCard->parentWidget());
+    detectorCard->addLayout(detectorForm);
+    settings->addWidget(detectorCard->parentWidget());
 
-    auto *network = FluentUI::card(tr("CAN 通信"), settingsPage);
-    auto *networkForm = new QFormLayout;
-    networkForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
-    const auto saved = ConfigManager::savedNetworkSettings();
-    const auto addNumber = [this, networkForm](const QString &label, int value, int maximum,
-                                               const QString &name) {
-        auto *input = new QSpinBox;
-        input->setRange(1, maximum);
-        input->setValue(value);
-        auto *box = FluentUI::numberBox(input, tr("减小%1").arg(label), tr("增大%1").arg(label), name);
-        box->setMaximumWidth(160);
-        auto *caption = new QLabel(label);
-        caption->setBuddy(box->focusProxy());
-        box->focusProxy()->setAccessibleName(label);
-        FluentUI::addFormRow(networkForm, caption, box);
-        return input;
-    };
-    auto *canTimeout = addNumber(tr("CAN 离线超时（秒）"), saved.canTimeoutSec,
-                                 ConfigManager::maxTimeoutSec, QStringLiteral("localCanTimeout"));
-    network->addLayout(networkForm);
-    auto *networkMessage = FluentUI::title(tr("重启上位机后生效。"), "bodyQuiet", settingsPage);
-    networkMessage->setWordWrap(true);
-    network->addWidget(networkMessage);
-    auto *saveNetwork = new QPushButton(tr("保存超时设置"));
-    saveNetwork->setObjectName(QStringLiteral("saveLocalNetworkSettings"));
-    network->addWidget(saveNetwork, 0, Qt::AlignLeft);
-    connect(saveNetwork, &QPushButton::clicked, this, [=] {
-        LocalNetworkSettings input;
-        input.canTimeoutSec = canTimeout->value();
-        const auto error = ConfigManager::saveNetworkSettings(input);
-        networkMessage->setText(error.isEmpty() ? tr("已保存。重启上位机后生效，控制器不受影响。") : error);
-    });
-    settings->addWidget(network->parentWidget());
-    QWidget::setTabOrder(canTimeout->parentWidget()->focusProxy(), canTimeout->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanTimeoutDecrease")));
-    QWidget::setTabOrder(canTimeout->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanTimeoutDecrease")), canTimeout->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanTimeoutIncrease")));
-    QWidget::setTabOrder(canTimeout->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanTimeoutIncrease")), saveNetwork);
+    // Unified feedback + Save / Restore Defaults row
+    auto *settingsMessage = FluentUI::title(QString(), "body", settingsPage);
+    settingsMessage->setObjectName(QStringLiteral("settingsSaveMessage"));
+    settingsMessage->setWordWrap(true);
+    settingsMessage->hide();
+    settings->addWidget(settingsMessage);
+
+    auto *settingsActions = new QHBoxLayout;
+    settingsActions->setSpacing(10);
+    auto *saveSettings = new QPushButton(tr("保存设置"), settingsPage);
+    saveSettings->setObjectName(QStringLiteral("saveSettings"));
+    saveSettings->setProperty("primary", true);
+    auto *resetDefaults = new QPushButton(tr("恢复默认"), settingsPage);
+    resetDefaults->setObjectName(QStringLiteral("resetSettingsDefaults"));
+    settingsActions->addWidget(saveSettings);
+    settingsActions->addWidget(resetDefaults);
+    settingsActions->addStretch();
+    settings->addLayout(settingsActions);
 
     auto *about = FluentUI::card(tr("关于"), settingsPage);
     about->addWidget(new QLabel(tr("宽温灭火上位机 · 版本 %1").arg(QCoreApplication::applicationVersion()), settingsPage));
     settings->addWidget(about->parentWidget());
     settings->addStretch();
+
+    QWidget::setTabOrder(canTimeoutBox->focusProxy(), canTimeoutBox->findChild<QPushButton *>(QStringLiteral("localCanTimeoutDecrease")));
+    QWidget::setTabOrder(canTimeoutBox->findChild<QPushButton *>(QStringLiteral("localCanTimeoutDecrease")), canTimeoutBox->findChild<QPushButton *>(QStringLiteral("localCanTimeoutIncrease")));
+    QWidget::setTabOrder(countBox->focusProxy(), countBox->findChild<QPushButton *>(QStringLiteral("detectorDisplayDecrease")));
+    QWidget::setTabOrder(countBox->findChild<QPushButton *>(QStringLiteral("detectorDisplayDecrease")), countBox->findChild<QPushButton *>(QStringLiteral("detectorDisplayIncrease")));
+    QWidget::setTabOrder(saveSettings, resetDefaults);
 
     auto *settingsScroll = new QScrollArea;
     settingsScroll->setFrameShape(QFrame::NoFrame);
@@ -485,15 +415,6 @@ MainWindow::MainWindow(QWidget *parent)
         ui->tabWidget->setCurrentIndex(settingsIndex);
         gear->setChecked(true);
     });
-    connect(count, QOverload<int>::of(&QSpinBox::valueChanged), this, [this, count, modbus](int value) {
-        modbus->setDisplayCount(value);
-        const int persisted = qMin(modbus->displayCount(), DetectorTelemetry::MaxDetectors);
-        if (persisted != value) {
-            const QSignalBlocker restore(count);
-            count->setValue(persisted);
-            statusBar()->showMessage(tr("无法保存探测器数量，仍使用原设置。"), 5000);
-        }
-    });
     const auto applyRail = [this, rail, nav, gear, railTitle, toggle, shade, dismiss, railLayout](bool compact) {
         const bool overlay = width() <= 640 && !compact;
         dismiss->setEnabled(overlay);
@@ -569,15 +490,203 @@ MainWindow::MainWindow(QWidget *parent)
                 label->setPixmap(FluentUI::pageIcon(icon.toInt(), accent).pixmap(24, 24));
         }
     };
-    connect(theme, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, theme, updateTheme](int index) {
-        if (!LocalPreferences::saveThemeChoice(index)) {
-            const QSignalBlocker restore(theme);
-            theme->setCurrentIndex(LocalPreferences::themeChoice());
-            statusBar()->showMessage(tr("无法保存主题，仍使用原设置。"), 5000);
+
+    const auto setIpInvalid = [targetIp](bool invalid) {
+        if (targetIp->property("invalid").toBool() == invalid) return;
+        targetIp->setProperty("invalid", invalid);
+        targetIp->style()->unpolish(targetIp);
+        targetIp->style()->polish(targetIp);
+        targetIp->update();
+    };
+    const auto showSettingsMessage = [settingsMessage](const QString &text, const char *tone = nullptr) {
+        if (text.isEmpty()) {
+            settingsMessage->hide();
+            settingsMessage->clear();
+            settingsMessage->setProperty("tone", QVariant());
+        } else {
+            settingsMessage->setProperty("tone", tone ? QVariant(QLatin1String(tone)) : QVariant());
+            settingsMessage->setText(text);
+            settingsMessage->show();
+        }
+        settingsMessage->style()->unpolish(settingsMessage);
+        settingsMessage->style()->polish(settingsMessage);
+    };
+
+    struct SavedSettingsState {
+        int theme = 2;
+        QString ip;
+        int timeoutSec = 3;
+        int count = DetectorTelemetry::MaxDetectors;
+        Readout::Units units{};
+    };
+    auto savedState = std::make_shared<SavedSettingsState>(SavedSettingsState{
+        theme->currentIndex(),
+        WidetempMaintenance::savedAddress().toString(),
+        savedNet.canTimeoutSec,
+        count->value(),
+        preferences
+    });
+
+    const auto isDefaultSettings = [=] {
+        if (theme->currentIndex() != 2) return false;
+        if (targetIp->text().trimmed() != QLatin1String(WidetempMaintenance::Address)) return false;
+        if (canTimeout->value() != 3) return false;
+        if (count->value() != DetectorTelemetry::MaxDetectors) return false;
+        for (int i = 0; i < Readout::Count; ++i) {
+            if (choices[i]->currentIndex() != 0 || !custom[i]->text().isEmpty())
+                return false;
+        }
+        return true;
+    };
+    const auto isDirtySettings = [=] {
+        if (theme->currentIndex() != savedState->theme) return true;
+        if (targetIp->text().trimmed() != savedState->ip) return true;
+        if (canTimeout->value() != savedState->timeoutSec) return true;
+        if (count->value() != savedState->count) return true;
+        for (int i = 0; i < Readout::Count; ++i) {
+            if (choices[i]->currentIndex() != savedState->units[i].selection) return true;
+            if (custom[i]->text() != savedState->units[i].custom) return true;
+        }
+        return false;
+    };
+    const auto refreshResetButton = [=] {
+        resetDefaults->setEnabled(!isDefaultSettings());
+    };
+    const auto onDraftChanged = [=] {
+        showSettingsMessage({});
+        targetIp->setAccessibleDescription({});
+        setIpInvalid(false);
+        refreshResetButton();
+    };
+
+    connect(theme, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [=](int index) {
+        updateTheme(index);
+        onDraftChanged();
+    });
+    connect(targetIp, &QLineEdit::textChanged, this, onDraftChanged);
+    connect(canTimeout, QOverload<int>::of(&QSpinBox::valueChanged), this, onDraftChanged);
+    connect(count, QOverload<int>::of(&QSpinBox::valueChanged), this, onDraftChanged);
+    for (int i = 0; i < Readout::Count; ++i) {
+        connect(choices[i], QOverload<int>::of(&QComboBox::currentIndexChanged), this, onDraftChanged);
+        connect(custom[i], &QLineEdit::textChanged, this, onDraftChanged);
+    }
+
+    connect(resetDefaults, &QPushButton::clicked, this, [=] {
+        {
+            const QSignalBlocker bt(theme), bi(targetIp), bn(canTimeout), bc(count);
+            theme->setCurrentIndex(2);
+            targetIp->setText(QLatin1String(WidetempMaintenance::Address));
+            canTimeout->setValue(3);
+            count->setValue(DetectorTelemetry::MaxDetectors);
+            FluentUI::syncNumberBox(canTimeout);
+            FluentUI::syncNumberBox(count);
+            for (int i = 0; i < Readout::Count; ++i) {
+                const QSignalBlocker bChoice(choices[i]), bCustom(custom[i]);
+                choices[i]->setCurrentIndex(0);
+                custom[i]->clear();
+                custom[i]->setVisible(false);
+            }
+        }
+        updateTheme(2);
+        setIpInvalid(false);
+        targetIp->setAccessibleDescription({});
+        refreshResetButton();
+        if (isDirtySettings())
+            showSettingsMessage(tr("已恢复为默认设置，点击「保存设置」即可保存生效。"));
+        else
+            showSettingsMessage({});
+    });
+
+    connect(saveSettings, &QPushButton::clicked, this, [=] {
+        // Validate ALL fields before persisting any setting so a failed check never partially writes.
+        const auto parsedIp = WidetempMaintenance::parseAddress(targetIp->text());
+        if (parsedIp.isNull()) {
+            const QString msg = tr("⚠ 请输入有效的 IPv4 单播地址。");
+            setIpInvalid(true);
+            showSettingsMessage(msg, "danger");
+            targetIp->setAccessibleDescription(msg);
+            targetIp->setFocus(Qt::OtherFocusReason);
             return;
         }
-        updateTheme(index);
+        Readout::Units units{};
+        for (int i = 0; i < Readout::Count; ++i) {
+            units[i] = {choices[i]->currentIndex(), custom[i]->text()};
+            const auto metric = static_cast<Readout::Metric>(i);
+            if (units[i].selection == int(Readout::presets(metric).size())) {
+                const auto error = Readout::validateCustom(metric, units[i].custom);
+                if (!error.isEmpty()) {
+                    showSettingsMessage(tr("⚠ %1：%2").arg(names[i], error), "danger");
+                    custom[i]->setFocus(Qt::OtherFocusReason);
+                    return;
+                }
+            }
+        }
+
+        const QString prevIp = WidetempMaintenance::savedAddress().toString();
+        const int nextTheme = theme->currentIndex();
+        const int nextTimeout = canTimeout->value();
+        const int nextCount = count->value();
+
+        const auto ipErr = WidetempMaintenance::saveAddress(parsedIp.toString());
+        if (!ipErr.isEmpty()) {
+            showSettingsMessage(tr("⚠ %1").arg(ipErr), "danger");
+            return;
+        }
+        LocalNetworkSettings netInput;
+        netInput.canTimeoutSec = nextTimeout;
+        const auto netErr = ConfigManager::saveNetworkSettings(netInput);
+        if (!netErr.isEmpty()) {
+            showSettingsMessage(tr("⚠ %1").arg(netErr), "danger");
+            return;
+        }
+        const auto unitErr = Readout::save(units);
+        if (!unitErr.isEmpty()) {
+            showSettingsMessage(tr("⚠ %1").arg(unitErr), "danger");
+            return;
+        }
+        if (!LocalPreferences::saveThemeChoice(nextTheme)) {
+            showSettingsMessage(tr("⚠ 无法保存主题设置。"), "danger");
+            return;
+        }
+        modbus->setDisplayCount(nextCount);
+        const int persistedCount = qMin(modbus->displayCount(), DetectorTelemetry::MaxDetectors);
+        if (persistedCount != nextCount) {
+            const QSignalBlocker restore(count);
+            count->setValue(persistedCount);
+            FluentUI::syncNumberBox(count);
+            showSettingsMessage(tr("⚠ 无法保存探测器显示数量。"), "danger");
+            return;
+        }
+
+        {
+            const QSignalBlocker bi(targetIp);
+            targetIp->setText(WidetempMaintenance::savedAddress().toString());
+        }
+        setIpInvalid(false);
+        targetIp->setAccessibleDescription({});
+        modbus->refreshMaintenanceTarget();
+        m_controller->m_canReceiver->setCanTimeoutSec(nextTimeout);
+        applyUnits(units);
+        updateTheme(nextTheme);
+
+        *savedState = SavedSettingsState{
+            nextTheme,
+            WidetempMaintenance::savedAddress().toString(),
+            nextTimeout,
+            persistedCount,
+            units
+        };
+        refreshResetButton();
+
+        const bool ipChanged = savedState->ip != prevIp;
+        showSettingsMessage(
+            ipChanged
+                ? tr("已保存，所有设置已生效。重连 Modbus 后将使用新目标 IP，配置前请先读取新设备；进行中的操作仍用旧目标。")
+                : tr("已保存，所有设置已生效。"),
+            "ok");
     });
+
+    refreshResetButton();
 #if QT_VERSION >= QT_VERSION_CHECK(6,5,0)
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [theme, updateTheme] {
         if (theme->currentIndex() == 2 || FluentUI::highContrast()) updateTheme(theme->currentIndex());

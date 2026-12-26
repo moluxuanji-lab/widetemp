@@ -12,6 +12,8 @@ MainController::MainController(QObject *parent,std::unique_ptr<CanDriver> driver
             stopCanMonitoring();
             if (bus->routeSwitching())
                 emit signalCanRouteChanged();
+            else if (bus->userStopped())
+                emit signalCanStopped();
             else
                 emit signalCanListenError(tr("CAN 通道已关闭，请检查 CAN 网关"));
         }

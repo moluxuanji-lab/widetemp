@@ -79,7 +79,8 @@ public:
     }
     bool online() override {
         const U state=checkOnline(device);
-        return state!=0 && state!=3;
+        // Official ZLG SDK zlgcan.h defines STATUS_ONLINE = 2.
+        return state==2;
     }
     bool receive(int ch,QList<QByteArray> &payloads) override {
         if (++polls%50==0 && !online()) return false;
@@ -184,7 +185,7 @@ void CanBus::selectChannel(int ch)
 {
     if (changing || ch<0 || ch>1 || !(running & (1<<ch)) || ch==selected()) return;
     clearRoute();
-    switchingRoute=true;
+    stopCause=StopCause::RouteSwitch;
     changing=true;
     emit changed();
     const auto session=++generation;
@@ -192,7 +193,7 @@ void CanBus::selectChannel(int ch)
         poll(session,mask,ch);
         QMetaObject::invokeMethod(this,[this,ch,session] {
             if (generation!=session) return;
-            switchingRoute=false;
+            stopCause=StopCause::None;
             setRoute(ch);
             changing=false;
             emit changed();
@@ -208,8 +209,12 @@ void CanBus::configure(int startMask,int stopMask,CanSettings cfg)
     const auto session=++generation;
     const int keep=running & ~stopMask;
     const int route=selected();
-    if (stopMask & (1<<route)) clearRoute();
-    switchingRoute=false;
+    if (stopMask & (1<<route)) {
+        clearRoute();
+        stopCause=StopCause::UserStop;
+    } else {
+        stopCause=StopCause::None;
+    }
     changing=true;
     error.clear();
     emit changed();
@@ -235,6 +240,7 @@ void CanBus::configure(int startMask,int stopMask,CanSettings cfg)
         QMetaObject::invokeMethod(this,[this,cfg,failure,session,started,mask,next] {
             if (session!=generation) return;
             changing=false;
+            stopCause=StopCause::None;
             error=failure;
             running=mask;
             for (int ch=0;ch<2;++ch)
@@ -278,7 +284,7 @@ void CanBus::close() { if (deviceOpen() && !changing) shutdown({}); }
 void CanBus::shutdown(QString reason)
 {
     clearRoute();
-    switchingRoute=false;
+    stopCause=reason.isEmpty() ? StopCause::UserStop : StopCause::Fault;
     running=0;
     ++generation;
     changing=true;
@@ -290,6 +296,7 @@ void CanBus::shutdown(QString reason)
         worker->stop();
         QMetaObject::invokeMethod(this,[this,reason] {
             changing=false;
+            stopCause=StopCause::None;
             error=reason;
             emit changed();
         });

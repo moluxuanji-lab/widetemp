@@ -97,7 +97,7 @@ private slots:
         QVERIFY(dir.isValid());
         const auto path = dir.filePath("async.sqlite");
         HistoryWidget widget(nullptr, path);
-        auto local = widget.findChild<QTabWidget *>()->widget(0);
+        auto local = widget.findChild<QTabWidget *>()->widget(1);
         auto table = local->findChild<QTableView *>();
         QVERIFY(table);
         QCOMPARE(table->horizontalHeader()->sectionResizeMode(6), QHeaderView::Stretch);
@@ -172,7 +172,7 @@ private slots:
         HistoryWidget widget(nullptr, path);
         widget.resize(820, 610);
         widget.show();
-        auto local = widget.findChild<QTabWidget *>()->widget(0);
+        auto local = widget.findChild<QTabWidget *>()->widget(1);
         auto table = local->findChild<QTableView *>();
         auto plot = local->findChild<QWidget *>("historyLocalPlot");
         auto clear = local->findChild<QPushButton *>("clearLocalHistory");
@@ -281,7 +281,7 @@ private slots:
         QString error;
         QVERIFY(writer.append(sample, error));
         HistoryWidget widget(nullptr, path);
-        auto table = widget.findChild<QTabWidget *>()->widget(0)->findChild<QTableView *>();
+        auto table = widget.findChild<QTabWidget *>()->widget(1)->findChild<QTableView *>();
         auto timer = widget.findChild<QTimer *>("localCleanupTimer");
         QVERIFY(table && timer);
         QCOMPARE(table->model()->rowCount(), 1);
@@ -313,7 +313,7 @@ private slots:
         QString error;
         QVERIFY(writer.append(sample, error));
         HistoryWidget widget(nullptr, path);
-        auto table = widget.findChild<QTabWidget *>()->widget(0)->findChild<QTableView *>();
+        auto table = widget.findChild<QTabWidget *>()->widget(1)->findChild<QTableView *>();
         auto timer = widget.findChild<QTimer *>("localCleanupTimer");
         auto clear = widget.findChild<QPushButton *>("clearLocalHistory");
         QVERIFY(table && timer && clear);
@@ -365,12 +365,12 @@ private slots:
             QVERIFY(store.append(sample, error));
         }
         HistoryWidget widget(nullptr, path);
-        auto view = widget.findChild<QTabWidget *>()->widget(0)->findChild<QTableView *>();
+        auto view = widget.findChild<QTabWidget *>()->widget(1)->findChild<QTableView *>();
         QCOMPARE(view->model()->rowCount(), 2);
         QTRY_COMPARE(view->model()->rowCount(), 1);
         QCOMPARE(view->model()->index(0, 2).data().toString(), QStringLiteral("22"));
         HistoryWidget reopened(nullptr, path);
-        QCOMPARE(reopened.findChild<QTabWidget *>()->widget(0)->findChild<QTableView *>()->model()->rowCount(), 1);
+        QCOMPARE(reopened.findChild<QTabWidget *>()->widget(1)->findChild<QTableView *>()->model()->rowCount(), 1);
     }
 
     void clearPausesWriterAndPreservesNewSamples()
@@ -395,9 +395,9 @@ private slots:
         }
         HistoryWidget widget(nullptr, path);
         auto *tabs = widget.findChild<QTabWidget *>();
-        auto *table = tabs->widget(0)->findChild<QTableView *>();
-        auto *clear = tabs->widget(0)->findChild<QPushButton *>("clearLocalHistory");
-        auto *status = tabs->widget(0)->findChild<QLabel *>("localCleanupStatus");
+        auto *table = tabs->widget(1)->findChild<QTableView *>();
+        auto *clear = tabs->widget(1)->findChild<QPushButton *>("clearLocalHistory");
+        auto *status = tabs->widget(1)->findChild<QLabel *>("localCleanupStatus");
         QVERIFY(table && clear && status);
         QCOMPARE(table->model()->rowCount(), History::LatestLocalRows);
         QVERIFY(chooseClear(clear, true));
@@ -425,7 +425,7 @@ private slots:
         QVERIFY(dir.isValid());
         const auto path = dir.filePath("writer-loss.sqlite");
         HistoryWidget widget(nullptr, path);
-        auto *table = widget.findChild<QTabWidget *>()->widget(0)->findChild<QTableView *>();
+        auto *table = widget.findChild<QTabWidget *>()->widget(1)->findChild<QTableView *>();
         QVERIFY(table);
         createTrigger(path, QStringLiteral("failhot"),
                       QStringLiteral("CREATE TRIGGER failhot BEFORE INSERT ON sample_v1"
@@ -510,11 +510,8 @@ private slots:
         const auto path = dir.filePath("export.sqlite");
         const auto csv = dir.filePath("exported.csv");
         HistoryWidget widget(nullptr, path);
-        auto *local = widget.findChild<QTabWidget *>()->widget(0);
-        QPushButton *exportLocal = nullptr;
-        for (auto *button : local->findChildren<QPushButton *>())
-            if (button->text().contains(QStringLiteral("导出本机历史")))
-                exportLocal = button;
+        auto *local = widget.findChild<QTabWidget *>()->widget(1);
+        QPushButton *exportLocal = local->findChild<QPushButton *>(QStringLiteral("exportLocalHistory"));
         QVERIFY(exportLocal);
         History::LocalSample first;
         first.observedAt = QDateTime::currentDateTimeUtc();
@@ -573,12 +570,9 @@ private slots:
             QVERIFY2(seed.appendBatch(rows, error), qPrintable(error));
         }
         HistoryWidget widget(nullptr, path);
-        auto *local = widget.findChild<QTabWidget *>()->widget(0);
+        auto *local = widget.findChild<QTabWidget *>()->widget(1);
         auto *clear = local->findChild<QPushButton *>("clearLocalHistory");
-        QPushButton *exportLocal = nullptr;
-        for (auto *button : local->findChildren<QPushButton *>())
-            if (button->text().contains(QStringLiteral("导出本机历史")))
-                exportLocal = button;
+        QPushButton *exportLocal = local->findChild<QPushButton *>(QStringLiteral("exportLocalHistory"));
         QVERIFY(clear && exportLocal);
         QVERIFY(chooseClear(clear, true));
         bool warningSeen = false;
@@ -682,7 +676,7 @@ private slots:
         QVERIFY(dir.isValid());
         const auto path = dir.filePath("multi-row-loss.sqlite");
         HistoryWidget widget(nullptr, path);
-        auto *table = widget.findChild<QTabWidget *>()->widget(0)->findChild<QTableView *>();
+        auto *table = widget.findChild<QTabWidget *>()->widget(1)->findChild<QTableView *>();
         QVERIFY(table);
         using namespace DetectorTelemetry;
         auto makeSnapshot = [](const QDateTime &at, qint16 temperature) {
@@ -744,7 +738,7 @@ private slots:
             QVERIFY2(seed.appendBatch(rows, error), qPrintable(error));
         }
         HistoryWidget widget(nullptr, path);
-        auto *local = widget.findChild<QTabWidget *>()->widget(0);
+        auto *local = widget.findChild<QTabWidget *>()->widget(1);
         auto *clear = local->findChild<QPushButton *>("clearLocalHistory");
         auto *status = local->findChild<QLabel *>("localCleanupStatus");
         QVERIFY(clear && status);
@@ -790,12 +784,17 @@ private slots:
         HistoryWidget widget(nullptr, databasePath);
         const auto tabs = widget.findChild<QTabWidget *>();
         QVERIFY(tabs);
-        QCOMPARE(tabs->count(), 2);
-        QCOMPARE(tabs->tabText(0), QString::fromUtf8("本机历史"));
-        QCOMPARE(tabs->tabText(1), QString::fromUtf8("MCU 日志"));
-        auto local = tabs->widget(0)->findChild<QTableView *>();
-        auto mcu = tabs->widget(1)->findChild<QTableView *>();
-        QVERIFY(local && mcu);
+        QCOMPARE(tabs->count(), 3);
+        QCOMPARE(tabs->tabText(0), QString::fromUtf8("实时曲线"));
+        QCOMPARE(tabs->tabText(1), QString::fromUtf8("本机历史"));
+        QCOMPARE(tabs->tabText(2), QString::fromUtf8("MCU 日志"));
+        auto live = tabs->widget(0);
+        auto local = tabs->widget(1)->findChild<QTableView *>();
+        auto mcu = tabs->widget(2)->findChild<QTableView *>();
+        QVERIFY(live && local && mcu);
+        QVERIFY(live->findChild<QComboBox *>("modbusTrendDetector"));
+        QVERIFY(live->findChild<QComboBox *>("modbusTrendField"));
+        QVERIFY(live->findChild<QWidget *>("modbusTrendPlot"));
         QCOMPARE(local->model()->rowCount(), 0); // No synthetic signal has been injected yet.
         QCOMPARE(mcu->model()->rowCount(), 0);
         QCOMPARE(local->model()->columnCount(), 7);
@@ -841,7 +840,7 @@ private slots:
             QVERIFY(local->model()->index(1, col).data().toString().isEmpty());
         QVERIFY(local->model()->index(1, 6).data().toString().contains(QStringLiteral("本机标记")));
         HistoryWidget reopened(nullptr, databasePath);
-        const auto restored = reopened.findChild<QTabWidget *>()->widget(0)->findChild<QTableView *>();
+        const auto restored = reopened.findChild<QTabWidget *>()->widget(1)->findChild<QTableView *>();
         QCOMPARE(restored->model()->rowCount(), 3);
         QVERIFY(restored->model()->index(1, 1).data().toString().isEmpty());
 #else
@@ -854,6 +853,75 @@ private slots:
         QCOMPARE(local->model()->index(0, 4).data().toString(), QString("0"));
 #endif
         QCOMPARE(mcu->model()->rowCount(), 0);
+    }
+
+    void liveCurveAndMultiDetectorMcuLogs()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto databasePath = dir.filePath(QStringLiteral("curves.sqlite"));
+        const auto logPath = dir.filePath(QStringLiteral("data.log"));
+        QFile logFile(logPath);
+        QVERIFY(logFile.open(QIODevice::WriteOnly));
+        logFile.write("2026-02-04 13:01:00,20,10,30,20,40,30,50,40,60,50,70,60,80,70,90,80,25\r\n");
+        logFile.write("2026-02-04 13:01:05,22,12,35,24,43,32,55,44,62,52,75,64,82,72,95,84,28\r\n");
+        logFile.close();
+
+        const auto imported = History::importMcuLogs({logPath});
+        QCOMPARE(imported.records.size(), 2);
+        const auto det1Temp = History::plotMcu(imported.records, 1, History::PlotField::Temperature);
+        const auto det2Temp = History::plotMcu(imported.records, 2, History::PlotField::Temperature);
+        const auto det5Smoke = History::plotMcu(imported.records, 5, History::PlotField::Smoke);
+        const auto bmsTemp = History::plotMcu(imported.records, 1, History::PlotField::BmsTemperature);
+        QCOMPARE(det1Temp.size(), 1);
+        QCOMPARE(det1Temp.at(0).at(0).value, 20.0);
+        QCOMPARE(det2Temp.at(0).at(0).value, 30.0);
+        QCOMPARE(det5Smoke.at(0).at(1).value, 52.0);
+        QCOMPARE(bmsTemp.at(0).at(1).value, 28.0);
+
+        HistoryWidget widget(nullptr, databasePath);
+        widget.resize(820, 610);
+        widget.show();
+        auto *tabs = widget.findChild<QTabWidget *>();
+        QVERIFY(tabs);
+        tabs->setCurrentIndex(0);
+        auto *detector = tabs->widget(0)->findChild<QComboBox *>("modbusTrendDetector");
+        auto *field = tabs->widget(0)->findChild<QComboBox *>("modbusTrendField");
+        auto *plot = tabs->widget(0)->findChild<QWidget *>("modbusTrendPlot");
+        QVERIFY(detector && field && plot);
+        const auto emptyImg = plot->grab().toImage();
+#if __has_include("detectortelemetry.h")
+        using namespace DetectorTelemetry;
+        const auto base = QDateTime::currentDateTimeUtc();
+        for (int s = 0; s < 3; ++s) {
+            Snapshot snap;
+            snap.receivedUtc = base.addSecs(s);
+            snap.detectorCount = 8;
+            for (int d = 0; d < 8; ++d) {
+                const qint16 temp = (d % 2 == 0)
+                    ? static_cast<qint16>(20 + d * 5 + s)
+                    : static_cast<qint16>(60 - s * 4);
+                snap.detectors[static_cast<size_t>(d)] = {
+                    LinkState::Online, true, temp, quint16(10 + d * 3), static_cast<quint16>(d), 0};
+            }
+            widget.recordDetectorSnapshot(snap);
+        }
+        widget.recordDetectorGap(base.addSecs(4));
+        const auto det0Img = plot->grab().toImage();
+        QVERIFY(det0Img != emptyImg);
+        detector->setCurrentIndex(1);
+        const auto det1Img = plot->grab().toImage();
+        QVERIFY(det1Img != det0Img);
+
+        DetectorReadoutStyle::Units units{};
+        units[DetectorReadoutStyle::Temperature] = {1, QString()};
+        units[DetectorReadoutStyle::Smoke] = {3, QString()};
+        units[DetectorReadoutStyle::Co] = {3, QStringLiteral("自定义CO")};
+        widget.setReadoutUnits(units);
+        QVERIFY(field->itemText(field->findData(int(Field::Temperature))).contains(QStringLiteral("摄氏度")));
+        QVERIFY(field->itemText(field->findData(int(Field::Smoke))).contains(QStringLiteral("%")));
+        QVERIFY(field->itemText(field->findData(int(Field::Co))).contains(QStringLiteral("自定义CO")));
+#endif
     }
 };
 

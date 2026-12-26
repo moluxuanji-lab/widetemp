@@ -140,6 +140,8 @@ if(WIDETEMP_BUILD_MODBUS_TESTS)
     target_link_libraries(modbus_config_widget_test PRIVATE Qt6::Widgets
         Qt6::Network Qt6::Test)
     add_test(NAME modbus_config_widget COMMAND modbus_config_widget_test)
+    # The suite runs ~82.2 s of mandatory real-time protocol waits (total 89-101 s
+    # observed). TIMEOUT 150 absorbs Windows CI variance without relaxing assertions.
     set_tests_properties(modbus_config_widget PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 150)
 endif()
 

@@ -144,8 +144,8 @@ private slots:
         window.activateWindow();
         auto *settings=window.findChild<QPushButton *>("settingsNav");
         auto *ip=window.findChild<QLineEdit *>("maintenanceTargetIp");
-        auto *save=window.findChild<QPushButton *>("saveMaintenanceTargetIp");
-        auto *result=window.findChild<QLabel *>("maintenanceTargetMessage");
+        auto *save=window.findChild<QPushButton *>("saveSettings");
+        auto *result=window.findChild<QLabel *>("settingsSaveMessage");
         QVERIFY(settings && ip && save && result);
         QTest::mouseClick(settings,Qt::LeftButton);
         const auto enter=[ip](const QString &value) {
@@ -356,44 +356,43 @@ private slots:
     void closedCombosIgnoreWheelAndKeepExplicitInput()
     {
         MainWindow window;
-        window.resize(800, 480);
+        window.resize(640, 480);
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *settingsNav=window.findChild<QPushButton *>("settingsNav");
+        auto *theme=window.findChild<QComboBox *>("workbenchTheme");
+        QVERIFY(settingsNav && theme);
+        settingsNav->click();
+        QTRY_VERIFY(theme->isVisible());
+        QScrollArea *scroll=nullptr;
+        for (QWidget *w=theme->parentWidget(); w; w=w->parentWidget()) {
+            if (auto *area=qobject_cast<QScrollArea *>(w)) { scroll=area; break; }
+        }
+        QVERIFY(scroll);
+        QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
+        scroll->verticalScrollBar()->setValue(0);
+        QCoreApplication::processEvents();
+        const auto beforeTheme=theme->currentIndex();
+        const int beforeScroll=scroll->verticalScrollBar()->value();
+        QTest::mouseMove(theme,QPoint(theme->width()/2,theme->height()/2));
+        QWheelEvent wheel(theme->rect().center(),theme->mapToGlobal(theme->rect().center()),
+                         QPoint(0,-120),QPoint(0,-120),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+        QApplication::sendEvent(theme,&wheel);
+        QCOMPARE(theme->currentIndex(),beforeTheme);
+        QVERIFY2(scroll->verticalScrollBar()->value()>beforeScroll,
+                 "wheel over closed combo did not scroll enclosing QScrollArea");
+
         auto *nav=window.findChild<QListWidget *>("primaryNav");
-        auto *modbusEntry=window.findChild<QPushButton *>("maintenanceModbusEntry");
-        auto *modbusBack=window.findChild<QPushButton *>("maintenanceModbusBack");
-        QVERIFY(nav && modbusEntry && modbusBack);
-        nav->setCurrentRow(0);
-        modbusEntry->click();
-        auto *scroll=window.findChild<QScrollArea *>("maintenanceOverviewScroll");
+        auto *pages=window.findChild<QTabWidget *>("workbenchPages");
+        QVERIFY(nav && pages);
+        QCOMPARE(pages->tabText(1), QStringLiteral("数据曲线"));
+        QTest::mouseClick(nav->viewport(),Qt::LeftButton,{},nav->visualItemRect(nav->item(1)).center());
+        QTRY_COMPARE(pages->currentIndex(),1);
         auto *detector=window.findChild<QComboBox *>("modbusTrendDetector");
         auto *field=window.findChild<QComboBox *>("modbusTrendField");
-        QVERIFY(scroll && detector && field);
-        QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
-        scroll->ensureWidgetVisible(detector);
-        QCoreApplication::processEvents();
+        QVERIFY(detector && field);
         detector->setCurrentIndex(0);
         field->setCurrentIndex(0);
-        QSignalBlocker detectorBlocker(detector);
-        QSignalBlocker fieldBlocker(field);
-        const auto beforeDetector=detector->currentIndex();
-        const auto beforeField=field->currentIndex();
-        const int beforeScroll=scroll->verticalScrollBar()->value();
-        QTest::mouseMove(detector,QPoint(detector->width()/2,detector->height()/2));
-        QWheelEvent wheel(detector->rect().center(),detector->mapToGlobal(detector->rect().center()),
-                         QPoint(0,-120),QPoint(0,-120),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
-        QApplication::sendEvent(detector,&wheel);
-        QCOMPARE(detector->currentIndex(),beforeDetector);
-        QCOMPARE(field->currentIndex(),beforeField);
-        QVERIFY2(scroll->verticalScrollBar()->value()!=beforeScroll || scroll->verticalScrollBar()->value()==scroll->verticalScrollBar()->maximum(),
-                 "wheel over closed combo did not scroll enclosing QScrollArea");
-        if (scroll->verticalScrollBar()->value()==beforeScroll) {
-            QWheelEvent wheelUp(detector->rect().center(),detector->mapToGlobal(detector->rect().center()),
-                                QPoint(0,120),QPoint(0,120),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
-            QApplication::sendEvent(detector,&wheelUp);
-            QVERIFY(scroll->verticalScrollBar()->value() < beforeScroll);
-            QCOMPARE(detector->currentIndex(),beforeDetector);
-        }
         detector->setFocus(Qt::TabFocusReason);
         QTest::keyClick(detector,Qt::Key_Down);
         QCOMPARE(detector->currentIndex(),1);
@@ -404,7 +403,6 @@ private slots:
         QCOMPARE(field->currentIndex(),1);
         QTest::keyClick(field,Qt::Key_Up);
         QCOMPARE(field->currentIndex(),0);
-        modbusBack->click();
     }
 
     void settingsTabFollowsVisibleOrder()
@@ -419,11 +417,12 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(&window));
         window.findChild<QPushButton *>("settingsNav")->click();
         auto *timeoutEdit=window.findChild<QLineEdit *>("localCanTimeout");
-        QVERIFY(timeoutEdit);
+        auto *saveSettings=window.findChild<QPushButton *>("saveSettings");
+        QVERIFY(timeoutEdit && saveSettings);
         timeoutEdit->setFocus(Qt::TabFocusReason);
         QStringList actual;
         QWidget *cursor=timeoutEdit;
-        for (int i=0;i<4 && cursor;++i) {
+        for (int i=0;i<3 && cursor;++i) {
             actual.append(cursor->objectName().isEmpty() ? QString::fromLatin1(cursor->metaObject()->className()) : cursor->objectName());
             QTest::keyClick(cursor,Qt::Key_Tab);
             cursor=window.focusWidget();
@@ -432,10 +431,12 @@ private slots:
         const QStringList expected{
             QStringLiteral("localCanTimeout"),
             QStringLiteral("localCanTimeoutDecrease"),
-            QStringLiteral("localCanTimeoutIncrease"),
-            QStringLiteral("saveLocalNetworkSettings")
+            QStringLiteral("localCanTimeoutIncrease")
         };
-        QCOMPARE(actual.mid(0, expected.size()), expected);
+        QCOMPARE(actual, expected);
+        saveSettings->setFocus(Qt::TabFocusReason);
+        QTest::keyClick(saveSettings,Qt::Key_Tab);
+        QCOMPARE(window.focusWidget()->objectName(), QStringLiteral("resetSettingsDefaults"));
         QCOMPARE(ConfigManager::savedNetworkSettings().canTimeoutSec,19);
     }
 
@@ -526,14 +527,26 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(&window));
 
         auto *settingsNav = window.findChild<QPushButton *>(QStringLiteral("settingsNav"));
-        auto *saveNetwork = window.findChild<QPushButton *>(QStringLiteral("saveLocalNetworkSettings"));
+        auto *saveSettings = window.findChild<QPushButton *>(QStringLiteral("saveSettings"));
+        auto *resetDefaults = window.findChild<QPushButton *>(QStringLiteral("resetSettingsDefaults"));
         auto *theme = window.findChild<QComboBox *>(QStringLiteral("workbenchTheme"));
-        QVERIFY(settingsNav && saveNetwork && theme);
+        auto *timeoutEdit = window.findChild<QLineEdit *>(QStringLiteral("localCanTimeout"));
+        auto *result = window.findChild<QLabel *>(QStringLiteral("settingsSaveMessage"));
+        QVERIFY(settingsNav && saveSettings && resetDefaults && theme && timeoutEdit && result);
         settingsNav->click();
         QTRY_VERIFY(theme->isVisible());
-        QVERIFY(saveNetwork->isVisible());
+        QVERIFY(saveSettings->isVisible());
+        QVERIFY(resetDefaults->isVisible());
+        QVERIFY(resetDefaults->isEnabled());
         QVERIFY(hasLabelText(window, QStringLiteral("设置")));
-        QVERIFY(!hasLabelText(window, QStringLiteral("仅保存在本机，不写入控制器。")));
+        QVERIFY(hasLabelText(window, QStringLiteral("常规与通信")));
+        QVERIFY(hasLabelText(window, QStringLiteral("探测器显示")));
+        QVERIFY(hasLabelText(window, QStringLiteral("关于")));
+        QVERIFY(hasLabelText(window, QStringLiteral("0.1.0")));
+        QVERIFY(!hasLabelText(window, QStringLiteral("重启上位机后生效")));
+        QVERIFY(!window.findChild<QPushButton *>(QStringLiteral("saveMaintenanceTargetIp")));
+        QVERIFY(!window.findChild<QPushButton *>(QStringLiteral("saveDetectorUnits")));
+        QVERIFY(!window.findChild<QPushButton *>(QStringLiteral("saveLocalNetworkSettings")));
         for (auto *label : window.findChildren<QLabel *>()) {
             if (label->buddy() == theme)
                 QVERIFY2(qAbs(label->mapTo(&window, label->rect().center()).y()
@@ -543,21 +556,21 @@ private slots:
                              .arg(theme->mapTo(&window, theme->rect().center()).y())));
         }
 
-        saveNetwork->click();
-        QCOMPARE(ConfigManager::savedNetworkSettings().canTimeoutSec,19);
-
-        // Theme combo uses the settings page choices and persists selection.
+        // Theme combo previews without persisting until Save is clicked.
         QCOMPARE(theme->count(), 3);
         QCOMPARE(theme->itemText(0), QStringLiteral("浅色"));
         QCOMPARE(theme->itemText(1), QStringLiteral("深色"));
         QCOMPARE(theme->itemText(2), QStringLiteral("跟随系统"));
         QCOMPARE(theme->currentIndex(), 0);
         theme->setCurrentIndex(1);
+        QCOMPARE(LocalPreferences::themeChoice(), 0);
+        timeoutEdit->setText(QStringLiteral("7"));
+        saveSettings->click();
         QTRY_COMPARE(LocalPreferences::themeChoice(), 1);
-        theme->setCurrentIndex(0);
-        QTRY_COMPARE(LocalPreferences::themeChoice(), 0);
+        QCOMPARE(ConfigManager::savedNetworkSettings().canTimeoutSec, 7);
+        QVERIFY(result->isVisible() && result->text().contains(QStringLiteral("已保存，所有设置已生效")));
 
-        // Detector unit combos toggle custom labels and save through the UI.
+        // Detector unit combos toggle custom labels and save through the unified Save button.
         namespace Readout = DetectorReadoutStyle;
         const std::array<QString, 3> ids{QStringLiteral("Temperature"), QStringLiteral("Smoke"),
                                          QStringLiteral("Co")};
@@ -580,19 +593,29 @@ private slots:
         }
         auto *tempCombo = window.findChild<QComboBox *>(QStringLiteral("detectorUnitChoiceTemperature"));
         auto *tempCustom = window.findChild<QLineEdit *>(QStringLiteral("detectorUnitCustomTemperature"));
-        auto *saveUnits = window.findChild<QPushButton *>(QStringLiteral("saveDetectorUnits"));
-        QVERIFY(tempCombo && tempCustom && saveUnits);
+        QVERIFY(tempCombo && tempCustom);
         QVERIFY(!tempCustom->isVisible());
         tempCombo->setCurrentIndex(tempCombo->count() - 1);
         QVERIFY(tempCustom->isVisible());
         tempCustom->setText(QStringLiteral("测试单位"));
-        saveUnits->click();
-        QTRY_VERIFY(hasLabelText(window, QStringLiteral("已保存。仅标签更新，数值不变")));
+        saveSettings->click();
+        QTRY_VERIFY(result->text().contains(QStringLiteral("已保存，所有设置已生效")));
         const auto savedUnits = Readout::saved();
         QCOMPARE(savedUnits[Readout::Temperature].selection, int(Readout::presets(Readout::Temperature).size()));
         QCOMPARE(savedUnits[Readout::Temperature].custom, QStringLiteral("测试单位"));
-        tempCombo->setCurrentIndex(0);
+
+        // Restore Defaults resets all draft controls and disables itself until edited again.
+        resetDefaults->click();
+        QCOMPARE(theme->currentIndex(), 2);
+        QCOMPARE(timeoutEdit->text(), QStringLiteral("3"));
+        QCOMPARE(tempCombo->currentIndex(), 0);
         QVERIFY(!tempCustom->isVisible());
+        QVERIFY(!resetDefaults->isEnabled());
+        QVERIFY(result->isVisible() && result->text().contains(QStringLiteral("已恢复为默认设置")));
+        saveSettings->click();
+        QTRY_COMPARE(LocalPreferences::themeChoice(), 2);
+        QCOMPARE(ConfigManager::savedNetworkSettings().canTimeoutSec, 3);
+        QCOMPARE(Readout::saved()[Readout::Temperature].selection, 0);
     }
 };
 

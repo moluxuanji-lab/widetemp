@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later. Offline simulation; no equipment I/O. */
 'use strict';
-const PRESETS=[['℃','°C','摄氏度'],['mg/m³','mg/m^3','毫克/立方米','%'],['ppm','百万分之一','%']];
-const CAN_RATES=[100,125,250,500,800,1000];
+const PRESETS=[['℃','摄氏度'],['mg/m³','mg/m^3','毫克/立方米','%'],['ppm','百万分之一','%']];
+const CAN_RATES=[1000,800,500,250,125,100,50,20,10];
 const NETWORK={canTimeoutSec:3};
 const DEFS={schema:'widetemp-device-configuration',version:1,businessEthernetPosition:'A',smokeThreshold:300,temperatureWarning:80,temperatureAlarm:120,detectorMask:0,bmsMask:0,cabinet:1,brightness:7};
 const RANGES={smokeThreshold:[1,520,'烟雾阈值'],temperatureWarning:[1,200,'一级温度阈值'],temperatureAlarm:[1,200,'二级温度阈值'],detectorMask:[0,255,'探测器屏蔽位图'],bmsMask:[0,1,'BMS 屏蔽'],brightness:[0,100,'亮度']};
@@ -67,12 +67,12 @@ const canWritable=()=>canReady()&&!canCfg(S.canSelected).listenOnly;
 const canSource=()=>canReady()?('设备 '+S.canIndex+' · CAN'+S.canSelected):'——';
 const canStatusText=()=>canReady()?(canSource()+' · '+canCfg(S.canSelected).rate+' kbit/s · '+(canCfg(S.canSelected).listenOnly?'只听':'正常')):'请先在 CAN 网关打开通道';
 const S={
- page:'maintenance',maint:'maintenance',canSub:'menu',ht:'local',compact:innerWidth<1008,net:{...pref.net},editUnits:clone(pref.units),target:pref.target,note:{},
+ page:'maintenance',maint:'maintenance',canSub:'menu',ht:'live',compact:innerWidth<1008,editTheme:pref.theme,editCount:pref.count,net:{...pref.net},editUnits:clone(pref.units),target:pref.target,note:{},
  canOpen:false,canIndex:pref.can.index,canRunning:0,canSelected:0,canConfigs:{0:{...pref.can.can0},1:{...pref.can.can1}},canError:'',
  rx:false,rxReady:false,rxStatus:'■ 尚未开始监听',rxTone:'quiet',
  temp:25,cab:1,tx:false,txSim:false,txHigh:false,txStatus:'■ 未开始发送',txDetail:'',
  mb:'off',mbStatus:'未连接',mbTarget:'',detState:'未连接',sessionSample:false,ticks:0,slot:1,metric:0,samples:[],
  files:[],logTarget:'',payload:null,progType:1,progress:0,progressStarted:false,busy:false,transferToken:0,transferLog:'',result:'',uploadError:'',downloads:[],
- history:stored('history',[]),mcu:[],mcuHint:'先在“文件传输”下载 data.log 或 data_0…94.log，再导入。仅读本地原值；无时区、CO 和状态。',filters:{local:[1,0],mcu:[1,0]},sel:{local:-1,mcu:-1},
+ history:stored('history',[]),mcu:[],mcuHint:'导入 MCU 日志（data.log / data_0…94.log）查看各探测器曲线与原值。',filters:{local:[1,0],mcu:[1,0]},sel:{local:-1,mcu:-1},
  cfg:{...DEFS},cfgShown:false,cfgRead:'',cfgBusy:false,cfgStatus:'尚未读取设备',draftStatus:'仅保存在本机，不写入设备。',devices:{},names:new Set()
 };

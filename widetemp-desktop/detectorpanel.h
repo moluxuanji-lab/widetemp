@@ -8,9 +8,7 @@
 #include <QWidget>
 #include <array>
 
-class QComboBox;
 class QLabel;
-class DetectorTrendPlot;
 namespace DetectorCards { class Card; class Grid; }
 
 class DetectorPanel : public QWidget
@@ -33,16 +31,12 @@ private:
         std::array<std::optional<bool>,3> faults{};
     };
     void updateCards(const DetectorTelemetry::Snapshot *snapshot, bool disconnected = false);
-    void updateTrendSelection();
 
     std::array<DetectorCards::Card *, DetectorTelemetry::MaxDetectors> m_cards{};
     std::array<Memory, DetectorTelemetry::MaxDetectors> m_lastKnown{};
     DetectorCards::Grid *m_grid;
     int m_displayCount = 32;
     QLabel *m_state;
-    QComboBox *m_detector;
-    QComboBox *m_field;
-    DetectorTrendPlot *m_trend;
 };
 
 #endif

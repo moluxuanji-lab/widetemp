@@ -287,18 +287,118 @@ public:
     QVector<History::McuRecord> rows;
 };
 
+#if __has_include("detectortelemetry.h")
+class LiveTrendPlot final : public QWidget {
+public:
+    explicit LiveTrendPlot(QWidget *parent) : QWidget(parent)
+    {
+        setObjectName(QStringLiteral("modbusTrendPlot"));
+        setMinimumHeight(220);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    }
+
+    void add(DetectorTelemetry::TrendSample sample)
+    {
+        m_samples.push_back(std::move(sample));
+        if (m_samples.size() > DetectorTelemetry::TrendSampleLimit)
+            m_samples.pop_front();
+        update();
+    }
+
+    void select(int index, DetectorTelemetry::Field field, const QString &fieldLabel)
+    {
+        m_index = index;
+        m_field = field;
+        m_fieldLabel = fieldLabel;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.fillRect(rect(), palette().base());
+        p.setPen(palette().text().color());
+        const auto segments = DetectorTelemetry::splitTrend(m_samples, m_index, m_field);
+        if (segments.empty()) {
+            p.drawText(rect(), Qt::AlignCenter, QObject::tr("暂无所选字段的有效数据"));
+            return;
+        }
+        const QRectF area = rect().adjusted(52, 24, -14, -30);
+        if (area.width() <= 1 || area.height() <= 1)
+            return;
+
+        const auto times = std::minmax_element(m_samples.begin(), m_samples.end(), [](const auto &a, const auto &b) {
+            return a.receivedUtc < b.receivedUtc;
+        });
+        qint64 from = times.first->receivedUtc.toMSecsSinceEpoch();
+        qint64 to = times.second->receivedUtc.toMSecsSinceEpoch();
+        if (from == to) {
+            from -= 500;
+            to += 500;
+        }
+        int low = segments.front().front().value;
+        int high = low;
+        for (const auto &segment : segments)
+            for (const auto &pt : segment) {
+                low = std::min(low, pt.value);
+                high = std::max(high, pt.value);
+            }
+        if (low == high) {
+            --low;
+            ++high;
+        }
+        const auto xy = [&](const DetectorTelemetry::TrendPoint &pt) {
+            return QPointF(area.left() + area.width() * double(pt.receiveMs - from) / double(to - from),
+                           area.bottom() - area.height() * double(pt.value - low) / double(high - low));
+        };
+        p.drawText(QPointF(area.left(), 16), QObject::tr("探测器 %1 · %2").arg(m_index + 1).arg(m_fieldLabel));
+        p.drawText(QRectF(0, area.top(), area.left() - 6, 16),
+                   Qt::AlignRight, QString::number(high));
+        p.drawText(QRectF(0, area.bottom() - 16, area.left() - 6, 16),
+                   Qt::AlignRight, QString::number(low));
+        p.drawText(QRectF(area.left(), area.bottom() + 4, area.width(), 18),
+                   Qt::AlignLeft, QDateTime::fromMSecsSinceEpoch(from).time().toString(QStringLiteral("HH:mm:ss")));
+        p.drawText(QRectF(area.left(), area.bottom() + 4, area.width(), 18),
+                   Qt::AlignRight, QDateTime::fromMSecsSinceEpoch(to).time().toString(QStringLiteral("HH:mm:ss")));
+        p.setPen(palette().mid().color());
+        p.drawRect(area);
+        p.setClipRect(area.adjusted(-2, -2, 2, 2));
+        p.setPen(QPen(palette().highlight().color(), 2));
+        for (const auto &segment : segments) {
+            if (segment.size() == 1) {
+                p.drawEllipse(xy(segment.front()), 2, 2);
+                continue;
+            }
+            QPainterPath path(xy(segment.front()));
+            for (size_t i = 1; i < segment.size(); ++i)
+                path.lineTo(xy(segment[i]));
+            p.drawPath(path);
+        }
+    }
+
+private:
+    std::deque<DetectorTelemetry::TrendSample> m_samples;
+    int m_index = 0;
+    DetectorTelemetry::Field m_field = DetectorTelemetry::Field::Temperature;
+    QString m_fieldLabel;
+};
+#endif
+
 namespace {
 class HistoryPlot final : public QWidget {
 public:
     explicit HistoryPlot(QWidget *parent) : QWidget(parent)
     {
-        setMinimumHeight(160);
+        setMinimumHeight(175);
     }
 
-    void redraw(History::PlotSeries series, const QString &fieldLabel, bool utc)
+    void redraw(History::PlotSeries series, const QString &fieldLabel, const QString &detectorLabel, bool utc)
     {
         m_series = std::move(series);
         m_fieldLabel = fieldLabel;
+        m_detectorLabel = detectorLabel;
         m_utc = utc;
         update();
     }
@@ -351,8 +451,11 @@ protected:
                 : QDateTime::fromMSecsSinceEpoch(epoch, QTimeZone::utc());
             return dt.toString(QStringLiteral("MM-dd HH:mm:ss"));
         };
-        p.drawText(QPointF(area.left(), 16), QObject::tr("%1 · %2").arg(
-            m_fieldLabel, m_utc ? QObject::tr("本地时间") : QObject::tr("MCU 时间（无时区）")));
+        const QString timeKind = m_utc ? QObject::tr("本地时间") : QObject::tr("MCU 时间");
+        const QString caption = m_detectorLabel.isEmpty()
+            ? QObject::tr("%1 · %2").arg(m_fieldLabel, timeKind)
+            : QObject::tr("%1 · %2 · %3").arg(m_detectorLabel, m_fieldLabel, timeKind);
+        p.drawText(QPointF(area.left(), 16), caption);
         p.drawText(QRectF(0, area.top(), 60, 17), Qt::AlignRight, QString::number(high, 'g', 6));
         p.drawText(QRectF(0, area.bottom() - 17, 60, 17), Qt::AlignRight, QString::number(low, 'g', 6));
         p.drawText(QRectF(area.left(), area.bottom() + 4, area.width(), 20), Qt::AlignLeft, timeLabel(begin));
@@ -376,10 +479,11 @@ protected:
 private:
     History::PlotSeries m_series;
     QString m_fieldLabel;
+    QString m_detectorLabel;
     bool m_utc = true;
 };
 
-void addPlot(QWidget *page, QVBoxLayout *layout, HistoryLocalTable *local, HistoryMcuTable *mcu)
+QComboBox *addPlot(QWidget *page, QVBoxLayout *layout, HistoryLocalTable *local, HistoryMcuTable *mcu)
 {
     auto controls = new QHBoxLayout;
     auto detector = new QComboBox(page);
@@ -399,24 +503,27 @@ void addPlot(QWidget *page, QVBoxLayout *layout, HistoryLocalTable *local, Histo
         add(QObject::tr("CO (ppm)"), History::PlotField::Co);
     else
         add(QObject::tr("BMS 温度原值"), History::PlotField::BmsTemperature);
-    controls->addWidget(new QLabel(QObject::tr("历史曲线"), page));
+    controls->addWidget(new QLabel(QObject::tr("探测器"), page));
     controls->addWidget(detector);
+    controls->addWidget(new QLabel(QObject::tr("指标"), page));
     controls->addWidget(field);
     controls->addStretch();
     layout->addLayout(controls);
     layout->addWidget(plot);
     const auto redraw = [=] {
         const auto selected = static_cast<History::PlotField>(field->currentData().toInt());
-        detector->setEnabled(selected != History::PlotField::BmsTemperature);
+        const bool isBms = selected == History::PlotField::BmsTemperature;
+        detector->setEnabled(!isBms);
         auto points = local ? History::plotLocal(local->rows, detector->currentData().toInt(), selected)
                             : History::plotMcu(mcu->rows, detector->currentData().toInt(), selected);
-        plot->redraw(std::move(points), field->currentText(), local != nullptr);
+        plot->redraw(std::move(points), field->currentText(), isBms ? QString() : detector->currentText(), local != nullptr);
     };
     QObject::connect(detector, QOverload<int>::of(&QComboBox::currentIndexChanged), plot, redraw);
     QObject::connect(field, QOverload<int>::of(&QComboBox::currentIndexChanged), plot, redraw);
     const QAbstractItemModel *model = local ? static_cast<QAbstractItemModel *>(local) : mcu;
     QObject::connect(model, &QAbstractItemModel::modelReset, plot, redraw);
     redraw();
+    return field;
 }
 
 QTableView *tableFor(QWidget *page, QAbstractItemModel *model)
@@ -455,19 +562,66 @@ HistoryWidget::HistoryWidget(QWidget *parent, const QString &databasePath)
       m_mcuHint(new QLabel(this)),
       m_refreshTimer(new QTimer(this)),
       m_cleanupTimer(new QTimer(this)),
-      m_clearButton(new QPushButton(tr("清空本机历史"), this)),
+      m_clearButton(new QPushButton(tr("清空历史"), this)),
       m_cleanupHint(new QLabel(this))
 {
     auto tabs = new QTabWidget(this);
     auto outer = new QVBoxLayout(this);
     outer->setContentsMargins(24,20,24,24);
-    outer->addWidget(FluentUI::title(tr("历史记录"),"page",this));
+    outer->addWidget(FluentUI::title(tr("数据曲线"),"page",this));
     outer->addWidget(tabs);
 
+    auto live = new QWidget(tabs);
+    live->setObjectName(QStringLiteral("historyLiveTab"));
+    auto liveLayout = new QVBoxLayout(live);
+    auto liveControls = new QHBoxLayout;
+    m_liveDetector = new QComboBox(live);
+    m_liveDetector->setObjectName(QStringLiteral("modbusTrendDetector"));
+    m_liveDetector->setAccessibleName(tr("曲线探测器"));
+    for (int i = 0; i < History::DetectorCount; ++i)
+        m_liveDetector->addItem(tr("探测器 %1").arg(i + 1), i);
+    m_liveField = new QComboBox(live);
+    m_liveField->setObjectName(QStringLiteral("modbusTrendField"));
+    m_liveField->setAccessibleName(tr("曲线指标"));
+#if __has_include("detectortelemetry.h")
+    m_liveField->addItem(tr("温度（℃）"), int(DetectorTelemetry::Field::Temperature));
+    m_liveField->addItem(tr("烟雾（mg/m³）"), int(DetectorTelemetry::Field::Smoke));
+    m_liveField->addItem(tr("CO（ppm）"), int(DetectorTelemetry::Field::Co));
+    m_liveField->addItem(tr("自报故障位码"), int(DetectorTelemetry::Field::Fault));
+#endif
+    auto *liveDetectorLabel = new QLabel(tr("探测器"), live);
+    liveDetectorLabel->setBuddy(m_liveDetector);
+    auto *liveFieldLabel = new QLabel(tr("指标"), live);
+    liveFieldLabel->setBuddy(m_liveField);
+    auto *axisNote = FluentUI::title(tr("横轴：PC 接收时刻"), "bodyQuiet", live);
+    liveControls->addWidget(liveDetectorLabel);
+    liveControls->addWidget(m_liveDetector);
+    liveControls->addWidget(liveFieldLabel);
+    liveControls->addWidget(m_liveField);
+    liveControls->addStretch();
+    liveControls->addWidget(axisNote);
+    liveLayout->addLayout(liveControls);
+#if __has_include("detectortelemetry.h")
+    m_livePlot = new LiveTrendPlot(live);
+    liveLayout->addWidget(m_livePlot, 1);
+    connect(m_liveDetector, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, [this] { updateLiveTrendSelection(); });
+    connect(m_liveField, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, [this] { updateLiveTrendSelection(); });
+#else
+    auto *placeholder = new QLabel(tr("暂无所选字段的有效数据"), live);
+    placeholder->setAlignment(Qt::AlignCenter);
+    liveLayout->addWidget(placeholder, 1);
+#endif
+    tabs->addTab(live, tr("实时曲线"));
+
     auto local = new QWidget(tabs);
+    local->setObjectName(QStringLiteral("historyLocalTab"));
     auto localLayout = new QVBoxLayout(local);
-    auto exportLocalButton = new QPushButton(tr("导出本机历史 CSV…"), local);
-    auto refreshButton = new QPushButton(tr("刷新本机历史"), local);
+    auto exportLocalButton = new QPushButton(tr("导出 CSV…"), local);
+    exportLocalButton->setObjectName(QStringLiteral("exportLocalHistory"));
+    auto refreshButton = new QPushButton(tr("刷新"), local);
+    refreshButton->setObjectName(QStringLiteral("refreshLocalHistory"));
     auto localActions = new QHBoxLayout;
     localActions->addWidget(refreshButton);
     localActions->addWidget(exportLocalButton);
@@ -475,10 +629,6 @@ HistoryWidget::HistoryWidget(QWidget *parent, const QString &databasePath)
     m_clearButton->setObjectName(QStringLiteral("clearLocalHistory"));
     m_clearButton->setAutoDefault(false);
     localActions->addWidget(m_clearButton);
-    auto policy = new QLabel(tr("保留 %1 天，到期自动分批清理。长期保存请提前导出 CSV。")
-                             .arg(History::RetentionDays), local);
-    policy->setWordWrap(true);
-    localLayout->addWidget(policy);
     localLayout->addWidget(m_localHint);
     localLayout->addLayout(localActions);
     m_cleanupHint->setObjectName(QStringLiteral("localCleanupStatus"));
@@ -486,7 +636,7 @@ HistoryWidget::HistoryWidget(QWidget *parent, const QString &databasePath)
     m_cleanupHint->setTextFormat(Qt::PlainText);
     m_cleanupHint->hide();
     localLayout->addWidget(m_cleanupHint);
-    addPlot(local, localLayout, m_localTable, nullptr);
+    m_localField = addPlot(local, localLayout, m_localTable, nullptr);
     m_localView = tableFor(local, m_localTable);
     auto *localHeader = m_localView->horizontalHeader();
     localHeader->setMinimumSectionSize(56);
@@ -498,9 +648,12 @@ HistoryWidget::HistoryWidget(QWidget *parent, const QString &databasePath)
     tabs->addTab(local, tr("本机历史"));
 
     auto mcu = new QWidget(tabs);
+    mcu->setObjectName(QStringLiteral("historyMcuTab"));
     auto mcuLayout = new QVBoxLayout(mcu);
-    auto openButton = new QPushButton(tr("导入已下载的 MCU 日志…"), mcu);
-    auto exportMcuButton = new QPushButton(tr("导出当前 MCU 日志 CSV…"), mcu);
+    auto openButton = new QPushButton(tr("导入日志…"), mcu);
+    openButton->setObjectName(QStringLiteral("importMcuLogs"));
+    auto exportMcuButton = new QPushButton(tr("导出 CSV…"), mcu);
+    exportMcuButton->setObjectName(QStringLiteral("exportMcuLogs"));
     exportMcuButton->setEnabled(false);
     auto mcuActions = new QHBoxLayout;
     mcuActions->addWidget(openButton);
@@ -516,8 +669,8 @@ HistoryWidget::HistoryWidget(QWidget *parent, const QString &databasePath)
         hint->setWordWrap(true);
         hint->setTextFormat(Qt::PlainText);
     }
-    m_mcuHint->setText(tr("先在“文件传输”下载 data.log 或 data_0…94.log，再导入。"
-                          "仅读本地原值；无时区、CO 和状态。"));
+    m_mcuHint->setText(tr("导入 MCU 日志（data.log / data_0…94.log）查看各探测器曲线与原值。"));
+    setReadoutUnits(DetectorReadoutStyle::saved());
     const auto path = databasePath.isEmpty()
         ? History::localHistoryPath(QCoreApplication::applicationDirPath()) : databasePath;
     m_localHint->setToolTip(QDir::toNativeSeparators(path));
@@ -681,6 +834,54 @@ bool HistoryWidget::appendLocalSample(const History::LocalSample &sample)
     return enqueueBatch({sample});
 }
 
+void HistoryWidget::setReadoutUnits(const DetectorReadoutStyle::Units &units)
+{
+    namespace Style = DetectorReadoutStyle;
+    const std::array<QString, Style::Count> names{tr("温度"), tr("烟雾"), tr("CO")};
+    if (m_liveField) {
+#if __has_include("detectortelemetry.h")
+        static const std::array<DetectorTelemetry::Field, Style::Count> liveFields{
+            DetectorTelemetry::Field::Temperature,
+            DetectorTelemetry::Field::Smoke,
+            DetectorTelemetry::Field::Co
+        };
+        for (int i = 0; i < Style::Count; ++i) {
+            const auto metric = static_cast<Style::Metric>(i);
+            const int idx = m_liveField->findData(int(liveFields[static_cast<size_t>(i)]));
+            if (idx >= 0)
+                m_liveField->setItemText(idx, tr("%1（%2）").arg(names[static_cast<size_t>(i)],
+                                                                 Style::label(metric, units[static_cast<size_t>(i)])));
+        }
+#endif
+    }
+    if (m_localField) {
+        static const std::array<History::PlotField, Style::Count> localFields{
+            History::PlotField::Temperature,
+            History::PlotField::Smoke,
+            History::PlotField::Co
+        };
+        for (int i = 0; i < Style::Count; ++i) {
+            const auto metric = static_cast<Style::Metric>(i);
+            const int idx = m_localField->findData(int(localFields[static_cast<size_t>(i)]));
+            if (idx >= 0)
+                m_localField->setItemText(idx, tr("%1 (%2)").arg(names[static_cast<size_t>(i)],
+                                                                 Style::label(metric, units[static_cast<size_t>(i)])));
+        }
+    }
+    updateLiveTrendSelection();
+}
+
+void HistoryWidget::updateLiveTrendSelection()
+{
+#if __has_include("detectortelemetry.h")
+    if (!m_livePlot || !m_liveDetector || !m_liveField)
+        return;
+    m_livePlot->select(m_liveDetector->currentData().toInt(),
+                       static_cast<DetectorTelemetry::Field>(m_liveField->currentData().toInt()),
+                       m_liveField->currentText());
+#endif
+}
+
 #if __has_include("detectortelemetry.h")
 void HistoryWidget::recordDetectorSnapshot(const DetectorTelemetry::Snapshot &snapshot)
 {
@@ -689,6 +890,8 @@ void HistoryWidget::recordDetectorSnapshot(const DetectorTelemetry::Snapshot &sn
     if (!snapshot.receivedUtc.isValid() || snapshot.detectorCount < 1 ||
         snapshot.detectorCount > DetectorTelemetry::MaxDetectors)
         return;
+    if (m_livePlot)
+        m_livePlot->add({snapshot.receivedUtc, snapshot});
     QVector<History::LocalSample> batch;
     batch.reserve(snapshot.detectorCount);
     for (int i = 0; i < snapshot.detectorCount; ++i) {
@@ -718,6 +921,8 @@ void HistoryWidget::recordDetectorGap(const QDateTime &atUtc)
 {
     if (!atUtc.isValid())
         return;
+    if (m_livePlot)
+        m_livePlot->add({atUtc, std::nullopt});
     // Keep the first interruption time and avoid queueing a second marker for
     // the same pending stream transition.
     if (m_pendingGapEvents > 0 || m_deferredDetectorGap)
@@ -799,14 +1004,11 @@ bool HistoryWidget::refreshLocal()
         if (topIndex.isValid()) m_localView->scrollTo(topIndex, QAbstractItemView::PositionAtTop);
     }
     if (!m_appendError) {
-        const QString sampleHint = m_gotLocalSample
-            ? tr("仅记录通过校验的数据，缺测留空。")
-            : (m_localTable->rows.isEmpty()
-                ? tr("暂无有效样本；不记录旧 UDP 或运行时间。")
-                : tr("本次会话暂无新样本；不记录旧 UDP 或运行时间。"));
-        m_localHint->setText(sampleHint +
-            tr(" 显示最近 %1 行（当前 %2 行）；CSV 导出全部记录。")
-                .arg(History::LatestLocalRows).arg(m_localTable->rows.size()));
+        m_localHint->setText(m_localTable->rows.isEmpty()
+            ? tr("暂无记录 · 自动保留 %1 天，最多显示 %2 行，导出含全部")
+                  .arg(History::RetentionDays).arg(History::LatestLocalRows)
+            : tr("显示最近 %1 行（上限 %2 行 · 自动保留 %3 天 · 导出含全部）")
+                  .arg(m_localTable->rows.size()).arg(History::LatestLocalRows).arg(History::RetentionDays));
     }
     return true;
 }
@@ -946,16 +1148,16 @@ void HistoryWidget::importMcuFiles()
         m_mcuHint->setText(tr("本次导入未应用：%1").arg(imported.fatalError));
         return;
     }
-    const auto summary = tr("读入 %1 行，跳过无法解析的 %2 行。")
+    const auto summary = tr("已导入 %1 行（跳过 %2 行）")
         .arg(imported.records.size()).arg(imported.rejectedLines);
     const auto skipped = imported.fileErrors.isEmpty()
-        ? QString() : tr(" 未读入文件：%1。").arg(imported.fileErrors.join(QStringLiteral("，")));
+        ? QString() : tr(" · 未读入：%1").arg(imported.fileErrors.join(QStringLiteral("，")));
     if (imported.records.isEmpty()) {
-        m_mcuHint->setText(tr("本次未找到完整记录，未保留上次结果。") + summary + skipped);
+        m_mcuHint->setText(tr("未找到有效记录（跳过 %1 行）").arg(imported.rejectedLines) + skipped);
         return;
     }
     m_mcuTable->replace(std::move(imported.records));
-    m_mcuHint->setText(summary + skipped + tr(" 时间沿用 MCU 写入值，无时区、CO 或状态记录。"));
+    m_mcuHint->setText(summary + skipped);
 }
 
 void HistoryWidget::exportLocal()

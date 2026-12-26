@@ -14,6 +14,7 @@ public:
 signals:
     void signalCanListenError(const QString &reason);
     void signalCanRouteChanged();
+    void signalCanStopped();
 private:
     bool monitoring=false;
 };

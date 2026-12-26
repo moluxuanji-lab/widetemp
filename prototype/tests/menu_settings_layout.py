@@ -54,7 +54,7 @@ def run(screens=None):
                 C('enter-transfer');C('maint-back');expect(L('enter-transfer')).to_be_focused()
                 C('nav-settings')
                 check(m.evaluate('e=>e.scrollWidth-e.clientWidth<=2'),('settings',width))
-                L('save-net').scroll_into_view_if_needed()
+                L('save-settings').scroll_into_view_if_needed()
                 check(m.evaluate('e=>e.scrollTop>0'),('vertical scroll',width))
                 r=L('net-canTimeoutSec').bounding_box()
                 check(r['x']+r['width']<=width,('setting field',width,r))

@@ -1,10 +1,12 @@
 #pragma once
 
+#include "detectorreadoutstyle.h"
 #include "historydata.h"
 namespace DetectorTelemetry { struct Snapshot; }
 #include <QWidget>
 #include <memory>
 
+class QComboBox;
 class QLabel;
 class QTableView;
 class QThread;
@@ -13,6 +15,7 @@ class QPushButton;
 class HistoryLocalTable;
 class HistoryMcuTable;
 class HistoryWriterWorker;
+class LiveTrendPlot;
 
 class HistoryWidget final : public QWidget
 {
@@ -25,6 +28,7 @@ public:
     bool appendLocalSample(const History::LocalSample &sample);
     void recordDetectorSnapshot(const DetectorTelemetry::Snapshot &snapshot);
     void recordDetectorGap(const QDateTime &atUtc);
+    void setReadoutUnits(const DetectorReadoutStyle::Units &units);
     bool flushPendingWrites(int timeoutMs = 5000);
 
 private:
@@ -39,10 +43,15 @@ private:
     void importMcuFiles();
     void exportLocal();
     void exportMcu();
+    void updateLiveTrendSelection();
 
     HistoryLocalTable *m_localTable;
     QTableView *m_localView = nullptr;
     HistoryMcuTable *m_mcuTable;
+    QComboBox *m_liveDetector = nullptr;
+    QComboBox *m_liveField = nullptr;
+    LiveTrendPlot *m_livePlot = nullptr;
+    QComboBox *m_localField = nullptr;
     QLabel *m_localHint;
     QLabel *m_mcuHint;
     QTimer *m_refreshTimer;

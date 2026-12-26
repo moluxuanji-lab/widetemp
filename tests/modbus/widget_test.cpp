@@ -403,8 +403,9 @@ private slots:
         ModbusUptimeWidget widget(nullptr, QHostAddress::LocalHost, server.serverPort());
         widget.resize(820, 680);
         widget.show(); // CTest sets QT_QPA_PLATFORM=offscreen.
-        auto *detector = widget.findChild<QComboBox *>("modbusTrendDetector");
-        auto *field = widget.findChild<QComboBox *>("modbusTrendField");
+        // Live trend curve has moved to HistoryWidget ("数据曲线 -> 实时曲线").
+        QVERIFY(!widget.findChild<QComboBox *>("modbusTrendDetector"));
+        QVERIFY(!widget.findChild<QComboBox *>("modbusTrendField"));
         auto *start = widget.findChild<QPushButton *>("modbusUptimeConnect");
         auto text = [&](const char *name) { return widget.findChild<QLabel *>(name)->text(); };
         QSignalSpy snapshots(&widget, &ModbusUptimeWidget::detectorSnapshotReceived);
@@ -454,9 +455,6 @@ private slots:
         labels[Style::Smoke]={3,QString{}};
         labels[Style::Co]={3,QStringLiteral("本地标记")};
         widget.setReadoutUnits(labels);
-        QVERIFY(field->itemText(field->findData(int(Field::Temperature))).contains(QStringLiteral("摄氏度")));
-        QVERIFY(field->itemText(field->findData(int(Field::Smoke))).contains(QStringLiteral("%")));
-        QVERIFY(field->itemText(field->findData(int(Field::Co))).contains(QStringLiteral("本地标记")));
         QCOMPARE(text("detector1Temperature"),QStringLiteral("-15.0"));
         QCOMPARE(text("detector1Smoke"),QStringLiteral("0.0"));
         QCOMPARE(text("detector1Co"),QStringLiteral("200.0"));
@@ -484,10 +482,6 @@ private slots:
 
         widget.setDisplayCount(2);
         QVERIFY(widget.findChild<QWidget *>("detectorCard4")->isHidden());
-        detector->setCurrentIndex(3);
-        field->setCurrentIndex(3);
-        QCOMPARE(detector->currentData().toInt(), 3);
-        QCOMPARE(field->currentData().toInt(), int(Field::Fault));
         ModbusUptimeWidget reopened;
         QCOMPARE(reopened.displayCount(), 2);
 

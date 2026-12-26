@@ -81,6 +81,8 @@ private slots:
     void sysAlarmConfirmedAndPrecedence();
     void usbLifecycle();
     void routeSwitchStopsMonitoringWithoutError();
+    void userStopAndCloseStopMonitoringWithoutError();
+    void canTimeoutAppliesImmediately();
 };
 
 void CanMonitorTest::canRotationAtMinimumTimeout()
@@ -641,6 +643,95 @@ void CanMonitorTest::routeSwitchStopsMonitoringWithoutError()
     QCOMPARE(labelTone(page, "label_status"), QStringLiteral("danger"));
     QTRY_VERIFY(!bus->busy());
     QVERIFY(!bus->ready());
+}
+
+void CanMonitorTest::userStopAndCloseStopMonitoringWithoutError()
+{
+    auto driver = std::make_unique<FakeDriver>();
+    auto *fake = driver.get();
+    MainController controller(nullptr, std::move(driver));
+    auto *bus = controller.bus;
+    canreceiverwidget page(controller);
+    auto *start = page.findChild<QPushButton *>("pushButton_startMonitor");
+    QVERIFY(start);
+
+    QSignalSpy errors(&controller, &MainController::signalCanListenError);
+    QSignalSpy routeChanges(&controller, &MainController::signalCanRouteChanged);
+    QSignalSpy userStops(&controller, &MainController::signalCanStopped);
+
+    // 1. User stops the sole running routed channel (CAN0).
+    bus->openDevice(0);
+    QTRY_VERIFY(bus->deviceOpen());
+    bus->openChannel({0, 250, true});
+    QTRY_VERIFY(bus->ready());
+    start->click();
+    QCOMPARE(start->text(), QStringLiteral("停止监听"));
+    bus->stopChannels(1);
+    QTRY_VERIFY(!bus->busy());
+    QCOMPARE(errors.count(), 0);
+    QCOMPARE(routeChanges.count(), 0);
+    QCOMPARE(userStops.count(), 1);
+    QCOMPARE(start->text(), QStringLiteral("开始监听"));
+    QCOMPARE(labelTone(page, "label_status"), QStringLiteral("muted"));
+    QVERIFY(labelText(page, "label_status").contains(QStringLiteral("通道已停止")));
+
+    // 2. User closes device while monitoring.
+    bus->openChannel({0, 250, true});
+    QTRY_VERIFY(bus->ready());
+    start->click();
+    bus->close();
+    QTRY_VERIFY(!bus->busy());
+    QCOMPARE(errors.count(), 0);
+    QCOMPARE(userStops.count(), 2);
+    QCOMPARE(start->text(), QStringLiteral("开始监听"));
+    QCOMPARE(labelTone(page, "label_status"), QStringLiteral("muted"));
+
+    // 3. Dual channel running, user stops the routed channel (CAN0 -> route moves to CAN1).
+    bus->openDevice(0);
+    QTRY_VERIFY(bus->deviceOpen());
+    bus->startAll({0, 250, true});
+    QTRY_COMPARE(bus->runningMask(), 3);
+    start->click();
+    QCOMPARE(bus->selected(), 0);
+    bus->stopChannels(1);
+    QTRY_VERIFY(!bus->busy());
+    QCOMPARE(bus->selected(), 1);
+    QCOMPARE(errors.count(), 0);
+    QCOMPARE(userStops.count(), 3);
+    QCOMPARE(labelTone(page, "label_status"), QStringLiteral("muted"));
+
+    // 4. Real hardware disconnect still reports a red danger error.
+    start->click();
+    fake->disconnected = true;
+    QTRY_COMPARE(errors.count(), 1);
+    QCOMPARE(labelTone(page, "label_status"), QStringLiteral("danger"));
+    QTRY_VERIFY(!bus->busy());
+    QVERIFY(!bus->ready());
+}
+
+void CanMonitorTest::canTimeoutAppliesImmediately()
+{
+    ControlledReceiver rx;
+    rx.setCanTimeoutSec(10);
+    QCOMPARE(rx.canTimeoutSec(), 10);
+    QSignalSpy offline(&rx, &CanReceiver::signalCanOffline);
+
+    CanProbePacket pkt{};
+    pkt.probeIndex = 1;
+    rx.now = 0;
+    rx.updateFromPacket(pkt, QStringLiteral("192.0.2.1"));
+    QCOMPARE(rx.scheduledTimerMs(), 10000);
+
+    // Lowering the timeout updates the active timer immediately without restarting.
+    rx.now = 500;
+    rx.setCanTimeoutSec(1);
+    QCOMPARE(rx.canTimeoutSec(), 1);
+    QCOMPARE(rx.scheduledTimerMs(), 500);
+    QCOMPARE(offline.count(), 0);
+
+    rx.now = 1000;
+    rx.setCanTimeoutSec(1);
+    QCOMPARE(offline.count(), 1);
 }
 
 QTEST_MAIN(CanMonitorTest)

@@ -53,6 +53,21 @@ void CanReceiver::resetSession()
     }
 }
 
+void CanReceiver::setCanTimeoutSec(int seconds)
+{
+    if (seconds < 1 || seconds > ConfigManager::maxTimeoutSec)
+        return;
+    m_canTimeoutSec = seconds;
+    if (m_received) {
+        const quint8 before = m_received;
+        const qint64 now = elapsedMs();
+        expireProbes(now);
+        scheduleExpiry(now);
+        if (m_received && before != m_received)
+            publishSnapshot();
+    }
+}
+
 qint64 CanReceiver::probeLifetimeMs() const
 {
     // BMS sends one of eight probes every 200 ms. Allow one rotation and
