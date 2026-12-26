@@ -30,20 +30,15 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
     outer->addWidget(FluentUI::title(tr("CAN 接收"),"page",this));
     auto *controls=FluentUI::card(tr("运行状态"),this);
     auto *actions=new QBoxLayout(QBoxLayout::LeftToRight);
-    auto *indicators=new QBoxLayout(QBoxLayout::LeftToRight);
-    auto *commands=new QBoxLayout(QBoxLayout::LeftToRight);
-    actions->addLayout(indicators);
-    actions->addLayout(commands);
-    for(auto *w : {static_cast<QWidget *>(ui->label_status),static_cast<QWidget *>(ui->label_CANtoUDP),
-                   static_cast<QWidget *>(ui->pushButton_startMonitor)}) {
-        if (auto *label=qobject_cast<QLabel *>(w)) {
-            label->setMinimumWidth(0);
-            label->setWordWrap(true);
-            indicators->addWidget(label);
-        } else commands->addWidget(w);
-        w->show();
-    }
-    commands->addStretch();
+    actions->setSpacing(12);
+    ui->pushButton_startMonitor->show();
+    ui->label_status->setMinimumSize(0, 0);
+    ui->label_status->setWordWrap(false);
+    ui->label_status->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
+    ui->label_status->show();
+    actions->addWidget(ui->pushButton_startMonitor, 0, Qt::AlignLeft | Qt::AlignVCenter);
+    actions->addWidget(ui->label_status, 0, Qt::AlignLeft | Qt::AlignVCenter);
+    actions->addStretch(1);
     controls->addLayout(actions);
     auto *groups=new QBoxLayout(QBoxLayout::LeftToRight);
     groups->setSpacing(16);
@@ -101,8 +96,6 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
         actions->setDirection(width()>=600 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
         const bool narrow = width()<320;
         const auto flow = narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
-        commands->setDirection(flow);
-        indicators->setDirection(flow);
         for (auto *line : statusRows) {
             line->setDirection(flow);
             line->setSpacing(narrow ? 2 : 12);
@@ -269,9 +262,6 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
     ui->pushButton_startMonitor->setMinimumWidth(100);
     ui->pushButton_startMonitor->setProperty("primary", true);
 
-    StyleHelper::setLabelTextColor(ui->label_status, tr("■ 尚未开始监控"), QStringLiteral("gray"));
-
-    StyleHelper::setLabelTextColor(ui->label_CANtoUDP, tr("■ 等待数据"), QStringLiteral("gray"));
     syncMonitorButtons();
     initCanStatusUi();
 }
@@ -328,8 +318,8 @@ void canreceiverwidget::initCanStatusUi()
             StyleHelper::setLabelTextColor(lbl, "——", QString("gray"));
     }
 
-    StyleHelper::setLabelTextColor(ui->label_CANtoUDP,
-                                   m_monitoring ? tr("■ 等待 CAN 数据") : tr("■ 未监控"),
+    StyleHelper::setLabelTextColor(ui->label_status,
+                                   m_monitoring ? tr("■ 监听中，等待 CAN 数据") : tr("■ 尚未开始监听"),
                                    QStringLiteral("gray"));
 }
 
@@ -453,7 +443,7 @@ void canreceiverwidget::updateUi(const CanMonitorSnapshot &snapshot)
     StyleHelper::setLabelTextColor(ui->lblSourceIP, senderIp, QString("white"));
     if (m_monitoring)
     {
-        StyleHelper::setLabelTextColor(ui->label_CANtoUDP,
+        StyleHelper::setLabelTextColor(ui->label_status,
                                        commonConfirmed ? tr("● 已接收 CAN 数据") : tr("▲ 已接收，公共状态%1").arg(pending),
                                        commonConfirmed ? QStringLiteral("green") : QStringLiteral("orange"));
     }
@@ -466,7 +456,7 @@ void canreceiverwidget::on_pushButton_startMonitor_clicked()
         m_monitoring = false;
         initCanStatusUi();
         syncMonitorButtons();
-        StyleHelper::setLabelTextColor(ui->label_status, tr("■ 已停止监控"), QStringLiteral("gray"));
+        StyleHelper::setLabelTextColor(ui->label_status, tr("■ 已停止监听"), QStringLiteral("gray"));
         return;
     }
 
@@ -475,11 +465,8 @@ void canreceiverwidget::on_pushButton_startMonitor_clicked()
     syncMonitorButtons();
     if (!m_monitoring) {
         StyleHelper::setLabelTextColor(ui->label_status, tr("▲ 监听启动失败，请检查端口后重试"), QStringLiteral("red"));
-        StyleHelper::setLabelTextColor(ui->label_CANtoUDP, tr("■ 未监听"), QStringLiteral("gray"));
         return;
     }
-
-    StyleHelper::setLabelTextColor(ui->label_status, tr("● 监听中"), QStringLiteral("green"));
 }
 
 void canreceiverwidget::onCanListenError(const QString &reason)
@@ -489,5 +476,4 @@ void canreceiverwidget::onCanListenError(const QString &reason)
     initCanStatusUi();
     syncMonitorButtons();
     StyleHelper::setLabelTextColor(ui->label_status, tr("▲ 监听异常，请检查网络和端口再试"), QStringLiteral("red"));
-    StyleHelper::setLabelTextColor(ui->label_CANtoUDP, tr("■ 未监听"), QStringLiteral("gray"));
 }

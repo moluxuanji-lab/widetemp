@@ -244,10 +244,9 @@ void CanMonitorTest::widgetPartialTimeoutAndTones()
     canreceiverwidget page(controller);
 
     // Initial unmonitored state and tones.
-    QCOMPARE(labelText(page, "label_status"), QStringLiteral("■ 尚未开始监控"));
+    QVERIFY(!page.findChild<QLabel *>("label_CANtoUDP"));
+    QCOMPARE(labelText(page, "label_status"), QStringLiteral("■ 尚未开始监听"));
     QCOMPARE(labelTone(page, "label_status"), QStringLiteral("muted"));
-    QCOMPARE(labelText(page, "label_CANtoUDP"), QStringLiteral("■ 未监控"));
-    QCOMPARE(labelTone(page, "label_CANtoUDP"), QStringLiteral("muted"));
     QCOMPARE(labelText(page, "lblSwVersion"), QStringLiteral("——"));
     QCOMPARE(labelTone(page, "lblSwVersion"), QStringLiteral("muted"));
     QCOMPARE(labelText(page, "lblSourceIP"), QStringLiteral("——"));
@@ -273,13 +272,13 @@ void CanMonitorTest::widgetPartialTimeoutAndTones()
     QVERIFY(!page.findChild<QPushButton *>("pushButton_stopMonitor"));
     QCOMPARE(start->text(), QStringLiteral("开始监听"));
     QVERIFY(start->isEnabled());
-    const QSize idleSize = start->size();
+    const QRect idleGeometry = start->geometry();
     start->click();
     QVERIFY(start->isEnabled());
     QCOMPARE(start->text(), QStringLiteral("停止监听"));
-    QCOMPARE(start->size(), idleSize);
-    QCOMPARE(labelText(page, "label_status"), QStringLiteral("● 监听中"));
-    QCOMPARE(labelTone(page, "label_status"), QStringLiteral("ok"));
+    QCOMPARE(start->geometry(), idleGeometry);
+    QCOMPARE(labelText(page, "label_status"), QStringLiteral("■ 监听中，等待 CAN 数据"));
+    QCOMPARE(labelTone(page, "label_status"), QStringLiteral("muted"));
 
     // Partial receipt (1/8) with alarm bit set.
     auto *rx = controller.m_canReceiver;
@@ -299,8 +298,8 @@ void CanMonitorTest::widgetPartialTimeoutAndTones()
     QCOMPARE(labelTone(page, "lblSysAlarmState1"), QStringLiteral("danger"));
     QCOMPARE(labelText(page, "lblAgentLeak"), QStringLiteral("未收齐"));
     QCOMPARE(labelTone(page, "lblAgentLeak"), QStringLiteral("warning"));
-    QCOMPARE(labelText(page, "label_CANtoUDP"), QStringLiteral("▲ 已接收，公共状态未收齐"));
-    QCOMPARE(labelTone(page, "label_CANtoUDP"), QStringLiteral("warning"));
+    QCOMPARE(labelText(page, "label_status"), QStringLiteral("▲ 已接收，公共状态未收齐"));
+    QCOMPARE(labelTone(page, "label_status"), QStringLiteral("warning"));
     for (int i = 2; i <= 8; ++i) {
         QCOMPARE(labelText(page, QStringLiteral("lblProbeOffline_%1").arg(i)), QStringLiteral("未收到"));
         QCOMPARE(labelTone(page, QStringLiteral("lblProbeOffline_%1").arg(i)), QStringLiteral("muted"));
@@ -314,8 +313,8 @@ void CanMonitorTest::widgetPartialTimeoutAndTones()
     QCOMPARE(labelTone(page, "lblSysAlarmState2"), QStringLiteral("danger"));
     QCOMPARE(labelText(page, "lblAgentLeak"), QStringLiteral("待一致"));
     QCOMPARE(labelTone(page, "lblAgentLeak"), QStringLiteral("warning"));
-    QCOMPARE(labelText(page, "label_CANtoUDP"), QStringLiteral("▲ 已接收，公共状态待一致"));
-    QCOMPARE(labelTone(page, "label_CANtoUDP"), QStringLiteral("warning"));
+    QCOMPARE(labelText(page, "label_status"), QStringLiteral("▲ 已接收，公共状态待一致"));
+    QCOMPARE(labelTone(page, "label_status"), QStringLiteral("warning"));
 
     // All 8 agree -> normal confirmed.
     rx->handleCanUdp(frame(1), a);
@@ -323,8 +322,8 @@ void CanMonitorTest::widgetPartialTimeoutAndTones()
     QCOMPARE(labelTone(page, "lblSysAlarmState2"), QStringLiteral("normal"));
     QCOMPARE(labelText(page, "lblTemp_1"), QStringLiteral("0"));
     QCOMPARE(labelText(page, "lblCO_1"), QStringLiteral("0"));
-    QCOMPARE(labelText(page, "label_CANtoUDP"), QStringLiteral("● 已接收 CAN 数据"));
-    QCOMPARE(labelTone(page, "label_CANtoUDP"), QStringLiteral("ok"));
+    QCOMPARE(labelText(page, "label_status"), QStringLiteral("● 已接收 CAN 数据"));
+    QCOMPARE(labelTone(page, "label_status"), QStringLiteral("ok"));
 
     // Single-probe timeout rendering and tones via updateUi with CanMonitorSnapshot.
     CanMonitorSnapshot timeoutSnap;
@@ -347,8 +346,8 @@ void CanMonitorTest::widgetPartialTimeoutAndTones()
         QCOMPARE(labelText(page, QStringLiteral("lblProbeOffline_%1").arg(i)), QStringLiteral("正常"));
         QCOMPARE(labelTone(page, QStringLiteral("lblProbeOffline_%1").arg(i)), QStringLiteral("normal"));
     }
-    QCOMPARE(labelText(page, "label_CANtoUDP"), QStringLiteral("▲ 已接收，公共状态未收齐"));
-    QCOMPARE(labelTone(page, "label_CANtoUDP"), QStringLiteral("warning"));
+    QCOMPARE(labelText(page, "label_status"), QStringLiteral("▲ 已接收，公共状态未收齐"));
+    QCOMPARE(labelTone(page, "label_status"), QStringLiteral("warning"));
 
     start->click();
     QVERIFY(start->isEnabled());
@@ -646,18 +645,14 @@ void CanMonitorTest::dualInstanceConflictRetryAndSocketError()
     QCOMPARE(start->text(), QStringLiteral("开始监听"));
     QVERIFY(status->text().contains(QStringLiteral("监听启动失败")));
     QCOMPARE(status->property("tone").toString(), QStringLiteral("danger"));
-    QCOMPARE(labelText(page, "label_CANtoUDP"), QStringLiteral("■ 未监听"));
-    QCOMPARE(labelTone(page, "label_CANtoUDP"), QStringLiteral("muted"));
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     QVERIFY(network->findChildren<QUdpSocket *>().isEmpty());
 
     first.stopCanMonitoring();
     start->click();
     QVERIFY(network->isListeningCan());
-    QCOMPARE(status->text(), QStringLiteral("● 监听中"));
-    QCOMPARE(labelTone(page, "label_status"), QStringLiteral("ok"));
-    QCOMPARE(labelText(page, "label_CANtoUDP"), QStringLiteral("■ 等待 CAN 数据"));
-    QCOMPARE(labelTone(page, "label_CANtoUDP"), QStringLiteral("muted"));
+    QCOMPARE(status->text(), QStringLiteral("■ 监听中，等待 CAN 数据"));
+    QCOMPARE(labelTone(page, "label_status"), QStringLiteral("muted"));
 
     QUdpSocket sender;
     QVERIFY(sender.bind(QHostAddress::LocalHost, 0));
@@ -681,8 +676,6 @@ void CanMonitorTest::dualInstanceConflictRetryAndSocketError()
     QCOMPARE(start->text(), QStringLiteral("开始监听"));
     QVERIFY(status->text().contains(QStringLiteral("监听异常")));
     QCOMPARE(labelTone(page, "label_status"), QStringLiteral("danger"));
-    QCOMPARE(labelText(page, "label_CANtoUDP"), QStringLiteral("■ 未监听"));
-    QCOMPARE(labelTone(page, "label_CANtoUDP"), QStringLiteral("muted"));
     QCOMPARE(labelText(page, "lblTemp_1"), QStringLiteral("——"));
     QCOMPARE(labelText(page, "lblSourceIP"), QStringLiteral("——"));
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
@@ -695,7 +688,8 @@ void CanMonitorTest::dualInstanceConflictRetryAndSocketError()
     QCOMPARE(labelText(page, "lblProbeOffline_1"), QStringLiteral("未收到"));
 
     // Real 1 s link timeout clears session and allows 8-probe recovery.
-    QTRY_COMPARE(labelText(page, "label_CANtoUDP"), QStringLiteral("■ 等待 CAN 数据"));
+    QTRY_COMPARE(labelText(page, "label_status"), QStringLiteral("■ 监听中，等待 CAN 数据"));
+    QCOMPARE(labelTone(page, "label_status"), QStringLiteral("muted"));
     QCOMPARE(labelText(page, "lblSourceIP"), QStringLiteral("——"));
     QCOMPARE(labelText(page, "lblTemp_2"), QStringLiteral("——"));
     QCOMPARE(labelText(page, "label_lifesignal"), QStringLiteral("——"));
@@ -705,18 +699,16 @@ void CanMonitorTest::dualInstanceConflictRetryAndSocketError()
     QCOMPARE(labelText(page, "lblProbeOffline_2"), QStringLiteral("未收到"));
     for (int i = 1; i <= 8; ++i)
         QCOMPARE(sender.writeDatagram(frame(i), QHostAddress::LocalHost, port), qint64(13));
-    QTRY_COMPARE(labelText(page, "label_CANtoUDP"), QStringLiteral("● 已接收 CAN 数据"));
-    QCOMPARE(labelTone(page, "label_CANtoUDP"), QStringLiteral("ok"));
+    QTRY_COMPARE(labelText(page, "label_status"), QStringLiteral("● 已接收 CAN 数据"));
+    QCOMPARE(labelTone(page, "label_status"), QStringLiteral("ok"));
     QCOMPARE(labelText(page, "lblSysAlarmState1"), QStringLiteral("正常"));
 
     // Complete stop state assertions.
     start->click();
     QVERIFY(!network->isListeningCan());
     QCOMPARE(start->text(), QStringLiteral("开始监听"));
-    QCOMPARE(status->text(), QStringLiteral("■ 已停止监控"));
+    QCOMPARE(status->text(), QStringLiteral("■ 已停止监听"));
     QCOMPARE(labelTone(page, "label_status"), QStringLiteral("muted"));
-    QCOMPARE(labelText(page, "label_CANtoUDP"), QStringLiteral("■ 未监控"));
-    QCOMPARE(labelTone(page, "label_CANtoUDP"), QStringLiteral("muted"));
     QCOMPARE(labelText(page, "lblSourceIP"), QStringLiteral("——"));
     QCOMPARE(labelTone(page, "lblSourceIP"), QStringLiteral("muted"));
     QCOMPARE(labelText(page, "label_lifesignal"), QStringLiteral("——"));

@@ -483,6 +483,7 @@ QLabel[detectorHeading="true"] { background:%2; font-weight:600; padding:5px; }
 QLabel[detectorRow="true"] { padding-left:5px; border-bottom:1px solid %6; }
 QFrame[canStatusRow="true"] { border-bottom:1px solid %6; }
 QLabel#modbusUptimeState,QLabel#modbusDetectorState { background:%2; color:%5; border-radius:5px; padding:4px 8px; }
+QLabel#label_status { padding:4px 8px; }
 QListWidget#primaryNav { background:transparent; border:0; outline:none; }
 QListWidget#primaryNav::item { padding:6px 9px; border:1px solid transparent; border-radius:5px; }
 QListWidget#primaryNav::item:hover { background:%3; }
