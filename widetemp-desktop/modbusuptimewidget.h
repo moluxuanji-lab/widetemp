@@ -9,6 +9,7 @@
 #include "modbusreadtags.h"
 
 class DetectorPanel;
+class DeviceConfigDraftWidget;
 
 #include <QByteArray>
 #include <QHostAddress>
@@ -21,7 +22,7 @@ class DeviceFactoryRestoreButton;
 class QLabel;
 class QPushButton;
 
-class ModbusUptimeWidget : public QWidget
+class ModbusUptimeWidget : public QWidget, private ModbusMonitor
 {
     Q_OBJECT
 
@@ -56,6 +57,18 @@ private:
 
     void invalidateDetectors(const QString &reason, bool disconnected = false);
 
+    bool canConfigure() const override;
+    QTcpSocket *configSocket() override { return &m_socket; }
+    quint16 nextTransaction() override { return ++m_transaction; }
+    void submitConfig(QObject *context, ModbusConfigExchange exchange) override;
+    void finishConfig(bool synchronized) override;
+    void beginConfigIfIdle();
+    void cancelConfig();
+    std::optional<ModbusConfigExchange> m_config;
+    QString m_beforeConfig;
+    QMetaObject::Connection m_configDestroyed;
+    DeviceConfigDraftWidget *m_configPanel = nullptr;
+    bool m_sessionReady = false;
     ModbusSession m_session;
     QTcpSocket m_socket;
     QTimer m_pollTimer;

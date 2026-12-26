@@ -62,12 +62,13 @@ private slots:
         QCoreApplication::processEvents();
         auto *scroll = page.findChild<QScrollArea *>("maintenanceOverviewScroll");
         auto *connection = page.findChild<QWidget *>("maintenanceConnectionCard");
-        auto *versions = page.findChild<QWidget *>("maintenanceVersionsCard");
+        QVERIFY(!page.findChild<QWidget *>("maintenanceVersionsCard"));
+        QVERIFY(!page.findChild<QLabel *>("modbusDesktopVersion"));
         auto *state = page.findChild<QLabel *>("modbusUptimeState");
         auto *uptime = page.findChild<QLabel *>("modbusUptimeValue");
         auto *connectButton = page.findChild<QPushButton *>("modbusUptimeConnect");
         auto *disconnectButton = page.findChild<QPushButton *>("modbusUptimeDisconnect");
-        QVERIFY(scroll && connection && versions && state && uptime);
+        QVERIFY(scroll && connection && state && uptime);
         QVERIFY(connectButton && disconnectButton);
         QVERIFY(!page.findChild<QWidget *>("maintenanceDiagnosticsCard"));
         QVERIFY(!page.findChild<QPushButton *>("modbusDiagnosticsRefresh"));
@@ -109,16 +110,17 @@ private slots:
         QVERIFY(contrast(state->palette().color(QPalette::WindowText),
                          connection->palette().color(QPalette::Base)) >= 4.5);
 
-        const auto versionPos = versions->mapTo(scroll->widget(), QPoint{0, 0});
-        const auto connectionPos = connection->mapTo(scroll->widget(), QPoint{0, 0});
-        if (width >= 896) {
-            QCOMPARE(versionPos.y(), connectionPos.y());
-            QVERIFY(versionPos.x() >= connectionPos.x()+connection->width()+16);
-            QVERIFY(qAbs(2*connection->width()-3*versions->width()) <= 3);
-        } else {
-            QCOMPARE(versionPos.x(), connectionPos.x());
-            QVERIFY(versionPos.y() > connectionPos.y());
-        }
+        auto *app=connection->findChild<QLabel *>("modbusAppVersion");
+        auto *boot=connection->findChild<QLabel *>("modbusBootVersion");
+        auto *config=scroll->findChild<QWidget *>("maintenanceConfigSection");
+        QVERIFY(app && boot && config);
+        QVERIFY(app->isVisible() && boot->isVisible() && config->isVisible());
+        QVERIFY(boot->y()>app->y());
+        if (width>=896)
+            QVERIFY(app->x()>uptime->x());
+        else
+            QVERIFY(app->y()>uptime->y());
+        QVERIFY(config->y()>=connection->geometry().bottom());
 
         connectButton->setFocus(Qt::TabFocusReason); // do not activate controls or open any connection
         QTRY_VERIFY(connectButton->hasFocus());

@@ -1,10 +1,8 @@
 #include "cansenderwidget.h"
 #include "ui_cansenderwidget.h"
 #include "cansender.h"
-#include "configmanager.h"
 #include "dialoghelper.h"
 #include "fluentui.h"
-#include "networkmanager.h"
 #include "stylehelper.h"
 
 #include <QCheckBox>
@@ -13,7 +11,6 @@
 #include <QDebug>
 #include <QFormLayout>
 #include <QHBoxLayout>
-#include <QHostAddress>
 #include <QLabel>
 #include <QPushButton>
 #include <QSignalBlocker>
@@ -71,24 +68,6 @@ cansenderwidget::cansenderwidget(QWidget *parent)
     ui->comboCabinet->setCurrentIndex(0);
     ui->comboCabinet->setMaximumWidth(240);
     FluentUI::addFormRow(form, tr("电池柜编号"), ui->comboCabinet);
-
-    // 发送网卡选择
-    auto *ifaceRow = new QWidget(this);
-    auto *ifaceLayout = new QHBoxLayout(ifaceRow);
-    ifaceLayout->setContentsMargins(0, 0, 0, 0);
-    ifaceLayout->setSpacing(8);
-    m_comboInterface = new QComboBox(ifaceRow);
-    m_comboInterface->setObjectName(QStringLiteral("comboCanTxInterface"));
-    m_comboInterface->setMaximumWidth(260);
-    m_btnRefreshInterfaces = new QPushButton(tr("刷新网卡"), ifaceRow);
-    m_btnRefreshInterfaces->setObjectName(QStringLiteral("btnRefreshCanTxInterfaces"));
-    ifaceLayout->addWidget(m_comboInterface);
-    ifaceLayout->addWidget(m_btnRefreshInterfaces);
-    ifaceLayout->addStretch();
-    auto *ifaceLabel = new QLabel(tr("发送网卡"));
-    ifaceLabel->setBuddy(m_comboInterface);
-    m_comboInterface->setAccessibleName(ifaceLabel->text());
-    FluentUI::addFormRow(form, ifaceLabel, ifaceRow, m_comboInterface);
 
     form->addRow(tr("本机时间"), ui->lblTimePreview);
     config->addLayout(form);
@@ -167,12 +146,6 @@ cansenderwidget::cansenderwidget(QWidget *parent)
         }
     });
 
-    connect(m_btnRefreshInterfaces, &QPushButton::clicked, this, &cansenderwidget::refreshNetworkInterfaces);
-    connect(m_comboInterface, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
-        applySelectedInterface();
-    });
-
-    refreshNetworkInterfaces();
     StyleHelper::setLabelTextColor(ui->lblSendStatus, tr("■ 未开始发送"), QStringLiteral("gray"));
     syncControls();
 }
@@ -185,90 +158,56 @@ cansenderwidget::~cansenderwidget()
 void cansenderwidget::setSender(CanSender *sender)
 {
     m_sender = sender;
-    applySelectedInterface();
-}
-
-void cansenderwidget::refreshNetworkInterfaces()
-{
-    if (!m_comboInterface)
-        return;
-    QString desired = m_comboInterface->currentData().toString();
-    if (m_comboInterface->count() == 0)
-        desired = ConfigManager::savedNetworkSettings().canTxBindAddress;
-
-    const QSignalBlocker blocker(m_comboInterface);
-    m_comboInterface->clear();
-    m_comboInterface->addItem(tr("自动（系统默认路由）"), QString());
-    bool foundDesired = desired.isEmpty();
-    const auto interfaces = NetworkManager::availableIpv4Interfaces();
-    for (const auto &opt : interfaces) {
-        m_comboInterface->addItem(opt.label, opt.address);
-        if (opt.address == desired)
-            foundDesired = true;
-    }
-    if (!desired.isEmpty() && !foundDesired) {
-        m_comboInterface->addItem(tr("%1（当前未检测到）").arg(desired), desired);
-    }
-    const int idx = m_comboInterface->findData(desired);
-    m_comboInterface->setCurrentIndex(idx >= 0 ? idx : 0);
-    applySelectedInterface();
-}
-
-void cansenderwidget::applySelectedInterface()
-{
-    if (!m_sender || !m_comboInterface)
-        return;
-    const QString ip = m_comboInterface->currentData().toString().trimmed();
-    m_sender->setBindAddress(ip.isEmpty() ? QHostAddress() : QHostAddress(ip));
+    auto *bus=sender->bus;
+    const auto refresh=[this,bus] {
+        if (!bus->writable()) {
+            on_btnstopsend_clicked();
+            m_chkEnableSimulation->setChecked(false);
+            m_chkAllowHighTemp->setChecked(false);
+        }
+        m_chkEnableSimulation->setEnabled(bus->writable());
+        ui->lblSendStatus1->setText(bus->ready() ? bus->status() : tr("请先在 CAN 网关打开通道"));
+        syncControls();
+    };
+    connect(bus,&CanBus::changed,this,refresh);
+    connect(bus,&CanBus::transmitted,this,[this](bool ok) {
+        if (!m_sending) { syncControls(); return; }
+        if (!ok) {
+            on_btnstopsend_clicked();
+            StyleHelper::setLabelTextColor(ui->lblSendStatus,tr("▲ 发送失败，已停止"),"red");
+            ui->lblSendStatus1->setText(tr("请检查 CAN 连接与波特率"));
+        } else {
+            ui->lblSendStatus1->setText(pendingText);
+        }
+    });
+    refresh();
 }
 
 void cansenderwidget::syncControls()
 {
-    const bool simEnabled = m_chkEnableSimulation && m_chkEnableSimulation->isChecked();
-    ui->btnStartSend->setEnabled(simEnabled && !m_sending);
+    const bool ready=m_sender && m_sender->bus->writable() && !m_sender->bus->pending();
+    ui->btnStartSend->setEnabled(ready && m_chkEnableSimulation->isChecked() && !m_sending);
     ui->btnstopsend->setEnabled(m_sending);
 }
 
 void cansenderwidget::sendTick()
 {
-    if (!m_sender) {
-        StyleHelper::setLabelTextColor(ui->lblSendStatus, tr("▲ 发送失败：发送器未初始化"), QStringLiteral("red"));
-        ui->lblSendStatus1->setText(tr("本帧未发送"));
-        return;
-    }
+    if (!m_sending || m_sender->bus->pending()) return;
+    bool queued;
     if (m_sendTempFirst) {
-        const quint8 tempC = static_cast<quint8>(ui->spinTemp->value());
-        const quint8 cabinetNo = static_cast<quint8>(ui->comboCabinet->currentData().toInt());
-        if (m_sender->sendTemperature(tempC, cabinetNo)) {
-            StyleHelper::setLabelTextColor(ui->lblSendStatus, tr("● 正在发送"), QStringLiteral("green"));
-            ui->lblSendStatus1->setText(tr("发送温度：%1 ℃，电池柜 %2").arg(tempC).arg(cabinetNo));
-        } else {
-            StyleHelper::setLabelTextColor(
-                ui->lblSendStatus,
-                tr("▲ 发送失败：%1").arg(m_sender->lastError()),
-                QStringLiteral("red"));
-            ui->lblSendStatus1->setText(tr("本帧未发送"));
-        }
+        const auto temp=ui->spinTemp->value();
+        const auto cabinet=ui->comboCabinet->currentData().toInt();
+        pendingText=tr("发送温度：%1 ℃，电池柜 %2").arg(temp).arg(cabinet);
+        queued=m_sender->sendTemperature(temp,cabinet);
     } else {
-        const QDateTime now = QDateTime::currentDateTime();
-        if (m_sender->sendTime(
-                now.date().year(),
-                now.date().month(),
-                now.date().day(),
-                now.time().hour(),
-                now.time().minute(),
-                now.time().second())) {
-            StyleHelper::setLabelTextColor(ui->lblSendStatus, tr("● 正在发送"), QStringLiteral("green"));
-            ui->lblSendStatus1->setText(tr("发送时间：%1").arg(now.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))));
-        } else {
-            StyleHelper::setLabelTextColor(
-                ui->lblSendStatus,
-                tr("▲ 发送失败：%1").arg(m_sender->lastError()),
-                QStringLiteral("red"));
-            ui->lblSendStatus1->setText(tr("本帧未发送"));
-        }
+        const auto now=QDateTime::currentDateTime();
+        const auto date=now.date();
+        const auto time=now.time();
+        pendingText=tr("发送时间：%1").arg(now.toString("yyyy-MM-dd HH:mm:ss"));
+        queued=m_sender->sendTime(date.year(),date.month(),date.day(),time.hour(),time.minute(),time.second());
     }
-    m_sendTempFirst = !m_sendTempFirst;
+    if (!queued) on_btnstopsend_clicked();
+    m_sendTempFirst=!m_sendTempFirst;
 }
 
 void cansenderwidget::on_btnStartSend_clicked()
@@ -286,12 +225,14 @@ void cansenderwidget::on_btnStartSend_clicked()
     if (m_sending)
         return;
 
-    applySelectedInterface();
+    if (!m_sender->bus->writable() || m_sender->bus->pending()) return;
+    m_sendTempFirst=true;
     if (!m_sendTimer) {
         m_sendTimer = new QTimer(this);
         connect(m_sendTimer, &QTimer::timeout, this, &cansenderwidget::sendTick);
     }
     m_sending = true;
+    emit sendingChanged(true);
     m_sendTimer->start(1000);
     StyleHelper::setLabelTextColor(ui->lblSendStatus, tr("● 正在发送"), QStringLiteral("green"));
     syncControls();
@@ -303,7 +244,9 @@ void cansenderwidget::on_btnstopsend_clicked()
         m_sendTimer->stop();
     if (!m_sending)
         return;
+    m_sender->bus->cancelPending();
     m_sending = false;
+    emit sendingChanged(false);
     StyleHelper::setLabelTextColor(ui->lblSendStatus, tr("■ 已停止发送"), QStringLiteral("gray"));
     syncControls();
 }

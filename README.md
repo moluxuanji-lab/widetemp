@@ -21,3 +21,15 @@ git push origin v0.1.0
 | `application.elf` / `bootloader.elf` | 固件调试与符号分析。 |
 | `widetemp-windows-x64.zip` | Windows x64 上位机。完整解压后运行 `Widetemp.exe`。 |
 | `SHA256SUMS.txt` | 发布附件的 SHA-256 校验值。 |
+
+## USB CAN 通信
+
+Windows x64 上位机使用周立功 USBCAN-2E-U。安装设备驱动和 Microsoft Visual C++ 2013 x64 运行库。
+将周立功 x64 SDK 的 `zlgcan.dll` 和完整的 `kerneldlls` 文件夹放在 `Widetemp.exe` 同级目录。
+使用 `tools/release.py` 打包时，可将环境变量 `ZLGCAN_SDK_ROOT` 指向包含这两项的 SDK 目录。
+
+在「CAN 通信 → CAN 网关」选择设备索引并点击「打开设备」。打开成功后显示 CAN0、CAN1。
+点击对应的「启动」，选择波特率和工作模式后确认。全部通道可以统一启动或停止。
+默认波特率为 250 kbit/s。两个通道同时启动时，单选按钮指定收发通道；切换时会停止原通道的监听和仿真发送。
+只听模式禁止发送。停止通道后设备保持打开，关闭设备时自动停止全部通道。
+在「CAN 接收」点击「开始监听」。仅在隔离台架使用「CAN 发送」，切换页面后发送会继续，停止时请点击「停止发送」或关闭设备。

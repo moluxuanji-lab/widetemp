@@ -257,8 +257,8 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
     connect(m_worker, &TftpClientWorker::transferFinished, this, &TftpClientWidget::onTransferFinished);
 
     ui->cmbProgramType->clear();
-    ui->cmbProgramType->addItem(tr("应用程序（校验成功后重启并升级）"), QStringLiteral("download"));
-    ui->cmbProgramType->addItem(tr("出厂备份（仅写 factory 分区，不生效、不重启）"), QStringLiteral("factory"));
+    ui->cmbProgramType->addItem(tr("应用程序"), QStringLiteral("download"));
+    ui->cmbProgramType->addItem(tr("出厂备份"), QStringLiteral("factory"));
     ui->cmbProgramType->setCurrentIndex(0);
     for (int i=0; i<ui->cmbProgramType->count(); ++i)
         ui->cmbProgramType->setItemData(i, ui->cmbProgramType->itemText(i), Qt::ToolTipRole);

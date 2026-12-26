@@ -71,7 +71,7 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
         group->addStretch();
     };
     addGroup(tr("通信信息"),{
-        {tr("来源 IP"),ui->lblSourceIP},
+        {tr("CAN 来源"),ui->lblCanSource},
         {tr("生命信号"),ui->label_lifesignal},
         {tr("软件版本"),ui->lblSwVersion},
     });
@@ -295,7 +295,7 @@ void canreceiverwidget::initCanStatusUi()
     StyleHelper::setLabelTextColor(ui->lblCoSensorFaultCommon, "——", QString("gray"));
     StyleHelper::setLabelTextColor(ui->lblSmokeSensorFaultCommon, "——", QString("gray"));
 
-    StyleHelper::setLabelTextColor(ui->lblSourceIP, "——", QString("gray"));
+    StyleHelper::setLabelTextColor(ui->lblCanSource, "——", QString("gray"));
 
     for (int i = 0; i < 8; ++i) {
         if (auto lbl = findChild<QLabel*>(QString("lblTemp_%1").arg(i+1)))
@@ -326,7 +326,7 @@ void canreceiverwidget::initCanStatusUi()
 void canreceiverwidget::updateUi(const CanMonitorSnapshot &snapshot)
 {
     const CanProbePacket &pkt = snapshot.packet;
-    const QString &senderIp = snapshot.sourceIp;
+    const QString &source = snapshot.source;
     const bool commonConfirmed = snapshot.commonConfirmed;
     const QString pending = snapshot.allReceived() ? tr("待一致") : tr("未收齐");
     auto showCommon = [&](QLabel *label, QString text, QString color, bool isAlarm) {
@@ -439,8 +439,8 @@ void canreceiverwidget::updateUi(const CanMonitorSnapshot &snapshot)
                        pkt.probeSmokeFault[i], "正常", "故障");
     }
 
-    //来源 IP 灰色
-    StyleHelper::setLabelTextColor(ui->lblSourceIP, senderIp, QString("white"));
+    //CAN 来源 灰色
+    StyleHelper::setLabelTextColor(ui->lblCanSource, source, QString("white"));
     if (m_monitoring)
     {
         StyleHelper::setLabelTextColor(ui->label_status,
@@ -464,16 +464,15 @@ void canreceiverwidget::on_pushButton_startMonitor_clicked()
     initCanStatusUi();
     syncMonitorButtons();
     if (!m_monitoring) {
-        StyleHelper::setLabelTextColor(ui->label_status, tr("▲ 监听启动失败，请检查端口后重试"), QStringLiteral("red"));
+        StyleHelper::setLabelTextColor(ui->label_status, tr("▲ 请先在 CAN 网关打开通道"), QStringLiteral("red"));
         return;
     }
 }
 
 void canreceiverwidget::onCanListenError(const QString &reason)
 {
-    Q_UNUSED(reason)
     m_monitoring = false;
     initCanStatusUi();
     syncMonitorButtons();
-    StyleHelper::setLabelTextColor(ui->label_status, tr("▲ 监听异常，请检查网络和端口再试"), QStringLiteral("red"));
+    StyleHelper::setLabelTextColor(ui->label_status, tr("▲ %1").arg(reason), QStringLiteral("red"));
 }

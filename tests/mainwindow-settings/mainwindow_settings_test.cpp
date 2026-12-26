@@ -6,7 +6,7 @@
 #include "mainwindow.h"
 #include "maintenanceendpoint.h"
 #include "canreceiverwidget.h"
-#include "networkmanager.h"
+#include <QStackedWidget>
 
 #include <QComboBox>
 #include <QFocusFrame>
@@ -51,6 +51,19 @@ private slots:
         FluentUI::applyTheme(false);
     }
 
+    void maintenanceAndSettingsLabels()
+    {
+        MainWindow window;
+        QVERIFY(hasLabelText(window, QStringLiteral("设备维护")));
+        QVERIFY(!hasLabelText(window, QStringLiteral("不改控制器或网卡")));
+        QVERIFY(!hasLabelText(window, QStringLiteral("Modbus 显示 ")));
+        QVERIFY(!hasLabelText(window, QStringLiteral("仅改标签，不换算数值")));
+        auto *type = window.findChild<QComboBox *>("cmbProgramType");
+        QVERIFY(type);
+        QCOMPARE(type->itemText(type->findData(QStringLiteral("download"))), QStringLiteral("应用程序"));
+        QCOMPARE(type->itemText(type->findData(QStringLiteral("factory"))), QStringLiteral("出厂备份"));
+    }
+
     void narrowMaintenanceAndAccessibleNames()
     {
         MainWindow window;
@@ -58,7 +71,7 @@ private slots:
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
         for (const auto *name : {"historyLocalDetector", "historyLocalField", "historyMcuDetector",
-                                 "historyMcuField", "comboCanTxInterface", "logText", "textEditLog"}) {
+                                 "historyMcuField", "canDeviceIndex", "logText", "canDeviceType"}) {
             auto *control=window.findChild<QWidget *>(QLatin1String(name));
             QVERIFY2(control,name);
             auto *accessible=QAccessible::queryAccessibleInterface(control);
@@ -71,9 +84,9 @@ private slots:
         auto *scroll=window.findChild<QScrollArea *>("maintenanceOverviewScroll");
         QVERIFY(entry && nav && toggle && shade && scroll);
         QCOMPARE(entry->accessibleName(), QStringLiteral("设备连接"));
-        QCOMPARE(entry->accessibleDescription(), QStringLiteral("运行状态、版本信息"));
+        QCOMPARE(entry->accessibleDescription(), QStringLiteral("运行状态、版本信息、设备配置"));
         QVERIFY(hasLabelText(*entry, QStringLiteral("设备连接")));
-        QVERIFY(hasLabelText(*entry, QStringLiteral("运行状态、版本信息")));
+        QVERIFY(hasLabelText(*entry, QStringLiteral("运行状态、版本信息、设备配置")));
         QVERIFY(!window.findChild<QFocusFrame *>());
         QTRY_COMPARE(nav->verticalScrollBar()->maximum(), 0);
         const QRect entryGeom=entry->geometry();
@@ -82,6 +95,13 @@ private slots:
         QCOMPARE(entry->geometry(), entryGeom);
         entry->click();
         QTRY_VERIFY(scroll->isVisible());
+        QVERIFY(nav->findItems(QStringLiteral("设备配置"),Qt::MatchExactly).isEmpty());
+        auto *section=scroll->findChild<QWidget *>("maintenanceConfigSection");
+        QVERIFY(section && section->isVisible());
+        for (auto name:{"configReadDevice","configWriteDevice","configRestoreDevice","configLoadDraft","configSaveDraft"}) {
+            auto *action=section->findChild<QPushButton *>(name);
+            QVERIFY(action && action->isVisible());
+        }
         QTRY_COMPARE(scroll->horizontalScrollBar()->maximum(),0);
         const int initialWidth=scroll->width();
         toggle->click();
@@ -177,8 +197,9 @@ private slots:
         auto *rx=window.findChild<canreceiverwidget *>();
         auto *view=window.findChild<QScrollArea *>("canReadings");
         QVERIFY(nav && rx && view);
-        QTest::mouseClick(nav->viewport(),Qt::LeftButton,{},nav->visualItemRect(nav->item(3)).center());
-        QTRY_COMPARE(nav->currentRow(),3);
+        QTest::mouseClick(nav->viewport(),Qt::LeftButton,{},nav->visualItemRect(nav->item(2)).center());
+        QTRY_COMPARE(nav->currentRow(),2);
+        window.findChild<QPushButton *>("canReceiveEntry")->click();
         FluentUI::applyTheme(dark);
         QCoreApplication::processEvents();
         auto *bar=view->horizontalScrollBar();
@@ -189,7 +210,7 @@ private slots:
         sample.receivedMask=0xff;
         sample.expiredMask=0;
         sample.commonConfirmed=true;
-        sample.sourceIp=QStringLiteral("192.0.2.1");
+        sample.source=QStringLiteral("设备 0 · CAN0");
         for (int i=0;i<8;++i) {
             sample.packet.tempRawByProbe[i]=quint8(128+i*4);
             sample.packet.coRawByProbe[i]=quint8(20+i*5);
@@ -370,11 +391,6 @@ private slots:
     void settingsTabFollowsVisibleOrder()
     {
         LocalNetworkSettings initial;
-        initial.canRxAddress=QStringLiteral("192.0.2.11");
-        initial.canRxPort=19001;
-        initial.canTxAddress=QStringLiteral("192.0.2.12");
-        initial.canTxPort=19002;
-        initial.canTxBindAddress.clear();
         initial.canTimeoutSec=19;
         QVERIFY(ConfigManager::saveNetworkSettings(initial).isEmpty());
         ConfigManager::instance()->loadSettings();
@@ -383,43 +399,53 @@ private slots:
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
         window.findChild<QPushButton *>("settingsNav")->click();
-        auto *rxIp=window.findChild<QLineEdit *>("localCanRxIp");
-        auto *rxPort=window.findChild<QLineEdit *>("localCanRxPort");
-        auto *txIp=window.findChild<QLineEdit *>("localCanTxIp");
-        auto *txPort=window.findChild<QLineEdit *>("localCanTxPort");
         auto *timeoutEdit=window.findChild<QLineEdit *>("localCanTimeout");
-        auto *nic=window.findChild<QComboBox *>("localCanTxInterface");
-        QVERIFY(rxIp && rxPort && txIp && txPort && timeoutEdit && nic);
-        rxIp->setFocus(Qt::TabFocusReason);
+        QVERIFY(timeoutEdit);
+        timeoutEdit->setFocus(Qt::TabFocusReason);
         QStringList actual;
-        QWidget *cursor=rxIp;
-        for (int i=0;i<14 && cursor;++i) {
+        QWidget *cursor=timeoutEdit;
+        for (int i=0;i<4 && cursor;++i) {
             actual.append(cursor->objectName().isEmpty() ? QString::fromLatin1(cursor->metaObject()->className()) : cursor->objectName());
             QTest::keyClick(cursor,Qt::Key_Tab);
             cursor=window.focusWidget();
         }
         qInfo() << "Tab chain" << actual;
         const QStringList expected{
-            QStringLiteral("localCanRxIp"),
-            QStringLiteral("localCanRxPort"),
-            QStringLiteral("localCanRxPortDecrease"),
-            QStringLiteral("localCanRxPortIncrease"),
-            QStringLiteral("localCanTxIp"),
-            QStringLiteral("localCanTxPort"),
-            QStringLiteral("localCanTxPortDecrease"),
-            QStringLiteral("localCanTxPortIncrease"),
-            QStringLiteral("localCanTxInterface"),
             QStringLiteral("localCanTimeout"),
             QStringLiteral("localCanTimeoutDecrease"),
             QStringLiteral("localCanTimeoutIncrease"),
             QStringLiteral("saveLocalNetworkSettings")
         };
         QCOMPARE(actual.mid(0, expected.size()), expected);
-        QCOMPARE(ConfigManager::savedNetworkSettings().canRxPort,19001);
-        QCOMPARE(ConfigManager::savedNetworkSettings().canTxPort,19002);
-        nic->setFocus(Qt::TabFocusReason);
-        QTest::keyClick(nic,Qt::Key_Down);
-        QCOMPARE(ConfigManager::savedNetworkSettings().canTxBindAddress,QString());
+        QCOMPARE(ConfigManager::savedNetworkSettings().canTimeoutSec,19);
+    }
+
+    void canNavigation()
+    {
+        MainWindow window;
+        auto *pages=window.findChild<QTabWidget *>("workbenchPages");
+        auto *stack=window.findChild<QStackedWidget *>("canStack");
+        QVERIFY(pages && stack);
+        QCOMPARE(pages->count(),4);
+        QCOMPARE(pages->tabText(2),QStringLiteral("CAN 通信"));
+        pages->setCurrentIndex(2);
+        window.resize(480,360);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        for (const auto &id:QStringList{"canGateway","canReceive","canSend"}) {
+            auto *entry=stack->findChild<QPushButton *>(id+"Entry");
+            auto *back=stack->findChild<QPushButton *>(id+"Back");
+            QVERIFY(entry && back && entry->isVisible());
+            entry->click();
+            QVERIFY(back->isVisible());
+            QCOMPARE(back->text(),QStringLiteral("‹ 返回 CAN 通信"));
+            back->click();
+            QCOMPARE(stack->currentIndex(),0);
+        }
+        for (auto id:{"localCanRxIp","localCanTxIp","localCanRxPort","localCanTxPort","localCanTxInterface","comboCanTxInterface"})
+            QVERIFY(!window.findChild<QWidget *>(id));
+        QVERIFY(stack->findChild<QWidget *>("canChannelList")->isHidden());
+        QVERIFY(!stack->findChild<QPushButton *>("btnStartSend")->isEnabled());
     }
 
     void railFocusDoesNotSelectUntilActivated()
@@ -433,8 +459,8 @@ private slots:
         auto *gear=window.findChild<QPushButton *>("settingsNav");
         auto *rx=window.findChild<canreceiverwidget *>();
         QVERIFY(pages && nav && gear && rx);
-        QTest::mouseClick(nav->viewport(),Qt::LeftButton,{},nav->visualItemRect(nav->item(3)).center());
-        QTRY_COMPARE(pages->currentIndex(),3);
+        QTest::mouseClick(nav->viewport(),Qt::LeftButton,{},nav->visualItemRect(nav->item(2)).center());
+        QTRY_COMPARE(pages->currentIndex(),2);
         gear->click();
         QTRY_COMPARE(pages->currentIndex(),pages->count()-1);
         nav->setCurrentRow(0);
@@ -471,12 +497,7 @@ private slots:
     {
         QVERIFY(LocalPreferences::saveThemeChoice(0));
         LocalNetworkSettings initial;
-        initial.canRxPort = 19001;
-        initial.canTxPort = 19002;
         initial.canTimeoutSec = 19;
-        initial.canRxAddress = QStringLiteral("192.0.2.11");
-        initial.canTxAddress = QStringLiteral("192.0.2.12");
-        initial.canTxBindAddress = QStringLiteral("192.0.2.254");
         QVERIFY(ConfigManager::saveNetworkSettings(initial).isEmpty());
         ConfigManager::instance()->loadSettings();
 
@@ -486,13 +507,11 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(&window));
 
         auto *settingsNav = window.findChild<QPushButton *>(QStringLiteral("settingsNav"));
-        auto *canTxInterface = window.findChild<QComboBox *>(QStringLiteral("localCanTxInterface"));
         auto *saveNetwork = window.findChild<QPushButton *>(QStringLiteral("saveLocalNetworkSettings"));
         auto *theme = window.findChild<QComboBox *>(QStringLiteral("workbenchTheme"));
-        QVERIFY(settingsNav && canTxInterface && saveNetwork && theme);
+        QVERIFY(settingsNav && saveNetwork && theme);
         settingsNav->click();
         QTRY_VERIFY(theme->isVisible());
-        QVERIFY(canTxInterface->isVisible());
         QVERIFY(saveNetwork->isVisible());
         QVERIFY(hasLabelText(window, QStringLiteral("设置")));
         QVERIFY(!hasLabelText(window, QStringLiteral("仅保存在本机，不写入控制器。")));
@@ -505,22 +524,8 @@ private slots:
                              .arg(theme->mapTo(&window, theme->rect().center()).y())));
         }
 
-        // Saved-but-unavailable NIC remains selected and is saved back unchanged.
-        QCOMPARE(canTxInterface->currentData().toString(), QStringLiteral("192.0.2.254"));
-        QVERIFY(canTxInterface->currentText().contains(QStringLiteral("当前未检测到")));
-        QVERIFY(canTxInterface->findText(QStringLiteral("自动（系统默认路由）")) >= 0);
-        for (const auto &option : NetworkManager::availableIpv4Interfaces())
-            QVERIFY2(canTxInterface->findData(option.address) >= 0, qPrintable(option.address));
         saveNetwork->click();
-        QCOMPARE(ConfigManager::savedNetworkSettings().canTxBindAddress,
-                 QStringLiteral("192.0.2.254"));
-        QTRY_VERIFY(hasLabelText(window, QStringLiteral("已保存。重启上位机后生效")));
-
-        // Switching to automatic mode clears the persisted bind address.
-        canTxInterface->setCurrentIndex(0);
-        saveNetwork->click();
-        QVERIFY(ConfigManager::savedNetworkSettings().canTxBindAddress.isEmpty());
-        QTRY_VERIFY(hasLabelText(window, QStringLiteral("已保存。重启上位机后生效")));
+        QCOMPARE(ConfigManager::savedNetworkSettings().canTimeoutSec,19);
 
         // Theme combo uses the settings page choices and persists selection.
         QCOMPARE(theme->count(), 3);

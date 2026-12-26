@@ -12,7 +12,7 @@ set(APP "${CMAKE_CURRENT_SOURCE_DIR}/../../widetemp-desktop")
 add_executable(mainwindow_settings_test mainwindow_settings_test.cpp
     "${APP}/mainwindow.cpp" "${APP}/mainwindow.h" "${APP}/mainwindow.ui"
     "${APP}/maincontroller.cpp" "${APP}/maincontroller.h"
-    "${APP}/networkmanager.cpp" "${APP}/networkmanager.h"
+    "${APP}/canbus.cpp" "${APP}/canbus.h"
     "${APP}/configmanager.cpp" "${APP}/configmanager.h"
     "${APP}/stylehelper.cpp" "${APP}/stylehelper.h"
     "${APP}/canparser.cpp" "${APP}/canparser.h"
@@ -22,7 +22,6 @@ add_executable(mainwindow_settings_test mainwindow_settings_test.cpp
     "${APP}/canreceiverwidget.cpp" "${APP}/canreceiverwidget.h" "${APP}/canreceiverwidget.ui"
     "${APP}/tftpclientworker.cpp" "${APP}/tftpclientworker.h"
     "${APP}/tftpclientwidget.cpp" "${APP}/tftpclientwidget.h" "${APP}/tftpclientwidget.ui"
-    "${APP}/etherconfigwidget.cpp" "${APP}/etherconfigwidget.h" "${APP}/etherconfigwidget.ui"
     "${APP}/deviceconfigdraft.cpp" "${APP}/deviceconfigdraft.h"
     "${APP}/deviceconfigdraftwidget.cpp" "${APP}/deviceconfigdraftwidget.h"
     "${APP}/modbusuptimewidget.cpp" "${APP}/modbusuptimewidget.h"

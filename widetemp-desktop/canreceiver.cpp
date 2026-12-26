@@ -34,18 +34,18 @@ CanReceiver::CanReceiver(QObject *parent) : QObject(parent)
     m_canTimer.setTimerType(Qt::PreciseTimer);
 }
 
-void CanReceiver::handleCanUdp(const QByteArray &data, const QString &senderIp)
+void CanReceiver::handleFrame(const QByteArray &data, const QString &source)
 {
     CanProbePacket pkt{};
     if (m_parser.parse18FF301D(data, pkt))
-        updateFromPacket(pkt, senderIp);
+        updateFromPacket(pkt, source);
 }
 
 void CanReceiver::resetSession()
 {
     m_canTimer.stop();
     m_received = m_expired = 0;
-    m_sourceIp.clear();
+    m_source.clear();
     m_latest = 0;
     for (int i = 0; i < 8; ++i) {
         m_lastSeen[i] = 0;
@@ -100,19 +100,19 @@ void CanReceiver::checkCanLink()
         publishSnapshot();
 }
 
-void CanReceiver::updateFromPacket(const CanProbePacket &pkt, const QString &senderIp)
+void CanReceiver::updateFromPacket(const CanProbePacket &pkt, const QString &source)
 {
     const int i = int(pkt.probeIndex) - 1;
     if (i < 0 || i >= 8)
         return;
-    if (senderIp != m_sourceIp)
+    if (source != m_source)
         resetSession();
     const qint64 now = elapsedMs();
     expireProbes(now); // Data may arrive before a delayed timer callback.
     const bool wasOffline = !m_received;
     if (wasOffline)
         m_expired = 0;
-    m_sourceIp = senderIp;
+    m_source = source;
     m_latest = i;
     m_probePackets[i] = pkt;
     m_lastSeen[i] = now;
@@ -160,7 +160,7 @@ void CanReceiver::publishSnapshot()
     }
     CanMonitorSnapshot snapshot;
     snapshot.packet = view;
-    snapshot.sourceIp = m_sourceIp;
+    snapshot.source = m_source;
     snapshot.receivedMask = m_received;
     snapshot.expiredMask = m_expired;
     snapshot.commonConfirmed = confirmed;

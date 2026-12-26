@@ -7,6 +7,7 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets Network Test)
 enable_testing()
 set(APP "${CMAKE_CURRENT_SOURCE_DIR}/../../widetemp-desktop")
 add_executable(maintenance_ui_test maintenance_ui_test.cpp
+    "${APP}/deviceconfigdraft.cpp" "${APP}/deviceconfigdraftwidget.cpp"
     "${APP}/modbusuptimewidget.cpp" "${APP}/modbusuptimewidget.h"
     "${APP}/devicerestartbutton.cpp" "${APP}/devicerestartbutton.h"
     "${APP}/devicefactoryrestorebutton.cpp" "${APP}/devicefactoryrestorebutton.h"
@@ -23,10 +24,9 @@ target_link_libraries(combo_style_test PRIVATE Qt6::Widgets Qt6::Test)
 add_test(NAME combo_style COMMAND combo_style_test)
 
 add_executable(desktop_ux_test desktop_ux_test.cpp
-    "${APP}/etherconfigwidget.cpp" "${APP}/etherconfigwidget.h" "${APP}/etherconfigwidget.ui"
     "${APP}/cansenderwidget.cpp" "${APP}/cansenderwidget.h" "${APP}/cansenderwidget.ui"
     "${APP}/cansender.cpp" "${APP}/cansender.h"
-    "${APP}/networkmanager.cpp" "${APP}/networkmanager.h"
+    "${APP}/canbus.cpp" "${APP}/canbus.h"
     "${APP}/configmanager.cpp" "${APP}/configmanager.h"
     "${APP}/stylehelper.cpp" "${APP}/stylehelper.h"
     "${APP}/fluent-icons.qrc")

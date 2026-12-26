@@ -12,7 +12,7 @@ using Units=std::array<Choice,Count>;
 
 inline QStringList presets(Metric metric)
 {
-    if (metric==Temperature) return {QStringLiteral("℃"),QStringLiteral("°C"),QStringLiteral("摄氏度")};
+    if (metric==Temperature) return {QStringLiteral("℃"),QStringLiteral("摄氏度")};
     if (metric==Smoke) return {QStringLiteral("mg/m³"),QStringLiteral("mg/m^3"),QStringLiteral("毫克/立方米"),QStringLiteral("%")};
     return {QStringLiteral("ppm"),QStringLiteral("百万分之一"),QStringLiteral("%")};
 }
@@ -66,7 +66,9 @@ inline Units saved()
         const auto metric=static_cast<Metric>(i);
         const auto entry=entries.value(key(metric)).toMap();
         bool numeric=false;
-        const auto selection=entry.value(QStringLiteral("selection"),0).toInt(&numeric);
+        int selection=entry.value(QStringLiteral("selection"),0).toInt(&numeric);
+        // Keep stored temperature IDs stable: 0 and 1 mean Celsius, 2 is text, 3 is custom.
+        if (metric==Temperature && selection>0) --selection;
         const auto custom=entry.value(QStringLiteral("custom")).toString();
         const bool validCustom=validateCustom(metric,custom).isEmpty();
         const int limit=int(presets(metric).size());
@@ -88,7 +90,7 @@ inline QString save(const Units &units)
         if (entry.selection==limit && !invalid.isEmpty())
             return invalid;
         values.insert(key(metric),QVariantMap{
-            {QStringLiteral("selection"),entry.selection},
+            {QStringLiteral("selection"),metric==Temperature && entry.selection>0 ? entry.selection+1 : entry.selection},
             {QStringLiteral("custom"),invalid.isEmpty() ? entry.custom.trimmed() : QString{}}});
     }
     return LocalPreferences::saveValues(values) ? QString{} : error("无法保存探测器读数单位。");

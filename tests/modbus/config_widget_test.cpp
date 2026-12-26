@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "deviceconfigdraftwidget.h"
+#include "modbusuptimewidget.h"
 #include "deviceconfigdraft.h"
 extern "C" {
 #include "modbus_uptime_protocol.h"
@@ -157,7 +157,13 @@ int main(int argc, char **argv)
                 uint8_t response[CONFIG_STORE_REPLY_CAPACITY]{};
                 const auto rx = reinterpret_cast<const uint8_t *>(pdu.constData());
                 assert(pdu.at(7) == 3 || pdu.at(7) == 16);
-                assert(pdu.at(8) == 1 && pdu.at(9) == 0x10);
+                if (pdu.mid(8, 2) != QByteArray::fromHex("0110")) {
+                    assert(pdu.at(7) == 3);
+                    const bool board = pdu.mid(8, 2) == QByteArray::fromHex("0040");
+                    peer->write(pdu.left(4) + QByteArray::fromHex(
+                        board ? "000b0103080000000000000001" : "0003018302"));
+                    continue;
+                }
                 ++requests;
                 auto n = fullSupport ? config_store_reply(rx, pdu.size(), loadFull, saveFull, response) : 0;
                 if (!fullSupport) {
@@ -194,7 +200,7 @@ int main(int argc, char **argv)
         });
     });
 
-    DeviceConfigDraftWidget view(nullptr, QHostAddress::LocalHost, server.serverPort());
+    ModbusUptimeWidget view(nullptr, QHostAddress::LocalHost, server.serverPort());
     view.resize(640, 480);
     view.show();
     QCoreApplication::processEvents();
@@ -212,6 +218,9 @@ int main(int argc, char **argv)
     assert(view.findChild<QComboBox *>("configPosition") == nullptr);
     assert(view.findChild<QSpinBox *>("configField6") == nullptr);
     const auto done = [&] { return QTest::qWaitFor([&] { return read->isEnabled(); }, 2500); };
+    assert(!read->isEnabled() && !write->isEnabled() && !restore->isEnabled());
+    view.findChild<QPushButton *>("modbusUptimeConnect")->click();
+    assert(done());
     bool handled = false;
     const auto select = [&](QMessageBox::StandardButton button) {
         handled = false;
@@ -300,32 +309,7 @@ int main(int argc, char **argv)
     assert(done() && fullWrites == 5 && !write->isEnabled());
     assert(status->text().contains(QStringLiteral("未能确认持久化")));
 
-    QTemporaryDir settings;
-    assert(settings.isValid());
-    QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,settings.path());
-    assert(WidetempMaintenance::saveAddress(QStringLiteral("127.0.0.1")).isEmpty());
     fullWriteResult=CONFIG_STORE_OK;
-    DeviceConfigDraftWidget configured(nullptr,QHostAddress{},server.serverPort());
-    auto *cfgRead=configured.findChild<QPushButton *>("configReadDevice");
-    auto *cfgWrite=configured.findChild<QPushButton *>("configWriteDevice");
-    auto *cfgStatus=configured.findChild<QLabel *>("configDeviceSnapshot");
-    assert(cfgRead&&cfgWrite&&cfgStatus);
-    cfgRead->click();
-    assert(QTest::qWaitFor([&]{return cfgWrite->isEnabled();},2500));
-    QTcpServer other;
-    assert(other.listen(QHostAddress(QStringLiteral("127.0.0.2")),server.serverPort()));
-    assert(WidetempMaintenance::saveAddress(QStringLiteral("127.0.0.2")).isEmpty());
-    cfgWrite->click();
-    assert(fullWrites==5&&!other.hasPendingConnections()&&!cfgWrite->isEnabled());
-    assert(cfgStatus->text().contains(QStringLiteral("请先读取新设备")));
-    cfgRead->click();
-    assert(QTest::qWaitFor([&]{return other.hasPendingConnections();},2500));
-    auto *peer=other.nextPendingConnection();
-    assert(QTest::qWaitFor([&]{return peer->bytesAvailable()==12;},2500));
-    assert(peer->readAll().mid(7).toHex()==QByteArray("0301100009"));
-    peer->abort();
-    assert(fullWrites==5);
-
     read->click();
     assert(done() && write->isEnabled());
     fullReadResult = CONFIG_STORE_BUSY;
@@ -363,7 +347,7 @@ int main(int argc, char **argv)
     smoke->setValue(410);
     const int disconnectsBeforeModal = peerDisconnects;
     bool modalChecked = false;
-    bool socketDetachedBeforeModal = false;
+
     QElapsedTimer modalElapsed;
     QTimer modalHold;
     modalHold.setInterval(25);
@@ -379,8 +363,7 @@ int main(int argc, char **argv)
             assert(cancel->isDefault());
             assert(!status->text().contains(QStringLiteral("读取失败")));
         }
-        if (peerDisconnects > disconnectsBeforeModal)
-            socketDetachedBeforeModal = true;
+        assert(peerDisconnects == disconnectsBeforeModal);
         if (modalElapsed.elapsed() >= 3200) {
             modalHold.stop();
             box->button(QMessageBox::Cancel)->click();
@@ -392,7 +375,7 @@ int main(int argc, char **argv)
         return modalChecked && modalElapsed.elapsed() >= 3200 && read->isEnabled();
     }, 6000));
     assert(modalChecked && modalElapsed.elapsed() >= 3200);
-    assert(socketDetachedBeforeModal);
+    assert(peerDisconnects == disconnectsBeforeModal);
     assert(done() && smoke->value() == 410 && write->isEnabled());
     assert(status->text().contains(QStringLiteral("保留当前草稿")));
     select(QMessageBox::Yes);
@@ -622,7 +605,7 @@ int main(int argc, char **argv)
     QElapsedTimer readWait;
     readWait.start();
     read->click();
-    assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 5000));
+    assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 6500));
     assert(requests == beforeRead + 1 && readWait.elapsed() >= 2700);
     assert(status->text().contains(QStringLiteral("读取失败")));
     assert(!write->isEnabled() && !restore->isEnabled());

@@ -4,9 +4,27 @@
 #include <QHostAddress>
 #include <QPair>
 #include <QSet>
+#include <QTcpSocket>
+#include <functional>
 #include <optional>
 
-// Used only by the two GUI-thread Modbus pages. A reconnect still owns the
+// A single configuration exchange owns the stream through FC16 and its FC03 readback.
+struct ModbusConfigExchange {
+    std::function<void()> begin, receive, failed;
+};
+
+class ModbusMonitor {
+public:
+    virtual bool canConfigure() const = 0;
+    virtual QTcpSocket *configSocket() = 0;
+    virtual quint16 nextTransaction() = 0;
+    virtual void submitConfig(QObject *context, ModbusConfigExchange exchange) = 0;
+    virtual void finishConfig(bool synchronized) = 0;
+protected:
+    ~ModbusMonitor() = default;
+};
+
+// GUI-thread endpoint guard. A reconnect still owns the
 // original endpoint; switching tabs is not a request to stop monitoring.
 class ModbusSession final
 {

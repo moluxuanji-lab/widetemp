@@ -3,30 +3,20 @@
 
 CanParser::CanParser(QObject *parent) : QObject(parent) {}
 
-bool CanParser::parse18FF301D(const QByteArray &udpPayload, CanProbePacket &out) {
-    //总长度必须 >= 12（4字节ID + 8字节数据）
-    if (udpPayload.size()!=13) return false;
-    const quint8* d = reinterpret_cast<const quint8*>(udpPayload.constData());
-
-    quint8 frameInfo = d[0];
-    if (frameInfo != 0xA8) {
-        return false;
-    }
-    quint32 canId = (quint32(d[1]) << 24) | (quint32(d[2]) << 16) |
-                    (quint32(d[3]) << 8)  | quint32(d[4]);
-    if (canId != 0x18FF301D)
-        return false;
-    out.probeIndex = d[5];
+bool CanParser::parse18FF301D(const QByteArray &payload, CanProbePacket &out) {
+    if (payload.size()!=8) return false;
+    const auto *d=reinterpret_cast<const quint8 *>(payload.constData());
+    out.probeIndex = d[0];
     if (out.probeIndex < 1 || out.probeIndex > 8)
         return false;
 
-    quint8 b0 = d[6];
-    quint8 b1 = d[7];
-    quint8 b2 = d[8];
-    quint8 b3 = d[9];
-    quint8 b4 = d[10];
-    quint8 b5 = d[11];
-    quint8 b6 = d[12];
+    quint8 b0 = d[1];
+    quint8 b1 = d[2];
+    quint8 b2 = d[3];
+    quint8 b3 = d[4];
+    quint8 b4 = d[5];
+    quint8 b5 = d[6];
+    quint8 b6 = d[7];
 
     //公共状态解析
     out.sysAlarmState1         = (b0 >> 6) & 0x03;

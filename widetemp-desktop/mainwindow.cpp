@@ -5,9 +5,8 @@
 #include "canreceiverwidget.h"
 #include "cansenderwidget.h"
 #include "tftpclientwidget.h"
-#include "etherconfigwidget.h"
+#include "cangateway.h"
 #include "modbusuptimewidget.h"
-#include "deviceconfigdraftwidget.h"
 #include "historywidget.h"
 #include <QTimer>
 #include <QShortcut>
@@ -45,11 +44,18 @@ MainWindow::MainWindow(QWidget *parent)
     auto *canTxWidget = new cansenderwidget(this);
     canTxWidget->setSender(m_controller->m_canSender);
 
+    auto *sending = new QLabel(tr("CAN 仿真发送中"), this);
+    statusBar()->addPermanentWidget(sending);
+    sending->hide();
+    connect(canTxWidget, &cansenderwidget::sendingChanged, sending, &QWidget::setVisible);
+
     auto *maintenance = new QStackedWidget(this);
     maintenance->setObjectName(QStringLiteral("maintenanceStack"));
     maintenance->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
 
-    auto *etherPage = new etherconfigwidget(this);
+    auto *can = new QStackedWidget(this);
+    can->setObjectName("canStack");
+    can->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
     auto *history = new HistoryWidget(this);
     auto *modbus = new ModbusUptimeWidget(this);
     connect(modbus, &ModbusUptimeWidget::detectorSnapshotReceived,
@@ -57,84 +63,101 @@ MainWindow::MainWindow(QWidget *parent)
     connect(modbus, &ModbusUptimeWidget::detectorStreamInterrupted,
             history, &HistoryWidget::recordDetectorGap);
 
-    auto *menu = new QWidget(maintenance);
-    menu->setObjectName(QStringLiteral("maintenanceMenu"));
-    auto *menuLayout = new QVBoxLayout(menu);
-    menuLayout->setContentsMargins(24, 20, 24, 24);
-    menuLayout->setSpacing(8);
-    menuLayout->addWidget(FluentUI::title(tr("维护"), "page", menu));
-    auto *list = new QWidget(menu);
-    list->setMaximumWidth(760);
-    auto *rows = new QVBoxLayout(list);
-    rows->setContentsMargins(0, 0, 0, 0);
-    rows->setSpacing(8);
-    auto *rowLine = new QHBoxLayout;
-    rowLine->setContentsMargins(0, 0, 0, 0);
-    rowLine->addWidget(list, 1);
-    rowLine->addStretch(0);
-    menuLayout->addLayout(rowLine);
-    menuLayout->addStretch();
-    maintenance->addWidget(menu);
+    const auto toolMenu = [](QStackedWidget *stack, QString title, QString prefix) {
+        auto *menu = new QWidget(stack);
+        menu->setObjectName(prefix + QStringLiteral("Menu"));
+        auto *menuLayout = new QVBoxLayout(menu);
+        menuLayout->setContentsMargins(24, 20, 24, 24);
+        menuLayout->setSpacing(8);
+        menuLayout->addWidget(FluentUI::title(title, "page", menu));
+        auto *list = new QWidget(menu);
+        list->setMaximumWidth(760);
+        auto *rows = new QVBoxLayout(list);
+        rows->setContentsMargins(0, 0, 0, 0);
+        rows->setSpacing(8);
+        auto *rowLine = new QHBoxLayout;
+        rowLine->setContentsMargins(0, 0, 0, 0);
+        rowLine->addWidget(list, 1);
+        rowLine->addStretch(0);
+        menuLayout->addLayout(rowLine);
+        menuLayout->addStretch();
+        auto *overview = new QScrollArea(stack);
+        overview->setObjectName(prefix + "MenuScroll");
+        overview->setFrameShape(QFrame::NoFrame);
+        overview->setWidgetResizable(true);
+        overview->setWidget(menu);
+        stack->addWidget(overview);
 
-    const auto addTool = [=](const QString &label, const QString &hint, const QString &id, int iconId, QWidget *tool) {
-        auto *panel = new QWidget(maintenance);
-        panel->setObjectName(id + QStringLiteral("Page"));
-        auto *layout = new QVBoxLayout(panel);
-        layout->setContentsMargins(0, 0, 0, 0);
-        layout->setSpacing(0);
-        auto *bar = new QWidget(panel);
-        auto *barLayout = new QHBoxLayout(bar);
-        barLayout->setContentsMargins(24, 12, 24, 4);
-        auto *back = new QPushButton(tr("‹ 返回维护"), bar);
-        back->setObjectName(id + QStringLiteral("Back"));
-        back->setAccessibleName(tr("返回维护菜单"));
-        barLayout->addWidget(back);
-        barLayout->addStretch();
-        layout->addWidget(bar);
-        layout->addWidget(tool, 1);
-        maintenance->addWidget(panel);
-        auto *button = new QPushButton(list);
-        button->setObjectName(id + QStringLiteral("Entry"));
-        button->setAccessibleName(label);
-        button->setAccessibleDescription(hint);
-        button->setToolTip(hint);
-        button->setProperty("maintenanceEntry", true);
-        auto *row = new QHBoxLayout(button);
-        row->setContentsMargins(12, 4, 12, 4);
-        row->setSpacing(12);
-        auto *icon = new QLabel(button);
-        icon->setObjectName(id + QStringLiteral("Icon"));
-        icon->setProperty("maintenanceIcon", iconId);
-        icon->setAttribute(Qt::WA_TransparentForMouseEvents);
-        icon->setPixmap(FluentUI::pageIcon(iconId, qApp->palette().color(QPalette::Highlight)).pixmap(24, 24));
-        row->addWidget(icon);
-        auto *name = new QLabel(label, button);
-        name->setAttribute(Qt::WA_TransparentForMouseEvents);
-        name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        auto *description = new QVBoxLayout;
-        description->setSpacing(2);
-        auto font = name->font();
-        font.setWeight(QFont::DemiBold);
-        name->setFont(font);
-        description->addWidget(name);
-        auto *detail = FluentUI::title(hint, "bodyQuiet", button);
-        detail->setAttribute(Qt::WA_TransparentForMouseEvents);
-        description->addWidget(detail);
-        row->addLayout(description, 1);
-        button->setMinimumHeight(qMax(68, name->fontMetrics().height()*2+24));
-        auto *arrow = new QLabel(QStringLiteral("›"), button);
-        arrow->setAttribute(Qt::WA_TransparentForMouseEvents);
-        arrow->setProperty("tone", "muted");
-        row->addWidget(arrow);
-        rows->addWidget(button);
-        connect(button, &QPushButton::clicked, panel, [=] { maintenance->setCurrentWidget(panel); back->setFocus(); });
-        connect(back, &QPushButton::clicked, menu, [=] { maintenance->setCurrentWidget(menu); button->setFocus(); });
+        const auto addTool = [=](const QString &label, const QString &hint, const QString &id, int iconId, QWidget *tool) {
+            auto *panel = new QWidget(stack);
+            panel->setObjectName(id + QStringLiteral("Page"));
+            auto *layout = new QVBoxLayout(panel);
+            layout->setContentsMargins(0, 0, 0, 0);
+            layout->setSpacing(0);
+            auto *bar = new QWidget(panel);
+            auto *barLayout = new QHBoxLayout(bar);
+            barLayout->setContentsMargins(24, 12, 24, 4);
+            auto *back = new QPushButton((prefix=="can" ? tr("‹ 返回 CAN 通信") : tr("‹ 返回设备维护")), bar);
+            back->setObjectName(id + QStringLiteral("Back"));
+            back->setAccessibleName((prefix=="can" ? tr("返回 CAN 通信菜单") : tr("返回设备维护菜单")));
+            barLayout->addWidget(back);
+            barLayout->addStretch();
+            layout->addWidget(bar);
+            layout->addWidget(tool, 1);
+            stack->addWidget(panel);
+            auto *button = new QPushButton(list);
+            button->setObjectName(id + QStringLiteral("Entry"));
+            button->setAccessibleName(label);
+            button->setAccessibleDescription(hint);
+            button->setToolTip(hint);
+            button->setProperty("maintenanceEntry", true);
+            auto *row = new QHBoxLayout(button);
+            row->setContentsMargins(12, 4, 12, 4);
+            row->setSpacing(12);
+            auto *icon = new QLabel(button);
+            icon->setObjectName(id + QStringLiteral("Icon"));
+            icon->setProperty("maintenanceIcon", iconId);
+            icon->setAttribute(Qt::WA_TransparentForMouseEvents);
+            icon->setPixmap(FluentUI::pageIcon(iconId, qApp->palette().color(QPalette::Highlight)).pixmap(24, 24));
+            row->addWidget(icon);
+            auto *name = new QLabel(label, button);
+            name->setAttribute(Qt::WA_TransparentForMouseEvents);
+            name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            auto *description = new QVBoxLayout;
+            description->setSpacing(2);
+            auto font = name->font();
+            font.setWeight(QFont::DemiBold);
+            name->setFont(font);
+            description->addWidget(name);
+            auto *detail = FluentUI::title(hint, "bodyQuiet", button);
+            detail->setAttribute(Qt::WA_TransparentForMouseEvents);
+            description->addWidget(detail);
+            row->addLayout(description, 1);
+            button->setMinimumHeight(qMax(68, name->fontMetrics().height()*2+24));
+            auto *arrow = new QLabel(QStringLiteral("›"), button);
+            arrow->setAttribute(Qt::WA_TransparentForMouseEvents);
+            arrow->setProperty("tone", "muted");
+            row->addWidget(arrow);
+            rows->addWidget(button);
+            connect(button, &QPushButton::clicked, panel, [=] { stack->setCurrentWidget(panel); back->setFocus(); });
+            connect(back, &QPushButton::clicked, menu, [=] { stack->setCurrentWidget(overview); button->setFocus(); });
+        };
+        return addTool;
     };
-    addTool(tr("设备连接"), tr("运行状态、版本信息"), QStringLiteral("maintenanceModbus"), 7, modbus);
-    auto *files = new QScrollArea;
-    files->setFrameShape(QFrame::NoFrame);
-    files->setWidgetResizable(true);
-    files->setWidget(new TftpClientWidget);
+    const auto addTool = toolMenu(maintenance, tr("设备维护"), "maintenance");
+    const auto addCan = toolMenu(can, tr("CAN 通信"), "can");
+    const auto scrollTool = [](QWidget *widget) {
+        auto *scroll = new QScrollArea;
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        scroll->setWidget(widget);
+        return scroll;
+    };
+    addCan(tr("CAN 网关"), tr("通道、波特率"), "canGateway", 5, scrollTool(canGateway(m_controller->bus)));
+    addCan(tr("CAN 接收"), tr("探测器、设备状态"), "canReceive", 1, scrollTool(canRxWidget));
+    addCan(tr("CAN 发送"), tr("温度、时间"), "canSend", 2, scrollTool(canTxWidget));
+    addTool(tr("设备连接"), tr("运行状态、版本信息、设备配置"), QStringLiteral("maintenanceModbus"), 7, modbus);
+    auto *files = scrollTool(new TftpClientWidget);
     addTool(tr("文件传输"), tr("程序上传、日志下载"), QStringLiteral("maintenanceFiles"), 4, files);
 
     struct NavPage {
@@ -144,12 +167,9 @@ MainWindow::MainWindow(QWidget *parent)
         bool wrapScroll;
     };
     const QVector<NavPage> navPages = {
-        {maintenance, tr("维护"), 7, false},
-        {new DeviceConfigDraftWidget(this), tr("设备配置"), 8, true},
+        {maintenance, tr("设备维护"), 7, false},
         {history, tr("历史记录"), 6, true},
-        {canRxWidget, tr("CAN 接收"), 1, true},
-        {canTxWidget, tr("CAN 发送"), 2, true},
-        {etherPage, tr("网关配置"), 5, true},
+        {can, tr("CAN 通信"), 1, false},
     };
     for (const auto &entry : navPages) {
         QWidget *tabWidgetPage = entry.widget;
@@ -209,10 +229,6 @@ MainWindow::MainWindow(QWidget *parent)
     targetIp->setAccessibleName(targetLabel->text());
     FluentUI::addFormRow(endpointForm, targetLabel, targetIp);
     endpoint->addLayout(endpointForm);
-    auto *targetHelp = FluentUI::title(
-        tr("Modbus、设备配置和文件传输共用，不改控制器或网卡。"),
-        "bodyQuiet", settingsPage);
-    endpoint->addWidget(targetHelp);
     auto *targetResult = FluentUI::title({}, "body", settingsPage);
     targetResult->hide();
     targetResult->setObjectName(QStringLiteral("maintenanceTargetMessage"));
@@ -271,24 +287,10 @@ MainWindow::MainWindow(QWidget *parent)
     countBox->setMaximumWidth(160);
     FluentUI::addFormRow(displayForm, countLabel, countBox);
     display->addLayout(displayForm);
-    auto *countSummary = FluentUI::title(QString(), "bodyQuiet", settingsPage);
-    countSummary->setObjectName(QStringLiteral("detectorDisplaySummary"));
-    const auto describeCount = [this, countSummary](int value) {
-        const int cards = qMin(value, DetectorTelemetry::MaxDetectors);
-        countSummary->setText(tr("Modbus 显示 %1 个，上限 %2 个。")
-                              .arg(cards).arg(DetectorTelemetry::MaxDetectors));
-    };
-    describeCount(count->value());
-    display->addWidget(countSummary);
     settings->addWidget(display->parentWidget());
 
     namespace Readout = DetectorReadoutStyle;
     auto *unitCard = FluentUI::card(tr("探测器读数单位"), settingsPage);
-    auto *hintUnit = FluentUI::title(
-        tr("仅改标签，不换算数值；% 仅用于原值已是百分比的烟雾或 CO。"),
-        "bodyQuiet", settingsPage);
-    hintUnit->setWordWrap(true);
-    unitCard->addWidget(hintUnit);
     auto *unitForm = new QFormLayout;
     unitForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
     const auto preferences = Readout::saved();
@@ -331,11 +333,13 @@ MainWindow::MainWindow(QWidget *parent)
     auto *unitResult = FluentUI::title(QString(), "bodyQuiet", settingsPage);
     unitResult->setObjectName(QStringLiteral("detectorUnitResult"));
     unitResult->setWordWrap(true);
+    unitResult->hide();
     unitCard->addWidget(unitResult);
     auto *saveUnits = new QPushButton(tr("保存单位标签"));
     saveUnits->setObjectName(QStringLiteral("saveDetectorUnits"));
     unitCard->addWidget(saveUnits, 0, Qt::AlignLeft);
     connect(saveUnits, &QPushButton::clicked, this, [=] {
+        unitResult->show();
         Readout::Units units{};
         for (int i = 0; i < Readout::Count; ++i) {
             units[i] = {choices[i]->currentIndex(), custom[i]->text()};
@@ -356,7 +360,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
     settings->addWidget(unitCard->parentWidget());
 
-    auto *network = FluentUI::card(tr("本机通信"), settingsPage);
+    auto *network = FluentUI::card(tr("CAN 通信"), settingsPage);
     auto *networkForm = new QFormLayout;
     networkForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
     const auto saved = ConfigManager::savedNetworkSettings();
@@ -373,66 +377,22 @@ MainWindow::MainWindow(QWidget *parent)
         FluentUI::addFormRow(networkForm, caption, box);
         return input;
     };
-    const auto addText = [networkForm](const QString &label, const QString &value, const QString &name) {
-        auto *input = new QLineEdit(value);
-        input->setObjectName(name);
-        input->setAccessibleName(label);
-        input->setMaximumWidth(260);
-        FluentUI::addFormRow(networkForm, label, input);
-        return input;
-    };
-    auto *canRxIp = addText(tr("CAN 接收来源 IP"), saved.canRxAddress, QStringLiteral("localCanRxIp"));
-    auto *canRxPort = addNumber(tr("CAN 监听端口"), saved.canRxPort, 65535, QStringLiteral("localCanRxPort"));
-    auto *canTxIp = addText(tr("CAN 发送目标 IP"), saved.canTxAddress, QStringLiteral("localCanTxIp"));
-    auto *canTxPort = addNumber(tr("CAN 发送目标端口"), saved.canTxPort, 65535, QStringLiteral("localCanTxPort"));
-    auto *canTxInterface = new QComboBox(settingsPage);
-    canTxInterface->setObjectName(QStringLiteral("localCanTxInterface"));
-    canTxInterface->setAccessibleName(tr("CAN 发送本机网卡"));
-    canTxInterface->setMaximumWidth(260);
-    canTxInterface->addItem(tr("自动（系统默认路由）"), QString());
-    bool savedIfaceFound = saved.canTxBindAddress.isEmpty();
-    for (const auto &opt : NetworkManager::availableIpv4Interfaces()) {
-        canTxInterface->addItem(opt.label, opt.address);
-        if (opt.address == saved.canTxBindAddress)
-            savedIfaceFound = true;
-    }
-    if (!saved.canTxBindAddress.isEmpty() && !savedIfaceFound)
-        canTxInterface->addItem(tr("%1（当前未检测到）").arg(saved.canTxBindAddress), saved.canTxBindAddress);
-    const int savedIfaceIdx = canTxInterface->findData(saved.canTxBindAddress);
-    canTxInterface->setCurrentIndex(savedIfaceIdx >= 0 ? savedIfaceIdx : 0);
-    FluentUI::addFormRow(networkForm, tr("CAN 发送本机网卡"), canTxInterface);
     auto *canTimeout = addNumber(tr("CAN 离线超时（秒）"), saved.canTimeoutSec,
                                  ConfigManager::maxTimeoutSec, QStringLiteral("localCanTimeout"));
     network->addLayout(networkForm);
     auto *networkMessage = FluentUI::title(tr("重启上位机后生效。"), "bodyQuiet", settingsPage);
     networkMessage->setWordWrap(true);
     network->addWidget(networkMessage);
-    auto *saveNetwork = new QPushButton(tr("保存本机通信"));
+    auto *saveNetwork = new QPushButton(tr("保存超时设置"));
     saveNetwork->setObjectName(QStringLiteral("saveLocalNetworkSettings"));
     network->addWidget(saveNetwork, 0, Qt::AlignLeft);
     connect(saveNetwork, &QPushButton::clicked, this, [=] {
         LocalNetworkSettings input;
-        input.canRxAddress = canRxIp->text();
-        input.canRxPort = canRxPort->value();
-        input.canTxAddress = canTxIp->text();
-        input.canTxPort = canTxPort->value();
-        input.canTxBindAddress = canTxInterface->currentData().toString();
         input.canTimeoutSec = canTimeout->value();
         const auto error = ConfigManager::saveNetworkSettings(input);
         networkMessage->setText(error.isEmpty() ? tr("已保存。重启上位机后生效，控制器不受影响。") : error);
     });
     settings->addWidget(network->parentWidget());
-    // Match the visual order: every port's edit precedes its two step buttons,
-    // and the interface follows the target fields instead of leading the group.
-    QWidget::setTabOrder(canRxIp, canRxPort->parentWidget()->focusProxy());
-    QWidget::setTabOrder(canRxPort->parentWidget()->focusProxy(), canRxPort->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanRxPortDecrease")));
-    QWidget::setTabOrder(canRxPort->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanRxPortDecrease")), canRxPort->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanRxPortIncrease")));
-    QWidget::setTabOrder(canRxPort->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanRxPortIncrease")), canTxIp);
-    QWidget::setTabOrder(canTxIp, canTxPort->parentWidget()->focusProxy());
-    QWidget::setTabOrder(canTxPort->parentWidget()->focusProxy(), canTxPort->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanTxPortDecrease")));
-    QWidget::setTabOrder(canTxPort->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanTxPortDecrease")), canTxPort->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanTxPortIncrease")));
-    QWidget::setTabOrder(canTxPort->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanTxPortIncrease")), canTxInterface);
-    QWidget::setTabOrder(canTxInterface, canTimeout->parentWidget()->focusProxy());
     QWidget::setTabOrder(canTimeout->parentWidget()->focusProxy(), canTimeout->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanTimeoutDecrease")));
     QWidget::setTabOrder(canTimeout->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanTimeoutDecrease")), canTimeout->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanTimeoutIncrease")));
     QWidget::setTabOrder(canTimeout->parentWidget()->findChild<QPushButton *>(QStringLiteral("localCanTimeoutIncrease")), saveNetwork);
@@ -525,7 +485,7 @@ MainWindow::MainWindow(QWidget *parent)
         ui->tabWidget->setCurrentIndex(settingsIndex);
         gear->setChecked(true);
     });
-    connect(count, QOverload<int>::of(&QSpinBox::valueChanged), this, [this, count, modbus, describeCount](int value) {
+    connect(count, QOverload<int>::of(&QSpinBox::valueChanged), this, [this, count, modbus](int value) {
         modbus->setDisplayCount(value);
         const int persisted = qMin(modbus->displayCount(), DetectorTelemetry::MaxDetectors);
         if (persisted != value) {
@@ -533,7 +493,6 @@ MainWindow::MainWindow(QWidget *parent)
             count->setValue(persisted);
             statusBar()->showMessage(tr("无法保存探测器数量，仍使用原设置。"), 5000);
         }
-        describeCount(persisted);
     });
     const auto applyRail = [this, rail, nav, gear, railTitle, toggle, shade, dismiss, railLayout](bool compact) {
         const bool overlay = width() <= 640 && !compact;
@@ -592,7 +551,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
     applyRail(initiallyCompact);
 
-    const auto updateTheme = [this, gear, nav, list](int index) {
+    const auto updateTheme = [this, gear, nav](int index) {
         FluentUI::requestNativeScheme(index);
         const bool dark = FluentUI::useDark(index);
         FluentUI::applyTheme(dark);
@@ -604,7 +563,7 @@ MainWindow::MainWindow(QWidget *parent)
             item->setIcon(FluentUI::pageIcon(item->data(Qt::UserRole).toInt(), color));
         }
         const auto accent = qApp->palette().color(QPalette::Highlight);
-        for (auto *label : list->findChildren<QLabel *>()) {
+        for (auto *label : ui->tabWidget->findChildren<QLabel *>()) {
             const auto icon = label->property("maintenanceIcon");
             if (icon.isValid())
                 label->setPixmap(FluentUI::pageIcon(icon.toInt(), accent).pixmap(24, 24));
