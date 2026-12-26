@@ -142,9 +142,12 @@ DetectorPanel::DetectorPanel(QWidget *parent)
     layout->setContentsMargins(0, 0, 0, 0);
     auto *summary = new QHBoxLayout;
     m_state->setObjectName(QStringLiteral("modbusDetectorState"));
-    m_state->setWordWrap(true);
-    summary->addWidget(new QLabel(tr("探测器数据"), this));
-    summary->addStretch();
+    m_state->setWordWrap(false);
+    m_state->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+    auto *heading = FluentUI::title(tr("探测器数据"), "card", this);
+    heading->setWordWrap(false);
+    summary->addWidget(heading);
+    summary->addStretch(1);
     summary->addWidget(m_state);
     layout->addLayout(summary);
     m_displayCount = LocalPreferences::detectorDisplayCount();
@@ -260,7 +263,7 @@ void DetectorPanel::updateCards(const Snapshot *snapshot, bool disconnected)
 
 void DetectorPanel::present(const Snapshot &snapshot)
 {
-    m_state->setText(tr("收到快照（%1）").arg(snapshot.receivedUtc.toLocalTime().time().toString(QStringLiteral("HH:mm:ss"))));
+    m_state->setText(tr("快照时间（%1）").arg(snapshot.receivedUtc.toLocalTime().time().toString(QStringLiteral("HH:mm:ss"))));
     updateCards(&snapshot);
     m_trend->add({snapshot.receivedUtc, snapshot});
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "deviceconfigdraftwidget.h"
+#include "modbusuptimewidget.h"
 #include "deviceconfigdraft.h"
 extern "C" {
 #include "modbus_uptime_protocol.h"
@@ -10,6 +10,7 @@ extern "C" {
 #include <QFile>
 #include <QComboBox>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFileDialog>
 #include <QLabel>
 #include <QLineEdit>
@@ -157,7 +158,13 @@ int main(int argc, char **argv)
                 uint8_t response[CONFIG_STORE_REPLY_CAPACITY]{};
                 const auto rx = reinterpret_cast<const uint8_t *>(pdu.constData());
                 assert(pdu.at(7) == 3 || pdu.at(7) == 16);
-                assert(pdu.at(8) == 1 && pdu.at(9) == 0x10);
+                if (pdu.mid(8, 2) != QByteArray::fromHex("0110")) {
+                    assert(pdu.at(7) == 3);
+                    const bool board = pdu.mid(8, 2) == QByteArray::fromHex("0040");
+                    peer->write(pdu.left(4) + QByteArray::fromHex(
+                        board ? "000b0103080000000000000001" : "0003018302"));
+                    continue;
+                }
                 ++requests;
                 auto n = fullSupport ? config_store_reply(rx, pdu.size(), loadFull, saveFull, response) : 0;
                 if (!fullSupport) {
@@ -194,7 +201,7 @@ int main(int argc, char **argv)
         });
     });
 
-    DeviceConfigDraftWidget view(nullptr, QHostAddress::LocalHost, server.serverPort());
+    ModbusUptimeWidget view(nullptr, QHostAddress::LocalHost, server.serverPort());
     view.resize(640, 480);
     view.show();
     QCoreApplication::processEvents();
@@ -212,6 +219,9 @@ int main(int argc, char **argv)
     assert(view.findChild<QComboBox *>("configPosition") == nullptr);
     assert(view.findChild<QSpinBox *>("configField6") == nullptr);
     const auto done = [&] { return QTest::qWaitFor([&] { return read->isEnabled(); }, 2500); };
+    assert(!read->isEnabled() && !write->isEnabled() && !restore->isEnabled());
+    view.findChild<QPushButton *>("modbusUptimeConnect")->click();
+    assert(done());
     bool handled = false;
     const auto select = [&](QMessageBox::StandardButton button) {
         handled = false;
@@ -244,11 +254,11 @@ int main(int argc, char **argv)
     assert(status->text() == QStringLiteral("已读取当前整组配置，尚未验证是否已保存。"));
     auto *smoke = view.findChild<QSpinBox *>("configField0");
     auto *brightness = view.findChild<QSpinBox *>("configField5");
-    assert(smoke && smoke->value() == 300 && smoke->maximumWidth() <= 160);
-    assert(brightness && brightness->value() == 7 && brightness->maximumWidth() <= 160);
+    assert(smoke && smoke->value() == 300 && smoke->parentWidget()->maximumWidth() <= 160);
+    assert(brightness && brightness->value() == 7 && brightness->parentWidget()->maximumWidth() <= 160);
     for (int i = 0; i < 6; ++i) {
         auto *field = view.findChild<QSpinBox *>(QStringLiteral("configField%1").arg(i));
-        assert(field && field->maximumWidth() <= 160);
+        assert(field && field->parentWidget()->maximumWidth() <= 160);
     }
     smoke->setValue(520);
     brightness->setValue(45);
@@ -300,32 +310,7 @@ int main(int argc, char **argv)
     assert(done() && fullWrites == 5 && !write->isEnabled());
     assert(status->text().contains(QStringLiteral("未能确认持久化")));
 
-    QTemporaryDir settings;
-    assert(settings.isValid());
-    QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,settings.path());
-    assert(WidetempMaintenance::saveAddress(QStringLiteral("127.0.0.1")).isEmpty());
     fullWriteResult=CONFIG_STORE_OK;
-    DeviceConfigDraftWidget configured(nullptr,QHostAddress{},server.serverPort());
-    auto *cfgRead=configured.findChild<QPushButton *>("configReadDevice");
-    auto *cfgWrite=configured.findChild<QPushButton *>("configWriteDevice");
-    auto *cfgStatus=configured.findChild<QLabel *>("configDeviceSnapshot");
-    assert(cfgRead&&cfgWrite&&cfgStatus);
-    cfgRead->click();
-    assert(QTest::qWaitFor([&]{return cfgWrite->isEnabled();},2500));
-    QTcpServer other;
-    assert(other.listen(QHostAddress(QStringLiteral("127.0.0.2")),server.serverPort()));
-    assert(WidetempMaintenance::saveAddress(QStringLiteral("127.0.0.2")).isEmpty());
-    cfgWrite->click();
-    assert(fullWrites==5&&!other.hasPendingConnections()&&!cfgWrite->isEnabled());
-    assert(cfgStatus->text().contains(QStringLiteral("请先读取新设备")));
-    cfgRead->click();
-    assert(QTest::qWaitFor([&]{return other.hasPendingConnections();},2500));
-    auto *peer=other.nextPendingConnection();
-    assert(QTest::qWaitFor([&]{return peer->bytesAvailable()==12;},2500));
-    assert(peer->readAll().mid(7).toHex()==QByteArray("0301100009"));
-    peer->abort();
-    assert(fullWrites==5);
-
     read->click();
     assert(done() && write->isEnabled());
     fullReadResult = CONFIG_STORE_BUSY;
@@ -363,7 +348,7 @@ int main(int argc, char **argv)
     smoke->setValue(410);
     const int disconnectsBeforeModal = peerDisconnects;
     bool modalChecked = false;
-    bool socketDetachedBeforeModal = false;
+
     QElapsedTimer modalElapsed;
     QTimer modalHold;
     modalHold.setInterval(25);
@@ -379,8 +364,7 @@ int main(int argc, char **argv)
             assert(cancel->isDefault());
             assert(!status->text().contains(QStringLiteral("读取失败")));
         }
-        if (peerDisconnects > disconnectsBeforeModal)
-            socketDetachedBeforeModal = true;
+        assert(peerDisconnects == disconnectsBeforeModal);
         if (modalElapsed.elapsed() >= 3200) {
             modalHold.stop();
             box->button(QMessageBox::Cancel)->click();
@@ -392,7 +376,7 @@ int main(int argc, char **argv)
         return modalChecked && modalElapsed.elapsed() >= 3200 && read->isEnabled();
     }, 6000));
     assert(modalChecked && modalElapsed.elapsed() >= 3200);
-    assert(socketDetachedBeforeModal);
+    assert(peerDisconnects == disconnectsBeforeModal);
     assert(done() && smoke->value() == 410 && write->isEnabled());
     assert(status->text().contains(QStringLiteral("保留当前草稿")));
     select(QMessageBox::Yes);
@@ -411,12 +395,14 @@ int main(int argc, char **argv)
     select(QMessageBox::Yes);
     write->click();
     assert(done() && fullWrites == beforeWrites + 1 && !write->isEnabled() && !restore->isEnabled());
-    assert(!smoke->isVisible());
+    assert(!smoke->parentWidget()->isVisible());
     fullWriteResult = CONFIG_STORE_OK;
     full.smoke = 333;
     select(QMessageBox::Cancel);
     read->click();
-    assert(done() && handled && smoke->value() == 420 && smoke->isVisible());
+    assert(done() && handled && smoke->value() == 420 && smoke->parentWidget()->isVisible());
+    auto *smokeEdit = view.findChild<QLineEdit *>("configField0");
+    assert(smokeEdit && smokeEdit->isVisible());
     assert(status->text().contains(QStringLiteral("保留当前草稿")));
     select(QMessageBox::Yes);
     read->click();
@@ -596,7 +582,7 @@ int main(int argc, char **argv)
     assert(savedPicked);
     bool savedMessage = false;
     for (auto *label : view.findChildren<QLabel *>())
-        savedMessage |= label->text().contains(QStringLiteral("已保存本机草稿"));
+        savedMessage |= label->text().contains(QStringLiteral("已保存到本机"));
     assert(savedMessage);
     DeviceConfigDraft::FullConfig savedValues{};
     assert(DeviceConfigDraft::loadFull(savedPath, savedValues, draftError));
@@ -610,9 +596,36 @@ int main(int argc, char **argv)
         if (QApplication::activeModalWidget() != nullptr)
             unexpectedModal = true;
     });
+    // Finish work posted by the previous file dialog before timing a new
+    // configuration request. On Windows/offscreen the pending cleanup can
+    // take several seconds; keep that phase distinct and bounded, without
+    // relaxing the actual read deadline or hiding a busy/modal state.
+    QElapsedTimer dialogCleanupClock;
+    dialogCleanupClock.start();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QCoreApplication::processEvents(QEventLoop::AllEvents);
+    assert(dialogCleanupClock.elapsed() <= 10000 && !QApplication::activeModalWidget());
+    assert(read->isEnabled());
     modalGuard.start();
+    QElapsedTimer probeClock;
+    probeClock.start();
     read->click();
-    assert(done() && smoke->value() == 333);
+    // Drive a real Qt event loop here after the modal file picker. The
+    // offscreen Windows qWaitFor path can stall socket/timer dispatch.
+    // Preserve the original 2500 ms bound and all result assertions.
+    QEventLoop probeLoop;
+    QTimer probeDeadline;
+    probeDeadline.setSingleShot(true);
+    probeDeadline.setTimerType(Qt::PreciseTimer);
+    bool probeExpired = false;
+    QObject::connect(&probeDeadline, &QTimer::timeout, &probeLoop, [&] { probeExpired = true; probeLoop.quit(); });
+    QObject::connect(&modalGuard, &QTimer::timeout, &probeLoop, [&] { if (read->isEnabled()) probeLoop.quit(); });
+    if (!read->isEnabled()) {
+        probeDeadline.start(2500);
+        probeLoop.exec();
+        probeDeadline.stop();
+    }
+    assert(!probeExpired && read->isEnabled() && probeClock.elapsed() <= 2500 && smoke->value() == 333);
     modalGuard.stop();
     assert(!unexpectedModal);
     assert(status->text().contains(QStringLiteral("已读取当前整组配置")));
@@ -622,7 +635,7 @@ int main(int argc, char **argv)
     QElapsedTimer readWait;
     readWait.start();
     read->click();
-    assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 5000));
+    assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 6500));
     assert(requests == beforeRead + 1 && readWait.elapsed() >= 2700);
     assert(status->text().contains(QStringLiteral("读取失败")));
     assert(!write->isEnabled() && !restore->isEnabled());

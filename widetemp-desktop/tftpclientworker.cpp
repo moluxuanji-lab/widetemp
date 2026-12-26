@@ -218,6 +218,16 @@ void TftpClientWorker::startCurlTransfer()
     set(CURLOPT_NOSIGNAL, 1L);
     set(CURLOPT_PATH_AS_IS, 1L);
     set(CURLOPT_TFTP_NO_OPTIONS, 1L);
+#ifdef Q_OS_WIN
+    // Windows Firewall can raise its native authorization dialog when the
+    // actual UDP transfer socket binds a nonzero local port. Try a bounded
+    // high-port range instead of creating a listener or modifying rules.
+    // Loopback tests and the other platforms retain their ephemeral binding.
+    if (!m_serverIp.isLoopback()) {
+        set(CURLOPT_LOCALPORT, 49152L);
+        set(CURLOPT_LOCALPORTRANGE, 32L);
+    }
+#endif
     set(CURLOPT_CONNECTTIMEOUT_MS, StartupTimeoutMs);
     // Deliberately no whole-transfer timeout. The Qt monotonic progress
     // deadline below bounds a stall without capping an active large download.
@@ -250,7 +260,11 @@ void TftpClientWorker::driveCurlTransfer()
     auto timeout = [this, &t] {
         return t.responded
             ? tr("传输中断：未收到下一有效数据块或确认")
+#ifdef Q_OS_WIN
+            : tr("服务器无初始响应：请检查设备、维护网口连线及 Windows 防火墙。若系统弹出访问请求，请确认后重试。");
+#else
             : tr("服务器无初始响应：请检查设备和维护网口连线");
+#endif
     };
 
     if (t.lastProgress.elapsed() >= (t.responded ? InactivityTimeoutMs : StartupTimeoutMs)) {

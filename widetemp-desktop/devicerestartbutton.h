@@ -20,6 +20,8 @@ public:
     void finishRestartRequest(quint64 requestId);
 
 signals:
+    // Transfer focus before disabling the confirmed command button.
+    void confirmationFocusHandoffRequested();
     // UI intent only. The request ID correlates completion.
     void restartRequested(quint64 requestId);
 

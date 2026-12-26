@@ -8,7 +8,7 @@
 
 struct CanMonitorSnapshot {
     CanProbePacket packet{};
-    QString sourceIp;
+    QString source;
     quint8 receivedMask = 0;
     quint8 expiredMask = 0;
     bool commonConfirmed = false;
@@ -24,9 +24,9 @@ class CanReceiver : public QObject {
     Q_OBJECT
 public:
     explicit CanReceiver(QObject *parent = nullptr);
-    void handleCanUdp(const QByteArray &data, const QString &senderIp);
+    void handleFrame(const QByteArray &data, const QString &source);
 
-    void updateFromPacket(const CanProbePacket &pkt, const QString &senderIp);
+    void updateFromPacket(const CanProbePacket &pkt, const QString &source);
     void resetSession();
 
 signals:
@@ -52,7 +52,7 @@ private:
     qint64 m_lastSeen[8]{};
     quint8 m_received = 0;
     quint8 m_expired = 0;
-    QString m_sourceIp;
+    QString m_source;
     int m_latest = 0;
     QTimer m_canTimer;
     int m_canTimeoutSec = 3;

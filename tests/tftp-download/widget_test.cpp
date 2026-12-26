@@ -393,8 +393,8 @@ private slots:
         QCOMPARE(combo->count(), 2);
         QCOMPARE(combo->itemData(0).toString(), QStringLiteral("download"));
         QCOMPARE(combo->itemData(1).toString(), QStringLiteral("factory"));
-        QVERIFY(combo->itemText(0).contains(QStringLiteral("重启并升级")));
-        QVERIFY(combo->itemText(1).contains(QStringLiteral("不生效、不重启")));
+        QCOMPARE(combo->itemText(0), QStringLiteral("应用程序"));
+        QCOMPARE(combo->itemText(1), QStringLiteral("出厂备份"));
         QCOMPARE(log->font().family(), QFontDatabase::systemFont(QFontDatabase::FixedFont).family());
         QCOMPARE(log->font().weight(), QFont::Normal);
 
@@ -755,7 +755,11 @@ private slots:
         QTimer::singleShot(10, &widget, [&] {
             auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
             assert(box != nullptr);
-            confirmationSeen = box->text().contains(QStringLiteral("SHA-256"));
+            confirmationSeen = box->text().contains(QStringLiteral("SHA-256")) &&
+                               box->text().contains(QStringLiteral("127.0.0.1"));
+            // A settings change during confirmation must not redirect a
+            // write that the user reviewed for the original board.
+            assert(WidetempMaintenance::saveAddress(QStringLiteral("127.0.0.2")).isEmpty());
             QFile changed(file.fileName());
             assert(changed.open(QIODevice::WriteOnly | QIODevice::Truncate));
             assert(changed.write(replaced) == replaced.size());

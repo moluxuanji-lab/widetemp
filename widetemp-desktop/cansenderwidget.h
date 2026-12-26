@@ -22,7 +22,9 @@ public:
     explicit cansenderwidget(QWidget *parent = nullptr);
     ~cansenderwidget();
     void setSender(CanSender *sender);
-    void refreshNetworkInterfaces();
+
+signals:
+    void sendingChanged(bool active);
 
 private slots:
     void on_btnStartSend_clicked();
@@ -30,18 +32,16 @@ private slots:
 
 private:
     void syncControls();
-    void applySelectedInterface();
     void sendTick();
 
     Ui::cansenderwidget *ui;
     CanSender *m_sender = nullptr;
     QTimer *m_sendTimer = nullptr;
     bool m_sendTempFirst = true;
+    QString pendingText;
     bool m_sending = false;
     QCheckBox *m_chkEnableSimulation = nullptr;
     QCheckBox *m_chkAllowHighTemp = nullptr;
-    QComboBox *m_comboInterface = nullptr;
-    QPushButton *m_btnRefreshInterfaces = nullptr;
 };
 
 #endif // CANSENDERWIDGET_H

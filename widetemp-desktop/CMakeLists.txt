@@ -45,7 +45,7 @@ qt_add_executable(Widetemp
     MANUAL_FINALIZATION
     ${PROJECT_SOURCES}
     maincontroller.h maincontroller.cpp
-    networkmanager.h networkmanager.cpp
+    canbus.h canbus.cpp
     configmanager.h configmanager.cpp
     devicemodel.h
     stylehelper.h stylehelper.cpp
@@ -56,7 +56,6 @@ qt_add_executable(Widetemp
     canreceiverwidget.h canreceiverwidget.cpp canreceiverwidget.ui
     tftpclientworker.h tftpclientworker.cpp
     tftpclientwidget.h tftpclientwidget.cpp tftpclientwidget.ui
-    etherconfigwidget.h etherconfigwidget.cpp etherconfigwidget.ui
 )
 
 target_compile_definitions(Widetemp PRIVATE WIDETEMP_DESKTOP_VERSION="${PROJECT_VERSION}")
@@ -105,7 +104,7 @@ if(WIDETEMP_BUILD_MODBUS_TESTS)
     add_executable(widetemp_can_monitor_test
         "../tests/can/monitor_test.cpp"
         canreceiverwidget.cpp canreceiverwidget.ui stylehelper.cpp
-        maincontroller.cpp networkmanager.cpp configmanager.cpp
+        maincontroller.cpp canbus.cpp configmanager.cpp
         canreceiver.cpp canparser.cpp cansender.cpp)
     target_link_libraries(widetemp_can_monitor_test PRIVATE
         Qt6::Widgets Qt6::Network Qt6::Test)
@@ -135,7 +134,8 @@ if(WIDETEMP_BUILD_MODBUS_TESTS)
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1")
     add_executable(modbus_config_widget_test
         "${MODBUS_TEST_DIR}/config_widget_test.cpp" "${MODBUS_FW_DIR}/modbus_uptime_protocol.c" "${MODBUS_FW_DIR}/config_store.c"
-        deviceconfigdraftwidget.cpp deviceconfigdraft.cpp)
+        deviceconfigdraftwidget.cpp deviceconfigdraft.cpp
+        ${MODBUS_QT_SOURCES} ${RESTART_UI_SOURCES})
     target_include_directories(modbus_config_widget_test PRIVATE "${MODBUS_FW_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(modbus_config_widget_test PRIVATE Qt6::Widgets
         Qt6::Network Qt6::Test)
@@ -149,7 +149,8 @@ if(WIDETEMP_BUILD_RESTART_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     add_executable(widetemp_restart_button_test
         "${CMAKE_CURRENT_SOURCE_DIR}/../tests/restart/widget_test.cpp"
-        ${RESTART_UI_SOURCES} ${MODBUS_QT_SOURCES})
+        ${RESTART_UI_SOURCES} ${MODBUS_QT_SOURCES}
+        deviceconfigdraftwidget.cpp deviceconfigdraft.cpp)
     target_link_libraries(widetemp_restart_button_test PRIVATE
         Qt6::Widgets Qt6::Network Qt6::Test)
     enable_language(C)

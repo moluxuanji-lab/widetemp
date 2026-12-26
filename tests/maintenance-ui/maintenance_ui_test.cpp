@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QLabel>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTest>
@@ -61,12 +62,13 @@ private slots:
         QCoreApplication::processEvents();
         auto *scroll = page.findChild<QScrollArea *>("maintenanceOverviewScroll");
         auto *connection = page.findChild<QWidget *>("maintenanceConnectionCard");
-        auto *versions = page.findChild<QWidget *>("maintenanceVersionsCard");
+        QVERIFY(!page.findChild<QWidget *>("maintenanceVersionsCard"));
+        QVERIFY(!page.findChild<QLabel *>("modbusDesktopVersion"));
         auto *state = page.findChild<QLabel *>("modbusUptimeState");
         auto *uptime = page.findChild<QLabel *>("modbusUptimeValue");
         auto *connectButton = page.findChild<QPushButton *>("modbusUptimeConnect");
         auto *disconnectButton = page.findChild<QPushButton *>("modbusUptimeDisconnect");
-        QVERIFY(scroll && connection && versions && state && uptime);
+        QVERIFY(scroll && connection && state && uptime);
         QVERIFY(connectButton && disconnectButton);
         QVERIFY(!page.findChild<QWidget *>("maintenanceDiagnosticsCard"));
         QVERIFY(!page.findChild<QPushButton *>("modbusDiagnosticsRefresh"));
@@ -108,10 +110,17 @@ private slots:
         QVERIFY(contrast(state->palette().color(QPalette::WindowText),
                          connection->palette().color(QPalette::Base)) >= 4.5);
 
-        const auto versionPos = versions->mapTo(scroll->widget(), QPoint{0, 0});
-        const auto connectionPos = connection->mapTo(scroll->widget(), QPoint{0, 0});
-        QCOMPARE(versionPos.x(), connectionPos.x());
-        QVERIFY(versionPos.y() > connectionPos.y());
+        auto *app=connection->findChild<QLabel *>("modbusAppVersion");
+        auto *boot=connection->findChild<QLabel *>("modbusBootVersion");
+        auto *config=scroll->findChild<QWidget *>("maintenanceConfigSection");
+        QVERIFY(app && boot && config);
+        QVERIFY(app->isVisible() && boot->isVisible() && config->isVisible());
+        QVERIFY(boot->y()>app->y());
+        if (width>=896)
+            QVERIFY(app->x()>uptime->x());
+        else
+            QVERIFY(app->y()>uptime->y());
+        QVERIFY(config->y()>=connection->geometry().bottom());
 
         connectButton->setFocus(Qt::TabFocusReason); // do not activate controls or open any connection
         QTRY_VERIFY(connectButton->hasFocus());
@@ -149,8 +158,12 @@ private slots:
     {
         QTest::addColumn<bool>("dark");
         QTest::addColumn<int>("width");
-        QTest::newRow("light-wide") << false << 710;
-        QTest::newRow("dark-wide") << true << 710;
+        QTest::newRow("light-mid") << false << 710;
+        QTest::newRow("dark-mid") << true << 710;
+        QTest::newRow("light-boundary") << false << 760;
+        QTest::newRow("dark-boundary") << true << 760;
+        QTest::newRow("light-wide") << false << 820;
+        QTest::newRow("dark-wide") << true << 820;
         QTest::newRow("light-narrow") << false << DetectorCards::Card::MinWidth;
         QTest::newRow("dark-narrow") << true << DetectorCards::Card::MinWidth;
     }
@@ -166,7 +179,7 @@ private slots:
         grid.addCard(card); grid.addCard(other); grid.setCount(2);
         grid.resize(width,grid.height()); grid.show();
         QCoreApplication::processEvents();
-        if (width<400)
+        if (width<760)
             QVERIFY(other->y()>card->y());
         else
             QCOMPARE(other->y(),card->y());
@@ -244,10 +257,13 @@ private slots:
         QVERIFY(coUnit->toolTip().contains(longLabel));
         QCOMPARE(card->geometry(),geometry);
         card->showUnits({});
+        auto *stale=card->findChild<QLabel *>("detector1Stale");
+        QVERIFY(stale && !stale->isVisible());
         mock.link=Link::Offline;
         card->showState(mock);
         QCOMPARE(card->geometry(),geometry);
         QCOMPARE(alarm->text(),QStringLiteral("二级火警")); // Injected display state, not an actual Modbus reading.
+        QVERIFY(stale->isVisible());
         const auto offline=colors(QApplication::palette(),false,mock.link,mock.alarm);
         QCOMPARE(offline.bg,QColor(dark?"#252525":"#e8e9eb"));
         QVERIFY(contrast(offline.alarm,offline.bg)>=4.5);
@@ -281,6 +297,11 @@ private slots:
         src.detectors[0]={LinkState::Online,true,33,0,25,0};
         src.detectors[1]={LinkState::Online,true,45,50,5,0x02};
         panel.present(src);
+        auto *snapshotState = panel.findChild<QLabel *>("modbusDetectorState");
+        QVERIFY(snapshotState);
+        QVERIFY(QRegularExpression(QStringLiteral(R"(^快照时间（\d{2}:\d{2}:\d{2}）$)")).match(snapshotState->text()).hasMatch());
+        QVERIFY(!snapshotState->wordWrap());
+        QVERIFY(snapshotState->height() <= QFontMetrics(snapshotState->font()).height() + 14);
         QCOMPARE(text("detector1Smoke"),QStringLiteral("0.0"));
         QCOMPARE(text("detector2Smoke"),QStringLiteral("—")); // No independently valid smoke value.
         QCOMPARE(text("detector2SmokeFault"),QStringLiteral("烟雾故障"));
@@ -319,6 +340,22 @@ private slots:
         panel.resetReadoutCache();
         QCOMPARE(text("detector2Temperature"),QStringLiteral("—"));
         QCOMPARE(text("detector2SmokeFault"),QStringLiteral("故障未知"));
+
+        // Verify single-line snapshot badge keeps zero horizontal scroll on narrow maintenance pages.
+        ModbusUptimeWidget page;
+        page.show();
+        auto *scroll = page.findChild<QScrollArea *>("maintenanceOverviewScroll");
+        auto *pagePanel = page.findChild<DetectorPanel *>();
+        QVERIFY(scroll && pagePanel);
+        for (int width : {360, 480, 640}) {
+            page.resize(width, 480);
+            pagePanel->present(src);
+            QCoreApplication::processEvents();
+            auto *state = pagePanel->findChild<QLabel *>("modbusDetectorState");
+            QVERIFY(state && !state->wordWrap());
+            QVERIFY(state->height() <= QFontMetrics(state->font()).height() + 14);
+            QCOMPARE(scroll->horizontalScrollBar()->maximum(), 0);
+        }
     }
 
 };

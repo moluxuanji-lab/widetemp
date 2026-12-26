@@ -1,4 +1,5 @@
 #include "tftpclientwidget.h"
+#include <QTimer>
 #include "ui_tftpclientwidget.h"
 #include "dialoghelper.h"
 #include "fluentui.h"
@@ -163,15 +164,35 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
     auto *upload = FluentUI::card(tr("上传"), this);
     auto *uploadForm = new QFormLayout;
     uploadForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
-    uploadForm->addRow(tr("程序类型"), ui->cmbProgramType);
+    FluentUI::addFormRow(uploadForm, tr("程序类型"), ui->cmbProgramType);
     uploadForm->addRow(tr("已选文件"), ui->lblFilePath);
     ui->lblFilePath->setWordWrap(true);
+    ui->lblFilePath->setTextFormat(Qt::PlainText);
+    ui->lblFilePath->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     upload->addLayout(uploadForm);
     auto *upActions = new QHBoxLayout;
     upActions->addWidget(ui->btnSelectFile);
     upActions->addWidget(ui->btnSend);
     upActions->addStretch();
     upload->addLayout(upActions);
+    m_uploadError = FluentUI::title(tr("请先选择 .rbl 固件文件。"), "body", this);
+    m_uploadError->setObjectName(QStringLiteral("uploadError"));
+    m_uploadError->setProperty("tone", "danger");
+    m_uploadError->hide();
+    upload->addWidget(m_uploadError);
+    ui->cmbProgramType->setMinimumWidth(120);
+    ui->cmbProgramType->setMaximumWidth(260);
+    ui->cmbProgramType->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    ui->cmbProgramType->setMinimumContentsLength(12);
+    auto *programHint = FluentUI::title({}, "bodyQuiet", this);
+    uploadForm->insertRow(1, programHint);
+    const auto syncHint = [combo=ui->cmbProgramType, programHint] {
+        const auto value = combo->currentText();
+        programHint->setText(value);
+        programHint->setVisible(combo->fontMetrics().horizontalAdvance(value)+48 > combo->width());
+    };
+    new FluentUI::ResizeObserver(ui->cmbProgramType, syncHint);
+    connect(ui->cmbProgramType, &QComboBox::currentTextChanged, programHint, syncHint);
     outer->addWidget(upload->parentWidget());
 
     auto *download = FluentUI::card(tr("日志下载"), this);
@@ -198,6 +219,7 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
 
     auto *logs = FluentUI::card(tr("传输日志"), this);
     logs->addWidget(ui->btnStop_2, 0, Qt::AlignRight);
+    ui->logText->setAccessibleName(tr("传输日志"));
     ui->logText->setMinimumHeight(100);
     ui->logText->setMaximumHeight(220);
     ui->logText->setAcceptRichText(false);
@@ -218,9 +240,8 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
     });
     ui->label_result->setVisible(false);
 
-    ui->btnSelectFile->setText(tr("选择固件文件"));
+    ui->btnSelectFile->setText(tr("选择固件"));
     ui->btnSend->setText(tr("开始上传"));
-    ui->btnSend->setProperty("primary", true);
     ui->btnSelectFile_2->setText(tr("获取并选择日志"));
     ui->btnDownloadSelectedLog->setText(tr("下载选中日志"));
     ui->btnStop->setText(tr("取消传输"));
@@ -238,9 +259,13 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
     connect(m_worker, &TftpClientWorker::transferFinished, this, &TftpClientWidget::onTransferFinished);
 
     ui->cmbProgramType->clear();
-    ui->cmbProgramType->addItem(tr("应用程序（上传后将自动重启并升级）"), QStringLiteral("download"));
-    ui->cmbProgramType->addItem(tr("出厂恢复备份（仅写入 factory 分区，不生效、不重启）"), QStringLiteral("factory"));
+    ui->cmbProgramType->addItem(tr("应用程序"), QStringLiteral("download"));
+    ui->cmbProgramType->addItem(tr("出厂备份"), QStringLiteral("factory"));
     ui->cmbProgramType->setCurrentIndex(0);
+    for (int i=0; i<ui->cmbProgramType->count(); ++i)
+        ui->cmbProgramType->setItemData(i, ui->cmbProgramType->itemText(i), Qt::ToolTipRole);
+    connect(ui->cmbProgramType, &QComboBox::currentTextChanged, ui->cmbProgramType, &QWidget::setToolTip);
+    ui->cmbProgramType->setToolTip(ui->cmbProgramType->currentText());
     ui->label_5->setTextFormat(Qt::PlainText);
     updateDownloadLocation();
 }
@@ -346,6 +371,8 @@ void TftpClientWidget::on_btnSelectFile_clicked()
     if (fn.isEmpty())
         return;
     ui->lblFilePath->setText(fn);
+    m_uploadError->hide();
+    ui->btnSelectFile->setAccessibleDescription({});
 }
 
 void TftpClientWidget::on_btnSend_clicked()
@@ -354,8 +381,19 @@ void TftpClientWidget::on_btnSend_clicked()
         return;
     const QString localFile = ui->lblFilePath->text().trimmed();
     if (localFile.isEmpty()) {
-        onLogMessage(tr("请先点击“选择固件文件”选择 .rbl 文件。"));
-        showResultTip(tr("请先选择要上传的固件文件。"), false);
+        onLogMessage(tr("请先点击“选择固件”选择 .rbl 文件。"));
+        ui->label_result->hide();
+        m_uploadError->show();
+        ui->btnSelectFile->setAccessibleDescription(m_uploadError->text());
+        ui->btnSelectFile->setFocus();
+        QTimer::singleShot(0, this, [this] {
+            for (auto *p = parentWidget(); p; p = p->parentWidget()) {
+                if (auto *area = qobject_cast<QScrollArea *>(p)) {
+                    area->ensureWidgetVisible(m_uploadError, 0, 12);
+                    break;
+                }
+            }
+        });
         return;
     }
     const QFileInfo fi(localFile);
@@ -405,13 +443,16 @@ void TftpClientWidget::on_btnSend_clicked()
         return;
     }
     const QString targetDesc = type == QLatin1String("download")
-        ? tr("应用程序（download 分区）")
-        : tr("出厂恢复备份（factory 分区）");
+        ? tr("应用程序（download）")
+        : tr("出厂备份（factory）");
     const QString consequence = type == QLatin1String("download")
-        ? tr("控制器校验通过后将在约 1 秒后自动重启并安装新固件；校验失败则不会安装或重启。")
-        : tr("仅写入备份分区，不会立即生效，也不会重启控制器；校验失败会被设备拒绝。");
-    const QString confirmText = tr("目标分区：%1\n文件：%2\n大小：%3 字节\nSHA-256：%4\n\n%5")
-        .arg(targetDesc, fi.fileName()).arg(fileSize).arg(QString::fromLatin1(sha256), consequence);
+        ? tr("校验通过约 1 秒后重启并安装；校验失败则不会安装或重启。")
+        : tr("仅写备份分区，不立即生效、不重启；校验失败时设备拒绝写入。");
+    // Bind the confirmed file snapshot and destination to the same operation.
+    const auto uploadTarget = WidetempMaintenance::savedAddress();
+    const QString confirmText = tr("目标设备：%1\n目标分区：%2\n文件：%3\n大小：%4 字节\nSHA-256：%5\n\n%6")
+        .arg(uploadTarget.toString(), targetDesc, fi.fileName()).arg(fileSize)
+        .arg(QString::fromLatin1(sha256), consequence);
     if (!UiDialogs::confirm(this, tr("确认上传固件"), confirmText,
                             tr("确认上传"), tr("取消"), QMessageBox::Warning)) {
         onLogMessage(tr("已取消上传操作。"));
@@ -423,7 +464,7 @@ void TftpClientWidget::on_btnSend_clicked()
     m_lastUploadTypeText = type == QLatin1String("factory") ? tr("出厂恢复备份") : tr("应用程序");
     const QString remotePath = type + QLatin1Char('/') + fi.fileName();
 
-    m_worker->setServer(WidetempMaintenance::savedAddress(), m_serverPort);
+    m_worker->setServer(uploadTarget, m_serverPort);
     m_worker->setMaxUploadBytes(MAX_RBL_FILE_BYTES);
     setTransferActive(true);
     onLogMessage(tr("开始上传（已校验 RBL）：%1 -> %2").arg(localFile, remotePath));
@@ -479,7 +520,7 @@ void TftpClientWidget::on_btnDownloadSelectedLog_clicked()
     if (m_transferActive)
         return;
     if (m_selectedLogFileNames.isEmpty()) {
-        onLogMessage(tr("请先点击“获取并选择日志”获取索引并选择文件。"));
+        onLogMessage(tr("请先点击“获取并选择日志”并选择文件。"));
         return;
     }
     const auto target = WidetempMaintenance::savedAddress();
@@ -514,11 +555,16 @@ void TftpClientWidget::on_btnDownloadSelectedLog_clicked()
 
 void TftpClientWidget::appendLogText(const QString &line)
 {
-    ui->logText->moveCursor(QTextCursor::End);
+    const bool reading = ui->logText->textCursor().hasSelection();
+    QTextCursor cursor(ui->logText->document());
+    cursor.movePosition(QTextCursor::End);
     if (!ui->logText->document()->isEmpty())
-        ui->logText->insertPlainText(QStringLiteral("\n"));
-    ui->logText->insertPlainText(line);
-    ui->logText->ensureCursorVisible();
+        cursor.insertText(QStringLiteral("\n"));
+    cursor.insertText(line);
+    if (!reading) {
+        ui->logText->setTextCursor(cursor);
+        ui->logText->ensureCursorVisible();
+    }
 }
 
 void TftpClientWidget::onLogMessage(const QString &msg)
@@ -563,8 +609,8 @@ void TftpClientWidget::onTransferFinished(bool ok, const QString &reason)
     if (m_lastKind == UiTransferKind::UploadProgram) {
         setTransferActive(false);
         const QString tip = m_lastUploadType == QLatin1String("factory")
-            ? tr("出厂恢复备份文件传输完成，等待控制器校验；校验通过后写入 factory 备份分区（未安装、未重启）")
-            : tr("应用程序文件传输完成，等待控制器校验；校验通过后约 1 秒自动重启并安装");
+            ? tr("出厂备份传输完成，等待控制器校验；通过后写入 factory 分区（未安装、未重启）")
+            : tr("应用程序传输完成，等待控制器校验；通过后约 1 秒重启并安装");
         showResultTip(tip, true);
         return;
     }

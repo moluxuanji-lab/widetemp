@@ -53,6 +53,12 @@ def desktop(work, tools, env):
                  "translations/qtbase_zh_CN.qm", "translations/qt_zh_CN.qm"):
         if not (package / name).is_file() or not (package / name).stat().st_size:
             raise RuntimeError(f"Missing Windows dependency: {name}")
+    if sdk_path := os.environ.get("ZLGCAN_SDK_ROOT"):
+        sdk = Path(sdk_path)
+        if not (sdk / "kerneldlls/dll_cfg.ini").is_file():
+            raise RuntimeError("Missing ZLG x64 SDK kerneldlls/dll_cfg.ini")
+        shutil.copyfile(sdk / "zlgcan.dll", package / "zlgcan.dll")
+        shutil.copytree(sdk / "kerneldlls", package / "kerneldlls")
     shutil.make_archive(str(work / Path(DESKTOP).stem), "zip", package)
 
 

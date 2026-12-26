@@ -31,13 +31,7 @@ void NetworkSettingsTest::defaults()
     cfg->loadSettings();
 
     QCOMPARE(cfg->canTimeoutSec(), 3);
-    QCOMPARE(cfg->mcuToBmsList().size(), 1);
-    QCOMPARE(cfg->mcuToBmsList().first().address, QStringLiteral("192.168.60.100"));
-    QCOMPARE(cfg->mcuToBmsList().first().port, quint16(17224));
-    QCOMPARE(cfg->canSendTargets().size(), 1);
-    QCOMPARE(cfg->canSendTargets().first().address, QStringLiteral("192.168.60.100"));
-    QCOMPARE(cfg->canSendTargets().first().port, quint16(4001));
-    QVERIFY(cfg->isLittleEndian());
+
 }
 
 void NetworkSettingsTest::persistenceAndInvalidInput()
@@ -49,38 +43,17 @@ void NetworkSettingsTest::persistenceAndInvalidInput()
     cfg->loadSettings();
 
     LocalNetworkSettings changed;
-    changed.canRxPort = 19001;
-    changed.canTxPort = 19002;
-    changed.canTimeoutSec = 19;
-    changed.canRxAddress = QStringLiteral("192.0.2.11");
-    changed.canTxAddress = QStringLiteral("192.0.2.12");
-    changed.canTxBindAddress = QStringLiteral("127.0.0.1");
+    changed.canTimeoutSec=19;
     QVERIFY(ConfigManager::saveNetworkSettings(changed).isEmpty());
-    QCOMPARE(cfg->mcuToBmsList().first().port, quint16(17224)); // no hot application
+    QCOMPARE(cfg->canTimeoutSec(),3);
     cfg->loadSettings();
-
-    QCOMPARE(cfg->canTimeoutSec(), 19);
-    QCOMPARE(cfg->mcuToBmsList().first().address, changed.canRxAddress);
-    QCOMPARE(cfg->mcuToBmsList().first().port, quint16(19001));
-    QCOMPARE(cfg->canSendTargets().first().address, changed.canTxAddress);
-    QCOMPARE(cfg->canSendTargets().first().port, quint16(19002));
-    QCOMPARE(cfg->canTxBindAddress(), QStringLiteral("127.0.0.1"));
-
-    auto invalid = changed;
-    invalid.canRxPort = 0;
+    QCOMPARE(cfg->canTimeoutSec(),19);
+    auto invalid=changed;
+    invalid.canTimeoutSec=0;
     QVERIFY(!ConfigManager::saveNetworkSettings(invalid).isEmpty());
-    invalid = changed;
-    invalid.canTxAddress = QStringLiteral("not-an-address");
-    QVERIFY(!ConfigManager::saveNetworkSettings(invalid).isEmpty());
-    invalid = changed;
-    invalid.canTxBindAddress = QStringLiteral("bad-nic-ip");
-    QVERIFY(!ConfigManager::saveNetworkSettings(invalid).isEmpty());
-    invalid = changed;
     invalid.canTimeoutSec = ConfigManager::maxTimeoutSec + 1;
     QVERIFY(!ConfigManager::saveNetworkSettings(invalid).isEmpty());
-    QCOMPARE(ConfigManager::savedNetworkSettings().canRxPort, 19001);
-    QCOMPARE(ConfigManager::savedNetworkSettings().canTxAddress, changed.canTxAddress);
-    QCOMPARE(ConfigManager::savedNetworkSettings().canTxBindAddress, QStringLiteral("127.0.0.1"));
+    QCOMPARE(ConfigManager::savedNetworkSettings().canTimeoutSec,19);
 }
 
 void NetworkSettingsTest::badStoredData()
@@ -93,8 +66,7 @@ void NetworkSettingsTest::badStoredData()
     store.sync();
     QVERIFY(store.status() == QSettings::NoError);
     const auto result = ConfigManager::savedNetworkSettings();
-    QCOMPARE(result.canRxPort, 17224);
-    QCOMPARE(result.canTxPort, 4001);
+    QCOMPARE(result.canTimeoutSec,3);
 }
 
 void NetworkSettingsTest::oneLocalFileSurvivesRestart()
@@ -114,8 +86,6 @@ void NetworkSettingsTest::oneLocalFileSurvivesRestart()
     QCOMPARE(LocalPreferences::themeChoice(), 0);
 
     LocalNetworkSettings input;
-    input.canRxPort = 19701;
-    input.canTxPort = 19702;
     input.canTimeoutSec = 23;
     QVERIFY(ConfigManager::saveNetworkSettings(input).isEmpty());
     using namespace WidetempMaintenance;
@@ -132,6 +102,16 @@ void NetworkSettingsTest::oneLocalFileSurvivesRestart()
     {
         namespace Style=DetectorReadoutStyle;
         Style::Units units{};
+        QCOMPARE(Style::presets(Style::Temperature),QStringList({QStringLiteral("℃"),QStringLiteral("摄氏度")}));
+        for (int id=0; id<=3; ++id) {
+            const QVariantMap legacy{{QStringLiteral("selection"),id},{QStringLiteral("custom"),QStringLiteral("温标")}};
+            QVERIFY(LocalPreferences::saveValues({{Style::key(Style::Temperature),legacy}}));
+            const auto choice=Style::saved()[Style::Temperature];
+            QCOMPARE(choice.selection,qMax(0,id-1));
+            units[Style::Temperature]=choice;
+            QVERIFY(Style::save(units).isEmpty());
+            QCOMPARE(Style::saved()[Style::Temperature].selection,choice.selection);
+        }
         units[Style::Temperature]={1,QString{}};
         units[Style::Smoke]={3,QString{}};
         units[Style::Co]={3,QStringLiteral("本地标记")};
@@ -179,7 +159,7 @@ void NetworkSettingsTest::failedSaveRetainsPersistedTarget()
     QVERIFY(LocalPreferences::saveThemeChoice(1));
     QCOMPARE(LocalPreferences::saveDetectorDisplayCount(7),7);
     LocalNetworkSettings net;
-    net.canRxPort=19041;
+    net.canTimeoutSec=19041;
     QVERIFY(ConfigManager::saveNetworkSettings(net).isEmpty());
     QVERIFY(LocalPreferences::saveValues({{QStringLiteral("test/path/child"),12}}));
     const auto fileName=LocalPreferences::open().fileName();
@@ -196,9 +176,9 @@ void NetworkSettingsTest::failedSaveRetainsPersistedTarget()
     QVERIFY(!LocalPreferences::saveThemeChoice(0));
     QCOMPARE(LocalPreferences::themeChoice(),1);
     QCOMPARE(LocalPreferences::saveDetectorDisplayCount(1),7);
-    net.canRxPort=19042;
+    net.canTimeoutSec=19042;
     QVERIFY(!ConfigManager::saveNetworkSettings(net).isEmpty());
-    QCOMPARE(ConfigManager::savedNetworkSettings().canRxPort,19041);
+    QCOMPARE(ConfigManager::savedNetworkSettings().canTimeoutSec,19041);
     QVERIFY(!LocalPreferences::saveValues({{QStringLiteral("test/path"),99}}));
     QVERIFY(!LocalPreferences::readValue(QStringLiteral("test/path")).isValid());
     QCOMPARE(LocalPreferences::readValue(QStringLiteral("test/path/child")).toInt(),12);
@@ -234,10 +214,10 @@ int main(int argc, char **argv)
         const auto network = ConfigManager::savedNetworkSettings();
         namespace Style=DetectorReadoutStyle;
         const auto units=Style::saved();
-        return network.canRxPort == 19701 && network.canTxPort == 19702 && network.canTimeoutSec == 23
+        return network.canTimeoutSec == 23
                && LocalPreferences::themeChoice() == 1 && LocalPreferences::detectorDisplayCount() == 6
                && WidetempMaintenance::savedAddress().toString()==QStringLiteral("127.0.0.2")
-               && Style::label(Style::Temperature,units[Style::Temperature])==QStringLiteral("°C")
+               && Style::label(Style::Temperature,units[Style::Temperature])==QStringLiteral("摄氏度")
                && Style::label(Style::Smoke,units[Style::Smoke])==QStringLiteral("%")
                && Style::label(Style::Co,units[Style::Co])==QStringLiteral("本地标记")
             ? 0 : 1;
