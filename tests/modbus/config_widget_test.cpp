@@ -596,6 +596,16 @@ int main(int argc, char **argv)
         if (QApplication::activeModalWidget() != nullptr)
             unexpectedModal = true;
     });
+    // Finish work posted by the previous file dialog before timing a new
+    // configuration request. On Windows/offscreen the pending cleanup can
+    // take several seconds; keep that phase distinct and bounded, without
+    // relaxing the actual read deadline or hiding a busy/modal state.
+    QElapsedTimer dialogCleanupClock;
+    dialogCleanupClock.start();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QCoreApplication::processEvents(QEventLoop::AllEvents);
+    assert(dialogCleanupClock.elapsed() <= 10000 && !QApplication::activeModalWidget());
+    assert(read->isEnabled());
     modalGuard.start();
     QElapsedTimer probeClock;
     probeClock.start();
