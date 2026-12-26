@@ -79,6 +79,9 @@ struct TftpClientWorker::CurlTransfer {
     QElapsedTimer lastProgress;
     bool attached = false;
     bool responded = false;
+    bool usedPinnedLocalPort = false;
+    quint16 pinnedPort = 0;
+    quint16 pinnedRange = 0;
     QString localError;
     qint64 uploadSize = 0;
     qint64 supplied = 0;
@@ -100,6 +103,11 @@ TftpClientWorker::~TftpClientWorker() = default;
 void TftpClientWorker::setServer(const QHostAddress &ip, quint16 port) {
     m_serverIp = ip;
     m_serverPort = port;
+}
+
+void TftpClientWorker::setPinnedLocalPort(quint16 port, quint16 range) {
+    m_pinnedLocalPort = port;
+    m_pinnedLocalPortRange = range;
 }
 
 void TftpClientWorker::startUpload(const QString &localFile, const QString &remoteFile) {
@@ -172,7 +180,7 @@ void TftpClientWorker::stop() {
     m_currentJob = TftpJob{};
 }
 
-void TftpClientWorker::startCurlTransfer()
+void TftpClientWorker::startCurlTransfer(bool allowPinnedLocalPort)
 {
     // Intentionally process-lifetime: no global cleanup while a Qt worker may
     // still be alive. First call occurs on the Qt application thread.
@@ -218,16 +226,29 @@ void TftpClientWorker::startCurlTransfer()
     set(CURLOPT_NOSIGNAL, 1L);
     set(CURLOPT_PATH_AS_IS, 1L);
     set(CURLOPT_TFTP_NO_OPTIONS, 1L);
+    quint16 pinnedPort = 0;
+    quint16 pinnedRange = 0;
+    if (allowPinnedLocalPort && m_pinnedLocalPort != 0 && m_pinnedLocalPortRange != 0) {
+        pinnedPort = m_pinnedLocalPort;
+        pinnedRange = m_pinnedLocalPortRange;
+    }
 #ifdef Q_OS_WIN
     // Windows Firewall can raise its native authorization dialog when the
     // actual UDP transfer socket binds a nonzero local port. Try a bounded
     // high-port range instead of creating a listener or modifying rules.
     // Loopback tests and the other platforms retain their ephemeral binding.
-    if (!m_serverIp.isLoopback()) {
-        set(CURLOPT_LOCALPORT, 49152L);
-        set(CURLOPT_LOCALPORTRANGE, 32L);
+    else if (allowPinnedLocalPort && !m_serverIp.isLoopback()) {
+        pinnedPort = 49152;
+        pinnedRange = 32;
     }
 #endif
+    if (pinnedPort != 0 && pinnedRange != 0) {
+        set(CURLOPT_LOCALPORT, long(pinnedPort));
+        set(CURLOPT_LOCALPORTRANGE, long(pinnedRange));
+        t.usedPinnedLocalPort = true;
+        t.pinnedPort = pinnedPort;
+        t.pinnedRange = pinnedRange;
+    }
     set(CURLOPT_CONNECTTIMEOUT_MS, StartupTimeoutMs);
     // Deliberately no whole-transfer timeout. The Qt monotonic progress
     // deadline below bounds a stall without capping an active large download.
@@ -285,6 +306,21 @@ void TftpClientWorker::driveCurlTransfer()
             continue;
         const auto result = message->data.result;
         if (result != CURLE_OK) {
+            if (result == CURLE_INTERFACE_FAILED && t.usedPinnedLocalPort && !t.responded
+                && m_downloadedBytes == 0 && t.supplied == 0) {
+                const quint16 startPort = t.pinnedPort;
+                const quint16 endPort = quint16(t.pinnedPort + t.pinnedRange - 1);
+                m_curlTimer.stop();
+                m_curl.reset();
+                if (m_file.isOpen())
+                    m_file.seek(0);
+                else if (m_uploadBuffer.isOpen())
+                    m_uploadBuffer.seek(0);
+                emit logMessage(tr("本地端口区间 %1–%2 已被占用，回退到系统自动分配端口重试")
+                                    .arg(startPort).arg(endPort));
+                startCurlTransfer(false);
+                return;
+            }
             const QString reason = result == CURLE_OPERATION_TIMEDOUT ? timeout()
                 : !t.localError.isEmpty() ? t.localError
                 : tr("TFTP 错误：%1").arg(QString::fromLatin1(curl_easy_strerror(result)));

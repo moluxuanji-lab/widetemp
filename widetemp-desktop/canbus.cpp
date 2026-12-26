@@ -184,6 +184,7 @@ void CanBus::selectChannel(int ch)
 {
     if (changing || ch<0 || ch>1 || !(running & (1<<ch)) || ch==selected()) return;
     clearRoute();
+    switchingRoute=true;
     changing=true;
     emit changed();
     const auto session=++generation;
@@ -191,6 +192,7 @@ void CanBus::selectChannel(int ch)
         poll(session,mask,ch);
         QMetaObject::invokeMethod(this,[this,ch,session] {
             if (generation!=session) return;
+            switchingRoute=false;
             setRoute(ch);
             changing=false;
             emit changed();
@@ -207,6 +209,7 @@ void CanBus::configure(int startMask,int stopMask,CanSettings cfg)
     const int keep=running & ~stopMask;
     const int route=selected();
     if (stopMask & (1<<route)) clearRoute();
+    switchingRoute=false;
     changing=true;
     error.clear();
     emit changed();
@@ -275,6 +278,7 @@ void CanBus::close() { if (deviceOpen() && !changing) shutdown({}); }
 void CanBus::shutdown(QString reason)
 {
     clearRoute();
+    switchingRoute=false;
     running=0;
     ++generation;
     changing=true;

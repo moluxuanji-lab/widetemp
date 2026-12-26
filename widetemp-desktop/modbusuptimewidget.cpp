@@ -241,11 +241,11 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     }
     m_restartButton = restartButton;
     const auto handoffCommandFocus = [this] {
-        if (m_disconnectButton->isEnabled())
+        if (isVisible() && m_disconnectButton->isEnabled())
             m_disconnectButton->setFocus(Qt::OtherFocusReason);
         // QMessageBox's window-modal dismissal can restore its old focus
-        // after finished() runs. Repeat the handoff once after dismissal,
-        // only for an originally focused command on this active page.
+        // after finished() runs. Repeat the handoff once after dismissal
+        // on this active page.
         QTimer::singleShot(0, this, [this] {
             if (!isVisible() || !window()->isActiveWindow())
                 return;
@@ -885,6 +885,8 @@ void ModbusUptimeWidget::receiveRestartOperation()
             sendRead(Read::FactoryCapability);
         } else if (capability) {
             m_probeSupported = false;
+            if (m_config)
+                return;
             if (m_factoryProbeSupported) {
                 m_factoryProbeSupported = false;
                 sendRead(Read::FactoryCapability);
@@ -917,6 +919,8 @@ void ModbusUptimeWidget::receiveRestartOperation()
         if (!m_capable)
             finishRestart();
         refreshMaintenanceTarget();
+        if (m_config)
+            return;
         if (m_restartRequestId && m_capable)
             sendRead(Read::Restart);
         else if (m_factoryProbeSupported) {
@@ -934,6 +938,8 @@ void ModbusUptimeWidget::receiveRestartOperation()
         if (!m_factoryCapable)
             finishFactoryRestore();
         refreshMaintenanceTarget();
+        if (m_config)
+            return;
         if (m_factoryRestoreRequestId && m_factoryCapable)
             sendRead(Read::FactoryRestore);
         else if (m_restartRequestId && m_capable)
@@ -945,7 +951,8 @@ void ModbusUptimeWidget::receiveRestartOperation()
 
 void ModbusUptimeWidget::keepCommandFocus(QWidget *disabling, QWidget *preferred)
 {
-    if (!disabling || !disabling->hasFocus())
+    const bool ownsFocus = disabling && (disabling->hasFocus() || (window() && window()->focusWidget() == disabling));
+    if (!ownsFocus)
         return;
     for (QWidget *candidate : {preferred, static_cast<QWidget *>(m_disconnectButton),
                                static_cast<QWidget *>(m_connectButton)}) {

@@ -25,6 +25,7 @@ private slots:
     void on_pushButton_startMonitor_clicked();
 
     void onCanListenError(const QString &reason);
+    void onCanRouteChanged();
 
 private:
     void syncMonitorButtons();

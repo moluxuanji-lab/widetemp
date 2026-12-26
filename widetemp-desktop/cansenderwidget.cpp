@@ -140,11 +140,11 @@ cansenderwidget::cansenderwidget(QWidget *parent)
                 m_chkAllowHighTemp->setChecked(false);
                 return;
             }
-            ui->spinTemp->setRange(0, 200);
+            FluentUI::setNumberBoxRange(ui->spinTemp, 0, 200);
         } else {
             if (ui->spinTemp->value() > 79)
                 ui->spinTemp->setValue(79);
-            ui->spinTemp->setRange(0, 79);
+            FluentUI::setNumberBoxRange(ui->spinTemp, 0, 79);
         }
     });
 

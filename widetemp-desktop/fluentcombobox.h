@@ -11,6 +11,7 @@
 #include <QPointer>
 #include <QStyledItemDelegate>
 #include <QToolTip>
+#include <QWheelEvent>
 
 namespace FluentUI {
 
@@ -242,18 +243,44 @@ public:
 protected:
     bool eventFilter(QObject *object, QEvent *event) override
     {
-        if (object != m_combo || event->type() != QEvent::Wheel)
+        if (object != m_combo || event->type() != QEvent::Wheel || m_forwarding)
             return QObject::eventFilter(object, event);
         if (m_combo->view()->isVisible())
             return false;
-        // Accept a closed combo's wheel so it cannot silently change the value.
-        // Explicit keyboard input and the open popup still select normally.
-        event->accept();
+        // Returning true from an event filter stops QApplication::notify from
+        // propagating the wheel event, so forward it manually to ancestors
+        // while still blocking the closed combo from changing its value.
+        auto *wheel = static_cast<QWheelEvent *>(event);
+        bool accepted = false;
+        m_forwarding = true;
+        for (QWidget *target = m_combo->parentWidget(); target; target = target->parentWidget()) {
+            QWheelEvent forwarded(
+                QPointF(target->mapFrom(m_combo, wheel->position().toPoint())),
+                wheel->globalPosition(),
+                wheel->pixelDelta(),
+                wheel->angleDelta(),
+                wheel->buttons(),
+                wheel->modifiers(),
+                wheel->phase(),
+                wheel->inverted(),
+                wheel->source());
+            forwarded.ignore();
+            QCoreApplication::sendEvent(target, &forwarded);
+            if (forwarded.isAccepted()) {
+                accepted = true;
+                break;
+            }
+            if (target->isWindow())
+                break;
+        }
+        m_forwarding = false;
+        event->setAccepted(accepted);
         return true;
     }
 
 private:
     QComboBox *m_combo;
+    bool m_forwarding = false;
 };
 
 inline void installComboPopup(QComboBox &combo)

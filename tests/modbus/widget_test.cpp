@@ -761,13 +761,17 @@ private slots:
     void confirmedCommandKeepsConnectionControlsVisible_data()
     {
         QTest::addColumn<bool>("factory");
-        QTest::newRow("restart") << false;
-        QTest::newRow("factory-restore") << true;
+        QTest::addColumn<bool>("hadFocus");
+        QTest::newRow("restart-focused") << false << true;
+        QTest::newRow("restart-unfocused") << false << false;
+        QTest::newRow("factory-restore-focused") << true << true;
+        QTest::newRow("factory-restore-unfocused") << true << false;
     }
 
     void confirmedCommandKeepsConnectionControlsVisible()
     {
         QFETCH(bool, factory);
+        QFETCH(bool, hadFocus);
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
         QTcpSocket *peer = nullptr;
@@ -792,6 +796,7 @@ private slots:
         widget.resize(640, 480);
         widget.show();
         QVERIFY(QTest::qWaitForWindowExposed(&widget));
+        widget.activateWindow();
         auto *scroll = widget.findChild<QScrollArea *>("maintenanceOverviewScroll");
         auto *connectButton = widget.findChild<QPushButton *>("modbusUptimeConnect");
         auto *disconnectButton = widget.findChild<QPushButton *>("modbusUptimeDisconnect");
@@ -800,10 +805,22 @@ private slots:
         QTest::mouseClick(connectButton, Qt::LeftButton);
         QTRY_VERIFY(button->isEnabled());
         QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
-        button->setFocus(Qt::TabFocusReason);
-        QTRY_VERIFY(button->hasFocus());
+        if (hadFocus) {
+            button->setFocus(Qt::TabFocusReason);
+            QTRY_VERIFY(button->hasFocus());
+        } else {
+            if (auto *focused = widget.focusWidget())
+                focused->clearFocus();
+            scroll->verticalScrollBar()->setValue(0);
+            QCoreApplication::processEvents();
+            QVERIFY(!button->hasFocus());
+        }
         const int initialScroll = scroll->verticalScrollBar()->value();
-        QTest::mouseClick(button, Qt::LeftButton);
+        QCOMPARE(initialScroll, 0);
+        if (hadFocus)
+            QTest::mouseClick(button, Qt::LeftButton);
+        else
+            button->click();
         QTRY_VERIFY(qobject_cast<QMessageBox *>(QApplication::activeModalWidget()));
         auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
         QVERIFY(box->button(QMessageBox::Ok));

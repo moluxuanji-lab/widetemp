@@ -299,6 +299,44 @@ private slots:
         QCOMPARE(take(server), packet(4, 1));
         QVERIFY(QDir(temp.path()).entryList(QDir::Files | QDir::Hidden).isEmpty());
     }
+
+    void pinnedLocalPortExhaustionFallsBackToEphemeral()
+    {
+        QUdpSocket blocker;
+        QVERIFY(blocker.bind(QHostAddress::AnyIPv4, quint16(0), QAbstractSocket::DontShareAddress));
+        const quint16 busyPort = blocker.localPort();
+        QVERIFY(busyPort != 0);
+
+        QUdpSocket server;
+        QVERIFY(server.bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QString target = temp.filePath("fallback.txt");
+
+        TftpClientWorker worker;
+        QSignalSpy finished(&worker, &TftpClientWorker::transferFinished);
+        QSignalSpy logs(&worker, &TftpClientWorker::logMessage);
+        worker.setServer(QHostAddress::LocalHost, server.localPort());
+        worker.setPinnedLocalPort(busyPort, 1);
+        worker.startDownload("log/test.txt", target);
+
+        QTRY_VERIFY(server.hasPendingDatagrams());
+        quint16 clientPort = 0;
+        const QByteArray rrq = take(server, &clientPort);
+        QCOMPARE(rrq, QByteArray("\0\1log/test.txt\0octet\0", 21));
+        QVERIFY(clientPort != busyPort);
+
+        QVERIFY(server.writeDatagram(packet(3, 1, "fallback-ok"), QHostAddress::LocalHost, clientPort) > 0);
+        QTRY_COMPARE(finished.count(), 1);
+        QCOMPARE(finished.at(0).at(0).toBool(), true);
+        QCOMPARE(finished.at(0).at(1).toString(), QString());
+        QCOMPARE(readFile(target), QByteArray("fallback-ok"));
+
+        bool sawFallbackLog = false;
+        for (const auto &entry : logs)
+            sawFallbackLog |= entry.at(0).toString().contains(QStringLiteral("回退"));
+        QVERIFY(sawFallbackLog);
+    }
 };
 
 QTEST_GUILESS_MAIN(DownloadTest)

@@ -13,6 +13,7 @@ public:
     void stopCanMonitoring();
 signals:
     void signalCanListenError(const QString &reason);
+    void signalCanRouteChanged();
 private:
     bool monitoring=false;
 };

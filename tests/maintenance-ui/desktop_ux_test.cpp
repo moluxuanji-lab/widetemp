@@ -266,15 +266,33 @@ private slots:
         QCOMPARE(spinTemp->value(), 25);
 
         // Confirming high temp raises max to 200; unchecking clamps back to 79.
+        auto *tempEdit = widget.findChild<QLineEdit *>(QStringLiteral("spinTemp"));
+        auto *tempInc = widget.findChild<QPushButton *>(QStringLiteral("canTemperatureIncrease"));
+        QVERIFY(tempEdit && tempInc);
+        // Bug #6: programmatic/UIA setText must sync to the backing QSpinBox model.
+        tempEdit->setText(QStringLiteral("42"));
+        QCOMPARE(spinTemp->value(), 42);
+        tempEdit->setText(QStringLiteral("999"));
+        QCOMPARE(spinTemp->value(), 42);
+        // Bug #1: toggling high-temp at boundary value 79 must immediately sync '+'.
+        spinTemp->setValue(79);
+        QCOMPARE(tempEdit->text(), QStringLiteral("79"));
+        QVERIFY(!tempInc->isEnabled());
         clickModal(QMessageBox::Yes);
         chkHigh->click();
         QVERIFY(chkHigh->isChecked());
         QCOMPARE(spinTemp->maximum(), 200);
+        QCOMPARE(spinTemp->value(), 79);
+        QVERIFY(tempInc->isEnabled());
+        tempInc->click();
+        QCOMPARE(spinTemp->value(), 80);
+        QCOMPARE(tempEdit->text(), QStringLiteral("80"));
         spinTemp->setValue(120);
         chkHigh->click();
         QVERIFY(!chkHigh->isChecked());
         QCOMPARE(spinTemp->maximum(), 79);
         QCOMPARE(spinTemp->value(), 79);
+        QVERIFY(!tempInc->isEnabled());
 
         // Confirming simulation enables start; invoke sendTick directly to avoid waiting 1 s.
         clickModal(QMessageBox::Yes);

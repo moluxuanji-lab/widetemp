@@ -6,6 +6,7 @@ extern "C" {
 #include "config_store.h"
 }
 #include <QApplication>
+#include <QDir>
 #include <QTemporaryDir>
 #include <QFile>
 #include <QComboBox>
@@ -469,125 +470,135 @@ int main(int argc, char **argv)
     // Loaded drafts keep hidden fields and show their changes before writing.
     QTemporaryDir draftDir;
     assert(draftDir.isValid());
-    const auto draftPath = draftDir.filePath("loaded.wdcfg.json");
+    struct ScopedCwd {
+        QString previous = QDir::currentPath();
+        explicit ScopedCwd(const QString &path) { assert(QDir::setCurrent(path)); }
+        ~ScopedCwd() { QDir::setCurrent(previous); }
+    };
+    const QString draftPath = draftDir.filePath("loaded.wdcfg.json");
     const DeviceConfigDraft::FullConfig loadedDraft{'B', 444, 90, 130, 0, 0, 0, 3, 12};
     QString draftError;
     assert(DeviceConfigDraft::saveFull(draftPath, loadedDraft, draftError));
     auto *loadDraftButton = view.findChild<QPushButton *>("configLoadDraft");
     assert(loadDraftButton && loadDraftButton->isEnabled());
-    QTimer picker;
-    picker.setInterval(20);
-    bool pickedDraft = false;
-    bool pickerPrepared = false;
     const auto loadedPath = draftDir.filePath(QStringLiteral("loaded.wdcfg.json"));
-    QObject::connect(&picker, &QTimer::timeout, &view, [&] {
-        auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
-        if (!dialog)
-            return;
-        pickedDraft = true;
-        if (!pickerPrepared) {
-            pickerPrepared = true;
-            dialog->setDirectory(draftDir.path());
-            setFileDialogName(dialog, loadedPath);
-            return;
-        }
-        if (dialog->selectedFiles().isEmpty()) {
-            setFileDialogName(dialog, loadedPath);
-            return;
-        }
-        static_cast<QDialog *>(dialog)->accept();
-    });
-    picker.start();
-    loadDraftButton->click();
-    picker.stop();
-    assert(pickedDraft);
-    assert(smoke->value() == 444 && brightness->value() == 12);
-    assert(write->isEnabled() && saveDraft->isEnabled());
-    smoke->setValue(445);
-    QString hiddenPrompt;
-    respondToModal(10000, [&](QMessageBox *box) {
-        hiddenPrompt = box->text();
-        auto *button = box->button(QMessageBox::Yes);
-        if (!button)
-            return false;
-        button->click();
-        return true;
-    });
-    beforeWrites = fullWrites;
-    write->click();
-    assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 2500));
-    assert(fullWrites == beforeWrites + 1);
-    assert(hiddenPrompt.contains(QStringLiteral("业务以太网位置（隐藏）：A → B")));
-    assert(hiddenPrompt.contains(QStringLiteral("电池柜编号（隐藏）：1 → 3")));
-    assert(hiddenPrompt.contains(QStringLiteral("烟雾阈值：300 → 445")));
-    assert(full.node == 'B' && full.cabinet == 3 && full.smoke == 445
-           && full.brightness == 12);
-
-    // Saving a draft preserves hidden fields and clears the dirty state, so a
-    // later changed device read replaces fields without an overwrite prompt.
-    auto *saveDraftButton = view.findChild<QPushButton *>("configSaveDraft");
-    assert(saveDraftButton && saveDraftButton->isEnabled());
-    const auto savedPath = draftDir.filePath("saved.wdcfg.json");
-    QTimer savePicker;
-    savePicker.setInterval(20);
-    bool savedPicked = false;
-    bool savePrepared = false;
-    QObject::connect(&savePicker, &QTimer::timeout, &view, [&] {
-        auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
-        if (!dialog)
-            return;
-        savedPicked = true;
-        if (!savePrepared) {
-            savePrepared = true;
-            dialog->setDirectory(draftDir.path());
-            setFileDialogName(dialog, savedPath);
-            return;
-        }
-        if (dialog->selectedFiles().isEmpty()) {
-            setFileDialogName(dialog, savedPath);
-            return;
-        }
-        static_cast<QDialog *>(dialog)->accept();
-    });
-    const auto loadDraftAgain = view.findChild<QPushButton *>("configLoadDraft");
-    assert(loadDraftAgain);
+    bool pickedDraft = false;
     bool reloaded = false;
-    QTimer reloadPicker;
-    reloadPicker.setInterval(20);
-    bool reloadPrepared = false;
-    QObject::connect(&reloadPicker, &QTimer::timeout, &view, [&] {
-        auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
-        if (!dialog)
-            return;
-        reloaded = true;
-        if (!reloadPrepared) {
-            reloadPrepared = true;
-            dialog->setDirectory(draftDir.path());
-            setFileDialogName(dialog, loadedPath);
-            return;
-        }
-        if (dialog->selectedFiles().isEmpty()) {
-            setFileDialogName(dialog, loadedPath);
-            return;
-        }
-        static_cast<QDialog *>(dialog)->accept();
-    });
-    reloadPicker.start();
-    loadDraftAgain->click();
-    reloadPicker.stop();
-    assert(reloaded && smoke->value() == 444 && brightness->value() == 12);
-    savePicker.start();
-    saveDraftButton->click();
-    savePicker.stop();
-    assert(savedPicked);
+    bool savedPicked = false;
+    {
+        // Keep non-native QFileDialog pointed at the tiny temp directory rather
+        // than indexing the full build tree, and restore CWD before cleanup.
+        ScopedCwd draftCwd(draftDir.path());
+        QTimer picker;
+        picker.setInterval(20);
+        bool pickerPrepared = false;
+        QObject::connect(&picker, &QTimer::timeout, &view, [&] {
+            auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            pickedDraft = true;
+            if (!pickerPrepared) {
+                pickerPrepared = true;
+                dialog->setDirectory(draftDir.path());
+                setFileDialogName(dialog, loadedPath);
+                return;
+            }
+            if (dialog->selectedFiles().isEmpty()) {
+                setFileDialogName(dialog, loadedPath);
+                return;
+            }
+            static_cast<QDialog *>(dialog)->accept();
+        });
+        picker.start();
+        loadDraftButton->click();
+        picker.stop();
+        assert(pickedDraft);
+        assert(smoke->value() == 444 && brightness->value() == 12);
+        assert(write->isEnabled() && saveDraft->isEnabled());
+        smoke->setValue(445);
+        QString hiddenPrompt;
+        respondToModal(10000, [&](QMessageBox *box) {
+            hiddenPrompt = box->text();
+            auto *button = box->button(QMessageBox::Yes);
+            if (!button)
+                return false;
+            button->click();
+            return true;
+        });
+        beforeWrites = fullWrites;
+        write->click();
+        assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 2500));
+        assert(fullWrites == beforeWrites + 1);
+        assert(hiddenPrompt.contains(QStringLiteral("业务以太网位置（隐藏）：A → B")));
+        assert(hiddenPrompt.contains(QStringLiteral("电池柜编号（隐藏）：1 → 3")));
+        assert(hiddenPrompt.contains(QStringLiteral("烟雾阈值：300 → 445")));
+        assert(full.node == 'B' && full.cabinet == 3 && full.smoke == 445
+               && full.brightness == 12);
+
+        // Saving a draft preserves hidden fields and clears the dirty state, so a
+        // later changed device read replaces fields without an overwrite prompt.
+        auto *saveDraftButton = view.findChild<QPushButton *>("configSaveDraft");
+        assert(saveDraftButton && saveDraftButton->isEnabled());
+        const auto savedPath = draftDir.filePath("saved.wdcfg.json");
+        QTimer savePicker;
+        savePicker.setInterval(20);
+        bool savePrepared = false;
+        QObject::connect(&savePicker, &QTimer::timeout, &view, [&] {
+            auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            savedPicked = true;
+            if (!savePrepared) {
+                savePrepared = true;
+                dialog->setDirectory(draftDir.path());
+                setFileDialogName(dialog, savedPath);
+                return;
+            }
+            if (dialog->selectedFiles().isEmpty()) {
+                setFileDialogName(dialog, savedPath);
+                return;
+            }
+            static_cast<QDialog *>(dialog)->accept();
+        });
+        const auto loadDraftAgain = view.findChild<QPushButton *>("configLoadDraft");
+        assert(loadDraftAgain);
+        QTimer reloadPicker;
+        reloadPicker.setInterval(20);
+        bool reloadPrepared = false;
+        QObject::connect(&reloadPicker, &QTimer::timeout, &view, [&] {
+            auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            reloaded = true;
+            if (!reloadPrepared) {
+                reloadPrepared = true;
+                dialog->setDirectory(draftDir.path());
+                setFileDialogName(dialog, loadedPath);
+                return;
+            }
+            if (dialog->selectedFiles().isEmpty()) {
+                setFileDialogName(dialog, loadedPath);
+                return;
+            }
+            static_cast<QDialog *>(dialog)->accept();
+        });
+        reloadPicker.start();
+        loadDraftAgain->click();
+        reloadPicker.stop();
+        assert(reloaded && smoke->value() == 444 && brightness->value() == 12);
+        savePicker.start();
+        saveDraftButton->click();
+        savePicker.stop();
+        assert(savedPicked);
+        DeviceConfigDraft::FullConfig savedValues{};
+        assert(DeviceConfigDraft::loadFull(savedPath, savedValues, draftError));
+        assert(savedValues[0] == 'B' && savedValues[1] == 444 && savedValues[7] == 3
+               && savedValues[8] == 12);
+    }
     bool savedMessage = false;
     for (auto *label : view.findChildren<QLabel *>())
         savedMessage |= label->text().contains(QStringLiteral("已保存到本机"));
     assert(savedMessage);
-    DeviceConfigDraft::FullConfig savedValues{};
-    assert(DeviceConfigDraft::loadFull(savedPath, savedValues, draftError));
-    assert(savedValues[0] == 'B' && savedValues[1] == 444 && savedValues[7] == 3
-           && savedValues[8] == 12);
     full.smoke = 333;
     bool unexpectedModal = false;
     QTimer modalGuard;
@@ -605,7 +616,7 @@ int main(int argc, char **argv)
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     QCoreApplication::processEvents(QEventLoop::AllEvents);
     assert(dialogCleanupClock.elapsed() <= 10000 && !QApplication::activeModalWidget());
-    assert(read->isEnabled());
+    assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 2500));
     modalGuard.start();
     QElapsedTimer probeClock;
     probeClock.start();

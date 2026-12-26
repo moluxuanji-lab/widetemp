@@ -22,6 +22,8 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
             this, &canreceiverwidget::initCanStatusUi);
     connect(&controller, &MainController::signalCanListenError,
             this, &canreceiverwidget::onCanListenError);
+    connect(&controller, &MainController::signalCanRouteChanged,
+            this, &canreceiverwidget::onCanRouteChanged);
     delete ui->gridLayout_5;
     for(auto *old : findChildren<QWidget *>(QString(),Qt::FindDirectChildrenOnly)) old->hide();
     auto *outer=new QVBoxLayout(this);
@@ -475,4 +477,12 @@ void canreceiverwidget::onCanListenError(const QString &reason)
     initCanStatusUi();
     syncMonitorButtons();
     StyleHelper::setLabelTextColor(ui->label_status, tr("▲ %1").arg(reason), QStringLiteral("red"));
+}
+
+void canreceiverwidget::onCanRouteChanged()
+{
+    m_monitoring = false;
+    initCanStatusUi();
+    syncMonitorButtons();
+    StyleHelper::setLabelTextColor(ui->label_status, tr("■ 已切换通道，已停止监听"), QStringLiteral("gray"));
 }

@@ -36,6 +36,7 @@ public:
     void stop();
     void setMaxUploadBytes(qint64 bytes) { m_maxUploadBytes = bytes; }
     void setMaxDownloadBytes(qint64 bytes) { m_maxDownloadBytes = bytes; }
+    void setPinnedLocalPort(quint16 port, quint16 range = 1);
 
 signals:
     void progressChanged(int percent);
@@ -44,7 +45,7 @@ signals:
 
 private:
     struct CurlTransfer;
-    void startCurlTransfer();
+    void startCurlTransfer(bool allowPinnedLocalPort = true);
     void driveCurlTransfer();
     void finishCurlTransfer(bool ok, const QString &reason = QString());
     std::unique_ptr<CurlTransfer> m_curl;
@@ -62,6 +63,8 @@ private:
     qint64 m_maxUploadBytes = -1;     //-1 = unlimited
     qint64 m_maxDownloadBytes = -1;   //-1 = unlimited
     qint64 m_downloadedBytes = 0;     //GET累计已写入
+    quint16 m_pinnedLocalPort = 0;
+    quint16 m_pinnedLocalPortRange = 0;
 };
 
 #endif // TFTPCLIENTWORKER_H

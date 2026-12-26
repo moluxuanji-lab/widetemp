@@ -80,7 +80,6 @@ void DeviceRestartButton::confirmRestart()
     auto *dialog = new QMessageBox(QMessageBox::Warning, tr("确认重启"),message,
                                    QMessageBox::Ok | QMessageBox::Cancel, this);
     dialog->setTextFormat(Qt::PlainText);
-    const bool hadFocus = hasFocus();
     m_confirmation = dialog;
     dialog->setObjectName(QStringLiteral("deviceRestartConfirmation"));
     dialog->setWindowModality(Qt::WindowModal);
@@ -88,7 +87,7 @@ void DeviceRestartButton::confirmRestart()
     dialog->button(QMessageBox::Cancel)->setText(tr("取消"));
     dialog->setDefaultButton(QMessageBox::Cancel);
     dialog->setEscapeButton(QMessageBox::Cancel);
-    connect(dialog, &QMessageBox::finished, this, [this, dialog, hadFocus](int result) {
+    connect(dialog, &QMessageBox::finished, this, [this, dialog](int result) {
         const bool confirmed = result == QMessageBox::Ok &&
                                dialog->clickedButton() == dialog->button(QMessageBox::Ok);
         m_confirmation.clear();
@@ -99,8 +98,7 @@ void DeviceRestartButton::confirmRestart()
         if (++m_lastRequestId == 0)
             ++m_lastRequestId;
         m_pendingRequestId = m_lastRequestId;
-        if (hadFocus)
-            emit confirmationFocusHandoffRequested();
+        emit confirmationFocusHandoffRequested();
         updateAvailability();
         emit restartRequested(m_pendingRequestId);
     });

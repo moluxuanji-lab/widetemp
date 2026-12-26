@@ -356,7 +356,7 @@ private slots:
     void closedCombosIgnoreWheelAndKeepExplicitInput()
     {
         MainWindow window;
-        window.resize(1200,780);
+        window.resize(800, 480);
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
         auto *nav=window.findChild<QListWidget *>("primaryNav");
@@ -365,21 +365,35 @@ private slots:
         QVERIFY(nav && modbusEntry && modbusBack);
         nav->setCurrentRow(0);
         modbusEntry->click();
+        auto *scroll=window.findChild<QScrollArea *>("maintenanceOverviewScroll");
         auto *detector=window.findChild<QComboBox *>("modbusTrendDetector");
         auto *field=window.findChild<QComboBox *>("modbusTrendField");
-        QVERIFY(detector && field);
+        QVERIFY(scroll && detector && field);
+        QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
+        scroll->ensureWidgetVisible(detector);
+        QCoreApplication::processEvents();
         detector->setCurrentIndex(0);
         field->setCurrentIndex(0);
         QSignalBlocker detectorBlocker(detector);
         QSignalBlocker fieldBlocker(field);
         const auto beforeDetector=detector->currentIndex();
         const auto beforeField=field->currentIndex();
+        const int beforeScroll=scroll->verticalScrollBar()->value();
         QTest::mouseMove(detector,QPoint(detector->width()/2,detector->height()/2));
         QWheelEvent wheel(detector->rect().center(),detector->mapToGlobal(detector->rect().center()),
                          QPoint(0,-120),QPoint(0,-120),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
         QApplication::sendEvent(detector,&wheel);
         QCOMPARE(detector->currentIndex(),beforeDetector);
         QCOMPARE(field->currentIndex(),beforeField);
+        QVERIFY2(scroll->verticalScrollBar()->value()!=beforeScroll || scroll->verticalScrollBar()->value()==scroll->verticalScrollBar()->maximum(),
+                 "wheel over closed combo did not scroll enclosing QScrollArea");
+        if (scroll->verticalScrollBar()->value()==beforeScroll) {
+            QWheelEvent wheelUp(detector->rect().center(),detector->mapToGlobal(detector->rect().center()),
+                                QPoint(0,120),QPoint(0,120),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+            QApplication::sendEvent(detector,&wheelUp);
+            QVERIFY(scroll->verticalScrollBar()->value() < beforeScroll);
+            QCOMPARE(detector->currentIndex(),beforeDetector);
+        }
         detector->setFocus(Qt::TabFocusReason);
         QTest::keyClick(detector,Qt::Key_Down);
         QCOMPARE(detector->currentIndex(),1);

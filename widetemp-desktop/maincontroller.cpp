@@ -10,7 +10,10 @@ MainController::MainController(QObject *parent,std::unique_ptr<CanDriver> driver
     connect(bus,&CanBus::changed,this,[this] {
         if (!bus->ready() && monitoring) {
             stopCanMonitoring();
-            emit signalCanListenError(tr("CAN 通道已关闭，请检查 CAN 网关"));
+            if (bus->routeSwitching())
+                emit signalCanRouteChanged();
+            else
+                emit signalCanListenError(tr("CAN 通道已关闭，请检查 CAN 网关"));
         }
     });
 }

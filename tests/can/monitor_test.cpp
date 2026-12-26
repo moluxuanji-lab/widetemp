@@ -80,6 +80,7 @@ private slots:
     void confirmedOfflinePreservesFaults();
     void sysAlarmConfirmedAndPrecedence();
     void usbLifecycle();
+    void routeSwitchStopsMonitoringWithoutError();
 };
 
 void CanMonitorTest::canRotationAtMinimumTimeout()
@@ -590,6 +591,54 @@ void CanMonitorTest::usbLifecycle()
         }
     }
     bus->close();
+    QTRY_VERIFY(!bus->busy());
+    QVERIFY(!bus->ready());
+}
+
+void CanMonitorTest::routeSwitchStopsMonitoringWithoutError()
+{
+    auto driver = std::make_unique<FakeDriver>();
+    auto *fake = driver.get();
+    MainController controller(nullptr, std::move(driver));
+    auto *bus = controller.bus;
+    canreceiverwidget page(controller);
+    auto *start = page.findChild<QPushButton *>("pushButton_startMonitor");
+    QVERIFY(start);
+
+    bus->openDevice(0);
+    QTRY_VERIFY(bus->deviceOpen());
+    bus->startAll({0, 250, true});
+    QTRY_COMPARE(bus->runningMask(), 3);
+    QTRY_VERIFY(bus->ready());
+    QCOMPARE(bus->selected(), 0);
+
+    QSignalSpy errors(&controller, &MainController::signalCanListenError);
+    QSignalSpy routeChanges(&controller, &MainController::signalCanRouteChanged);
+
+    start->click();
+    QCOMPARE(start->text(), QStringLiteral("停止监听"));
+    controller.m_canReceiver->handleFrame(frame(1), bus->source());
+    QCOMPARE(labelText(page, "lblTemp_1"), QStringLiteral("0"));
+
+    // Intentional switch to already-running CAN1 must stop monitoring cleanly
+    // without reporting a red "channel closed" error.
+    bus->selectChannel(1);
+    QTRY_COMPARE(bus->selected(), 1);
+    QTRY_VERIFY(bus->ready());
+    QCOMPARE(errors.count(), 0);
+    QCOMPARE(routeChanges.count(), 1);
+    QCOMPARE(start->text(), QStringLiteral("开始监听"));
+    QCOMPARE(labelText(page, "lblTemp_1"), QStringLiteral("——"));
+    QCOMPARE(labelText(page, "label_status"), QStringLiteral("■ 已切换通道，已停止监听"));
+    QCOMPARE(labelTone(page, "label_status"), QStringLiteral("muted"));
+
+    // Monitoring resumes normally on CAN1 and real disconnect still reports an error.
+    start->click();
+    QCOMPARE(start->text(), QStringLiteral("停止监听"));
+    fake->disconnected = true;
+    QTRY_COMPARE(errors.count(), 1);
+    QCOMPARE(routeChanges.count(), 1);
+    QCOMPARE(labelTone(page, "label_status"), QStringLiteral("danger"));
     QTRY_VERIFY(!bus->busy());
     QVERIFY(!bus->ready());
 }

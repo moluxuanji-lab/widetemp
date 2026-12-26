@@ -421,7 +421,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         QFileDialog::Options dialogOptions = QFileDialog::Options();
         if (QCoreApplication::instance() &&
             QCoreApplication::instance()->testAttribute(Qt::AA_DontUseNativeDialogs))
-            dialogOptions |= QFileDialog::DontUseNativeDialog;
+            dialogOptions |= QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons;
         const QString path = QFileDialog::getOpenFileName(this, tr("载入本机配置草稿"), {},
                                                         tr("Widetemp 草稿 (*.wdcfg.json)"),
                                                         nullptr, dialogOptions);
@@ -450,8 +450,10 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
             return;
         QFileDialog dialog(this, tr("保存本机配置草稿"), {}, tr("Widetemp 草稿 (*.wdcfg.json)"));
         if (QCoreApplication::instance() &&
-            QCoreApplication::instance()->testAttribute(Qt::AA_DontUseNativeDialogs))
+            QCoreApplication::instance()->testAttribute(Qt::AA_DontUseNativeDialogs)) {
             dialog.setOption(QFileDialog::DontUseNativeDialog, true);
+            dialog.setOption(QFileDialog::DontUseCustomDirectoryIcons, true);
+        }
         dialog.setAcceptMode(QFileDialog::AcceptSave);
         dialog.setDefaultSuffix(QStringLiteral("wdcfg.json"));
         if (dialog.exec() != QDialog::Accepted)

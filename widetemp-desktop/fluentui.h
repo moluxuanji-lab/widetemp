@@ -17,6 +17,7 @@
 #include <QLineEdit>
 #include <QKeyEvent>
 #include <QIntValidator>
+#include <QSignalBlocker>
 #include <QOperatingSystemVersion>
 #include "localpreferences.h"
 #include "fluentcombobox.h"
@@ -61,18 +62,40 @@ public:
         setMinimumHeight(32);
         setObjectName(model->objectName());
         setValidator(m_validator);
-        setText(QString::number(model->value()));
-        connect(model,QOverload<int>::of(&QSpinBox::valueChanged),this,[this](int value) {
-            m_validator->setRange(m_model->minimum(),m_model->maximum());
-            if (text()!=QString::number(value))
-                setText(QString::number(value));
+        syncFromModel();
+        connect(model,QOverload<int>::of(&QSpinBox::valueChanged),this,[this](int) {
+            syncFromModel();
         });
-        connect(this,&QLineEdit::textEdited,this,[this](const QString &text) {
+        connect(this,&QLineEdit::textChanged,this,[this](const QString &text) {
             bool ok=false;
             const int value=text.toInt(&ok);
-            if (ok && value>=m_model->minimum() && value<=m_model->maximum())
+            if (ok && value>=m_model->minimum() && value<=m_model->maximum() && m_model->value()!=value)
                 m_model->setValue(value);
         });
+    }
+
+    void setStepButtons(QPushButton *less, QPushButton *more)
+    {
+        m_less = less;
+        m_more = more;
+        syncFromModel();
+    }
+
+    void syncFromModel()
+    {
+        const int minValue = m_model->minimum();
+        const int maxValue = m_model->maximum();
+        const int value = m_model->value();
+        m_validator->setRange(minValue, maxValue);
+        const QString expected = QString::number(value);
+        if (text() != expected) {
+            const QSignalBlocker blocker(this);
+            setText(expected);
+        }
+        if (m_less)
+            m_less->setEnabled(value > minValue);
+        if (m_more)
+            m_more->setEnabled(value < maxValue);
     }
 
 protected:
@@ -83,7 +106,7 @@ protected:
                 m_model->stepUp();
             else
                 m_model->stepDown();
-            setText(QString::number(m_model->value()));
+            syncFromModel();
             event->accept();
             return;
         }
@@ -92,13 +115,15 @@ protected:
 
     void focusOutEvent(QFocusEvent *event) override
     {
-        setText(QString::number(m_model->value()));
+        syncFromModel();
         QLineEdit::focusOutEvent(event);
     }
 
 private:
     QSpinBox *m_model;
     QIntValidator *m_validator;
+    QPushButton *m_less = nullptr;
+    QPushButton *m_more = nullptr;
 };
 
 inline QWidget *numberBox(QSpinBox *input, const QString &lessName, const QString &moreName,
@@ -132,13 +157,26 @@ inline QWidget *numberBox(QSpinBox *input, const QString &lessName, const QStrin
     auto *more = stepButton(QStringLiteral("+"), moreName, QStringLiteral("Increase"));
     QObject::connect(less, &QPushButton::clicked, input, &QSpinBox::stepDown);
     QObject::connect(more, &QPushButton::clicked, input, &QSpinBox::stepUp);
-    const auto sync = [input, less, more](int value) {
-        less->setEnabled(value > input->minimum());
-        more->setEnabled(value < input->maximum());
-    };
-    QObject::connect(input, QOverload<int>::of(&QSpinBox::valueChanged), box, sync);
-    sync(input->value());
+    edit->setStepButtons(less, more);
     return box;
+}
+
+inline void syncNumberBox(QSpinBox *input)
+{
+    if (!input || !input->parentWidget())
+        return;
+    for (auto *child : input->parentWidget()->children()) {
+        if (auto *edit = dynamic_cast<NumberEdit *>(child))
+            edit->syncFromModel();
+    }
+}
+
+inline void setNumberBoxRange(QSpinBox *input, int minimum, int maximum)
+{
+    if (!input)
+        return;
+    input->setRange(minimum, maximum);
+    syncNumberBox(input);
 }
 inline QLabel *title(const QString &value, const char *role, QWidget *parent)
 {
