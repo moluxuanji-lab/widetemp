@@ -269,7 +269,8 @@ private slots:
         QVERIFY(dialog);
         dialog->button(QMessageBox::Ok)->click();
         QTRY_COMPARE(writes, 1);
-        QTRY_VERIFY(state->text().contains(QStringLiteral("已接受")));
+        QTRY_COMPARE(state->text(), QStringLiteral("重启已受理，请重连"));
+        QVERIFY(state->toolTip().contains(QStringLiteral("已接受")));
         QCOMPARE(writes, 1);
         QVERIFY(!button->isEnabled());
     }
@@ -472,7 +473,8 @@ private slots:
         QVERIFY(dialog && dialog->isVisible());
         dialog->button(QMessageBox::Ok)->click();
         QTRY_COMPARE(writes, 1);
-        QTRY_VERIFY(state->text().contains(QStringLiteral("恢复出厂固件")));
+        QTRY_COMPARE(state->text(), QStringLiteral("恢复已受理，请重连"));
+        QVERIFY(state->toolTip().contains(QStringLiteral("恢复出厂固件")));
         QCOMPARE(writes, 1);
         QVERIFY(!factory->isEnabled());
     }
@@ -596,7 +598,10 @@ private slots:
         QVERIFY(peer != nullptr);
         QVERIFY(!heldReply.isEmpty());
         peer->write(heldReply);
-        QTRY_VERIFY(state->text().contains(firstOperation == 0
+        QTRY_COMPARE(state->text(), firstOperation == 0
+            ? QStringLiteral("重启已受理，请重连")
+            : QStringLiteral("恢复已受理，请重连"));
+        QVERIFY(state->toolTip().contains(firstOperation == 0
             ? QStringLiteral("设备已接受重启请求")
             : QStringLiteral("设备已接受恢复出厂固件请求")));
     }
@@ -713,7 +718,7 @@ private slots:
         QVERIFY(dialog && dialog->text().contains(QStringLiteral("127.0.0.1")));
         dialog->button(QMessageBox::Ok)->click();
         QTRY_COMPARE(writes, 1);
-        QTRY_VERIFY(state->text().contains(QStringLiteral("设备拒绝恢复出厂固件请求")));
+        QTRY_COMPARE(state->text(), QStringLiteral("恢复被拒绝（4）"));
         QVERIFY(!connectButton->isEnabled()); /* rejection keeps the active session */
         QTRY_VERIFY(factory->isEnabled());
         QCOMPARE(writes, 1);
@@ -721,14 +726,15 @@ private slots:
         dialog = confirmation(*factory);
         QVERIFY(dialog);
         dialog->button(QMessageBox::Ok)->click();
-        QTRY_VERIFY(state->text().contains(QStringLiteral("设备忙")));
+        QTRY_COMPARE(state->text(), QStringLiteral("设备忙，恢复未受理"));
         QTRY_VERIFY(factory->isEnabled());
         QCOMPARE(writes, 2);
         factory->click();
         dialog = confirmation(*factory);
         QVERIFY(dialog);
         dialog->button(QMessageBox::Ok)->click();
-        QTRY_VERIFY(state->text().contains(QStringLiteral("设备已接受恢复出厂固件请求")));
+        QTRY_COMPARE(state->text(), QStringLiteral("恢复已受理，请重连"));
+        QVERIFY(state->toolTip().contains(QStringLiteral("设备已接受恢复出厂固件请求")));
         QCOMPARE(writes, 3);
     }
 
@@ -753,7 +759,8 @@ private slots:
         QVERIFY(dialog);
         dialog->button(QMessageBox::Ok)->click();
         QTRY_COMPARE(writes, 1);
-        QTRY_VERIFY(state->text().contains(QStringLiteral("恢复出厂固件结果未确认")));
+        QTRY_COMPARE(state->text(), QStringLiteral("恢复未确认，请重连"));
+        QVERIFY(state->toolTip().contains(QStringLiteral("恢复出厂固件结果未确认")));
         QVERIFY(connectButton->isEnabled());
         QVERIFY(!factory->isEnabled());
     }
@@ -777,8 +784,8 @@ private slots:
         QVERIFY(dialog);
         dialog->button(QMessageBox::Ok)->click();
         QTRY_COMPARE(writes, 1);
-        QTRY_VERIFY_WITH_TIMEOUT(
-            state->text().contains(QStringLiteral("未收到恢复出厂固件应答")), 6000);
+        QTRY_COMPARE_WITH_TIMEOUT(state->text(), QStringLiteral("恢复未确认，请重连"), 6000);
+        QVERIFY(state->toolTip().contains(QStringLiteral("未收到恢复出厂固件应答")));
         QVERIFY(connectButton->isEnabled());
         QVERIFY(!factory->isEnabled());
     }
