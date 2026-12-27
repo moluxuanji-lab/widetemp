@@ -627,36 +627,23 @@ MainWindow::MainWindow(QWidget *parent)
         const int nextTimeout = canTimeout->value();
         const int nextCount = count->value();
 
-        const auto ipErr = WidetempMaintenance::saveAddress(parsedIp.toString());
-        if (!ipErr.isEmpty()) {
-            showSettingsMessage(tr("⚠ %1").arg(ipErr), "danger");
-            return;
-        }
-        LocalNetworkSettings netInput;
-        netInput.canTimeoutSec = nextTimeout;
-        const auto netErr = ConfigManager::saveNetworkSettings(netInput);
-        if (!netErr.isEmpty()) {
-            showSettingsMessage(tr("⚠ %1").arg(netErr), "danger");
-            return;
-        }
-        const auto unitErr = Readout::save(units);
+        // Commit the whole draft before publishing the new maintenance target.
+        QVariantMap values{
+            {QString::fromLatin1(WidetempMaintenance::AddressKey), parsedIp.toString()},
+            {QStringLiteral("network/local"), QVariantMap{{QStringLiteral("canTimeoutSec"), nextTimeout}}},
+            {QStringLiteral("appearance/theme"), nextTheme},
+            {QStringLiteral("modbus/detectorDisplayCount"), nextCount}
+        };
+        const auto unitErr = Readout::appendPreferences(units, values);
         if (!unitErr.isEmpty()) {
             showSettingsMessage(tr("⚠ %1").arg(unitErr), "danger");
             return;
         }
-        if (!LocalPreferences::saveThemeChoice(nextTheme)) {
-            showSettingsMessage(tr("⚠ 无法保存主题设置。"), "danger");
+        if (!LocalPreferences::saveValues(values)) {
+            showSettingsMessage(tr("⚠ 无法保存设置，原设置未更改。请检查配置文件写入权限后重试。"), "danger");
             return;
         }
-        modbus->setDisplayCount(nextCount);
-        const int persistedCount = qMin(modbus->displayCount(), DetectorTelemetry::MaxDetectors);
-        if (persistedCount != nextCount) {
-            const QSignalBlocker restore(count);
-            count->setValue(persistedCount);
-            FluentUI::syncNumberBox(count);
-            showSettingsMessage(tr("⚠ 无法保存探测器显示数量。"), "danger");
-            return;
-        }
+        modbus->reloadDisplayCount();
 
         {
             const QSignalBlocker bi(targetIp);
@@ -673,7 +660,7 @@ MainWindow::MainWindow(QWidget *parent)
             nextTheme,
             WidetempMaintenance::savedAddress().toString(),
             nextTimeout,
-            persistedCount,
+            nextCount,
             units
         };
         refreshResetButton();

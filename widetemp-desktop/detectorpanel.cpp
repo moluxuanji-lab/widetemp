@@ -58,6 +58,12 @@ void DetectorPanel::setDisplayCount(int count)
     m_grid->setCount(m_displayCount);
 }
 
+void DetectorPanel::reloadDisplayCount()
+{
+    m_displayCount = LocalPreferences::detectorDisplayCount();
+    m_grid->setCount(m_displayCount);
+}
+
 void DetectorPanel::resetReadoutCache()
 {
     m_lastKnown={};

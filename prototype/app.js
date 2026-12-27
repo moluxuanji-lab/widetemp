@@ -208,8 +208,9 @@ function press(id){
   if(netErr){S.note.settings='⚠ '+netErr;S.note.settingsTone='danger';draw('net-canTimeoutSec');return}
   let uErr;for(let [i,it] of S.editUnits.entries())if(it.pick==='自定义标签'&&(uErr=customError(i,it.custom))){S.note.settings='⚠ '+unitNames[i]+'：'+uErr;S.note.settingsTone='danger';draw('custom-'+i);return}
   const countVal=Math.max(1,Math.min(8,Number(S.editCount)||8));
-  const ok=persist('target',a,'无法保存维护目标 IP。')&&persist('net',{...S.net},'无法保存本机通信设置。')&&persist('units',clone(S.editUnits),'无法保存探测器读数单位。')&&persist('theme',S.editTheme,'无法保存主题设置。')&&persist('count',countVal,'无法保存探测器显示数量。');
-  if(!ok){S.note.settings='⚠ 保存失败。';S.note.settingsTone='danger';draw(id);return}
+  const updated={...pref,target:a,net:{...S.net},units:clone(S.editUnits),theme:S.editTheme,count:countVal};
+  if(!save('preferences',updated)){S.note.settings='⚠ 保存失败。';S.note.settingsTone='danger';draw(id);return}
+  Object.assign(pref,updated);
   S.target=a;S.editCount=countVal;
   if(old!==a){if(S.mb==='off'&&S.mbTarget!==a){S.samples=[];S.detState='等待读取探测器';S.mbTarget=''}S.cfgRead='';S.cfgStatus='维护目标 IP 已更改。请先读取新设备，再写入配置。';if(!S.busy){S.files=[];S.logTarget='';S.downloads=[]}}
   S.note.settings=old!==a?'已保存，所有设置已生效。重连 Modbus 后将使用新目标 IP，配置前请先读取新设备；进行中的操作仍用旧目标。':'已保存，所有设置已生效。';
@@ -225,7 +226,10 @@ document.addEventListener('change',ev=>{const t=ev.target;if(boundedInput(t)&&(!
 document.addEventListener('focusout',ev=>{const t=ev.target;if(boundedInput(t)&&(!t.validity.valid||!t.value)){t.value=t.dataset.lastValid??t.defaultValue;t.dispatchEvent(new Event('input',{bubbles:true}))}});
 document.addEventListener('input',ev=>{const t=ev.target,id=t.id,v=t.value;if(boundedInput(t)){if(!v||!t.validity.valid||!Number.isInteger(t.valueAsNumber))return;t.dataset.lastValid=v;
  t.closest('.spin').querySelectorAll('button').forEach(b=>b.disabled=+b.dataset.step>0?t.valueAsNumber>=Number(t.max):t.valueAsNumber<=Number(t.min))}
- if(id.startsWith('net-')){S.net[id.slice(4)]=t.type==='number'?t.valueAsNumber:v;S.note.settings='';}else if(id==='count'){S.editCount=Math.max(1,Math.min(8,+v||1));S.note.settings='';}else if(id.startsWith('custom-')){S.editUnits[+id.slice(7)].custom=v;S.note.settings='';}else if(id.startsWith('cfg-')&&Object.hasOwn(RANGES,id.slice(4))){S.cfg[id.slice(4)]=t.valueAsNumber;S.draftStatus='本机草稿未保存。';if($('cfg-draft-status'))$('cfg-draft-status').textContent=S.draftStatus;}else if(['target','transferLog'].includes(id)){S[id]=v;if(id==='target')S.note.settings='';}else if(id==='temp')S.temp=t.valueAsNumber})
+ if(id.startsWith('net-')){S.net[id.slice(4)]=t.type==='number'?t.valueAsNumber:v;settingsDraftChanged()}
+ else if(id==='count'){S.editCount=Math.max(1,Math.min(8,+v||1));settingsDraftChanged()}
+ else if(id.startsWith('custom-')){S.editUnits[+id.slice(7)].custom=v;settingsDraftChanged()}
+ else if(id.startsWith('cfg-')&&Object.hasOwn(RANGES,id.slice(4))){S.cfg[id.slice(4)]=t.valueAsNumber;S.draftStatus='本机草稿未保存。';if($('cfg-draft-status'))$('cfg-draft-status').textContent=S.draftStatus;}else if(['target','transferLog'].includes(id)){S[id]=v;if(id==='target')settingsDraftChanged();}else if(id==='temp')S.temp=t.valueAsNumber})
 document.addEventListener('change',ev=>{
  const t=ev.target,id=t.id,v=t.value;
  if(id==='theme'){S.editTheme=v;S.note.settings='';document.documentElement.classList.toggle('dark',v==='深色'||v==='跟随系统'&&matchMedia('(prefers-color-scheme:dark)').matches);draw(id)}
@@ -252,7 +256,7 @@ document.addEventListener('change',ev=>{
    S.txHigh=false;if(S.temp>79)S.temp=79;draw('tx-high');
   }
  }
- else if(id.startsWith('unit-')){const j=+id.slice(5);S.editUnits[j].pick=v;$('wrap-custom-'+j).hidden=v!=='自定义标签'}
+ else if(id.startsWith('unit-')){const j=+id.slice(5);S.editUnits[j].pick=v;$('wrap-custom-'+j).hidden=v!=='自定义标签';settingsDraftChanged()}
  else if(id==='h-slot'||id==='h-field'){S.filters[S.ht][id==='h-slot'?0:1]=+v;draw(id)}
  else if(['cab','slot','metric','progType'].includes(id)){S[id]=+v;draw(id)}
 });

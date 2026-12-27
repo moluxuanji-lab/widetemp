@@ -19,6 +19,7 @@ public:
     explicit DetectorPanel(QWidget *parent = nullptr);
     int displayCount() const { return m_displayCount; }
     void setDisplayCount(int count);
+    void reloadDisplayCount();
     void setReadoutUnits(const DetectorReadoutStyle::Units &units);
     void present(const DetectorTelemetry::Snapshot &snapshot);
     void setUnavailable(const QString &reason, const QDateTime &gapAtUtc = {}, bool disconnected = false);

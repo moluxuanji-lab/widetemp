@@ -77,9 +77,8 @@ inline Units saved()
     }
     return result;
 }
-inline QString save(const Units &units)
+inline QString appendPreferences(const Units &units, QVariantMap &values)
 {
-    QVariantMap values;
     for (int i=0;i<Count;++i) {
         const auto metric=static_cast<Metric>(i);
         const auto &entry=units[i];
@@ -93,6 +92,14 @@ inline QString save(const Units &units)
             {QStringLiteral("selection"),metric==Temperature && entry.selection>0 ? entry.selection+1 : entry.selection},
             {QStringLiteral("custom"),invalid.isEmpty() ? entry.custom.trimmed() : QString{}}});
     }
+    return {};
+}
+inline QString save(const Units &units)
+{
+    QVariantMap values;
+    const auto errorText = appendPreferences(units, values);
+    if (!errorText.isEmpty())
+        return errorText;
     return LocalPreferences::saveValues(values) ? QString{} : error("无法保存探测器读数单位。");
 }
 inline QString formatNumber(double nativeValue)

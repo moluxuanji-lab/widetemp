@@ -421,6 +421,7 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
 }
 
 int ModbusUptimeWidget::displayCount() const { return m_detectorPanel->displayCount(); }
+void ModbusUptimeWidget::reloadDisplayCount() { m_detectorPanel->reloadDisplayCount(); }
 void ModbusUptimeWidget::setDisplayCount(int count) { m_detectorPanel->setDisplayCount(count); }
 void ModbusUptimeWidget::setReadoutUnits(const DetectorReadoutStyle::Units &units)
 {

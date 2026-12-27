@@ -24,6 +24,10 @@
 #include <QTabWidget>
 #include <QToolButton>
 #include <QListWidget>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#include <QScopeGuard>
+#endif
 
 namespace {
 bool hasLabelText(const QWidget &root, const QString &needle)
@@ -512,6 +516,51 @@ private slots:
         QVERIFY(!shade->isVisible());
         window.resize(1200,780);
     }
+
+#ifdef Q_OS_WIN
+    void lockedSettingsKeepOriginalValuesAndAllowRetry()
+    {
+        const QString original = QStringLiteral("192.0.2.1");
+        const QString next = QStringLiteral("192.0.2.2");
+        QVERIFY(WidetempMaintenance::saveAddress(original).isEmpty());
+        QVERIFY(ConfigManager::saveNetworkSettings({3}).isEmpty());
+        QCOMPARE(LocalPreferences::saveDetectorDisplayCount(5), 5);
+        MainWindow window;
+        auto *ip = window.findChild<QLineEdit *>("maintenanceTargetIp");
+        auto *timeout = window.findChild<QLineEdit *>("localCanTimeout");
+        auto *count = window.findChild<QSpinBox *>("modbusDetectorDisplayCount");
+        auto *save = window.findChild<QPushButton *>("saveSettings");
+        auto *result = window.findChild<QLabel *>("settingsSaveMessage");
+        QVERIFY(ip && timeout && count && save && result);
+        ip->setText(next);
+        timeout->setText(QStringLiteral("9"));
+        count->setValue(2);
+
+        QFile file(LocalPreferences::open().fileName());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto before = file.readAll();
+        file.close();
+        {
+            // Deny replacement of the isolated INI while still allowing reads.
+            const HANDLE lock = CreateFileW(file.fileName().toStdWString().c_str(), GENERIC_READ,
+                                            FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+            QVERIFY(lock != INVALID_HANDLE_VALUE);
+            const auto release = qScopeGuard([lock] { CloseHandle(lock); });
+            save->click();
+            QVERIFY(result->text().contains(QStringLiteral("无法保存设置")));
+            QCOMPARE(WidetempMaintenance::savedAddress().toString(), original);
+            QCOMPARE(ConfigManager::savedNetworkSettings().canTimeoutSec, 3);
+            QCOMPARE(LocalPreferences::detectorDisplayCount(), 5);
+        }
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), before);
+        file.close();
+        save->click();
+        QCOMPARE(WidetempMaintenance::savedAddress().toString(), next);
+        QCOMPARE(ConfigManager::savedNetworkSettings().canTimeoutSec, 9);
+        QCOMPARE(LocalPreferences::detectorDisplayCount(), 2);
+    }
+#endif
 
     void settingsCombosPersistLocalChoices()
     {

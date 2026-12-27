@@ -6,6 +6,12 @@ function settingsIsDefault(){
   Number(S.editCount)===defaults.count &&
   S.editUnits.every((u,i)=>u.pick===PRESETS[i][0]&&!u.custom);
 }
+function settingsDraftChanged(){
+ S.note.settings='';
+ S.note.settingsTone='';
+ $('settings-message')?.remove();
+ $('reset-settings').disabled=settingsIsDefault();
+}
 function settings(){
  const general=card('常规与通信',
   field('主题','theme',sel('theme',['浅色','深色','跟随系统'],S.editTheme,111))+

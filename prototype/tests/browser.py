@@ -94,13 +94,36 @@ def run(url,screens=None):
         # Settings
         N('settings')
         expect(L('content').locator('h1')).to_have_text('设置')
+        reset=L('reset-settings')
+        expect(reset).to_be_disabled()
+        for field,value in [('target','192.0.2.2'),('net-canTimeoutSec','9')]:
+            L(field).fill(value);expect(reset).to_be_enabled()
+            C('reset-settings');expect(reset).to_be_disabled()
+        L('unit-0').select_option('摄氏度');expect(reset).to_be_enabled()
+        C('reset-settings');C('save-settings');txt('已保存，所有设置已生效')
+        L('target').fill('192.0.2.3');expect(L('settings-message')).to_have_count(0)
+        C('reset-settings')
         L('theme').select_option('深色');shot('settings-dark');L('count').fill('4');L('count').press('Tab')
         for i,u in enumerate(('摄氏度','%','%')):L('unit-'+str(i)).select_option(u)
         L('net-canTimeoutSec').fill('5')
         L('target').fill('999.3.2.1');C('save-settings');txt('IPv4 单播')
         L('unit-0').select_option('自定义标签');L('custom-0').fill('°F')
         L('target').fill('192.168.123.111');C('save-settings');txt('需要数值换算')
-        L('custom-0').fill('测温');C('save-settings');txt('已保存，所有设置已生效')
+        L('custom-0').fill('测温')
+        before=p.evaluate("localStorage.getItem(key('preferences'))")
+        p.evaluate('''() => {
+            window.originalSet = Storage.prototype.setItem;
+            Storage.prototype.setItem = () => { throw new Error('storage unavailable') };
+        }''')
+        try:
+            C('save-settings');txt('保存失败')
+            check(p.evaluate("localStorage.getItem(key('preferences'))")==before,'failed write preserved storage')
+            check(p.evaluate('pref.target===defaults.target && pref.net.canTimeoutSec===3'),'failed write preserved runtime')
+        finally:
+            p.evaluate('() => { Storage.prototype.setItem = window.originalSet }')
+        C('save-settings');txt('已保存，所有设置已生效')
+        L('custom-0').fill('测温2');expect(L('settings-message')).to_have_count(0)
+        L('custom-0').fill('测温')
         check('重启上位机' not in L('content').inner_text(),'no restart hint text')
 
         # Device connection + embedded Device Config

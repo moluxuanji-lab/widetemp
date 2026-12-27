@@ -33,6 +33,7 @@ public:
     ~ModbusUptimeWidget() override;
     int displayCount() const;
     void setDisplayCount(int count);
+    void reloadDisplayCount();
     void setReadoutUnits(const DetectorReadoutStyle::Units &units);
     void refreshMaintenanceTarget();
 

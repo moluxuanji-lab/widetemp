@@ -55,7 +55,15 @@ def run(screens=None):
                 C('nav-settings')
                 check(m.evaluate('e=>e.scrollWidth-e.clientWidth<=2'),('settings',width))
                 L('save-settings').scroll_into_view_if_needed()
+                expect(L('save-settings')).to_be_in_viewport(ratio=1)
+                # A compact form may fit at the normal height. Force overflow to
+                # exercise scrolling at every width, independently of font metrics.
+                p.set_viewport_size({'width':width,'height':360})
+                m.evaluate('e=>e.scrollTop=0')
+                L('save-settings').scroll_into_view_if_needed()
                 check(m.evaluate('e=>e.scrollTop>0'),('vertical scroll',width))
+                expect(L('save-settings')).to_be_in_viewport(ratio=1)
+                p.set_viewport_size({'width':width,'height':height})
                 r=L('net-canTimeoutSec').bounding_box()
                 check(r['x']+r['width']<=width,('setting field',width,r))
         check(not errs,errs);check(all(u.startswith(origin+'/') for u in urls),'no external URLs')
