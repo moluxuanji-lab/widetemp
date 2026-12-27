@@ -187,9 +187,10 @@ function press(id){
  else if(['tx-level-0','tx-level-1','tx-level-2'].includes(id)&&!S.tx){S.tempLevel=Number(id.at(-1))}
  else if(id==='tx-start'){
   if(!canWritable()||S.tx)return;
-  const temp=S.temps[S.tempLevel],revision=S.tempRevision;
+  const temp=selectedTemperature(),revision=S.tempRevision;
+  if(temp===null)return;
   dialog('开始发送 '+temp+' ℃？',quiet('仅限隔离台架。将持续发送温度并校时。设备阈值可配置，可能触发真实火警和喷放。'),'开始发送',()=>{
-   if(!canWritable()||revision!==S.tempRevision||temp!==S.temps[S.tempLevel])return;
+   if(!canWritable()||revision!==S.tempRevision||temp!==selectedTemperature())return;
    S.tx=true;S.txStatus='● 正在发送';S.txDetail='';S.flip=false;draw('tx-stop');
   });
   return;
@@ -243,7 +244,15 @@ document.addEventListener('change',ev=>{const t=ev.target;if(boundedInput(t)&&(!
 document.addEventListener('focusout',ev=>{const t=ev.target;if(boundedInput(t)&&(!t.validity.valid||!t.value)){t.value=t.dataset.lastValid??t.defaultValue;t.dispatchEvent(new Event('input',{bubbles:true}))}});
 document.addEventListener('input',ev=>{const t=ev.target,id=t.id,v=t.value;if(boundedInput(t)){if(!v||!t.validity.valid||!Number.isInteger(t.valueAsNumber))return;t.dataset.lastValid=v;
  t.closest('.spin').querySelectorAll('button').forEach(b=>b.disabled=+b.dataset.step>0?t.valueAsNumber>=Number(t.max):t.valueAsNumber<=Number(t.min))}
- if(id.startsWith('net-')){S.net[id.slice(4)]=t.type==='number'?t.valueAsNumber:v;settingsDraftChanged()}
+ if(id==='tx-temp'&&!S.tx){
+  S.tempLevel=-1;S.manualTemp=v;
+  for(let i=0;i<3;i++){
+   const b=$('tx-level-'+i);
+   b.classList.remove('primary');b.setAttribute('aria-pressed','false');
+  }
+  $('tx-start').disabled=!canWritable()||selectedTemperature()===null;
+ }
+ else if(id.startsWith('net-')){S.net[id.slice(4)]=t.type==='number'?t.valueAsNumber:v;settingsDraftChanged()}
  else if(id==='count'){S.editCount=Math.max(1,Math.min(8,+v||1));settingsDraftChanged()}
  else if(id.startsWith('custom-')){S.editUnits[+id.slice(7)].custom=v;settingsDraftChanged()}
  else if(id.startsWith('cfg-')&&Object.hasOwn(RANGES,id.slice(4))){S.cfg[id.slice(4)]=t.valueAsNumber;S.draftStatus='配置已修改，未导出。';const message=$('cfg-draft-status');if(message){message.hidden=false;message.textContent=S.draftStatus}}else if(['target','transferLog'].includes(id)){S[id]=v;if(id==='target')settingsDraftChanged();}})
@@ -258,5 +267,5 @@ document.addEventListener('change',ev=>{
 });
 document.addEventListener('keydown',ev=>{let navb=ev.target.closest('[data-nav]');if(navb&&['ArrowUp','ArrowDown','Home','End'].includes(ev.key)){ev.preventDefault();let last=pages.length-1,i=pages.findIndex(p=>p[0]===navb.dataset.nav),j=ev.key==='Home'?0:ev.key==='End'?last:Math.max(0,Math.min(last,i+(ev.key==='ArrowDown'?1:-1)));nav(pages[j][0])}})
 let narrow=innerWidth<1008;onresize=()=>{let n=innerWidth<1008;if(n!==narrow){S.compact=n;narrow=n;chrome()}};matchMedia('(prefers-color-scheme: dark)').addEventListener('change',chrome);
-setInterval(()=>{S.clock=stamp();if($('clock'))$('clock').textContent=S.clock;if(S.tx){S.flip=!S.flip;S.txDetail=S.flip?'发送温度：'+S.temps[S.tempLevel]+' ℃':'发送时间：'+stamp();if($('tx-detail'))$('tx-detail').textContent=S.txDetail}if(S.mb==='on'){sample();if(current()==='modbus')fresh()}},1000);
+setInterval(()=>{S.clock=stamp();if($('clock'))$('clock').textContent=S.clock;if(S.tx){S.flip=!S.flip;S.txDetail=S.flip?'发送温度：'+selectedTemperature()+' ℃':'发送时间：'+stamp();if($('tx-detail'))$('tx-detail').textContent=S.txDetail}if(S.mb==='on'){sample();if(current()==='modbus')fresh()}},1000);
 draw();

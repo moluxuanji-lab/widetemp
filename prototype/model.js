@@ -60,7 +60,7 @@ const S={
  page:'maintenance',maint:'maintenance',canSub:'menu',compact:innerWidth<1008,editTheme:pref.theme,editCount:pref.count,net:{...pref.net},editUnits:clone(pref.units),target:pref.target,note:{},
  canOpen:false,canIndex:pref.can.index,canRunning:0,canSelected:0,canConfigs:{0:{...pref.can.can0},1:{...pref.can.can1}},canError:'',
  rxEpoch:0,rx:false,rxReady:false,rxStatus:'■ 尚未开始监听',rxTone:'quiet',
- tempLevel:0,temps:[25,DEFS.temperatureWarning,DEFS.temperatureAlarm],tempRevision:0,tx:false,txStatus:'■ 未开始发送',txDetail:'',
+ tempLevel:0,manualTemp:'',temps:[25,DEFS.temperatureWarning,DEFS.temperatureAlarm],tempRevision:0,tx:false,txStatus:'■ 未开始发送',txDetail:'',
  mb:'off',mbStatus:'未连接',mbTarget:'',detState:'未连接',ticks:0,samples:[],
  files:[],logTarget:'',payload:null,progType:1,progress:0,progressStarted:false,busy:false,transferToken:0,transferLog:'',result:'',uploadError:'',downloads:[],
  cfg:{...DEFS},cfgShown:false,cfgEpoch:0,cfgRead:'',cfgBusy:false,cfgStatus:'尚未读取设备',draftStatus:'',devices:{},names:new Set()

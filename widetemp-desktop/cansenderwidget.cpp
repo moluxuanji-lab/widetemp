@@ -10,6 +10,8 @@
 #include <QDateTime>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
+#include <QIntValidator>
 #include <QPushButton>
 
 cansenderwidget::cansenderwidget(QWidget *parent)
@@ -39,9 +41,34 @@ cansenderwidget::cansenderwidget(QWidget *parent)
     }
     presets->button(0)->setText(tr("常温\n25 ℃"));
     presets->button(0)->setProperty("degrees", 25);
-    presets->button(0)->setChecked(true);
-    setAlarmThresholds(DeviceConfigDraft::Defaults[2], DeviceConfigDraft::Defaults[3]);
     config->addLayout(row);
+
+    auto *temperatureRow = new QHBoxLayout;
+    auto *label = new QLabel(tr("温度（℃）"), this);
+    temperatureEdit = new QLineEdit(this);
+    temperatureEdit->setObjectName(QStringLiteral("canTemperature"));
+    temperatureEdit->setMaximumWidth(136);
+    temperatureEdit->setAccessibleName(label->text());
+    temperatureEdit->setPlaceholderText(tr("0–200"));
+    temperatureEdit->setToolTip(tr("请输入 0–200 的整数"));
+    temperatureEdit->setValidator(new QIntValidator(0, 200, temperatureEdit));
+    label->setBuddy(temperatureEdit);
+    temperatureRow->addWidget(label);
+    temperatureRow->addWidget(temperatureEdit);
+    temperatureRow->addStretch();
+    config->addLayout(temperatureRow);
+
+    connect(presets, &QButtonGroup::idClicked, this, &cansenderwidget::applyPreset);
+    connect(temperatureEdit, &QLineEdit::textEdited, this, [this] {
+        if (auto *selected = presets->checkedButton()) {
+            presets->setExclusive(false);
+            selected->setChecked(false);
+            presets->setExclusive(true);
+        }
+    });
+    connect(temperatureEdit, &QLineEdit::textChanged, this, &cansenderwidget::syncControls);
+    applyPreset(0);
+    setAlarmThresholds(DeviceConfigDraft::Defaults[2], DeviceConfigDraft::Defaults[3]);
     config->addWidget(ui->lblTimePreview);
 
     auto *buttons = new QHBoxLayout;
@@ -75,10 +102,18 @@ cansenderwidget::~cansenderwidget()
     delete ui;
 }
 
+void cansenderwidget::applyPreset(int level)
+{
+    auto *button = presets->button(level);
+    button->setChecked(true);
+    temperatureEdit->setText(QString::number(button->property("degrees").toInt()));
+}
+
 int cansenderwidget::selectedTemperature() const
 {
-    const auto *button = presets->checkedButton();
-    return button ? button->property("degrees").toInt() : -1;
+    bool ok = false;
+    const int value = temperatureEdit->text().toInt(&ok);
+    return ok && temperatureEdit->hasAcceptableInput() && value >= 0 && value <= 200 ? value : -1;
 }
 
 void cansenderwidget::setAlarmThresholds(int warning, int alarm)
@@ -96,6 +131,7 @@ void cansenderwidget::setAlarmThresholds(int warning, int alarm)
     first->setText(tr("1级火警\n%1 ℃").arg(warning));
     second->setProperty("degrees", alarm);
     second->setText(tr("2级火警\n%1 ℃").arg(alarm));
+    if (presets->checkedId() > 0) applyPreset(presets->checkedId());
 }
 
 void cansenderwidget::setSender(CanSender *sender)
@@ -106,7 +142,7 @@ void cansenderwidget::setSender(CanSender *sender)
         if (!bus->writable()) {
             ++sendRevision;
             on_btnstopsend_clicked();
-            presets->button(0)->setChecked(true);
+            applyPreset(0);
         }
         ui->lblSendStatus1->setText(bus->ready() ? bus->status() : tr("请先在 CAN 网关打开通道"));
         syncControls();
@@ -130,7 +166,8 @@ void cansenderwidget::syncControls()
     const bool ready=m_sender && m_sender->bus->writable() && !m_sender->bus->pending();
     for (auto *button : presets->buttons())
         button->setEnabled(!m_sending && !confirming);
-    ui->btnStartSend->setEnabled(ready && !confirming && !m_sending);
+    temperatureEdit->setEnabled(!m_sending && !confirming);
+    ui->btnStartSend->setEnabled(ready && !confirming && !m_sending && selectedTemperature() >= 0);
     ui->btnstopsend->setEnabled(m_sending);
 }
 

@@ -7,6 +7,7 @@
 #include "cansender.h"
 
 class QButtonGroup;
+class QLineEdit;
 
 namespace Ui {
 class cansenderwidget;
@@ -40,6 +41,8 @@ private:
     QString pendingText;
     bool m_sending = false;
     QButtonGroup *presets = nullptr;
+    QLineEdit *temperatureEdit = nullptr;
+    void applyPreset(int level);
     int selectedTemperature() const;
     quint64 sendRevision = 0;
     int confirmedTemperature = -1;

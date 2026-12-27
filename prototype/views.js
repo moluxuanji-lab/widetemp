@@ -65,12 +65,20 @@ function rx(){
   )+
   card('探测器数据',table(['编号','温度 (℃)','CO (ppm)','火警','离线','温度故障','烟雾故障','CO 故障'],ar(8,i=>[d2(i+1),...(v?['23','0','正常','正常','正常','正常','正常']:Array(7).fill('——'))])))
 }
+function temperatureText(){
+ return S.tempLevel<0?S.manualTemp:String(S.temps[S.tempLevel]);
+}
+function selectedTemperature(){
+ const text=temperatureText();
+ return /^[0-9]+$/.test(text)&&Number(text)<=200?Number(text):null;
+}
 function tx(){
  const writable=canWritable();
  const presets=['常温','1级火警','2级火警'];
  return canBack(66)+title('CAN 发送')+
   act(presets.map((label,i)=>btn('tx-level-'+i,label+' '+S.temps[i]+' ℃',0,S.tx,S.tempLevel===i?'primary':'','aria-pressed="'+(S.tempLevel===i)+'"')).join(''))+
+  field('温度（℃）','tx-temp','<input type="text" id="tx-temp" inputmode="numeric" style="width:136px" placeholder="0–200" title="请输入 0–200 的整数" value="'+e(temperatureText())+'"'+dis(S.tx)+'>')+
   '<p id="clock">'+(S.clock||stamp())+'</p>'+
-  act(btn('tx-start','开始发送',18,!writable||S.tx,'primary')+btn('tx-stop','停止发送',19,!S.tx)+'<span id="tx-status" role="status">'+e(S.txStatus)+'</span>')+
+  act(btn('tx-start','开始发送',18,!writable||S.tx||selectedTemperature()===null,'primary')+btn('tx-stop','停止发送',19,!S.tx)+'<span id="tx-status" role="status">'+e(S.txStatus)+'</span>')+
   '<p id="tx-detail">'+e(S.txDetail||canStatusText())+'</p>';
 }

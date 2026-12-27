@@ -224,6 +224,9 @@ private slots:
         auto *status = widget.findChild<QLabel *>(QStringLiteral("lblSendStatus"));
         auto *status1 = widget.findChild<QLabel *>(QStringLiteral("lblSendStatus1"));
         QVERIFY(normal && first && second && btnStart && btnStop && status && status1);
+        auto *temp = widget.findChild<QLineEdit *>("canTemperature");
+        QVERIFY(temp);
+        QCOMPARE(temp->text(), QStringLiteral("25"));
         QVERIFY(normal->isChecked());
         QVERIFY(!btnStart->isEnabled());
         bus.openDevice(0);
@@ -241,7 +244,30 @@ private slots:
 
         QVERIFY(first->text().contains("80"));
         QVERIFY(second->text().contains("120"));
+        second->click();
+        QCOMPARE(temp->text(), QStringLiteral("120"));
+        temp->selectAll();
+        QTest::keyClick(temp, Qt::Key_Backspace);
+        QVERIFY(!btnStart->isEnabled());
+        QTest::keyClicks(temp, "201");
+        QVERIFY(!btnStart->isEnabled());
+        temp->selectAll();
+        QTest::keyClicks(temp, "42");
+        QVERIFY(btnStart->isEnabled() && !second->isChecked());
         widget.setAlarmThresholds(25, 105);
+        QCOMPARE(temp->text(), QStringLiteral("42"));
+        clickModal(QMessageBox::Yes);
+        btnStart->click();
+        QVERIFY(!temp->isEnabled());
+        QTRY_VERIFY_WITH_TIMEOUT(status1->text().contains("42"), 1800);
+        btnStop->click();
+        QVERIFY(temp->isEnabled());
+        {
+            QMutexLocker lock(&fake->mutex);
+            QCOMPARE(fake->outgoing.size(), 1);
+            QCOMPARE(quint8(fake->outgoing.first().second.at(3)), quint8(42 + 40));
+            fake->outgoing.clear();
+        }
         QVERIFY(first->text().contains("25"));
         QVERIFY(second->text().contains("105"));
         first->click();
@@ -255,6 +281,7 @@ private slots:
         btnStart->click();
         QVERIFY(!btnStop->isEnabled());
         QVERIFY(second->text().contains("110"));
+        QCOMPARE(temp->text(), QStringLiteral("110"));
         clickModal(QMessageBox::Yes);
         btnStart->click();
         QTRY_VERIFY_WITH_TIMEOUT(status1->text().contains("110"), 1800);
@@ -271,6 +298,7 @@ private slots:
         btnStart->click();
         QVERIFY(!btnStop->isEnabled());
         QVERIFY(normal->isChecked());
+        QCOMPARE(temp->text(), QStringLiteral("25"));
         QTRY_VERIFY(!bus.busy());
         bus.openDevice(0);
         QTRY_VERIFY(bus.deviceOpen());
