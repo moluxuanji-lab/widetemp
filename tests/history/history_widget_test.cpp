@@ -7,6 +7,7 @@
 #include <QHeaderView>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSettings>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -20,6 +21,8 @@
 class HistoryWidgetTest : public QObject {
     Q_OBJECT
 private:
+    QTemporaryDir m_settings;
+
     static bool chooseClear(QPushButton *button, bool confirm)
     {
         bool checked = false;
@@ -69,6 +72,12 @@ private:
     }
 
 private slots:
+    void initTestCase()
+    {
+        QVERIFY(m_settings.isValid());
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settings.path());
+    }
+
     void unavailableDirectoryDoesNotBlockOtherPage()
     {
         QTemporaryDir dir;
@@ -81,7 +90,18 @@ private slots:
         auto clear = widget.findChild<QPushButton *>("clearLocalHistory");
         QVERIFY(clear && !clear->isEnabled());
         auto tabs = widget.findChild<QTabWidget *>();
-        QVERIFY(tabs && tabs->widget(1)->isEnabled());
+        auto *mcu = widget.findChild<QWidget *>("historyMcuTab");
+        auto *warning = widget.findChild<QLabel *>("historyRecordingStatus");
+        QVERIFY(tabs && mcu && warning);
+        widget.show();
+        QCOMPARE(tabs->currentWidget()->objectName(), QStringLiteral("historyLiveTab"));
+        QTRY_VERIFY(warning->isVisible());
+        QVERIFY(warning->text().contains(QStringLiteral("不会保存")));
+        QVERIFY(tabs->indexOf(mcu) >= 0 && tabs->isTabEnabled(tabs->indexOf(mcu)));
+        tabs->setCurrentWidget(mcu);
+        auto *importButton = mcu->findChild<QPushButton *>("importMcuLogs");
+        QVERIFY(importButton && importButton->isEnabled() && importButton->isVisible());
+        QVERIFY(warning->isVisible());
         bool message = false;
         for (auto label : widget.findChildren<QLabel *>())
             message |= label->text().contains(QDir::toNativeSeparators(path))
@@ -425,6 +445,11 @@ private slots:
         QVERIFY(dir.isValid());
         const auto path = dir.filePath("writer-loss.sqlite");
         HistoryWidget widget(nullptr, path);
+        widget.resize(820, 610);
+        widget.show();
+        auto *warning = widget.findChild<QLabel *>("historyRecordingStatus");
+        QVERIFY(warning && warning->isHidden());
+        QCOMPARE(widget.findChild<QTabWidget *>()->currentIndex(), 0);
         auto *table = widget.findChild<QTabWidget *>()->widget(1)->findChild<QTableView *>();
         QVERIFY(table);
         createTrigger(path, QStringLiteral("failhot"),
@@ -438,7 +463,8 @@ private slots:
         QElapsedTimer retryTimer;
         retryTimer.start();
         QVERIFY(widget.appendLocalSample(bad));
-        QTRY_VERIFY_WITH_TIMEOUT(hasLabelContaining(widget, QStringLiteral("已累计丢失 1 行")), 4000);
+        QTRY_VERIFY_WITH_TIMEOUT(warning->isVisible() && warning->text().contains(QStringLiteral("已累计丢失 1 行")), 4000);
+        QCOMPARE(warning->property("tone").toString(), QStringLiteral("danger"));
         QVERIFY2(retryTimer.elapsed() < 4000, "retry loop was not bounded");
         History::LocalSample good;
         good.observedAt = bad.observedAt.addSecs(1);
@@ -448,12 +474,15 @@ private slots:
         QTRY_COMPARE(table->model()->rowCount(), 1);
         QVERIFY(hasLabelContaining(widget, QStringLiteral("已累计丢失 1 行")));
         QVERIFY(hasLabelContaining(widget, QStringLiteral("后续记录仍在继续保存")));
+        QVERIFY(warning->isVisible() && warning->text().contains(QStringLiteral("已恢复写入")));
+        QCOMPARE(warning->property("tone").toString(), QStringLiteral("warning"));
         createTrigger(path, QStringLiteral("dropfail"), QStringLiteral("DROP TRIGGER failhot"));
         History::LocalSample good2 = good;
         good2.observedAt = good.observedAt.addSecs(1);
         good2.temperature = 26;
         QVERIFY(widget.appendLocalSample(good2));
         QTRY_COMPARE(table->model()->rowCount(), 2);
+        QVERIFY(warning->isVisible() && warning->text().contains(QStringLiteral("已累计丢失 1 行")));
         QVERIFY(hasLabelContaining(widget, QStringLiteral("已累计丢失 1 行")));
         History::LocalStore reader(path);
         QString error;
@@ -889,6 +918,11 @@ private slots:
         auto *field = tabs->widget(0)->findChild<QComboBox *>("modbusTrendField");
         auto *plot = tabs->widget(0)->findChild<QWidget *>("modbusTrendPlot");
         QVERIFY(detector && field && plot);
+        auto *localPlot = widget.findChild<QWidget *>("historyLocalPlot");
+        auto *mcuPlot = widget.findChild<QWidget *>("historyMcuPlot");
+        QVERIFY(localPlot && mcuPlot);
+        QVERIFY(localPlot->accessibleName().contains(QStringLiteral("℃")));
+        QVERIFY(mcuPlot->accessibleName().contains(QStringLiteral("MCU 时间（无时区）")));
         const auto emptyImg = plot->grab().toImage();
 #if __has_include("detectortelemetry.h")
         using namespace DetectorTelemetry;
@@ -918,6 +952,9 @@ private slots:
         units[DetectorReadoutStyle::Smoke] = {3, QString()};
         units[DetectorReadoutStyle::Co] = {3, QStringLiteral("自定义CO")};
         widget.setReadoutUnits(units);
+        // No event loop or table reset between relabelling and checking the caption.
+        QVERIFY(localPlot->accessibleName().contains(QStringLiteral("摄氏度")));
+        QCOMPARE(field->itemData(3).toInt(), int(Field::Fault));
         QVERIFY(field->itemText(field->findData(int(Field::Temperature))).contains(QStringLiteral("摄氏度")));
         QVERIFY(field->itemText(field->findData(int(Field::Smoke))).contains(QStringLiteral("%")));
         QVERIFY(field->itemText(field->findData(int(Field::Co))).contains(QStringLiteral("自定义CO")));

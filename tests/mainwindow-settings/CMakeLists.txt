@@ -39,5 +39,5 @@ if(WIN32)
     target_link_libraries(mainwindow_settings_test PRIVATE dwmapi)
 endif()
 add_test(NAME mainwindow_settings COMMAND mainwindow_settings_test)
-set_tests_properties(mainwindow_settings PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1")
+include("${CMAKE_CURRENT_LIST_DIR}/../qt-offscreen.cmake")
+widetemp_offscreen_tests(mainwindow_settings)

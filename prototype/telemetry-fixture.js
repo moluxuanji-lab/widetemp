@@ -26,9 +26,17 @@ function frame(slot,tick){
  }
  if(slot===1&&tick%8>=5)return {link:'离线'};if(slot===2)normal.faults=[true,tick%8>=2,tick%8>=4];return normal;
 }
+function saveHistory(){
+ S.historyError=save('history',S.history)?'':'本机记录未保存。请检查浏览器存储权限和可用空间。';
+ // The MCU log table is not redrawn by the live timer.
+ if(current()==='history'&&S.ht==='mcu'){
+  const status=$('history-recording-status');
+  status.textContent=S.historyError;status.hidden=!S.historyError;
+ }
+}
 function gapAtDisconnect(){
  S.samples=Array.from({length:8},(_,i)=>decodeView(S.samples[i],{link:'离线'},Date.now()));
- if(S.historyStream){S.historyStream=false;S.history.unshift([new Date().toISOString(),null,null,null,null,null,'采样流中断（本机标记）']);save('history',S.history)}
+ if(S.historyStream){S.historyStream=false;S.history.unshift([new Date().toISOString(),null,null,null,null,null,'采样流中断（本机标记）']);saveHistory()}
 }
 function retryDemo(epoch,attempt=0){
  if(S.mbEpoch!==epoch)return;const wait=[1,2,4,8,10][Math.min(attempt,4)];

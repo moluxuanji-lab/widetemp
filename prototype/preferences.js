@@ -1,16 +1,21 @@
 const APPVER='0.1.0',unitNames=['温度','烟雾','CO'];
-function settingsIsDefault(){
- return S.editTheme===defaults.theme &&
-  S.target.trim()===defaults.target &&
-  Number(S.net.canTimeoutSec)===defaults.net.canTimeoutSec &&
-  Number(S.editCount)===defaults.count &&
-  S.editUnits.every((u,i)=>u.pick===PRESETS[i][0]&&!u.custom);
+function settingsMatch(saved){
+ return S.editTheme===saved.theme &&
+  S.target.trim()===saved.target &&
+  Number(S.net.canTimeoutSec)===saved.net.canTimeoutSec &&
+  Number(S.editCount)===saved.count &&
+  S.editUnits.every((u,i)=>u.pick===saved.units[i].pick &&
+   (u.pick!=='自定义标签'||u.custom===saved.units[i].custom));
 }
 function settingsDraftChanged(){
- S.note.settings='';
+ S.note.settings=S.editTheme!==pref.theme?'有未保存的更改。当前主题仅供预览，点击「保存设置」后保留。':
+  settingsMatch(pref)?'':'有未保存的更改。点击「保存设置」后生效。';
  S.note.settingsTone='';
- $('settings-message')?.remove();
- $('reset-settings').disabled=settingsIsDefault();
+ const msg=$('settings-message');
+ msg.className='notice';
+ msg.textContent=S.note.settings;
+ msg.hidden=!S.note.settings;
+ $('reset-settings').disabled=settingsMatch(defaults);
 }
 function settings(){
  const general=card('常规与通信',
@@ -26,15 +31,14 @@ function settings(){
    'unit-row'
   )).join('')
  );
- const msg=S.note.settings
-  ?'<p id="settings-message" class="notice '+(S.note.settingsTone||'')+'">'+e(S.note.settings)+'</p>'
-  :'';
+ const msg='<p role="status" id="settings-message" class="notice '+(S.note.settingsTone||'')+'"'+
+  (S.note.settings?'':' hidden')+'>'+e(S.note.settings||'')+'</p>';
  return '<div class="settings">'+
   title('设置')+
   general+
   detector+
   msg+
-  act(btn('save-settings','保存设置',130,false,'primary')+btn('reset-settings','恢复默认',131,settingsIsDefault()))+
+  act(btn('save-settings','保存设置',130,false,'primary')+btn('reset-settings','恢复默认',131,settingsMatch(defaults)))+
   card('关于',quiet('宽温灭火上位机 · 版本 '+APPVER))+
  '</div>'
 }

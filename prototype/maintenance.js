@@ -48,7 +48,7 @@ function modbus(){
   deviceConfigCard()+
   '<section class="card det-panel">'+
    '<div class="det-summary"><h2>探测器数据</h2><span id="det-state" class="pill-state det-state">'+e(S.detState)+'</span></div>'+
-   '<div class="detgrid">'+seq(n,i=>detector(i+1))+'</div>'+
+   '<div class="detgrid">'+seq(n,i=>'<div class="det-slot">'+detector(i+1)+'</div>')+'</div>'+
   '</section>'
 }
 function transfer(){
@@ -72,21 +72,23 @@ function transfer(){
 const lhead=['时间 (UTC)','探测器','温度 (℃)','烟雾 (mg/m³)','CO (ppm)','状态码','状态说明'],mhead=['来源文件','行号','MCU 时间（无时区）',...ar(8,i=>['探测器 '+(i+1)+' 温度原值','探测器 '+(i+1)+' 烟雾原值']).flat(),'BMS 温度原值'];
 function historyPage(){
  const live=S.ht==='live',local=S.ht==='local';
+ const status='<p role="status" class="notice danger" id="history-recording-status"'+
+  (S.historyError?'':' hidden')+'>'+e(S.historyError||'')+'</p>';
  const tabBar='<div role="tablist" class="tabs">'+[['live','实时曲线',85],['local','本机历史',84],['mcu','MCU 日志',83]].map(([k,t,qId])=>btn('ht-'+k,t,qId,false,'','role="tab" aria-selected="'+(S.ht===k)+'"')).join('')+'</div>';
  if(live){
   const metrics=['温度','烟雾','CO'].map((s,i)=>s+'（'+unit(i)+'）').concat('自报故障位码');
-  return title('数据曲线')+tabBar+
+  return title('数据曲线')+status+tabBar+
    '<section class="history-pane">'+
     row('<label for="slot">探测器</label>'+sel('slot',ar(8,i=>[i+1,'探测器 '+(i+1)]),S.slot,47,false,'曲线探测器')+'<label for="metric">指标</label>'+sel('metric',metrics.map((t,i)=>[i,t]),S.metric,48,false,'曲线指标')+'<span class="quiet right">横轴：PC 接收时刻</span>')+
     drawTrend(livePoints(S.samples[S.slot-1]?.series||[],S.metric),'探测器 '+S.slot+' · '+metrics[S.metric],'暂无所选字段的有效数据','live')+
    '</section>';
  }
  const data=local?S.history:S.mcu,[n,j]=S.filters[S.ht];
- const names=local?['温度 (℃)','烟雾 (mg/m³)','CO (ppm)']:['温度原值','烟雾原值','BMS 温度原值'];
+ const names=local?unitNames.map((s,i)=>s+' ('+unit(i)+')'):['温度原值','烟雾原值','BMS 温度原值'];
  const points=historyPoints(local,n,j);
- const localHint=S.historyError||(S.history.length?'显示最近 '+Math.min(S.history.length,1000)+' 行（上限 1000 行 · 自动保留 30 天 · 导出含全部）':'暂无记录 · 自动保留 30 天，最多显示 1000 行，导出含全部');
+ const localHint=S.history.length?'显示最近 '+Math.min(S.history.length,1000)+' 行（上限 1000 行 · 自动保留 30 天 · 导出含全部）':'暂无记录 · 自动保留 30 天，最多显示 1000 行，导出含全部';
  const cap=(!local&&j===2)?names[j]:('探测器 '+n+' · '+names[j]);
- return title('数据曲线')+tabBar+
+ return title('数据曲线')+status+tabBar+
   '<section class="history-pane">'+
    quiet(local?localHint:S.mcuHint)+
    act(local?btn('refresh-history','刷新',73)+btn('export-local','导出 CSV…',74):btn('import-mcu','导入日志…',78)+btn('export-mcu','导出 CSV…',82,!data.length))+

@@ -15,12 +15,13 @@ function validNetwork(n){
  return '';
 }
 function customError(i,s){
- if(!s.trim()||s.trim().length>16)return '自定义标签须为 1 至 16 个字符。';
+ if(!s.trim()||s.length>16)return '自定义标签须为 1 至 16 个字符。';
  if(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}<>&]/u.test(s)||[...s].some(c=>c.length>1))return '自定义标签不能包含换行、控制字符或 <、>、&。';
  const val=s.trim().normalize('NFKC').replace(/\s/g,'').toLowerCase();
  const blocked=[['°f','f','degf','fahrenheit','华氏','华氏度','k','kelvin','开尔文','%'],
- ['μg/m3','μg/m^3','ug/m3','ug/m^3','g/m3','g/m^3','微克/立方米','克/立方米'],['ppb','μmol/mol','十亿分之一','mg/m3','mg/m^3']];
- return blocked[i].includes(val)?'该单位需要数值换算，不能只改变标签。':'';
+ ['μg/m3','μg/m^3','ug/m3','ug/m^3','g/m3','g/m^3','kg/m3','kg/m^3','微克/立方米','克/立方米','ppb','ppm'],
+ ['ppb','ppt','mg/m3','mg/m^3','μg/m3','μg/m^3','ug/m3','ug/m^3','毫克/立方米','微克/立方米']];
+ return blocked[i].includes(val)?'此单位需要数值换算；本设置仅改标签，请用原生单位或其他标签。':'';
 }
 function validCfg(o){
  if(!o||typeof o!=='object'||Array.isArray(o)||Object.keys(o).length!==10||o.schema!==DEFS.schema||o.version!==1)

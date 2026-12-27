@@ -533,7 +533,7 @@ MainWindow::MainWindow(QWidget *parent)
         if (canTimeout->value() != 3) return false;
         if (count->value() != DetectorTelemetry::MaxDetectors) return false;
         for (int i = 0; i < Readout::Count; ++i) {
-            if (choices[i]->currentIndex() != 0 || !custom[i]->text().isEmpty())
+            if (choices[i]->currentIndex() != 0)
                 return false;
         }
         return true;
@@ -545,7 +545,8 @@ MainWindow::MainWindow(QWidget *parent)
         if (count->value() != savedState->count) return true;
         for (int i = 0; i < Readout::Count; ++i) {
             if (choices[i]->currentIndex() != savedState->units[i].selection) return true;
-            if (custom[i]->text() != savedState->units[i].custom) return true;
+            if (choices[i]->currentIndex() == choices[i]->count() - 1
+                && custom[i]->text() != savedState->units[i].custom) return true;
         }
         return false;
     };
@@ -553,7 +554,10 @@ MainWindow::MainWindow(QWidget *parent)
         resetDefaults->setEnabled(!isDefaultSettings());
     };
     const auto onDraftChanged = [=] {
-        showSettingsMessage({});
+        if (theme->currentIndex() != savedState->theme)
+            showSettingsMessage(tr("有未保存的更改。当前主题仅供预览，点击「保存设置」后保留。"));
+        else
+            showSettingsMessage(isDirtySettings() ? tr("有未保存的更改。点击「保存设置」后生效。") : QString{});
         targetIp->setAccessibleDescription({});
         setIpInvalid(false);
         refreshResetButton();
@@ -590,6 +594,8 @@ MainWindow::MainWindow(QWidget *parent)
         updateTheme(2);
         setIpInvalid(false);
         targetIp->setAccessibleDescription({});
+        if (resetDefaults->hasFocus())
+            saveSettings->setFocus(Qt::TabFocusReason);
         refreshResetButton();
         if (isDirtySettings())
             showSettingsMessage(tr("已恢复为默认设置，点击「保存设置」即可保存生效。"));
@@ -628,19 +634,19 @@ MainWindow::MainWindow(QWidget *parent)
         const int nextCount = count->value();
 
         // Commit the whole draft before publishing the new maintenance target.
-        QVariantMap values{
-            {QString::fromLatin1(WidetempMaintenance::AddressKey), parsedIp.toString()},
-            {QStringLiteral("network/local"), QVariantMap{{QStringLiteral("canTimeoutSec"), nextTimeout}}},
-            {QStringLiteral("appearance/theme"), nextTheme},
-            {QStringLiteral("modbus/detectorDisplayCount"), nextCount}
-        };
+        auto values = ConfigManager::networkPreferences({nextTimeout});
+        values.insert(QString::fromLatin1(WidetempMaintenance::AddressKey), parsedIp.toString());
+        values.insert(QStringLiteral("appearance/theme"), nextTheme);
+        values.insert(QStringLiteral("modbus/detectorDisplayCount"), nextCount);
         const auto unitErr = Readout::appendPreferences(units, values);
         if (!unitErr.isEmpty()) {
             showSettingsMessage(tr("⚠ %1").arg(unitErr), "danger");
             return;
         }
         if (!LocalPreferences::saveValues(values)) {
-            showSettingsMessage(tr("⚠ 无法保存设置，原设置未更改。请检查配置文件写入权限后重试。"), "danger");
+            showSettingsMessage(nextTheme != savedState->theme
+                ? tr("⚠ 无法保存设置。当前主题仅供预览，更改尚未保存。请检查配置文件写入权限后重试。")
+                : tr("⚠ 无法保存设置，原设置未更改。请检查配置文件写入权限后重试。"), "danger");
             return;
         }
         modbus->reloadDisplayCount();
@@ -652,6 +658,7 @@ MainWindow::MainWindow(QWidget *parent)
         setIpInvalid(false);
         targetIp->setAccessibleDescription({});
         modbus->refreshMaintenanceTarget();
+        ConfigManager::instance()->loadSettings();
         m_controller->m_canReceiver->setCanTimeoutSec(nextTimeout);
         applyUnits(units);
         updateTheme(nextTheme);

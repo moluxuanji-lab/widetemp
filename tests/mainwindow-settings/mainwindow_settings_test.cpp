@@ -5,6 +5,7 @@
 #include "localpreferences.h"
 #include "mainwindow.h"
 #include "maintenanceendpoint.h"
+#include "modbusuptimewidget.h"
 #include "canreceiverwidget.h"
 #include <QStackedWidget>
 
@@ -136,7 +137,8 @@ private slots:
         upload->click();
         QTRY_VERIFY(error->isVisible());
         QVERIFY(!taskResult->isVisible());
-        QTRY_VERIFY(window.rect().contains(error->mapTo(&window,error->rect().bottomRight())));
+        // Check clipping by the scroll viewport as well as by the window.
+        QTRY_VERIFY(!error->size().isEmpty() && QRegion(error->rect()).subtracted(error->visibleRegion()).isEmpty());
     }
 
     void feedbackBelongsToSubmittedAddress()
@@ -158,8 +160,9 @@ private slots:
             QTest::keyClicks(ip,value);
         };
         const auto stored=[] { return WidetempMaintenance::savedAddress().toString(); };
-        const auto cleared=[=] {
-            return result->isHidden() && result->text().isEmpty() && ip->accessibleDescription().isEmpty()
+        const auto editing=[=] {
+            return result->isVisible() && result->text().contains(QStringLiteral("有未保存的更改"))
+                && ip->accessibleDescription().isEmpty()
                 && !ip->property("invalid").toBool() && !result->property("tone").isValid();
         };
         enter("192.0.2.11");
@@ -167,7 +170,7 @@ private slots:
         QCOMPARE(stored(),QString("192.0.2.11"));
         QVERIFY(result->isVisible() && result->text().contains("已保存"));
         enter("999.999.999.999");
-        QVERIFY(cleared());
+        QVERIFY(editing());
         QCOMPARE(stored(),QString("192.0.2.11"));
         QTest::mouseClick(save,Qt::LeftButton);
         QVERIFY(result->isVisible() && ip->property("invalid").toBool());
@@ -175,7 +178,7 @@ private slots:
         QTRY_VERIFY(ip->hasFocus());
         QCOMPARE(stored(),QString("192.0.2.11"));
         enter("192.0.2.22");
-        QVERIFY(cleared());
+        QVERIFY(editing());
         QCOMPARE(stored(),QString("192.0.2.11"));
         save->setFocus(Qt::TabFocusReason);
         QTest::keyClick(save,Qt::Key_Space);
@@ -184,7 +187,9 @@ private slots:
         QVERIFY(result->text().contains("重连") && result->text().contains("读取新设备")
                 && result->text().contains("仍用旧目标"));
         ip->clear();
-        QVERIFY(cleared());
+        QVERIFY(editing());
+        enter("192.0.2.22");
+        QVERIFY(result->isHidden() && result->text().isEmpty());
         QCOMPARE(stored(),QString("192.0.2.22"));
     }
 
@@ -517,6 +522,39 @@ private slots:
         window.resize(1200,780);
     }
 
+    void unifiedSaveAppliesRuntimeSettingsAndPreservesLegacyNetwork()
+    {
+        QVariantMap network{{"canRxPort", 4001}, {"canTxPort", 4002}, {"canTimeoutSec", 3},
+                            {"canRxAddress", "192.0.2.1"}, {"canTxAddress", "192.0.2.2"},
+                            {"canTxBindAddress", "192.0.2.3"}};
+        QVERIFY(LocalPreferences::saveValues({{"network/local", network}}));
+        ConfigManager::instance()->loadSettings();
+        QCOMPARE(LocalPreferences::saveDetectorDisplayCount(5), 5);
+        MainWindow window;
+        auto *timeout = window.findChild<QLineEdit *>("localCanTimeout");
+        auto *count = window.findChild<QSpinBox *>("modbusDetectorDisplayCount");
+        auto *save = window.findChild<QPushButton *>("saveSettings");
+        auto *modbus = window.findChild<ModbusUptimeWidget *>();
+        auto *card = window.findChild<QWidget *>("detectorCard3");
+        auto *receiver = window.findChild<CanReceiver *>();
+        QVERIFY(timeout && count && save && modbus && card && receiver);
+        timeout->setText("7");
+        count->setValue(2);
+        QCOMPARE(modbus->displayCount(), 5);
+        QVERIFY(!card->isHidden());
+        QCOMPARE(receiver->canTimeoutSec(), 3);
+        save->click();
+        QCOMPARE(modbus->displayCount(), 2);
+        QVERIFY(card->isHidden());
+        QCOMPARE(receiver->canTimeoutSec(), 7);
+        QCOMPARE(ConfigManager::instance()->canTimeoutSec(), 7);
+        network["canTimeoutSec"] = 7;
+        QCOMPARE(LocalPreferences::readValue("network/local").toMap(), network);
+        QVERIFY(ConfigManager::saveNetworkSettings({9}).isEmpty());
+        network["canTimeoutSec"] = 9;
+        QCOMPARE(LocalPreferences::readValue("network/local").toMap(), network);
+    }
+
 #ifdef Q_OS_WIN
     void lockedSettingsKeepOriginalValuesAndAllowRetry()
     {
@@ -524,6 +562,9 @@ private slots:
         const QString next = QStringLiteral("192.0.2.2");
         QVERIFY(WidetempMaintenance::saveAddress(original).isEmpty());
         QVERIFY(ConfigManager::saveNetworkSettings({3}).isEmpty());
+        ConfigManager::instance()->loadSettings();
+        QVERIFY(LocalPreferences::saveThemeChoice(0));
+        QVERIFY(DetectorReadoutStyle::save({}).isEmpty());
         QCOMPARE(LocalPreferences::saveDetectorDisplayCount(5), 5);
         MainWindow window;
         auto *ip = window.findChild<QLineEdit *>("maintenanceTargetIp");
@@ -532,6 +573,15 @@ private slots:
         auto *save = window.findChild<QPushButton *>("saveSettings");
         auto *result = window.findChild<QLabel *>("settingsSaveMessage");
         QVERIFY(ip && timeout && count && save && result);
+        auto *theme = window.findChild<QComboBox *>("workbenchTheme");
+        auto *unit = window.findChild<QComboBox *>("detectorUnitChoiceTemperature");
+        auto *live = window.findChild<QComboBox *>("modbusTrendField");
+        auto *receiver = window.findChild<CanReceiver *>();
+        auto *modbus = window.findChild<ModbusUptimeWidget *>();
+        QVERIFY(theme && unit && live && receiver && modbus);
+        theme->setCurrentIndex(1);
+        unit->setCurrentIndex(1);
+        const auto preview = qApp->palette().window().color();
         ip->setText(next);
         timeout->setText(QStringLiteral("9"));
         count->setValue(2);
@@ -548,6 +598,15 @@ private slots:
             const auto release = qScopeGuard([lock] { CloseHandle(lock); });
             save->click();
             QVERIFY(result->text().contains(QStringLiteral("无法保存设置")));
+            QVERIFY(result->text().contains(QStringLiteral("预览")));
+            QCOMPARE(theme->currentIndex(), 1);
+            QCOMPARE(qApp->palette().window().color(), preview);
+            QCOMPARE(LocalPreferences::themeChoice(), 0);
+            QCOMPARE(DetectorReadoutStyle::saved()[0].selection, 0);
+            QVERIFY(live->currentText().contains(QStringLiteral("℃")));
+            QCOMPARE(receiver->canTimeoutSec(), 3);
+            QCOMPARE(ConfigManager::instance()->canTimeoutSec(), 3);
+            QCOMPARE(modbus->displayCount(), 5);
             QCOMPARE(WidetempMaintenance::savedAddress().toString(), original);
             QCOMPARE(ConfigManager::savedNetworkSettings().canTimeoutSec, 3);
             QCOMPARE(LocalPreferences::detectorDisplayCount(), 5);
@@ -559,6 +618,11 @@ private slots:
         QCOMPARE(WidetempMaintenance::savedAddress().toString(), next);
         QCOMPARE(ConfigManager::savedNetworkSettings().canTimeoutSec, 9);
         QCOMPARE(LocalPreferences::detectorDisplayCount(), 2);
+        QCOMPARE(LocalPreferences::themeChoice(), 1);
+        QCOMPARE(DetectorReadoutStyle::saved()[0].selection, 1);
+        QVERIFY(live->currentText().contains(QStringLiteral("摄氏度")));
+        QCOMPARE(receiver->canTimeoutSec(), 9);
+        QCOMPARE(modbus->displayCount(), 2);
     }
 #endif
 
@@ -613,6 +677,7 @@ private slots:
         QCOMPARE(theme->currentIndex(), 0);
         theme->setCurrentIndex(1);
         QCOMPARE(LocalPreferences::themeChoice(), 0);
+        QVERIFY(result->isVisible() && result->text().contains(QStringLiteral("预览")));
         timeoutEdit->setText(QStringLiteral("7"));
         saveSettings->click();
         QTRY_COMPARE(LocalPreferences::themeChoice(), 1);
@@ -654,7 +719,9 @@ private slots:
         QCOMPARE(savedUnits[Readout::Temperature].custom, QStringLiteral("测试单位"));
 
         // Restore Defaults resets all draft controls and disables itself until edited again.
-        resetDefaults->click();
+        resetDefaults->setFocus(Qt::TabFocusReason);
+        QTest::keyClick(resetDefaults, Qt::Key_Space);
+        QTRY_COMPARE(window.focusWidget(), saveSettings);
         QCOMPARE(theme->currentIndex(), 2);
         QCOMPARE(timeoutEdit->text(), QStringLiteral("3"));
         QCOMPARE(tempCombo->currentIndex(), 0);
@@ -665,6 +732,18 @@ private slots:
         QTRY_COMPARE(LocalPreferences::themeChoice(), 2);
         QCOMPARE(ConfigManager::savedNetworkSettings().canTimeoutSec, 3);
         QCOMPARE(Readout::saved()[Readout::Temperature].selection, 0);
+        tempCombo->setCurrentIndex(tempCombo->count() - 1);
+        tempCustom->setText(QStringLiteral("备用"));
+        tempCombo->setCurrentIndex(0);
+        QVERIFY(!resetDefaults->isEnabled());
+        QVERIFY(result->isHidden());
+        theme->setCurrentIndex(1);
+        saveSettings->click();
+        theme->setCurrentIndex(2);
+        QVERIFY(!resetDefaults->isEnabled());
+        QVERIFY(result->isVisible() && result->text().contains(QStringLiteral("有未保存的更改")));
+        QVERIFY(result->text().contains(QStringLiteral("预览")));
+        QCOMPARE(LocalPreferences::themeChoice(), 1);
     }
 };
 

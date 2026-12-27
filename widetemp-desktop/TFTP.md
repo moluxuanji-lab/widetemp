@@ -11,7 +11,7 @@ Qt 定时推进 libcurl multi，取消时移除传输并关闭句柄。下载临
 - [CURLOPT_CONNECTTIMEOUT_MS](https://curl.se/libcurl/c/CURLOPT_CONNECTTIMEOUT_MS.html)
 - [CURLOPT_TFTP_NO_OPTIONS](https://curl.se/libcurl/c/CURLOPT_TFTP_NO_OPTIONS.html)
 
-从「维护 → 文件传输」使用程序上传和日志下载。TFTP UDP 69 不变，与 Modbus 和设备配置共用「设置 → 维护连接」中的目标。已开始的事务不会换目标。
+从「设备维护 → 文件传输」上传程序或下载日志。TFTP 使用 UDP 端口 69，与 Modbus 和设备配置共用「设置 → 常规与通信」中的「控制器维护口 IP」。点击「保存设置」后，新传输使用新目标，已开始的事务仍使用原目标。
 
 交付时请将程序放在当前用户可写的目录。以下路径均相对于 `Widetemp.exe` 所在目录，启动时的工作目录不影响保存位置。
 

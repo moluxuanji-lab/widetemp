@@ -83,7 +83,7 @@ function sample(){
  }
  if(rows){S.sessionSample=true;S.historyStream=true}
  if(selected)S.sel.local=S.history.indexOf(selected);
- if(!save('history',S.history))S.historyError='本机记录未保存：浏览器本地存储空间不足或不可用。';
+ saveHistory();
  if(FIX==='reconnect'&&!S.simulatedLoss&&S.ticks===2){S.simulatedLoss=true;retryDemo(S.mbEpoch)}
 }
 S.mbEpoch=0;
@@ -188,7 +188,7 @@ function press(id){
  else if(id==='clear-transfer'){S.transferLog=''}
  else if(id.startsWith('save-log-')){let n=+id.slice(9);download(S.downloads[n],FIXLOG(n),'text/plain');return}
  else if(id.startsWith('ht-')){S.ht=id.slice(3)}
- else if(id==='refresh-history'){S.history=stored('history',S.history)}
+ else if(id==='refresh-history'){if(S.historyError)saveHistory();else S.history=stored('history',S.history)}
  else if(id==='import-mcu'){pick('.log',true,async files=>{let rows=[],skip=0,bytes=0,errors=[],fatal='';S.mcu=[];if(files.length>96)fatal='Choose at most 96 MCU files per import.';for(let f of files){if(fatal)break;if(!/^data(?:_(?:[0-9]|[1-8][0-9]|9[0-4]))?\.log$/.test(f.name)||f.size>2097152){errors.push(f.name);continue}bytes+=f.size;if(bytes>16777216){fatal='The selected MCU files exceed the 16 MiB import limit.';break}let result=parseMcu(await f.text(),f.name);rows=rows.concat(result.rows);skip+=result.skip;if(rows.length>50000)fatal='The MCU import exceeds 50,000 records.'}S.sel.mcu=-1;if(fatal){S.mcuHint='本次导入未应用：'+fatal}else{S.mcu=rows;S.mcuHint=(rows.length?'已导入 '+rows.length+' 行（跳过 '+skip+' 行）':'未找到有效记录（跳过 '+skip+' 行）')+(errors.length?' · 未读入：'+errors.join('，'):'');}draw()});return}
  else if(id==='export-mcu'||id==='export-local'){let local=id==='export-local';exportAs(local?'导出本机历史':'导出 MCU 日志',local?'local-history.csv':'mcu-history.csv','.csv',()=>csv(local?[localCsvHead,...[...S.history].reverse()]:[mcuCsvHead,...S.mcu]),null,'CSV (*.csv)');return}
  else if(id==='cfg-read'){deviceRead();return}
@@ -198,8 +198,8 @@ function press(id){
  else if(id==='cfg-save'){if(!S.cfgShown)return;let err=validCfg(S.cfg);if(err){warning('保存失败',err);return}let draft=clone(S.cfg);exportAs('保存本机配置草稿','config.wdcfg.json','.wdcfg.json',()=>JSON.stringify(draft,null,4)+'\n',()=>S.draftStatus='已保存本机草稿，未写入设备。','Widetemp 草稿 (*.wdcfg.json)');return}
  else if(id==='reset-settings'){
   S.editTheme=defaults.theme;S.target=defaults.target;S.net={...defaults.net};S.editCount=defaults.count;S.editUnits=clone(defaults.units);
-  const dirty=S.editTheme!==pref.theme||S.target!==pref.target||S.net.canTimeoutSec!==pref.net.canTimeoutSec||S.editCount!==pref.count||JSON.stringify(S.editUnits)!==JSON.stringify(pref.units);
-  S.note.settings=dirty?'已恢复为默认设置，点击「保存设置」即可保存生效。':'';S.note.settingsTone='';
+  S.note.settings=settingsMatch(pref)?'':'已恢复为默认设置，点击「保存设置」即可保存生效。';S.note.settingsTone='';
+  draw('save-settings');return;
  }
  else if(id==='save-settings'){
   const a=S.target.trim(),first=+a.split('.')[0],old=pref.target;
@@ -209,7 +209,10 @@ function press(id){
   let uErr;for(let [i,it] of S.editUnits.entries())if(it.pick==='自定义标签'&&(uErr=customError(i,it.custom))){S.note.settings='⚠ '+unitNames[i]+'：'+uErr;S.note.settingsTone='danger';draw('custom-'+i);return}
   const countVal=Math.max(1,Math.min(8,Number(S.editCount)||8));
   const updated={...pref,target:a,net:{...S.net},units:clone(S.editUnits),theme:S.editTheme,count:countVal};
-  if(!save('preferences',updated)){S.note.settings='⚠ 保存失败。';S.note.settingsTone='danger';draw(id);return}
+  if(!save('preferences',updated)){
+   S.note.settings='⚠ 无法保存设置。'+(S.editTheme!==pref.theme?'当前主题仅供预览，更改尚未保存。':'原设置未更改。')+'请检查浏览器存储权限和可用空间后重试。';
+   S.note.settingsTone='danger';draw(id);return
+  }
   Object.assign(pref,updated);
   S.target=a;S.editCount=countVal;
   if(old!==a){if(S.mb==='off'&&S.mbTarget!==a){S.samples=[];S.detState='等待读取探测器';S.mbTarget=''}S.cfgRead='';S.cfgStatus='维护目标 IP 已更改。请先读取新设备，再写入配置。';if(!S.busy){S.files=[];S.logTarget='';S.downloads=[]}}
@@ -232,10 +235,10 @@ document.addEventListener('input',ev=>{const t=ev.target,id=t.id,v=t.value;if(bo
  else if(id.startsWith('cfg-')&&Object.hasOwn(RANGES,id.slice(4))){S.cfg[id.slice(4)]=t.valueAsNumber;S.draftStatus='本机草稿未保存。';if($('cfg-draft-status'))$('cfg-draft-status').textContent=S.draftStatus;}else if(['target','transferLog'].includes(id)){S[id]=v;if(id==='target')settingsDraftChanged();}else if(id==='temp')S.temp=t.valueAsNumber})
 document.addEventListener('change',ev=>{
  const t=ev.target,id=t.id,v=t.value;
- if(id==='theme'){S.editTheme=v;S.note.settings='';document.documentElement.classList.toggle('dark',v==='深色'||v==='跟随系统'&&matchMedia('(prefers-color-scheme:dark)').matches);draw(id)}
+ if(id==='theme'){S.editTheme=v;settingsDraftChanged();draw(id)}
  else if(id==='can-index'){S.canIndex=Number(v)||0;saveCanPrefs()}
  else if(t.name==='canRoute'){const ch=Number(v);if((S.canRunning&(1<<ch))&&ch!==S.canSelected){stopCanActivity();S.canSelected=ch;draw(id)}}
- else if(id==='count'){S.editCount=Math.max(1,Math.min(8,+v||1));S.note.settings='';draw(id)}
+ else if(id==='count'){S.editCount=Math.max(1,Math.min(8,+v||1));settingsDraftChanged()}
  else if(id==='tx-sim'){
   if(!canWritable()){t.checked=false;return}
   if(t.checked){

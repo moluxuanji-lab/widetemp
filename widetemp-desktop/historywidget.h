@@ -38,6 +38,7 @@ private:
     bool pauseWriterForMaintenance(int timeoutMs);
     void resumeWriterAfterMaintenance();
     bool refreshLocal();
+    void setRecordingStatus(const QString &message, bool recovered = false);
     void confirmClear();
     void cleanupStep();
     void importMcuFiles();
@@ -53,6 +54,7 @@ private:
     LiveTrendPlot *m_livePlot = nullptr;
     QComboBox *m_localField = nullptr;
     QLabel *m_localHint;
+    QLabel *m_recordingStatus;
     QLabel *m_mcuHint;
     QTimer *m_refreshTimer;
     QTimer *m_cleanupTimer;
@@ -71,8 +73,6 @@ private:
     int m_pendingGapEvents = 0;
     bool m_deferredDetectorGap = false;
     QDateTime m_deferredGapAt;
-    quint64 m_lostLocalRows = 0;
-    bool m_gotLocalSample = false;
     bool m_detectorStreamRecorded = false;
     bool m_appendError = false;
 };

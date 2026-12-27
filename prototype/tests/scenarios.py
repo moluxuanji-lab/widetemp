@@ -44,14 +44,33 @@ def run(screens=None):
   for text in ['温度故障','烟雾故障','一氧化碳故障']:expect(card(6)).to_contain_text(text)
   for mode in ['浅色','深色']:
    N('settings');L('theme').select_option(mode);go('modbus')
-   for w,h in [(1200,748),(1008,780),(1007,780),(840,580),(720,480),(560,420),(420,560)]:
+   for w,h in [(1560,800),(1200,748),(1008,780),(1007,780),(840,580),(720,480),(560,420),(420,560)]:
     p.set_viewport_size({'width':w,'height':h});p.wait_for_timeout(80);card(1).scroll_into_view_if_needed()
     ds=card(1).locator('.datum').evaluate_all("""a=>a.map(e=>{const s=e.querySelector('small'),n=e.querySelector('strong');return {v:n.textContent,u:s.textContent,overflow:e.scrollWidth-e.clientWidth,uo:s.scrollWidth-s.clientWidth,d:s.getBoundingClientRect().top-n.getBoundingClientRect().bottom}})""")
     proof[mode+'/'+str(w)]=ds
     check([z['v'] for z in ds]==['-40.0','516.0','2047.0'],'extremes')
     check(all(z['overflow']<=1 and z['uo']<=1 and z['d']<0 for z in ds),(mode,w,ds))
-    check(card(1).bounding_box()['height']==140,(mode,w,'fixed card height'))
+    box=card(1).bounding_box()
+    rows=box['width']<386
+    check(box['height']==(184 if rows else 140),(mode,w,box))
+    check(card(1).evaluate("e=>getComputedStyle(e).borderTopLeftRadius==='8px'"),'detector radius')
+    positions=card(1).locator('.reading>div').evaluate_all('a=>a.map(e=>e.getBoundingClientRect().top)')
+    check((len(set(positions))==3 if rows else len(set(positions))==1),(mode,w,positions))
+    if w==420:check(rows,'narrow card uses rows')
+    if w==1560:check(card(3).bounding_box()['y']==box['y'],'three cards in wide grid')
     shot(('dark' if mode=='深色' else 'light')+'-range-'+str(w))
+  p.set_viewport_size({'width':1000,'height':700});N('history')
+  p.evaluate("() => { window.origWrite=Storage.prototype.setItem; Storage.prototype.setItem=()=>{throw Error('full')} }")
+  try:
+   L('metric').focus()
+   expect(L('history-recording-status')).to_contain_text('本机记录未保存')
+   expect(L('metric')).to_be_focused()
+   C('ht-local');expect(L('history-recording-status')).to_be_visible()
+  finally:
+   p.evaluate("() => { Storage.prototype.setItem=window.origWrite }")
+  L('h-field').focus()
+  expect(L('history-recording-status')).to_be_hidden()
+  expect(L('h-field')).to_be_focused()
   p.set_viewport_size({'width':640,'height':480});go('modbus');C('mb-disconnect');C('mb-connect')
   check(L('content').evaluate('e=>e.scrollTop')==0,'connect keeps scroll at top')
   p.set_viewport_size({'width':1200,'height':748});start('reconnect');go('modbus');C('mb-connect')

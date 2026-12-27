@@ -22,6 +22,7 @@
 #include <QMutexLocker>
 #include <QScrollBar>
 #include <QSet>
+#include <QStyle>
 #include <QPushButton>
 #include <QPainter>
 #include <QPainterPath>
@@ -397,9 +398,12 @@ public:
     void redraw(History::PlotSeries series, const QString &fieldLabel, const QString &detectorLabel, bool utc)
     {
         m_series = std::move(series);
-        m_fieldLabel = fieldLabel;
-        m_detectorLabel = detectorLabel;
         m_utc = utc;
+        const QString timeKind = utc ? QObject::tr("本地时间") : QObject::tr("MCU 时间（无时区）");
+        m_caption = detectorLabel.isEmpty()
+            ? QObject::tr("%1 · %2").arg(fieldLabel, timeKind)
+            : QObject::tr("%1 · %2 · %3").arg(detectorLabel, fieldLabel, timeKind);
+        setAccessibleName(m_caption);
         update();
     }
 
@@ -451,11 +455,7 @@ protected:
                 : QDateTime::fromMSecsSinceEpoch(epoch, QTimeZone::utc());
             return dt.toString(QStringLiteral("MM-dd HH:mm:ss"));
         };
-        const QString timeKind = m_utc ? QObject::tr("本地时间") : QObject::tr("MCU 时间");
-        const QString caption = m_detectorLabel.isEmpty()
-            ? QObject::tr("%1 · %2").arg(m_fieldLabel, timeKind)
-            : QObject::tr("%1 · %2 · %3").arg(m_detectorLabel, m_fieldLabel, timeKind);
-        p.drawText(QPointF(area.left(), 16), caption);
+        p.drawText(QPointF(area.left(), 16), m_caption);
         p.drawText(QRectF(0, area.top(), 60, 17), Qt::AlignRight, QString::number(high, 'g', 6));
         p.drawText(QRectF(0, area.bottom() - 17, 60, 17), Qt::AlignRight, QString::number(low, 'g', 6));
         p.drawText(QRectF(area.left(), area.bottom() + 4, area.width(), 20), Qt::AlignLeft, timeLabel(begin));
@@ -478,8 +478,7 @@ protected:
 
 private:
     History::PlotSeries m_series;
-    QString m_fieldLabel;
-    QString m_detectorLabel;
+    QString m_caption;
     bool m_utc = true;
 };
 
@@ -519,7 +518,8 @@ QComboBox *addPlot(QWidget *page, QVBoxLayout *layout, HistoryLocalTable *local,
         plot->redraw(std::move(points), field->currentText(), isBms ? QString() : detector->currentText(), local != nullptr);
     };
     QObject::connect(detector, QOverload<int>::of(&QComboBox::currentIndexChanged), plot, redraw);
-    QObject::connect(field, QOverload<int>::of(&QComboBox::currentIndexChanged), plot, redraw);
+    // Saving unit labels changes the selected text even while the stream is idle.
+    QObject::connect(field, &QComboBox::currentTextChanged, plot, redraw);
     const QAbstractItemModel *model = local ? static_cast<QAbstractItemModel *>(local) : mcu;
     QObject::connect(model, &QAbstractItemModel::modelReset, plot, redraw);
     redraw();
@@ -559,6 +559,7 @@ HistoryWidget::HistoryWidget(QWidget *parent, const QString &databasePath)
       m_localTable(new HistoryLocalTable(this)),
       m_mcuTable(new HistoryMcuTable(this)),
       m_localHint(new QLabel(this)),
+      m_recordingStatus(new QLabel(this)),
       m_mcuHint(new QLabel(this)),
       m_refreshTimer(new QTimer(this)),
       m_cleanupTimer(new QTimer(this)),
@@ -569,6 +570,11 @@ HistoryWidget::HistoryWidget(QWidget *parent, const QString &databasePath)
     auto outer = new QVBoxLayout(this);
     outer->setContentsMargins(24,20,24,24);
     outer->addWidget(FluentUI::title(tr("数据曲线"),"page",this));
+    m_recordingStatus->setObjectName(QStringLiteral("historyRecordingStatus"));
+    m_recordingStatus->setTextFormat(Qt::PlainText);
+    m_recordingStatus->setWordWrap(true);
+    m_recordingStatus->hide();
+    outer->addWidget(m_recordingStatus);
     outer->addWidget(tabs);
 
     auto live = new QWidget(tabs);
@@ -767,6 +773,19 @@ void HistoryWidget::resumeWriterAfterMaintenance()
     m_writer->resume();
 }
 
+void HistoryWidget::setRecordingStatus(const QString &message, bool recovered)
+{
+    const auto tone = recovered ? QStringLiteral("warning") : QStringLiteral("danger");
+    if (m_recordingStatus->text() == message
+        && (message.isEmpty() || m_recordingStatus->property("tone").toString() == tone))
+        return;
+    m_recordingStatus->setText(message);
+    m_recordingStatus->setProperty("tone", tone);
+    m_recordingStatus->style()->unpolish(m_recordingStatus);
+    m_recordingStatus->style()->polish(m_recordingStatus);
+    m_recordingStatus->setVisible(!message.isEmpty());
+}
+
 bool HistoryWidget::enqueueBatch(QVector<History::LocalSample> batch)
 {
     if (!m_localStore || !m_localStore->isOpen() || !m_writer || batch.isEmpty())
@@ -775,6 +794,7 @@ bool HistoryWidget::enqueueBatch(QVector<History::LocalSample> batch)
     for (const auto &sample : batch) {
         if (!History::isValidLocalSample(sample)) {
             m_appendError = true;
+            setRecordingStatus(tr("采样记录无效，本次数据未写入本机历史。"));
             m_localHint->setText(tr("本机记录未保存：%1。采样记录无效。")
                                  .arg(QDir::toNativeSeparators(m_localStore->filePath())));
             return false;
@@ -791,24 +811,21 @@ bool HistoryWidget::enqueueBatch(QVector<History::LocalSample> batch)
 void HistoryWidget::onBatchWritten(bool ok, int dataBatches, int gapBatches, bool lastEventWasGap,
                                    const QString &error, quint64 lostRows)
 {
-    m_lostLocalRows = lostRows;
     m_pendingDataBatches = qMax(0, m_pendingDataBatches - qMax(0, dataBatches));
     m_pendingGapEvents = qMax(0, m_pendingGapEvents - qMax(0, gapBatches));
     if (!ok) {
         m_appendError = true;
+        setRecordingStatus(tr("本机历史写入失败，已累计丢失 %1 行。请查看「本机历史」。").arg(lostRows));
         m_localHint->setText(tr("本机记录未保存：%1。请检查写入权限和剩余空间。%2 已累计丢失 %3 行。")
                              .arg(QDir::toNativeSeparators(m_localStore->filePath()), error)
                              .arg(lostRows));
     } else {
-        if (lostRows > 0) {
-            m_appendError = true;
-            m_localHint->setText(tr("本机历史写入曾失败，已累计丢失 %1 行；后续记录仍在继续保存。")
-                                 .arg(lostRows));
-        } else {
-            m_appendError = false;
+        // A successful write cannot recover rows lost earlier in this session.
+        m_appendError = lostRows > 0;
+        if (m_appendError) {
+            setRecordingStatus(tr("本机历史已恢复写入，已累计丢失 %1 行。").arg(lostRows), true);
+            m_localHint->setText(tr("后续记录仍在继续保存，已丢失的记录无法补回。"));
         }
-        if (dataBatches > 0)
-            m_gotLocalSample = true;
         if (dataBatches > 0 || gapBatches > 0)
             m_detectorStreamRecorded = !lastEventWasGap;
     }
@@ -946,10 +963,12 @@ void HistoryWidget::recordDetectorGap(const QDateTime &atUtc)
 bool HistoryWidget::refreshLocal()
 {
     if (!m_localStore) {
+        setRecordingStatus(tr("本机历史不可用，当前数据不会保存。"));
         m_localHint->setText(tr("无法确定本机历史的数据目录。"));
         return false;
     }
     if (!m_localStore->isOpen()) {
+        setRecordingStatus(tr("本机历史不可用，当前数据不会保存。请查看「本机历史」。"));
         m_localHint->setText(tr("本机历史不可用：%1。请检查目录和文件的写入权限。"
                                 "设备监测仍可使用。%2")
                              .arg(QDir::toNativeSeparators(m_localStore->filePath()),
@@ -959,8 +978,10 @@ bool HistoryWidget::refreshLocal()
     QString error;
     auto data = m_localStore->recent(error);
     if (!error.isEmpty()) {
-        if (!m_appendError)
+        if (!m_appendError) {
+            setRecordingStatus(tr("无法读取本机历史，将自动重试。"));
             m_localHint->setText(tr("无法读取本机历史，将自动重试：%1").arg(error));
+        }
         // Retry only the bounded read, not a committed clear or cleanup.
         m_refreshTimer->start();
         return false;
@@ -1004,6 +1025,7 @@ bool HistoryWidget::refreshLocal()
         if (topIndex.isValid()) m_localView->scrollTo(topIndex, QAbstractItemView::PositionAtTop);
     }
     if (!m_appendError) {
+        setRecordingStatus({});
         m_localHint->setText(m_localTable->rows.isEmpty()
             ? tr("暂无记录 · 自动保留 %1 天，最多显示 %2 行，导出含全部")
                   .arg(History::RetentionDays).arg(History::LatestLocalRows)
@@ -1145,7 +1167,7 @@ void HistoryWidget::importMcuFiles()
     m_mcuTable->replace({});
     auto imported = History::importMcuLogs(paths);
     if (!imported.fatalError.isEmpty()) {
-        m_mcuHint->setText(tr("本次导入未应用：%1").arg(imported.fatalError));
+        m_mcuHint->setText(tr("已清除上次结果。本次导入未应用：%1").arg(imported.fatalError));
         return;
     }
     const auto summary = tr("已导入 %1 行（跳过 %2 行）")
@@ -1153,7 +1175,7 @@ void HistoryWidget::importMcuFiles()
     const auto skipped = imported.fileErrors.isEmpty()
         ? QString() : tr(" · 未读入：%1").arg(imported.fileErrors.join(QStringLiteral("，")));
     if (imported.records.isEmpty()) {
-        m_mcuHint->setText(tr("未找到有效记录（跳过 %1 行）").arg(imported.rejectedLines) + skipped);
+        m_mcuHint->setText(tr("已清除上次结果。未找到有效记录（跳过 %1 行）").arg(imported.rejectedLines) + skipped);
         return;
     }
     m_mcuTable->replace(std::move(imported.records));
