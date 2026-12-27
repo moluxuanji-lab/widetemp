@@ -56,6 +56,14 @@ private slots:
         FluentUI::applyTheme(false);
     }
 
+    void init()
+    {
+        const auto path = m_settings.filePath(QString::fromLatin1(QTest::currentTestFunction())
+                                              + QString::fromLatin1(QTest::currentDataTag()));
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, path);
+        FluentUI::applyTheme(false);
+    }
+
     void maintenanceAndSettingsLabels()
     {
         MainWindow window;
@@ -80,8 +88,7 @@ private slots:
         window.resize(480,360);
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
-        for (const auto *name : {"historyLocalDetector", "historyLocalField", "historyMcuDetector",
-                                 "historyMcuField", "canDeviceIndex", "logText", "canDeviceType"}) {
+        for (const auto *name : {"canDeviceIndex", "logText", "canDeviceType"}) {
             auto *control=window.findChild<QWidget *>(QLatin1String(name));
             QVERIFY2(control,name);
             auto *accessible=QAccessible::queryAccessibleInterface(control);
@@ -211,8 +218,8 @@ private slots:
         auto *rx=window.findChild<canreceiverwidget *>();
         auto *view=window.findChild<QScrollArea *>("canReadings");
         QVERIFY(nav && rx && view);
-        QTest::mouseClick(nav->viewport(),Qt::LeftButton,{},nav->visualItemRect(nav->item(2)).center());
-        QTRY_COMPARE(nav->currentRow(),2);
+        QTest::mouseClick(nav->viewport(),Qt::LeftButton,{},nav->visualItemRect(nav->item(1)).center());
+        QTRY_COMPARE(nav->currentRow(),1);
         window.findChild<QPushButton *>("canReceiveEntry")->click();
         FluentUI::applyTheme(dark);
         QCoreApplication::processEvents();
@@ -391,27 +398,12 @@ private slots:
         QVERIFY2(scroll->verticalScrollBar()->value()>beforeScroll,
                  "wheel over closed combo did not scroll enclosing QScrollArea");
 
-        auto *nav=window.findChild<QListWidget *>("primaryNav");
-        auto *pages=window.findChild<QTabWidget *>("workbenchPages");
-        QVERIFY(nav && pages);
-        QCOMPARE(pages->tabText(1), QStringLiteral("数据曲线"));
-        QTest::mouseClick(nav->viewport(),Qt::LeftButton,{},nav->visualItemRect(nav->item(1)).center());
-        QTRY_COMPARE(pages->currentIndex(),1);
-        auto *detector=window.findChild<QComboBox *>("modbusTrendDetector");
-        auto *field=window.findChild<QComboBox *>("modbusTrendField");
-        QVERIFY(detector && field);
-        detector->setCurrentIndex(0);
-        field->setCurrentIndex(0);
-        detector->setFocus(Qt::TabFocusReason);
-        QTest::keyClick(detector,Qt::Key_Down);
-        QCOMPARE(detector->currentIndex(),1);
-        QTest::keyClick(detector,Qt::Key_Up);
-        QCOMPARE(detector->currentIndex(),0);
-        field->setFocus(Qt::TabFocusReason);
-        QTest::keyClick(field,Qt::Key_Down);
-        QCOMPARE(field->currentIndex(),1);
-        QTest::keyClick(field,Qt::Key_Up);
-        QCOMPARE(field->currentIndex(),0);
+        theme->setCurrentIndex(0);
+        theme->setFocus(Qt::TabFocusReason);
+        QTest::keyClick(theme,Qt::Key_Down);
+        QCOMPARE(theme->currentIndex(),1);
+        QTest::keyClick(theme,Qt::Key_Up);
+        QCOMPARE(theme->currentIndex(),0);
     }
 
     void settingsTabFollowsVisibleOrder()
@@ -455,9 +447,9 @@ private slots:
         auto *pages=window.findChild<QTabWidget *>("workbenchPages");
         auto *stack=window.findChild<QStackedWidget *>("canStack");
         QVERIFY(pages && stack);
-        QCOMPARE(pages->count(),4);
-        QCOMPARE(pages->tabText(2),QStringLiteral("CAN 通信"));
-        pages->setCurrentIndex(2);
+        QCOMPARE(pages->count(),3);
+        QCOMPARE(pages->tabText(1),QStringLiteral("CAN 通信"));
+        pages->setCurrentIndex(1);
         window.resize(480,360);
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
@@ -488,8 +480,8 @@ private slots:
         auto *gear=window.findChild<QPushButton *>("settingsNav");
         auto *rx=window.findChild<canreceiverwidget *>();
         QVERIFY(pages && nav && gear && rx);
-        QTest::mouseClick(nav->viewport(),Qt::LeftButton,{},nav->visualItemRect(nav->item(2)).center());
-        QTRY_COMPARE(pages->currentIndex(),2);
+        QTest::mouseClick(nav->viewport(),Qt::LeftButton,{},nav->visualItemRect(nav->item(1)).center());
+        QTRY_COMPARE(pages->currentIndex(),1);
         gear->click();
         QTRY_COMPARE(pages->currentIndex(),pages->count()-1);
         nav->setCurrentRow(0);
@@ -575,7 +567,7 @@ private slots:
         QVERIFY(ip && timeout && count && save && result);
         auto *theme = window.findChild<QComboBox *>("workbenchTheme");
         auto *unit = window.findChild<QComboBox *>("detectorUnitChoiceTemperature");
-        auto *live = window.findChild<QComboBox *>("modbusTrendField");
+        auto *live = window.findChild<QLabel *>("detector1TemperatureUnit");
         auto *receiver = window.findChild<CanReceiver *>();
         auto *modbus = window.findChild<ModbusUptimeWidget *>();
         QVERIFY(theme && unit && live && receiver && modbus);
@@ -603,7 +595,7 @@ private slots:
             QCOMPARE(qApp->palette().window().color(), preview);
             QCOMPARE(LocalPreferences::themeChoice(), 0);
             QCOMPARE(DetectorReadoutStyle::saved()[0].selection, 0);
-            QVERIFY(live->currentText().contains(QStringLiteral("℃")));
+            QVERIFY(live->accessibleName().contains(QStringLiteral("℃")));
             QCOMPARE(receiver->canTimeoutSec(), 3);
             QCOMPARE(ConfigManager::instance()->canTimeoutSec(), 3);
             QCOMPARE(modbus->displayCount(), 5);
@@ -620,7 +612,7 @@ private slots:
         QCOMPARE(LocalPreferences::detectorDisplayCount(), 2);
         QCOMPARE(LocalPreferences::themeChoice(), 1);
         QCOMPARE(DetectorReadoutStyle::saved()[0].selection, 1);
-        QVERIFY(live->currentText().contains(QStringLiteral("摄氏度")));
+        QVERIFY(live->accessibleName().contains(QStringLiteral("摄氏度")));
         QCOMPARE(receiver->canTimeoutSec(), 9);
         QCOMPARE(modbus->displayCount(), 2);
     }

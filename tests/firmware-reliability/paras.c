@@ -285,12 +285,12 @@ static void check_boot(void)
     assert(strcmp(fdb_kv_get(&me->db, KV_FIRST_NAME), "1") == 0);
 
     // Old firmware could publish "complete" before the last record existed.
-    me->setting.node = 'B';
+    me->setting.reserved11 = 'B';
     save(KV_SETTING_BLOB_NAME, &me->setting, sizeof(me->setting));
     assert(fdb_kv_del(&me->db, KV_RECORD_BLOB_NAME) == FDB_NO_ERR);
     assert(boot() == RT_EOK);
-    assert(me->setting.node == 'B' && me->running.reboot_times == 42);
-    assert(boot() == RT_EOK && me->setting.node == 'B');
+    assert(me->setting.reserved11 == 'B' && me->running.reboot_times == 42);
+    assert(boot() == RT_EOK && me->setting.reserved11 == 'B');
 
     skip_read = true;
     assert(boot() != RT_EOK && !me->running_ready && !legacy_setting_ready);
@@ -308,7 +308,7 @@ static void check_boot(void)
     paras_flash_post_running(me);
     paras_flash_post_running(me);
     assert(me->running_ready && wr_running.run_time == 701 && wr_running.reboot_times == 43);
-    assert(boot() == RT_EOK && me->setting.node == 'B' && me->running.run_time == 700);
+    assert(boot() == RT_EOK && me->setting.reserved11 == 'B' && me->running.run_time == 700);
 }
 
 static void check_replacement(void)
@@ -329,11 +329,14 @@ static void check_replacement(void)
                            fdb_blob_make(&blob, &raw, sizeof(raw))) == sizeof(raw));
     assert(memcmp(&raw, bad, sizeof(raw)) == 0);
     ParasSetEvt req = {.super = {PARAS_SET_REQ_SIG}, .setting = me->setting};
-    req.setting.node = 'B';
+    req.setting.bright = 52;
     for (unsigned flags = 0; flags < 255; ++flags) {
+        const unsigned all = CFG_CHG_SMOKE_PRE | CFG_CHG_TEMP_WARN | CFG_CHG_TEMP_ALARM |
+                             CFG_CHG_DET_MASK | CFG_CHG_BMS_MASK | CFG_CHG_BRIGHT;
+        if ((flags & all) == all) continue;
         req.change_flags = flags;
         paras_active(me, &req.super);
-        assert(me->setting.node == 'A' && !posts && !publications);
+        assert(me->setting.bright == 7 && !posts && !publications);
     }
     req.change_flags = CFG_CHG_ALL;
     req.setting.tempAlarm = req.setting.tempWarn;
@@ -360,7 +363,7 @@ static void check_replacement(void)
     skip_read = false;
     assert(write_legacy_setting(me, &wr_setting) == RT_EOK);
     assert(setting_baseline_ready());
-    assert(boot() == RT_EOK && me->setting.node == 'B' && me->setting.bright == 53);
+    assert(boot() == RT_EOK && me->setting.bright == 53);
 }
 
 static void drain_worker(void)
@@ -558,13 +561,14 @@ static void check_maintenance(void)
     assert(shell_update(false, "warn", "120") == CONFIG_STORE_INVALID);
     assert(shell_update(false, "node", "BA") == CONFIG_STORE_INVALID);
     assert(shell_update(false, "dmask", "0x1f") == CONFIG_STORE_OK);
-    assert(shell_update(false, "node", "b") == CONFIG_STORE_OK);
+    assert(shell_update(false, "node", "b") == CONFIG_STORE_INVALID);
+    assert(shell_update(false, "cabinet", "2") == CONFIG_STORE_INVALID);
     assert(paras_production_config_read(&out) == CONFIG_STORE_OK);
-    assert(out.brightness == 8 && out.mask_lo == 31 && out.node == 'B');
-    assert(boot() != RT_EOK && me->setting.node == 'B' && me->setting.detector_mask == 31);
+    assert(out.brightness == 8 && out.mask_lo == 31);
+    assert(boot() != RT_EOK && me->setting.detector_mask == 31);
     me->super.prio = 1;
     assert(shell_update(true, NULL, NULL) == CONFIG_STORE_OK);
-    assert(posts == PFLAG_RESET_ALL && me->setting.node == 'A' && me->setting.bright == 7);
+    assert(posts == PFLAG_RESET_ALL && me->setting.bright == 7);
     drain_worker();
     assert(boot() != RT_EOK && me->setting.bright == 7 && !me->setting.detector_mask);
     assert(fdb_kv_del(&me->db, "cfg_v1_1") == FDB_NO_ERR);
@@ -581,7 +585,7 @@ static void check_production(void)
     write_legacy_setting(me, &me->setting);
     struct setting saved;
     assert(fdb_read_kv_blob(me, KV_SETTING_BLOB_NAME, &saved, sizeof(saved)) == RT_EOK);
-    assert(saved.node == 'B' && saved.bright == 53);
+    assert(saved.bright == 53);
     uint8_t bad[CONFIG_STORE_RECORD_SIZE] = {0};
     save("cfg_v1_0", bad, sizeof(bad));
     save("cfg_v1_1", bad, sizeof(bad));
@@ -589,7 +593,7 @@ static void check_production(void)
     ParasSetEvt req = {.super = {PARAS_SET_REQ_SIG}, .setting = saved, .change_flags = CFG_CHG_ALL};
     paras_active(me, &req.super);
     paras_active(me, &(QEvt){PARAS_RESET_SIG});
-    assert(!posts && !publications && me->setting.node == 'A');
+    assert(!posts && !publications && me->setting.bright == 7);
 }
 
 /* Start in recovery with both slots damaged, as left by check_production.
@@ -708,8 +712,8 @@ static void check_status_snapshot(void)
     wr_running.fault_time = 678;
     wr_running.reboot_times = 99;
     wr_running_ready = true;
-    me->setting.node = 'B';
-    me->setting.cabinet_id = 2;
+    me->setting.reserved11 = 'B';
+    me->setting.reserved9 = 2;
     me->setting.bright = 44;
     me->setting.smokepre = 350;
     me->setting.tempWarn = 75;
@@ -721,7 +725,7 @@ static void check_status_snapshot(void)
     assert(paras_get_status_snapshot(&snap));
     assert(strcmp(snap.name, "UnitCtrl") == 0 && strcmp(snap.local, "Rack-B") == 0);
     assert(snap.run_time == 12345 && snap.fault_time == 678 && snap.reboot_times == 99);
-    assert(snap.running_ready && snap.node == 'B' && snap.cabinet_id == 2 && snap.bright == 44);
+    assert(snap.running_ready && snap.bright == 44);
     assert(snap.smokepre == 350 && snap.tempWarn == 75 && snap.tempAlarm == 115);
     assert(snap.detector_mask == 0x55 && snap.bms_mask == 1);
 }

@@ -37,24 +37,24 @@ static ConfigStore decode_words(const uint8_t *data)
 
 static void encode_words(uint8_t data[18], const ConfigStore *c)
 {
-    put16(data, c->node);
+    put16(data, c->reserved0);
     put16(data + 2, c->smoke);
     put16(data + 4, c->warn);
     put16(data + 6, c->alarm);
     put16(data + 8, c->mask_hi);
     put16(data + 10, c->mask_lo);
     put16(data + 12, c->bms_mask);
-    put16(data + 14, c->cabinet);
+    put16(data + 14, c->reserved7);
     put16(data + 16, c->brightness);
 }
 
 bool config_store_valid(const ConfigStore *c)
 {
-    return c != NULL && (c->node == 'A' || c->node == 'B') &&
+    return c != NULL && (c->reserved0 == 'A' || c->reserved0 == 'B') &&
         c->smoke >= 1 && c->smoke <= 520 &&
         c->warn >= 1 && c->warn <= 200 && c->alarm > c->warn && c->alarm <= 200 &&
         c->mask_hi == 0 && c->mask_lo <= UINT8_MAX && c->bms_mask <= 1 &&
-        c->cabinet >= 1 && c->cabinet <= 3 && c->brightness <= 100;
+        c->reserved7 >= 1 && c->reserved7 <= 3 && c->brightness <= 100;
 }
 
 bool config_store_decode_fc16(const uint8_t *frame, size_t length, ConfigStore *config)

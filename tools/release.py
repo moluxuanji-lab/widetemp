@@ -3,6 +3,7 @@ import hashlib
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,29 @@ DESKTOP = "widetemp-windows-x64.zip"
 
 def run(*args, **kwargs):
     subprocess.run(args, check=True, **kwargs)
+
+
+def validate_zlg_sdk(sdk):
+    dll = sdk / "zlgcan.dll"
+    if not dll.is_file():
+        raise RuntimeError("Missing ZLG x64 SDK zlgcan.dll")
+    with dll.open("rb") as stream:
+        dos = stream.read(64)
+        if len(dos) != 64 or dos[:2] != b"MZ":
+            raise RuntimeError("Invalid x64 zlgcan.dll DOS header")
+        offset = struct.unpack_from("<I", dos, 60)[0]
+        stream.seek(offset)
+        header = stream.read(26)
+        if offset < 64 or len(header) != 26 or header[:4] != b"PE\0\0":
+            raise RuntimeError("Invalid x64 zlgcan.dll PE header")
+        machine, sections, optional_size, flags, magic = struct.unpack_from("<HH12xHHH", header, 4)
+        if (machine != 0x8664 or magic != 0x20B or not flags & 0x2000
+                or not sections or optional_size < 112
+                or offset + 24 + optional_size + sections * 40 > dll.stat().st_size):
+            raise RuntimeError("Expected x64 PE32+ zlgcan.dll")
+    config = sdk / "kerneldlls/dll_cfg.ini"
+    if not config.is_file() or not config.stat().st_size:
+        raise RuntimeError("Missing or empty ZLG x64 SDK kerneldlls/dll_cfg.ini")
 
 
 def desktop(work, tools, env):
@@ -48,17 +72,14 @@ def desktop(work, tools, env):
             raise RuntimeError(f"Missing Qt Chinese translation: {name}")
         shutil.copyfile(source, translation_dest / name)
     for name in ("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll",
-                 "Qt6Sql.dll", "platforms/qwindows.dll", "sqldrivers/qsqlite.dll",
+                 "platforms/qwindows.dll",
                  "libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll",
                  "translations/qtbase_zh_CN.qm", "translations/qt_zh_CN.qm"):
         if not (package / name).is_file() or not (package / name).stat().st_size:
             raise RuntimeError(f"Missing Windows dependency: {name}")
     if sdk_path := os.environ.get("ZLGCAN_SDK_ROOT"):
         sdk = Path(sdk_path)
-        if not (sdk / "zlgcan.dll").is_file():
-            raise RuntimeError("Missing ZLG x64 SDK zlgcan.dll")
-        if not (sdk / "kerneldlls/dll_cfg.ini").is_file():
-            raise RuntimeError("Missing ZLG x64 SDK kerneldlls/dll_cfg.ini")
+        validate_zlg_sdk(sdk)
         shutil.copyfile(sdk / "zlgcan.dll", package / "zlgcan.dll")
         shutil.copytree(sdk / "kerneldlls", package / "kerneldlls")
     shutil.make_archive(str(work / Path(DESKTOP).stem), "zip", package)

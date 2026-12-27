@@ -69,7 +69,6 @@ typedef struct {
     uint32_t unixTime;                  /* Unix时间戳 */
     int16_t temperature;                /* 温度信息 (℃) */
     uint8_t vendor_id;                  /* 厂家编号 */
-    uint8_t cabinet_id;                 /* 电池柜编号 */
     uint8_t software;                   /* 软件版本 */
     
     /* 状态标志 */
@@ -201,7 +200,6 @@ static QState BMS_initial(BMS * const me, QEvt const * const e) {
     /* BMS 数据初始化 */
     me->unixTime            = 0U;
     me->vendor_id           = 0U;
-    me->cabinet_id          = 0U;
     me->software            = 0U;
     me->temperature         = 0;
 
@@ -476,7 +474,6 @@ static inline void BMS_parseTemp(BMS * const me, const uint8_t * const data) {
     const uint8_t vendor_id   = data[1];
     const uint8_t software    = data[2];
     const uint8_t temp_raw    = data[3];
-    const uint8_t cabinet_id  = data[6];
     
     if (temp_raw > 240U) {
         return;
@@ -487,19 +484,14 @@ static inline void BMS_parseTemp(BMS * const me, const uint8_t * const data) {
     me->vendor_id   = vendor_id;
     me->software    = software;
     me->temperature = temperature;
-    me->cabinet_id  = cabinet_id;
     
-    LOG_D("TEMP vendor=%u temp=%d cabinet=%u", 
-          (unsigned)vendor_id, 
-          (int)temperature, 
-          (unsigned)cabinet_id);
-    
+    LOG_D("TEMP vendor=%u temp=%d", (unsigned)vendor_id, (int)temperature);
+
     // 发布事件
     BmsDataEvt * const evt = Q_NEW(BmsDataEvt, BMS_DATA_SIG);
     evt->vendor_id   = vendor_id;
     evt->software    = software;
     evt->temperature = temperature;
-    evt->cabinet_id  = cabinet_id;
     QACTIVE_PUBLISH(&evt->super, &me->super);
     
     BMS_evaluateFireCondition(me);
@@ -834,8 +826,7 @@ static void BMS_cmdStatus(void){
               online ? "Y" : "N", me->isMasked ? "Y" : "N",
               BMS_alarmToStr(me->alarmLevel), me->hasChecksumErr ? "Y" : "N",
               l1, l2);
-   rt_kprintf("      Vendor:%u Cabinet:%u Temp:%dC\n",
-              (unsigned)me->vendor_id, (unsigned)me->cabinet_id, (int)me->temperature);
+   rt_kprintf("      Vendor:%u Temp:%dC\n", (unsigned)me->vendor_id, (int)me->temperature);
    rt_kprintf("      Time:%04d-%02d-%02d %02d:%02d:%02d\n",
               tm_val.tm_year + 1900, tm_val.tm_mon + 1, tm_val.tm_mday,
               tm_val.tm_hour, tm_val.tm_min, tm_val.tm_sec);

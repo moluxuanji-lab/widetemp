@@ -38,9 +38,7 @@ static void paras_cmd_status(void)
         (rt_uint32_t)((snap.fault_time * 10000ULL) / snap.run_time) : 0;
 
     rt_kprintf("\n[Paras] %s @ %s\n", snap.name, snap.local);
-    rt_kprintf("Node:%c Cab:%u Reboot:%u Bright:%u%%\n",
-               snap.node ? (char)snap.node : '?',
-               (unsigned)snap.cabinet_id,
+    rt_kprintf("Reboot:%u Bright:%u%%\n",
                (unsigned)snap.reboot_times,
                (unsigned)snap.bright);
     rt_kprintf("Run:%-10s Flt:%-10s Rate:%u.%02u%%\n",
@@ -85,12 +83,6 @@ static bool parse_setting_word(const char *text, uint16_t *out)
 
 static bool edit_setting(ConfigStore *cfg, const char *key, const char *text)
 {
-    if (!rt_strcmp(key, "node")) {
-        if (!*text || text[1])
-            return false;
-        cfg->node = *text == 'a' ? 'A' : *text == 'b' ? 'B' : (uint8_t)*text;
-        return cfg->node == 'A' || cfg->node == 'B';
-    }
     uint16_t value;
     if (!parse_setting_word(text, &value))
         return false;
@@ -100,7 +92,6 @@ static bool edit_setting(ConfigStore *cfg, const char *key, const char *text)
     else if (!rt_strcmp(key, "dmask"))   cfg->mask_lo = value;
     else if (!rt_strcmp(key, "bmask"))   cfg->bms_mask = value;
     else if (!rt_strcmp(key, "bright"))  cfg->brightness = value;
-    else if (!rt_strcmp(key, "cabinet")) cfg->cabinet = value;
     else return false;
     return true;
 }
@@ -136,7 +127,7 @@ static void paras(int argc, char **argv)
     } else if (!rt_strcmp(cmd, "help") || !rt_strcmp(cmd, "?") ||
                !rt_strcmp(cmd, "set") || reset) {
         rt_kprintf("paras                 - status\n");
-        rt_kprintf("paras set <key> <val> - smoke warn alarm dmask bmask bright cabinet node\n");
+        rt_kprintf("paras set <key> <val> - smoke warn alarm dmask bmask bright\n");
         rt_kprintf("paras reset           - factory defaults, reset record and running history\n");
     } else {
         rt_kprintf("Unknown: %s (paras help)\n", cmd);

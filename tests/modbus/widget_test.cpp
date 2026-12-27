@@ -182,11 +182,11 @@ private slots:
         QTRY_COMPARE(peer->bytesAvailable(),qint64(12));
         const auto request=peer->readAll();
         QCOMPARE(request.mid(8,2).toHex(),QByteArray("0110"));
-        QVERIFY(state->text().contains(QStringLiteral("暂停")));
+        QVERIFY(state->toolTip().contains(QStringLiteral("暂停")));
         peer->write(request.left(4)+QByteArray::fromHex("0003018306"));
         QTRY_VERIFY(read->isEnabled());
         QVERIFY(snapshot->text().contains(QStringLiteral("设备忙")));
-        QVERIFY(!state->text().contains(QStringLiteral("暂停")));
+        QVERIFY(!state->toolTip().contains(QStringLiteral("暂停")));
         QTRY_COMPARE(peer->bytesAvailable(),qint64(12));
         const auto poll=peer->readAll();
         QCOMPARE(poll.mid(8,2).toHex(),QByteArray("0080"));
@@ -403,7 +403,6 @@ private slots:
         ModbusUptimeWidget widget(nullptr, QHostAddress::LocalHost, server.serverPort());
         widget.resize(820, 680);
         widget.show(); // CTest sets QT_QPA_PLATFORM=offscreen.
-        // Live trend curve has moved to HistoryWidget ("数据曲线 -> 实时曲线").
         QVERIFY(!widget.findChild<QComboBox *>("modbusTrendDetector"));
         QVERIFY(!widget.findChild<QComboBox *>("modbusTrendField"));
         auto *start = widget.findChild<QPushButton *>("modbusUptimeConnect");
@@ -561,46 +560,6 @@ private slots:
         QVERIFY(rejects(7, MODBUS_DETECTOR_ONLINE));
     }
 
-    void buildsCurvesWithPerFieldGapsAndReceiveTime()
-    {
-        using namespace DetectorTelemetry;
-        const auto t0 = QDateTime::currentDateTimeUtc();
-        std::deque<TrendSample> timeline;
-        auto add = [&](int ms, LinkState link, bool present, quint16 faults, int temp) {
-            Snapshot sample;
-            sample.receivedUtc = t0.addMSecs(ms);
-            sample.detectorCount = 2;
-            sample.detectors[0] = {link, present, static_cast<qint16>(temp), 2, 3, faults};
-            timeline.push_back({sample.receivedUtc, sample});
-        };
-        add(0, LinkState::Online, true, 0, -12);
-        add(1000, LinkState::Online, true, 0, 0);
-        add(2000, LinkState::Online, true, 0x08, 14);
-        add(3000, LinkState::Online, true, 0, 15);
-        timeline.push_back({t0.addMSecs(3600), std::nullopt});
-        add(4000, LinkState::Masked, false, 0, 99);
-        add(5000, LinkState::Offline, false, 0, 99);
-        add(6000, LinkState::Online, false, 0, 99);
-        add(7000, LinkState::Online, true, 0, 20);
-        add(11000, LinkState::Online, true, 0, 22); // Poll stalled.
-        add(10000, LinkState::Online, true, 0, 23); // PC clock adjusted.
-
-        const auto temp = splitTrend(timeline, 0, Field::Temperature);
-        QCOMPARE(temp.size(), size_t(5));
-        QCOMPARE(temp[0].size(), size_t(2));
-        QCOMPARE(temp[0][0].receiveMs, t0.toMSecsSinceEpoch());
-        QCOMPARE(temp[0][1].value, 0);
-        QCOMPARE(temp[1][0].value, 15);
-        QCOMPARE(temp[2][0].value, 20);
-        QCOMPARE(temp[3][0].value, 22);
-        QCOMPARE(temp[4][0].value, 23);
-        const auto smoke = splitTrend(timeline, 0, Field::Smoke);
-        QCOMPARE(smoke.size(), size_t(4));
-        QCOMPARE(smoke[0].size(), size_t(4));
-        QCOMPARE(smoke[0][2].value, 2);
-        QVERIFY(splitTrend(timeline, 1, Field::Co).empty());
-        QVERIFY(splitTrend(timeline, -1, Field::Co).empty());
-    }
     void doesNotDisplayFixedEndpoint()
     {
         const auto address = QStringLiteral("192.0.2.37");
@@ -634,11 +593,11 @@ private slots:
         peer->write(first.left(5));
         peer->flush();
         QTest::qWait(20);
-        QCOMPARE(value->text(), Unavailable);
+        QCOMPARE(value->text(), QStringLiteral("–"));
         peer->write(first.mid(5));
         QTRY_COMPARE(value->text(), QStringLiteral("65538"));
         rejectLegacyVersion(peer);
-        QCOMPARE(state->text(), QStringLiteral("在线，数据有效"));
+        QCOMPARE(state->text(), QStringLiteral("在线"));
 
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         request = peer->readAll();
@@ -656,16 +615,16 @@ private slots:
         QCOMPARE(status->text(), QStringLiteral("一级报警"));
         QCOMPARE(faults->text(), QStringLiteral("BMS 通信故障"));
         peer->disconnectFromHost();
-        QTRY_COMPARE(value->text(), Unavailable);
-        QVERIFY(state->text().contains(QStringLiteral("数据失效")));
-        QCOMPARE(status->text(), Unavailable);
-        QCOMPARE(faults->text(), Unavailable);
+        QTRY_COMPARE(value->text(), QStringLiteral("–"));
+        QVERIFY(state->toolTip().contains(QStringLiteral("数据失效")));
+        QCOMPARE(status->text(), QStringLiteral("–"));
+        QCOMPARE(faults->text(), QStringLiteral("–"));
         QVERIFY(!start->isEnabled());
         QVERIFY(state->text().contains(QStringLiteral("1 秒后重连")));
         QTRY_VERIFY(server.hasPendingConnections());
         auto *recovered = server.nextPendingConnection();
         QTRY_COMPARE(recovered->bytesAvailable(), qint64(12));
-        QCOMPARE(value->text(), Unavailable);
+        QCOMPARE(value->text(), QStringLiteral("–"));
         recovered->write(reply(recovered->readAll(), 65540));
         QTRY_COMPARE(value->text(), QStringLiteral("65540"));
     }
@@ -707,8 +666,8 @@ private slots:
         QTRY_COMPARE(appLabel->text(), QStringLiteral("1.0.0"));
         QTRY_COMPARE(bootLabel->text(), QStringLiteral("12.34.56"));
         peer->disconnectFromHost();
-        QTRY_COMPARE(appLabel->text(), QStringLiteral("未读取"));
-        QTRY_COMPARE(bootLabel->text(), QStringLiteral("未读取"));
+        QTRY_COMPARE(appLabel->text(), QStringLiteral("–"));
+        QTRY_COMPARE(bootLabel->text(), QStringLiteral("–"));
 
         // Verify non-10000 packed decimal version formatting (e.g. 101 -> 0.1.1).
         QTRY_VERIFY_WITH_TIMEOUT(server.hasPendingConnections(), 4000);
@@ -722,7 +681,7 @@ private slots:
         peer->write(reinterpret_cast<const char *>(bytes), sizeof(bytes));
         QTRY_COMPARE(appLabel->text(), QStringLiteral("0.1.1"));
         widget.findChild<QPushButton *>("modbusUptimeDisconnect")->click();
-        QCOMPARE(appLabel->text(), QStringLiteral("未读取"));
+        QCOMPARE(appLabel->text(), QStringLiteral("–"));
     }
 
     void connectAndDisconnectKeepScrollAtTop()
@@ -848,7 +807,7 @@ private slots:
         rejectLegacyVersion(peer);
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         QTRY_VERIFY(state->text().contains(QStringLiteral("读取超时")));
-        QCOMPARE(value->text(), Unavailable);
+        QCOMPARE(value->text(), QStringLiteral("–"));
     }
 
     void oneClickCoversBoardBoot()
@@ -865,10 +824,10 @@ private slots:
         QElapsedTimer elapsed;
         elapsed.start();
         start->click();
-        QVERIFY(state->text().contains(QStringLiteral("等待板卡上线")));
+        QVERIFY(state->toolTip().contains(QStringLiteral("等待板卡上线")));
         QTest::qWait(11000);
         QVERIFY(!start->isEnabled() && stop->isEnabled());
-        QCOMPARE(value->text(), Unavailable);
+        QCOMPARE(value->text(), QStringLiteral("–"));
         QVERIFY(ModbusSession::busy(QHostAddress::LocalHost, port));
 
         QVERIFY(server.listen(QHostAddress::LocalHost, port));
@@ -877,16 +836,16 @@ private slots:
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         const auto request = peer->readAll();
         QCOMPARE(request.mid(2).toHex(), QByteArray("00000006010300400004"));
-        QCOMPARE(value->text(), Unavailable);
+        QCOMPARE(value->text(), QStringLiteral("–"));
         QVERIFY(!state->text().contains(QStringLiteral("在线")));
         const auto response = reply(request, 7);
         peer->write(response.left(8));
         QTest::qWait(60);
-        QCOMPARE(value->text(), Unavailable);
+        QCOMPARE(value->text(), QStringLiteral("–"));
         QVERIFY(!state->text().contains(QStringLiteral("在线")));
         peer->write(response.mid(8));
         QTRY_COMPARE(value->text(), QStringLiteral("7"));
-        QCOMPARE(state->text(), QStringLiteral("在线，数据有效"));
+        QCOMPARE(state->text(), QStringLiteral("在线"));
         rejectLegacyVersion(peer);
 
         // Losing an online session must not resurrect the initial deadline.
@@ -918,13 +877,13 @@ private slots:
         elapsed.start();
         start->click();
         other.findChild<QPushButton *>("modbusUptimeConnect")->click();
-        QTRY_VERIFY_WITH_TIMEOUT(state->text().contains(QStringLiteral("手动重试")), 17000);
-        QTRY_VERIFY(otherState->text().contains(QStringLiteral("手动重试")));
-        QVERIFY(otherState->text().contains(QStringLiteral("读取超时")) ||
-                otherState->text().contains(QStringLiteral("未收到有效的首次读数")));
+        QTRY_VERIFY_WITH_TIMEOUT(state->toolTip().contains(QStringLiteral("手动重试")), 17000);
+        QTRY_VERIFY(otherState->toolTip().contains(QStringLiteral("手动重试")));
+        QVERIFY(otherState->toolTip().contains(QStringLiteral("读取超时")) ||
+                otherState->toolTip().contains(QStringLiteral("未收到有效的首次读数")));
         QVERIFY(!ModbusSession::busy(QHostAddress::LocalHost, silent.serverPort()));
         QVERIFY(elapsed.elapsed() >= 14900 && elapsed.elapsed() < 17500);
-        QVERIFY(state->text().contains(QStringLiteral("等待板卡上线超时")));
+        QVERIFY(state->toolTip().contains(QStringLiteral("等待板卡上线超时")));
         QVERIFY(start->isEnabled() && !stop->isEnabled());
         QVERIFY(!ModbusSession::busy(QHostAddress::LocalHost, port));
         QVERIFY(server.listen(QHostAddress::LocalHost, port));
@@ -1012,7 +971,7 @@ private slots:
         auto *silentPeer = server.nextPendingConnection();
         QTRY_COMPARE(silentPeer->bytesAvailable(), qint64(12));
         QCOMPARE(silentPeer->readAll().mid(2).toHex(), QByteArray("00000006010300400004"));
-        QCOMPARE(value->text(), Unavailable);
+        QCOMPARE(value->text(), QStringLiteral("–"));
         QElapsedTimer read;
         read.start();
         QTRY_VERIFY(state->text().contains(QStringLiteral("读取超时")));
@@ -1022,7 +981,7 @@ private slots:
         QTRY_VERIFY(server.hasPendingConnections());
         auto *recovered = server.nextPendingConnection();
         QTRY_COMPARE(recovered->bytesAvailable(), qint64(12));
-        QCOMPARE(value->text(), Unavailable);
+        QCOMPARE(value->text(), QStringLiteral("–"));
         recovered->write(reply(recovered->readAll(), 29));
         QTRY_COMPARE(value->text(), QStringLiteral("29"));
         rejectLegacyVersion(recovered);
@@ -1048,7 +1007,7 @@ private slots:
         peer->disconnectFromHost();
         QTRY_VERIFY(state->text().contains(QStringLiteral("1 秒后重连")));
         QTRY_VERIFY(state->text().contains(QStringLiteral("2 秒后重连")));
-        QCOMPARE(value->text(), Unavailable);
+        QCOMPARE(value->text(), QStringLiteral("–"));
         QVERIFY(stop->isEnabled());
         stop->click();
         QCOMPARE(state->text(), QStringLiteral("已断开"));
@@ -1098,7 +1057,7 @@ private slots:
         wrong[1] = static_cast<char>(wrong.at(1) ^ 1);
         peer->write(wrong);
         QTRY_VERIFY(state->text().contains(QStringLiteral("响应不匹配")));
-        QCOMPARE(value->text(), Unavailable);
+        QCOMPARE(value->text(), QStringLiteral("–"));
     }
 
     void olderFirmwareCanStillPollUptime()
@@ -1117,7 +1076,7 @@ private slots:
         peer->write(reply(peer->readAll(), 123));
         QTRY_COMPARE(uptime->text(), QStringLiteral("123"));
         rejectLegacyVersion(peer);
-        QCOMPARE(state->text(), QStringLiteral("在线，数据有效"));
+        QCOMPARE(state->text(), QStringLiteral("在线"));
 
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         const QByteArray detectorProbe = peer->readAll();

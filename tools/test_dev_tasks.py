@@ -318,7 +318,7 @@ class FirmwareArtifacts(unittest.TestCase):
                     self.assertIn("--compiler-runtime", args)
                     self.assertIn("--translations", args)
                     for name in ("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll",
-                                 "Qt6Sql.dll", "platforms/qwindows.dll", "sqldrivers/qsqlite.dll",
+                                 "platforms/qwindows.dll",
                                  "libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll"):
                         path = args[-1].parent / name
                         path.parent.mkdir(exist_ok=True)
@@ -386,7 +386,7 @@ class FirmwareArtifacts(unittest.TestCase):
     def test_release_desktop_missing_dll_without_source_archive(self):
         required_dlls = (
             "Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll",
-            "Qt6Sql.dll", "platforms/qwindows.dll", "sqldrivers/qsqlite.dll",
+            "platforms/qwindows.dll",
             "libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll",
         )
         for omit in required_dlls:
@@ -444,8 +444,8 @@ class FirmwareArtifacts(unittest.TestCase):
                         if args[0] == work / "qt/bin/windeployqt.exe":
                             out_dir = args[-1].parent
                             for name in ("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll",
-                                         "Qt6Network.dll", "Qt6Sql.dll",
-                                         "platforms/qwindows.dll", "sqldrivers/qsqlite.dll",
+                                         "Qt6Network.dll",
+                                         "platforms/qwindows.dll",
                                          "libstdc++-6.dll", "libgcc_s_seh-1.dll",
                                          "libwinpthread-1.dll"):
                                 dll = out_dir / name
@@ -593,7 +593,7 @@ class FirmwareArtifacts(unittest.TestCase):
                 (qt_trans / name).write_bytes(b"qm")
             deps = (
                 "Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll",
-                "Qt6Sql.dll", "platforms/qwindows.dll", "sqldrivers/qsqlite.dll",
+                "platforms/qwindows.dll",
                 "libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll",
             )
             tools = {"mingw": str(root / "mingw"), "cmake": "cmake", "qt": str(root / "qt")}
@@ -621,12 +621,32 @@ class FirmwareArtifacts(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "zlgcan\\.dll"):
                 run_desktop("missing-dll")
 
-            # Present zlgcan.dll but missing dll_cfg.ini -> fails on dll_cfg.ini.
-            (sdk / "zlgcan.dll").write_bytes(b"zlg")
+            import struct
+            dll = sdk / "zlgcan.dll"
+            for name, data in [("empty", b""), ("invalid", b"zlg")]:
+                dll.write_bytes(data)
+                with self.assertRaisesRegex(RuntimeError, "zlgcan"):
+                    run_desktop(name)
+
+            def pe(machine, magic):
+                image = bytearray(512)
+                image[:2] = b"MZ"
+                struct.pack_into("<I", image, 60, 128)
+                struct.pack_into("<4sHH12xHHH", image, 128, b"PE\0\0", machine, 1, 240, 0x2002, magic)
+                return image
+
+            for machine, magic in [(0x14C, 0x10B), (0xAA64, 0x20B), (0x8664, 0x10B)]:
+                dll.write_bytes(pe(machine, magic))
+                with self.assertRaisesRegex(RuntimeError, "x64"):
+                    run_desktop(f"bad-{machine}")
+
+            dll.write_bytes(pe(0x8664, 0x20B))
             with self.assertRaisesRegex(RuntimeError, "dll_cfg\\.ini"):
                 run_desktop("missing-ini")
 
-            # Both present -> bundles both into the zip archive.
+            (sdk / "kerneldlls/dll_cfg.ini").write_bytes(b"")
+            with self.assertRaisesRegex(RuntimeError, "dll_cfg"):
+                run_desktop("empty-ini")
             (sdk / "kerneldlls/dll_cfg.ini").write_text("[cfg]\n", encoding="utf-8")
             case_work = run_desktop("complete")
             with ZipFile(case_work / release.DESKTOP) as zf:

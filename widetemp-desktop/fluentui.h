@@ -540,13 +540,14 @@ QPushButton[primary="true"]:enabled:pressed { background:%19; border-color:%19; 
 QPushButton:disabled,QToolButton:disabled { background:%2; color:%21; border-color:%6; }
 QMessageBox QPushButton { min-width:76px; }
 QMessageBox QPushButton:default { border:2px solid %7; padding:2px 9px; }
-QLabel#canSenderSimWarning,QLabel#historyRecordingStatus,QLabel#settingsSaveMessage,QLabel#uploadError,QLabel#canGatewayError { padding:6px 8px; }
+QLabel#settingsSaveMessage,QLabel#uploadError,QLabel#canGatewayError { padding:6px 8px; }
 QLabel[tone="danger"] { background:%22; border-radius:4px; }
 QLabel[tone="warning"] { background:%23; border-radius:4px; }
 QLabel[tone="ok"] { background:%24; border-radius:4px; }
 QPushButton[maintenanceEntry="true"] { min-height:60px; border-radius:8px; border-color:%6; }
 QPushButton#settingsNav { text-align:left; }
 QPushButton#settingsNav[compact="true"] { text-align:center; padding:3px; }
+QPushButton[temperaturePreset="true"]:checked { border:2px solid %7; background:%3; font-weight:600; }
 QPushButton#settingsNav:checked { border:1px solid %7; background:%3; }
 QToolButton#navigationToggle { padding:3px; }
 QPushButton:enabled:focus,QToolButton:enabled:focus { border:2px solid %7; padding:2px 9px; }

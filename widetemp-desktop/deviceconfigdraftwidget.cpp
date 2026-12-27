@@ -71,8 +71,6 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         form->setVerticalSpacing(8);
         columns->addLayout(form,1);
     }
-    /* 业务以太网位置（offset 0）与电池柜编号（offset 7）已随 6A 退役，不再展示；
-     * 读取、载入和写入时保留其实际值，避免在只读界面中静默改写设备隐藏字段。 */
     const std::array<QString, 6> names{tr("烟雾阈值"), tr("一级温度阈值"), tr("二级温度阈值"),
         tr("探测器屏蔽位图"), tr("BMS 屏蔽"), tr("亮度")};
     const std::array<int, 6> lo{1, 1, 1, 0, 0, 0}, hi{520, 200, 200, 255, 1, 100};
@@ -110,16 +108,13 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
     restore->setEnabled(false);
     auto *actions = new QBoxLayout(QBoxLayout::TopToBottom);
     actions->setSpacing(12);
-    auto *commands = new QVBoxLayout;
-    commands->addLayout(buttons);
-    actions->addLayout(commands,3);
+    actions->addLayout(buttons,3);
     auto *snapshot = new QLabel(tr("尚未读取设备"), device);
     snapshot->setObjectName(QStringLiteral("configDeviceSnapshot"));
     snapshot->setWordWrap(true);
-    commands->addWidget(snapshot);
-    auto *draft = new QVBoxLayout;
-    auto *load = new QPushButton(tr("载入草稿"), device);
-    auto *save = new QPushButton(tr("保存草稿"), device);
+    deviceLayout->addWidget(snapshot);
+    auto *load = new QPushButton(tr("导入配置"), device);
+    auto *save = new QPushButton(tr("导出配置"), device);
     load->setObjectName(QStringLiteral("configLoadDraft"));
     save->setObjectName(QStringLiteral("configSaveDraft"));
     save->setEnabled(false);
@@ -131,12 +126,12 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         fileActions->addWidget(button);
     }
     fileActions->addStretch();
-    draft->addLayout(fileActions);
-    auto *status = new QLabel(tr("仅保存在本机，不写入设备。"), device);
-    status->setWordWrap(true);
-    draft->addWidget(status);
-    actions->addLayout(draft,2);
+    actions->addLayout(fileActions,2);
     deviceLayout->addLayout(actions);
+    auto *status = new QLabel(device);
+    status->setWordWrap(true);
+    status->hide();
+    deviceLayout->addWidget(status);
     deviceLayout->addWidget(full);
     new FluentUI::ResizeObserver(this, [this, actions, columns] {
         const auto direction = width() >= 720 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
@@ -150,7 +145,6 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
     auto loadingValues = std::make_shared<bool>(false);
     auto lastDeviceValues = std::make_shared<std::optional<Batch>>();
     auto draftDirty = std::make_shared<bool>(false);
-    auto hiddenBase = std::make_shared<Batch>(DeviceConfigDraft::Defaults);
     syncControls = [=] {
         read->setEnabled(m_connected && !m_busy);
         write->setEnabled(m_connected && m_verified && !m_busy);
@@ -160,7 +154,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
     };
     syncControls();
     const auto currentValues = [=] {
-        Batch values = *hiddenBase;
+        Batch values = lastDeviceValues->value_or(DeviceConfigDraft::Defaults);
         for (size_t i = 0; i < fields.size(); ++i)
             values[offsets[i]] = static_cast<quint16>(fields[i]->value());
         return values;
@@ -177,6 +171,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         constexpr int readDeadlineMs = 3000;
         constexpr int wholeWriteDeadlineMs = 60000;
         const auto epoch = m_epoch;
+        status->hide();
         m_busy = true;
         m_verified = false;
         syncControls();
@@ -215,6 +210,10 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
             m_verified = supported && m_connected && epoch == m_epoch;
             if (!supported)
                 lastDeviceValues->reset();
+            // Use the verified device reply even if the user kept a local draft.
+            const auto &actual = m_verified && *lastDeviceValues
+                ? **lastDeviceValues : DeviceConfigDraft::Defaults;
+            emit alarmThresholdsChanged(actual[2], actual[3]);
             full->setVisible(supported);
             full->setEnabled(supported);
             syncControls();
@@ -338,7 +337,6 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
                         QMessageBox::Question);
                 }
                 if (overwriteFields) {
-                    *hiddenBase = info;
                     *loadingValues = true;
                     for (size_t i = 0; i < fields.size(); ++i)
                         fields[i]->setValue(info[offsets[i]]);
@@ -375,14 +373,6 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
                 if (oldVal != newVal)
                     changes.append(tr("%1：%2 → %3").arg(names[i]).arg(oldVal).arg(newVal));
             }
-            if (oldValues[0] != values[0]) {
-                changes.append(tr("业务以太网位置（隐藏）：%1 → %2")
-                                   .arg(QChar(oldValues[0])).arg(QChar(values[0])));
-            }
-            if (oldValues[7] != values[7]) {
-                changes.append(tr("电池柜编号（隐藏）：%1 → %2")
-                                   .arg(oldValues[7]).arg(values[7]));
-            }
         }
         QString prompt = changes.isEmpty()
             ? tr("与设备读回值一致。仍要重写整组配置？")
@@ -401,10 +391,16 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         }
         if (UiDialogs::confirm(
                 this, tr("恢复默认"),
-                tr("恢复整组默认值，包括隐藏的业务以太网位置和电池柜编号。\n\n"
+                tr("恢复设备配置默认值？\n\n"
                    "立即生效，重启后保留。阈值和屏蔽参与火警判定，亮度立即应用。"),
                 tr("恢复默认"), tr("取消"), QMessageBox::Question)) {
-            transact(true, DeviceConfigDraft::Defaults);
+            auto defaults = DeviceConfigDraft::Defaults;
+            // Preserve the two reserved words for devices running older firmware.
+            if (*lastDeviceValues) {
+                defaults[0] = (**lastDeviceValues)[0];
+                defaults[7] = (**lastDeviceValues)[7];
+            }
+            transact(true, defaults);
         }
     });
 
@@ -412,7 +408,8 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         connect(field, qOverload<int>(&QSpinBox::valueChanged), this, [loadingValues, draftDirty, status](int) {
             if (!*loadingValues) {
                 *draftDirty = true;
-                status->setText(tr("本机草稿未保存。"));
+                status->setText(tr("配置已修改，未导出。"));
+                status->show();
             }
         });
     }
@@ -422,33 +419,32 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         if (QCoreApplication::instance() &&
             QCoreApplication::instance()->testAttribute(Qt::AA_DontUseNativeDialogs))
             dialogOptions |= QFileDialog::DontUseNativeDialog | QFileDialog::DontUseCustomDirectoryIcons;
-        const QString path = QFileDialog::getOpenFileName(this, tr("载入本机配置草稿"), {},
-                                                        tr("Widetemp 草稿 (*.wdcfg.json)"),
+        const QString path = QFileDialog::getOpenFileName(this, tr("导入配置"), {},
+                                                        tr("Widetemp 配置 (*.wdcfg.json)"),
                                                         nullptr, dialogOptions);
         if (path.isEmpty())
             return;
         QString error;
         Batch values{};
         if (!DeviceConfigDraft::loadFull(path, values, error)) {
-            UiDialogs::warning(this, tr("载入失败"), error);
+            UiDialogs::warning(this, tr("导入失败"), error);
             return;
         }
         full->show();
         full->setEnabled(true);
-        (*hiddenBase)[0] = values[0];
-        (*hiddenBase)[7] = values[7];
         *loadingValues = true;
         for (size_t i = 0; i < fields.size(); ++i)
             fields[i]->setValue(values[offsets[i]]);
         *loadingValues = false;
         *draftDirty = true;
         syncControls();
-        status->setText(tr("已载入本机草稿，未写入设备。"));
+        status->setText(tr("已导入配置，未写入设备。"));
+        status->show();
     });
     connect(save, &QPushButton::clicked, this, [=] {
         if (m_busy || full->isHidden())
             return;
-        QFileDialog dialog(this, tr("保存本机配置草稿"), {}, tr("Widetemp 草稿 (*.wdcfg.json)"));
+        QFileDialog dialog(this, tr("导出配置"), {}, tr("Widetemp 配置 (*.wdcfg.json)"));
         if (QCoreApplication::instance() &&
             QCoreApplication::instance()->testAttribute(Qt::AA_DontUseNativeDialogs)) {
             dialog.setOption(QFileDialog::DontUseNativeDialog, true);
@@ -460,11 +456,12 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
             return;
         QString error;
         if (!DeviceConfigDraft::saveFull(dialog.selectedFiles().constFirst(), currentValues(), error)) {
-            UiDialogs::warning(this, tr("保存失败"), error);
+            UiDialogs::warning(this, tr("导出失败"), error);
             return;
         }
         *draftDirty = false;
-        status->setText(tr("已保存到本机，未写入设备。"));
+        status->setText(tr("配置已导出。"));
+        status->show();
     });
 }
 
@@ -474,6 +471,8 @@ void DeviceConfigDraftWidget::setConnected(bool online)
     if (m_verified)
         findChild<QLabel *>("configDeviceSnapshot")->setText(tr("请重新读取设备。"));
     m_connected = online;
+    if (!online)
+        emit alarmThresholdsChanged(DeviceConfigDraft::Defaults[2], DeviceConfigDraft::Defaults[3]);
     ++m_epoch;
     m_verified = false;
     syncControls();

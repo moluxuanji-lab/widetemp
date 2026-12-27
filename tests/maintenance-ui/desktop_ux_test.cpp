@@ -216,33 +216,20 @@ private slots:
         cansenderwidget widget;
         widget.setSender(&sender);
 
-        auto *warn = widget.findChild<QLabel *>(QStringLiteral("canSenderSimWarning"));
-        auto *chkSim = widget.findChild<QCheckBox *>(QStringLiteral("chkEnableSimulation"));
-        auto *chkHigh = widget.findChild<QCheckBox *>(QStringLiteral("chkAllowHighTemp"));
-        auto *spinTemp = widget.findChild<QSpinBox *>(QStringLiteral("spinTemp"));
-        auto *comboCab = widget.findChild<QComboBox *>(QStringLiteral("comboCabinet"));
+        auto *normal = widget.findChild<QPushButton *>("temperatureLevel0");
+        auto *first = widget.findChild<QPushButton *>("temperatureLevel1");
+        auto *second = widget.findChild<QPushButton *>("temperatureLevel2");
         auto *btnStart = widget.findChild<QPushButton *>(QStringLiteral("btnStartSend"));
         auto *btnStop = widget.findChild<QPushButton *>(QStringLiteral("btnstopsend"));
         auto *status = widget.findChild<QLabel *>(QStringLiteral("lblSendStatus"));
         auto *status1 = widget.findChild<QLabel *>(QStringLiteral("lblSendStatus1"));
-        QVERIFY(warn && chkSim && chkHigh && spinTemp && comboCab && btnStart && btnStop && status && status1);
-        QVERIFY(!chkSim->isEnabled() && !chkHigh->isEnabled());
+        QVERIFY(normal && first && second && btnStart && btnStop && status && status1);
+        QVERIFY(normal->isChecked());
+        QVERIFY(!btnStart->isEnabled());
         bus.openDevice(0);
         QTRY_VERIFY(bus.deviceOpen());
         bus.openChannel({});
         QTRY_VERIFY(bus.writable());
-        QVERIFY(chkSim->isEnabled() && chkHigh->isEnabled());
-        QVERIFY(warn->text().contains(QStringLiteral("▲ 警示")));
-        QVERIFY(!chkSim->isChecked());
-        QVERIFY(!chkHigh->isChecked());
-        QVERIFY(!btnStart->isEnabled());
-        QVERIFY(!btnStop->isEnabled());
-        QCOMPARE(spinTemp->value(), 25);
-        QCOMPARE(spinTemp->maximum(), 79);
-        QCOMPARE(comboCab->count(), 4);
-        QCOMPARE(comboCab->itemText(0), QStringLiteral("1号电池柜"));
-        QCOMPARE(comboCab->itemText(3), QStringLiteral("4号电池柜"));
-
         auto clickModal = [](QMessageBox::StandardButton btn) {
             QTimer::singleShot(10, [btn] {
                 if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
@@ -252,55 +239,47 @@ private slots:
             });
         };
 
-        // Cancelling simulation confirmation keeps it unchecked.
+        QVERIFY(first->text().contains("80"));
+        QVERIFY(second->text().contains("120"));
+        widget.setAlarmThresholds(25, 105);
+        QVERIFY(first->text().contains("25"));
+        QVERIFY(second->text().contains("105"));
+        first->click();
+        QVERIFY(first->isChecked() && !normal->isChecked());
         clickModal(QMessageBox::Cancel);
-        chkSim->click();
-        QVERIFY(!chkSim->isChecked());
-        QVERIFY(!btnStart->isEnabled());
-
-        // Cancelling high-temperature confirmation keeps the 0..79 ℃ range.
-        clickModal(QMessageBox::Cancel);
-        chkHigh->click();
-        QVERIFY(!chkHigh->isChecked());
-        QCOMPARE(spinTemp->maximum(), 79);
-        QCOMPARE(spinTemp->value(), 25);
-
-        // Confirming high temp raises max to 200; unchecking clamps back to 79.
-        auto *tempEdit = widget.findChild<QLineEdit *>(QStringLiteral("spinTemp"));
-        auto *tempInc = widget.findChild<QPushButton *>(QStringLiteral("canTemperatureIncrease"));
-        QVERIFY(tempEdit && tempInc);
-        // Bug #6: programmatic/UIA setText must sync to the backing QSpinBox model.
-        tempEdit->setText(QStringLiteral("42"));
-        QCOMPARE(spinTemp->value(), 42);
-        tempEdit->setText(QStringLiteral("999"));
-        QCOMPARE(spinTemp->value(), 42);
-        // Bug #1: toggling high-temp at boundary value 79 must immediately sync '+'.
-        spinTemp->setValue(79);
-        QCOMPARE(tempEdit->text(), QStringLiteral("79"));
-        QVERIFY(!tempInc->isEnabled());
-        clickModal(QMessageBox::Yes);
-        chkHigh->click();
-        QVERIFY(chkHigh->isChecked());
-        QCOMPARE(spinTemp->maximum(), 200);
-        QCOMPARE(spinTemp->value(), 79);
-        QVERIFY(tempInc->isEnabled());
-        tempInc->click();
-        QCOMPARE(spinTemp->value(), 80);
-        QCOMPARE(tempEdit->text(), QStringLiteral("80"));
-        spinTemp->setValue(120);
-        chkHigh->click();
-        QVERIFY(!chkHigh->isChecked());
-        QCOMPARE(spinTemp->maximum(), 79);
-        QCOMPARE(spinTemp->value(), 79);
-        QVERIFY(!tempInc->isEnabled());
-
-        // Confirming simulation enables start; invoke sendTick directly to avoid waiting 1 s.
-        clickModal(QMessageBox::Yes);
-        chkSim->click();
-        QVERIFY(chkSim->isChecked());
-        QVERIFY(btnStart->isEnabled());
-        spinTemp->setValue(25);
         btnStart->click();
+        QVERIFY(!btnStop->isEnabled());
+        second->click();
+        QTimer::singleShot(0, &widget, [&widget] { widget.setAlarmThresholds(75, 110); });
+        clickModal(QMessageBox::Yes);
+        btnStart->click();
+        QVERIFY(!btnStop->isEnabled());
+        QVERIFY(second->text().contains("110"));
+        clickModal(QMessageBox::Yes);
+        btnStart->click();
+        QTRY_VERIFY_WITH_TIMEOUT(status1->text().contains("110"), 1800);
+        {
+            QMutexLocker lock(&fake->mutex);
+            QCOMPARE(fake->outgoing.size(), 1);
+            QCOMPARE(quint8(fake->outgoing.first().second.at(3)), quint8(110 + 40));
+        }
+        widget.setAlarmThresholds(80, 120);
+        QVERIFY(!btnStop->isEnabled());
+        QVERIFY(btnStart->isEnabled());
+        QTimer::singleShot(0, &bus, [&bus] { bus.close(); });
+        clickModal(QMessageBox::Yes);
+        btnStart->click();
+        QVERIFY(!btnStop->isEnabled());
+        QVERIFY(normal->isChecked());
+        QTRY_VERIFY(!bus.busy());
+        bus.openDevice(0);
+        QTRY_VERIFY(bus.deviceOpen());
+        bus.openChannel({});
+        QTRY_VERIFY(bus.writable());
+        QVERIFY(!btnStop->isEnabled());
+        clickModal(QMessageBox::Yes);
+        btnStart->click();
+        QVERIFY(!second->isEnabled());
         QVERIFY(!btnStart->isEnabled());
         QVERIFY(btnStop->isEnabled());
         QCOMPARE(status->text(), QStringLiteral("● 正在发送"));
@@ -313,12 +292,10 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(status->text().contains(QStringLiteral("发送失败")),1800);
         QVERIFY(!btnStop->isEnabled());
         fake->failTx=false;
+        clickModal(QMessageBox::Yes);
         btnStart->click();
         QVERIFY(btnStop->isEnabled());
         bus.close();
-        QVERIFY(!chkSim->isChecked());
-        QVERIFY(!chkHigh->isChecked());
-        QVERIFY(!chkSim->isEnabled() && !chkHigh->isEnabled());
         QVERIFY(!btnStart->isEnabled());
         QVERIFY(!btnStop->isEnabled());
         QTRY_VERIFY(!bus.busy());
@@ -326,7 +303,6 @@ private slots:
         QTRY_VERIFY(bus.deviceOpen());
         bus.openChannel({1,250,true});
         QTRY_VERIFY(bus.ready());
-        QVERIFY(!chkSim->isEnabled() && !chkHigh->isEnabled());
         QVERIFY(!btnStart->isEnabled());
     }
 };

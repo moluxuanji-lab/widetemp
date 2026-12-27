@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTORCC ON)
-find_package(Qt6 REQUIRED COMPONENTS Widgets Network Sql Test)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Network Test)
 find_package(CURL 8.14 REQUIRED)
 enable_testing()
 set(APP "${CMAKE_CURRENT_SOURCE_DIR}/../../widetemp-desktop")
@@ -29,12 +29,10 @@ add_executable(mainwindow_settings_test mainwindow_settings_test.cpp
     "${APP}/detectorpanel.cpp" "${APP}/detectorpanel.h"
     "${APP}/devicerestartbutton.cpp" "${APP}/devicerestartbutton.h"
     "${APP}/devicefactoryrestorebutton.cpp" "${APP}/devicefactoryrestorebutton.h"
-    "${APP}/historydata.cpp" "${APP}/historydata.h"
-    "${APP}/historywidget.cpp" "${APP}/historywidget.h"
     "${APP}/fluent-icons.qrc")
 target_include_directories(mainwindow_settings_test PRIVATE "${APP}")
 target_link_libraries(mainwindow_settings_test PRIVATE
-    Qt6::Widgets Qt6::Network Qt6::Sql Qt6::Test CURL::libcurl)
+    Qt6::Widgets Qt6::Network Qt6::Test CURL::libcurl)
 if(WIN32)
     target_link_libraries(mainwindow_settings_test PRIVATE dwmapi)
 endif()

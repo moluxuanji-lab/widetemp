@@ -1,6 +1,6 @@
 # Qt TFTP：libcurl
 
-上位机仅使用 libcurl 实现 TFTP。Linux 构建前安装带 TFTP 的 libcurl 8.14 及以上开发包和 Qt Widgets/Network/Sql；测试另需 Qt Test。可用 `-DCURL_DIR=<CURLConfig.cmake 所在目录>` 指定依赖。Windows CI 使用同一 MinGW 工具链构建固定版本 libcurl 8.23.0，校验源码 SHA-256，验证后静态链接并随包附上许可证。
+上位机仅使用 libcurl 实现 TFTP。Linux 构建前安装带 TFTP 的 libcurl 8.14 及以上开发包和 Qt Widgets/Network；测试另需 Qt Test。可用 `-DCURL_DIR=<CURLConfig.cmake 所在目录>` 指定依赖。Windows CI 使用同一 MinGW 工具链构建固定版本 libcurl 8.23.0，校验源码 SHA-256，验证后静态链接并随包附上许可证。
 
 Qt 定时推进 libcurl multi，取消时移除传输并关闭句柄。下载临时文件由 QSaveFile 管理，提交成功前不报告下载完成；取消及失败不会覆盖原文件。取消上传不能撤回设备已接收的内容。
 
@@ -17,7 +17,6 @@ Qt 定时推进 libcurl multi，取消时移除传输并关闭句柄。下载临
 
 - `logs/widetemp-desktop.log` 记录上位机的文件传输操作；超过 1 MiB 时按 `.1`–`.3` 轮转，保留 3 个备份。
 - `downloaded_logs/` 保存默认设备的索引和下载文件，其他设备按 IPv4 地址分子目录保存。
-- `data/history/history-v1.sqlite` 保存上位机本地历史数据。
 
 程序不会自动迁移旧工作目录中的日志。手动导出的文件仍保存在用户选择的位置。
 

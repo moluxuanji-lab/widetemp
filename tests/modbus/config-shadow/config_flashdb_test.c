@@ -75,17 +75,17 @@ int main(void)
     ConfigStore a = config_store_default, b = a, out = {0};
     struct fdb_blob legacy;
     bool present = true, both_invalid = true;
-    b.node = 'B'; b.smoke = 500; b.warn = 100; b.alarm = 140; b.mask_lo = 0x80;
-    b.bms_mask = 1; b.cabinet = 2; b.brightness = 80;
+    b.reserved0 = 'B'; b.smoke = 500; b.warn = 100; b.alarm = 140; b.mask_lo = 0x80;
+    b.bms_mask = 1; b.reserved7 = 2; b.brightness = 80;
 
     assert(config_store_flashdb_save(&db, &b) == CONFIG_STORE_IO_ERROR);
     open_db(&db, dir);
     assert(fdb_kv_set(&db, "kv_blob_setting", "legacy") == FDB_NO_ERR);
-    assert(config_store_flashdb_load(&db, &out) == CONFIG_STORE_OK && out.node == 'A');
+    assert(config_store_flashdb_load(&db, &out) == CONFIG_STORE_OK && out.reserved0 == 'A');
     assert(config_store_flashdb_save(&db, &a) == CONFIG_STORE_OK);
     assert(config_store_flashdb_save(&db, &b) == CONFIG_STORE_OK);
     assert(config_store_flashdb_load_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out, &present) == CONFIG_STORE_OK);
-    assert(!present && out.node == 'A'); /* Bench values cannot seed a new production DB. */
+    assert(!present && out.reserved0 == 'A'); /* Bench values cannot seed a new production DB. */
     assert(config_store_flashdb_load_state(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out,
                                            &present, &both_invalid) == CONFIG_STORE_OK);
     assert(!present && !both_invalid);
@@ -107,25 +107,25 @@ int main(void)
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
     open_db(&db, dir);
     assert(config_store_flashdb_load(&db, &out) == CONFIG_STORE_OK);
-    assert(out.node == 'B' && out.smoke == 500 && out.warn == 100 && out.alarm == 140 &&
-           out.mask_lo == 0x80 && out.bms_mask == 1 && out.cabinet == 2 && out.brightness == 80);
+    assert(out.reserved0 == 'B' && out.smoke == 500 && out.warn == 100 && out.alarm == 140 &&
+           out.mask_lo == 0x80 && out.bms_mask == 1 && out.reserved7 == 2 && out.brightness == 80);
     char check[8] = {0};
     assert(fdb_kv_get_blob(&db, "kv_blob_setting", fdb_blob_make(&legacy, check, sizeof(check))) == 6);
     assert(strcmp(check, "legacy") == 0);
     assert(config_store_flashdb_load_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out, &present) == CONFIG_STORE_OK);
-    assert(present && out.node == 'B' && out.brightness == 15);
+    assert(present && out.reserved0 == 'B' && out.brightness == 15);
     assert(config_store_reply(read_frame, sizeof(read_frame), read_production, write_production, reply) == sizeof(reply));
     assert(memcmp(reply + 9, write_frame + 13, 18) == 0); /* Cold reopen reads the same nine words. */
     char corrupt[CONFIG_STORE_RECORD_SIZE] = {0};
     assert(fdb_kv_set_blob(&db, "bench_cfg_v1_1", fdb_blob_make(&legacy, corrupt, sizeof(corrupt))) == FDB_NO_ERR);
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
     open_db(&db, dir);
-    assert(config_store_flashdb_load(&db, &out) == CONFIG_STORE_OK && out.node == 'A' && out.smoke == 300);
+    assert(config_store_flashdb_load(&db, &out) == CONFIG_STORE_OK && out.reserved0 == 'A' && out.smoke == 300);
     assert(config_store_flashdb_load_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out, &present) == CONFIG_STORE_OK);
-    assert(present && out.node == 'B' && out.brightness == 15); /* Corrupt bench slot does not leak across domains. */
+    assert(present && out.reserved0 == 'B' && out.brightness == 15); /* Corrupt bench slot does not leak across domains. */
     assert(fdb_kv_set_blob(&db, "cfg_v1_1", fdb_blob_make(&legacy, corrupt, sizeof(corrupt))) == FDB_NO_ERR);
     assert(config_store_flashdb_load_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out, &present) == CONFIG_STORE_OK);
-    assert(present && out.node == 'A' && out.smoke == 300); /* Last valid slot survives. */
+    assert(present && out.reserved0 == 'A' && out.smoke == 300); /* Last valid slot survives. */
     assert(config_store_flashdb_load_state(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out,
                                            &present, &both_invalid) == CONFIG_STORE_OK);
     assert(present && !both_invalid);
@@ -133,10 +133,10 @@ int main(void)
     assert(config_store_flashdb_load_state(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out,
                                            &present, &both_invalid) == CONFIG_STORE_OK);
     assert(!present && both_invalid);
-    assert(out.node == config_store_default.node && out.smoke == config_store_default.smoke &&
+    assert(out.reserved0 == config_store_default.reserved0 && out.smoke == config_store_default.smoke &&
            out.warn == config_store_default.warn && out.alarm == config_store_default.alarm &&
            out.mask_hi == config_store_default.mask_hi && out.mask_lo == config_store_default.mask_lo &&
-           out.bms_mask == config_store_default.bms_mask && out.cabinet == config_store_default.cabinet &&
+           out.bms_mask == config_store_default.bms_mask && out.reserved7 == config_store_default.reserved7 &&
            out.brightness == config_store_default.brightness);
     /* Boot recovery reads defaults but must not rewrite either damaged record. */
     char slot[CONFIG_STORE_RECORD_SIZE];

@@ -161,7 +161,7 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
     outer->addWidget(FluentUI::title(tr("文件传输"), "page", this));
 
     // Old groups used fixed geometry; reparent actual controls into flow layouts.
-    auto *upload = FluentUI::card(tr("上传"), this);
+    auto *upload = FluentUI::card(tr("固件上传"), this);
     auto *uploadForm = new QFormLayout;
     uploadForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
     FluentUI::addFormRow(uploadForm, tr("程序类型"), ui->cmbProgramType);
@@ -242,7 +242,7 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
 
     ui->btnSelectFile->setText(tr("选择固件"));
     ui->btnSend->setText(tr("开始上传"));
-    ui->btnSelectFile_2->setText(tr("获取并选择日志"));
+    ui->btnSelectFile_2->setText(tr("选择日志列表"));
     ui->btnDownloadSelectedLog->setText(tr("下载选中日志"));
     ui->btnStop->setText(tr("取消传输"));
     ui->btnStop_2->setText(tr("清空日志"));
@@ -520,7 +520,7 @@ void TftpClientWidget::on_btnDownloadSelectedLog_clicked()
     if (m_transferActive)
         return;
     if (m_selectedLogFileNames.isEmpty()) {
-        onLogMessage(tr("请先点击“获取并选择日志”并选择文件。"));
+        onLogMessage(tr("请先点击“选择日志列表”并选择文件。"));
         return;
     }
     const auto target = WidetempMaintenance::savedAddress();

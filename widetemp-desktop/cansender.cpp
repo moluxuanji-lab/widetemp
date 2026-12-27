@@ -9,9 +9,9 @@ QByteArray payload(std::array<quint8,8> bytes)
 }
 }
 
-bool CanSender::sendTemperature(quint8 temp,quint8 cabinet)
+bool CanSender::sendTemperature(quint8 temp)
 {
-    return bus->send(0x10fe0000,payload({0,2,0,quint8(temp+40),0,++life,cabinet,0}));
+    return bus->send(0x10fe0000,payload({0,2,0,quint8(temp+40),0,++life,1,0}));
 }
 
 bool CanSender::sendTime(int year,int month,int day,int hour,int minute,int second)

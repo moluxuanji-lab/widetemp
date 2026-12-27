@@ -7,9 +7,13 @@
 class ModbusMonitor;
 
 class DeviceConfigDraftWidget final : public QWidget {
+    Q_OBJECT
 public:
     explicit DeviceConfigDraftWidget(ModbusMonitor &connection, QWidget *parent = nullptr);
     void setConnected(bool online);
+
+signals:
+    void alarmThresholdsChanged(int warning, int alarm);
 
 private:
     bool m_connected = false;

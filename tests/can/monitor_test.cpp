@@ -540,7 +540,7 @@ void CanMonitorTest::usbLifecycle()
     MainController controller(nullptr,std::move(driver));
     auto *bus=controller.bus;
     QVERIFY(!controller.startCanMonitoring());
-    QVERIFY(!controller.m_canSender->sendTemperature(25,1));
+    QVERIFY(!controller.m_canSender->sendTemperature(25));
     fake->failOpen=true;
     bus->openDevice(0);
     QTRY_VERIFY(!bus->busy());
@@ -551,7 +551,7 @@ void CanMonitorTest::usbLifecycle()
     QVERIFY(!controller.startCanMonitoring());
     bus->openChannel({1,250,true});
     QTRY_VERIFY(bus->ready());
-    QVERIFY(!controller.m_canSender->sendTemperature(25,1));
+    QVERIFY(!controller.m_canSender->sendTemperature(25));
     QVERIFY(controller.startCanMonitoring());
     QSignalSpy errors(&controller,&MainController::signalCanListenError);
     int frames=0;
@@ -575,7 +575,7 @@ void CanMonitorTest::usbLifecycle()
     bus->openChannel({});
     QTRY_VERIFY(bus->writable());
     QSignalSpy sent(bus,&CanBus::transmitted);
-    QVERIFY(controller.m_canSender->sendTemperature(25,1));
+    QVERIFY(controller.m_canSender->sendTemperature(25));
     QTRY_COMPARE(sent.size(),1);
     QVERIFY(controller.m_canSender->sendTime(2026,12,26,10,20,30));
     QTRY_COMPARE(sent.size(),2);

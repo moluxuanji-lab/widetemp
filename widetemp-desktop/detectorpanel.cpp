@@ -120,9 +120,8 @@ void DetectorPanel::present(const Snapshot &snapshot)
     updateCards(&snapshot);
 }
 
-void DetectorPanel::setUnavailable(const QString &reason, const QDateTime &gapAtUtc, bool disconnected)
+void DetectorPanel::setUnavailable(const QString &reason, bool disconnected)
 {
-    Q_UNUSED(gapAtUtc);
     m_state->setText(reason);
     updateCards(nullptr,disconnected);
 }

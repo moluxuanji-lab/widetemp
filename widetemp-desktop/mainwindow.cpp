@@ -7,7 +7,6 @@
 #include "tftpclientwidget.h"
 #include "cangateway.h"
 #include "modbusuptimewidget.h"
-#include "historywidget.h"
 #include <QTimer>
 #include <QShortcut>
 #include <QComboBox>
@@ -57,13 +56,9 @@ MainWindow::MainWindow(QWidget *parent)
     auto *can = new QStackedWidget(this);
     can->setObjectName("canStack");
     can->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
-    auto *history = new HistoryWidget(this);
     auto *modbus = new ModbusUptimeWidget(this);
-    connect(modbus, &ModbusUptimeWidget::detectorSnapshotReceived,
-            history, &HistoryWidget::recordDetectorSnapshot);
-    connect(modbus, &ModbusUptimeWidget::detectorStreamInterrupted,
-            history, &HistoryWidget::recordDetectorGap);
-
+    connect(modbus, &ModbusUptimeWidget::alarmThresholdsChanged,
+            canTxWidget, &cansenderwidget::setAlarmThresholds);
     const auto toolMenu = [](QStackedWidget *stack, QString title, QString prefix) {
         auto *menu = new QWidget(stack);
         menu->setObjectName(prefix + QStringLiteral("Menu"));
@@ -159,30 +154,19 @@ MainWindow::MainWindow(QWidget *parent)
     addCan(tr("CAN 发送"), tr("温度、时间"), "canSend", 2, scrollTool(canTxWidget));
     addTool(tr("设备连接"), tr("运行状态、版本信息、设备配置"), QStringLiteral("maintenanceModbus"), 7, modbus);
     auto *files = scrollTool(new TftpClientWidget);
-    addTool(tr("文件传输"), tr("程序上传、日志下载"), QStringLiteral("maintenanceFiles"), 4, files);
+    addTool(tr("文件传输"), tr("固件上传、日志下载"), QStringLiteral("maintenanceFiles"), 4, files);
 
     struct NavPage {
         QWidget *widget;
         QString title;
         int iconId;
-        bool wrapScroll;
     };
     const QVector<NavPage> navPages = {
-        {maintenance, tr("设备维护"), 7, false},
-        {history, tr("数据曲线"), 6, true},
-        {can, tr("CAN 通信"), 1, false},
+        {maintenance, tr("设备维护"), 7},
+        {can, tr("CAN 通信"), 1},
     };
-    for (const auto &entry : navPages) {
-        QWidget *tabWidgetPage = entry.widget;
-        if (entry.wrapScroll) {
-            auto *view = new QScrollArea;
-            view->setFrameShape(QFrame::NoFrame);
-            view->setWidgetResizable(true);
-            view->setWidget(entry.widget);
-            tabWidgetPage = view;
-        }
-        ui->tabWidget->addTab(tabWidgetPage, entry.title);
-    }
+    for (const auto &entry : navPages)
+        ui->tabWidget->addTab(entry.widget, entry.title);
 
     setWindowTitle(tr("宽温灭火上位机"));
     ui->centralwidget->setObjectName(QStringLiteral("workbench"));
@@ -192,9 +176,8 @@ MainWindow::MainWindow(QWidget *parent)
     ui->tabWidget->tabBar()->setFocusPolicy(Qt::NoFocus);
     ui->tabWidget->tabBar()->hide();
 
-    const auto applyUnits = [modbus, history](const DetectorReadoutStyle::Units &units) {
+    const auto applyUnits = [modbus](const DetectorReadoutStyle::Units &units) {
         modbus->setReadoutUnits(units);
-        history->setReadoutUnits(units);
     };
     applyUnits(DetectorReadoutStyle::saved());
 

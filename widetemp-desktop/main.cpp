@@ -14,7 +14,7 @@ int main(int argc, char *argv[])
     WidetempLocalization::installQtChineseTranslations(
         a, qtTranslator,
         WidetempLocalization::qtTranslationSearchPaths(QCoreApplication::applicationDirPath()));
-    // Keep per-user settings stable. Local history now lives beside the executable.
+    // Keep per-user settings stable.
     QCoreApplication::setApplicationName(QStringLiteral("20260201_czxmhxt"));
     QApplication::setApplicationDisplayName(QStringLiteral("\u5bbd\u6e29\u706d\u706b\u4e0a\u4f4d\u673a"));
     QCoreApplication::setApplicationVersion(QStringLiteral(WIDETEMP_DESKTOP_VERSION));

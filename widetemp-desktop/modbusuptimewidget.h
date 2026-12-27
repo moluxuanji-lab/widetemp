@@ -38,6 +38,7 @@ public:
     void refreshMaintenanceTarget();
 
 signals:
+    void alarmThresholdsChanged(int warning, int alarm);
     void detectorSnapshotReceived(const DetectorTelemetry::Snapshot &snapshot);
     void detectorStreamInterrupted(const QDateTime &atUtc);
 
@@ -53,7 +54,8 @@ private:
     ModbusReadTags::Block readBlock(Read read) const;
     void sendRead(Read read);
     void receiveRead();
-    void stopConnection(const QString &status);
+    void setConnectionStatus(const QString &status, const QString &detail = {});
+    void stopConnection(const QString &status, const QString &detail = {});
     void clearBoardStatus();
 
     void invalidateDetectors(const QString &reason, bool disconnected = false);

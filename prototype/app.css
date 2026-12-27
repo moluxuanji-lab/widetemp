@@ -30,7 +30,7 @@ fieldset legend{font-weight:600}p{margin:6px 0}.quiet,th{color:var(--quiet)}.goo
 .field{min-width:0;flex-wrap:nowrap}.field label{min-width:0;white-space:nowrap}.field>input,.field>select,.field>div,.spin{min-width:0}
 .field input,.field select{width:260px;max-width:100%}.right{margin-left:auto}.kv{display:grid;grid-template-columns:max-content 1fr max-content 1fr;align-items:center;gap:7px 14px}.single{grid-template-columns:max-content 1fr}.kv b{font-weight:400}
 .spin{display:flex;width:160px;align-items:center;gap:4px}.spin input{width:100%;min-width:0;appearance:textfield;text-align:center;padding:3px 6px}.spin input::-webkit-inner-spin-button{appearance:none}.spin button{width:32px;min-width:32px;height:32px;padding:2px}
-.tablescroll{overflow:auto}table{width:100%;border-collapse:collapse;font-size:12px}td,th{text-align:left;border-bottom:1px solid var(--edge);padding:5px;overflow-wrap:anywhere}th{font-weight:600}tr[aria-selected=true]{background:var(--sel)}.historytable{min-width:800px}.historytable th{min-width:115px}
+.tablescroll{overflow:auto}table{width:100%;border-collapse:collapse;font-size:12px}td,th{text-align:left;border-bottom:1px solid var(--edge);padding:5px;overflow-wrap:anywhere}th{font-weight:600}
 .can-groups{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
 .can-groups h3{color:var(--quiet);padding-top:4px;font-size:12px;font-weight:600}
 .canrow{min-height:26px;display:flex;border-bottom:1px solid var(--edge);gap:12px;align-items:center}.canrow span{width:104px;flex:none}
@@ -72,7 +72,7 @@ main[data-page=maintenance] h1{margin-bottom:8px}
 
 main[data-page=gateway]{max-width:984px}main[data-page=gateway] .field label{width:64px;flex-shrink:0}main[data-page=gateway] .field>select{width:280px;max-width:calc(100% - 72px)}
 .can-ch-row{display:flex;align-items:center;gap:8px;justify-content:space-between}.can-ch-actions{display:flex;gap:8px}
-main[data-page=tx] .field label{width:78px;flex-shrink:0}main[data-page=tx] .spin{width:160px}#tx-start,#tx-stop{min-width:92px}
+#tx-start,#tx-stop{min-width:92px}
 #cfg-section .cfg-actions{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between}
 #cfg-section .cfg-group{display:flex;flex-direction:column;gap:6px}
 #cfg-section .cfg-full{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 16px;margin-top:8px}
@@ -85,6 +85,7 @@ main[data-page=transfer] .card:has(#progress)>p:empty{display:none}
 main[data-page=modbus]{padding:12px 20px 24px}main[data-page=modbus] .back{margin:0 0 12px}
 .mb-summary-grid{display:grid;grid-template-columns:1fr;gap:7px}
 @media(min-width:896px){.mb-summary-grid{grid-template-columns:3fr 2fr;gap:12px}}
+.board-row .kv{grid-template-columns:max-content minmax(0,3fr) max-content minmax(0,2fr);gap:12px;overflow-wrap:anywhere}
 .mb-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .pill-state{background:var(--rail);color:var(--quiet);border-radius:5px;padding:4px 8px;line-height:16px}
 .det-state{white-space:nowrap;flex:none}
@@ -126,15 +127,6 @@ main[data-page=rx] table{table-layout:fixed;border-collapse:separate;border-spac
 main[data-page=rx] thead th{background:var(--rail);border:0;color:var(--text);padding:5px;font-size:12px}
 main[data-page=rx] td{padding:2px 5px;line-height:20px}
 main[data-page=rx] th:first-child{width:46px}
-.tabs{display:flex;margin:0;gap:0}.tabs button{height:33px;padding:6px 12px;background:none;border-color:transparent;border-radius:0}.tabs button[aria-selected=true]{border-color:transparent;border-bottom:2px solid var(--accent)}
-main[data-page=history]{display:flex;flex-direction:column;gap:0}main[data-page=history] h1{margin-bottom:6px}
-.history-pane{min-height:0;flex:auto;display:flex;flex-direction:column;gap:6px;background:var(--card);border:1px solid var(--edge);border-radius:5px;padding:9px}.history-pane>*{margin:0}.history-pane>.quiet{line-height:21px}
-.history-pane .row{gap:6px}.history-pane #h-slot{width:112px}.history-pane #h-field{width:139px}
-.chart{min-height:160px;background:var(--card);display:grid;align-items:center;text-align:center}.det-panel .chart{min-height:175px}
-.chart.plot{display:block;position:relative;height:160px;text-align:left;padding:0}
-.chart.plot .trace{position:absolute;left:66px;top:22px;bottom:32px;width:calc(100% - 80px);height:calc(100% - 54px);border:1px solid var(--edge)}
-.chart.plot .plot-caption{position:absolute;left:66px;top:2px}.plot .y{position:absolute;width:60px;text-align:right}.plot .hi{top:22px}.plot .lo{bottom:32px}
-.plot .plot-time{position:absolute;left:66px;right:14px;bottom:8px;display:flex;justify-content:space-between}
 
 select{appearance:none;background:var(--card) url('icons/arrow-accent-light.png') right 8px center/12px 8px no-repeat;padding:5px 28px 5px 8px;border-radius:7px}
 html.dark select{background-image:url('icons/arrow-accent-dark.png')}

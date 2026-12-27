@@ -65,68 +65,6 @@
     <string>停止发送</string>
    </property>
   </widget>
-  <widget class="QWidget" name="verticalLayoutWidget">
-   <property name="geometry">
-    <rect>
-     <x>10</x>
-     <y>40</y>
-     <width>160</width>
-     <height>81</height>
-    </rect>
-   </property>
-   <layout class="QVBoxLayout" name="verticalLayout">
-    <item>
-     <widget class="QLabel" name="label">
-      <property name="text">
-       <string>温度值</string>
-      </property>
-     </widget>
-    </item>
-    <item>
-     <widget class="QLabel" name="label_2">
-      <property name="text">
-       <string>电池柜编号</string>
-      </property>
-     </widget>
-    </item>
-   </layout>
-  </widget>
-  <widget class="QWidget" name="verticalLayoutWidget_2">
-   <property name="geometry">
-    <rect>
-     <x>180</x>
-     <y>40</y>
-     <width>160</width>
-     <height>84</height>
-    </rect>
-   </property>
-   <layout class="QVBoxLayout" name="verticalLayout_2">
-    <item>
-     <widget class="QSpinBox" name="spinTemp">
-      <property name="maximum">
-       <number>200</number>
-      </property>
-     </widget>
-    </item>
-    <item>
-     <widget class="QComboBox" name="comboCabinet">
-     </widget>
-    </item>
-   </layout>
-  </widget>
-  <widget class="QLabel" name="label_3">
-   <property name="geometry">
-    <rect>
-     <x>10</x>
-     <y>130</y>
-     <width>161</width>
-     <height>37</height>
-    </rect>
-   </property>
-   <property name="text">
-    <string>本机时间</string>
-   </property>
-  </widget>
   <widget class="QLabel" name="lblSendStatus1">
    <property name="geometry">
     <rect>

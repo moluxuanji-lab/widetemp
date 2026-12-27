@@ -22,7 +22,7 @@ public:
     void reloadDisplayCount();
     void setReadoutUnits(const DetectorReadoutStyle::Units &units);
     void present(const DetectorTelemetry::Snapshot &snapshot);
-    void setUnavailable(const QString &reason, const QDateTime &gapAtUtc = {}, bool disconnected = false);
+    void setUnavailable(const QString &reason, bool disconnected = false);
     void resetReadoutCache();
 
 private:

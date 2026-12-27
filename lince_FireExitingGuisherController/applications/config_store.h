@@ -15,7 +15,8 @@ enum {
 };
 
 typedef struct {
-    uint16_t node, smoke, warn, alarm, mask_hi, mask_lo, bms_mask, cabinet, brightness;
+    /* V1 wire and FlashDB offsets 0 and 7 are opaque compatibility words. */
+    uint16_t reserved0, smoke, warn, alarm, mask_hi, mask_lo, bms_mask, reserved7, brightness;
 } ConfigStore;
 
 typedef struct {

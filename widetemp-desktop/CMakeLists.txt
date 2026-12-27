@@ -9,7 +9,7 @@ set(CMAKE_AUTORCC ON)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets Network Sql)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
 
 include_directories(
 ${PROJECT_SOURCE_DIR}
@@ -35,10 +35,6 @@ set(PROJECT_SOURCES
         deviceconfigdraft.h deviceconfigdraft.cpp
         deviceconfigdraftwidget.h deviceconfigdraftwidget.cpp
         ${MODBUS_QT_SOURCES}
-        historydata.cpp
-        historydata.h
-        historywidget.cpp
-        historywidget.h
 )
 
 qt_add_executable(Widetemp
@@ -60,7 +56,7 @@ qt_add_executable(Widetemp
 
 target_compile_definitions(Widetemp PRIVATE WIDETEMP_DESKTOP_VERSION="${PROJECT_VERSION}")
 
-target_link_libraries(Widetemp PRIVATE Qt6::Widgets Qt6::Network Qt6::Sql)
+target_link_libraries(Widetemp PRIVATE Qt6::Widgets Qt6::Network)
 
 find_package(CURL 8.14 REQUIRED)
 target_link_libraries(Widetemp PRIVATE CURL::libcurl)

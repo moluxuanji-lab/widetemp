@@ -103,7 +103,19 @@ private slots:
         // the complete built-in units, not solve clipping by scrolling.
         const auto cardRight=firstCard->mapTo(scroll->viewport(),firstCard->rect().bottomRight()).x();
         QVERIFY(cardRight<scroll->viewport()->width());
-        QCOMPARE(uptime->text(), QStringLiteral("—"));
+        QCOMPARE(uptime->text(), QStringLiteral("–"));
+        for (auto name : {"modbusAppVersion", "modbusBootVersion"})
+            QCOMPARE(page.findChild<QLabel *>(name)->text(), QStringLiteral("–"));
+        auto *board = page.findChild<QLabel *>("modbusBoardStatus");
+        auto *faults = page.findChild<QLabel *>("modbusBoardFaults");
+        QVERIFY(board && faults);
+        QCOMPARE(board->mapTo(&page, QPoint()).y(), faults->mapTo(&page, QPoint()).y());
+        auto *snapshot = page.findChild<QLabel *>("configDeviceSnapshot");
+        auto *read = page.findChild<QPushButton *>("configReadDevice");
+        QVERIFY(snapshot && read);
+        QVERIFY(snapshot->mapTo(&page, QPoint()).y() < read->mapTo(&page, QPoint()).y());
+        QCOMPARE(page.findChild<QPushButton *>("configLoadDraft")->text(), QStringLiteral("导入配置"));
+        QCOMPARE(page.findChild<QPushButton *>("configSaveDraft")->text(), QStringLiteral("导出配置"));
         QCOMPARE(state->text(), QStringLiteral("未连接"));
         QVERIFY(connectButton->isEnabled());
         QVERIFY(!disconnectButton->isEnabled());
@@ -323,7 +335,7 @@ private slots:
         src.detectors[0]={LinkState::Offline};
         panel.present(src);
         QCOMPARE(text("detector1Temperature"),QStringLiteral("—"));
-        panel.setUnavailable(QStringLiteral("连接已断开"),src.receivedUtc,true);
+        panel.setUnavailable(QStringLiteral("连接已断开"),true);
         QCOMPARE(text("detector2Temperature"),QStringLiteral("45.0"));
         // The slot can go offline and be repopulated without changing the
         // controller IP or losing its TCP connection. Do not inherit readings.

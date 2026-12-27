@@ -165,8 +165,8 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     , m_value(new QLabel(this))
     , m_state(new QLabel(tr("未连接"), this))
     , m_targetState(new QLabel(this))
-    , m_appVersion(new QLabel(tr("未读取"), this))
-    , m_bootVersion(new QLabel(tr("未读取"), this))
+    , m_appVersion(new QLabel(QStringLiteral("–"), this))
+    , m_bootVersion(new QLabel(QStringLiteral("–"), this))
     , m_boardStatus(new QLabel(this))
     , m_boardFaults(new QLabel(this))
     , m_connectButton(new QPushButton(tr("连接"), this))
@@ -225,6 +225,8 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     };
     new FluentUI::ResizeObserver(page, updateSummaryLayout);
     m_configPanel = new DeviceConfigDraftWidget(*this, page);
+    connect(m_configPanel, &DeviceConfigDraftWidget::alarmThresholdsChanged,
+            this, &ModbusUptimeWidget::alarmThresholdsChanged);
     panels->addWidget(m_configPanel);
     panels->addWidget(m_detectorPanel);
     panels->addStretch(1);
@@ -296,7 +298,7 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     for (auto *label : {m_boardStatus, m_boardFaults})
         label->setWordWrap(true);
     clearBoardStatus();
-    m_value->setText(QStringLiteral("—"));
+    m_value->setText(QStringLiteral("–"));
     m_state->setTextFormat(Qt::PlainText);
     m_state->setWordWrap(true);
     auto stateFont = m_state->font();
@@ -321,8 +323,15 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     connection->addRow((*connectionLabels)[0], m_targetState);
     refreshMaintenanceTarget();
     connection->addRow((*connectionLabels)[1], m_value);
-    connection->addRow((*connectionLabels)[2], m_boardStatus);
-    connection->addRow((*connectionLabels)[3], m_boardFaults);
+    auto *board = new QGridLayout;
+    board->setHorizontalSpacing(12);
+    board->addWidget((*connectionLabels)[2], 0, 0, Qt::AlignTop);
+    board->addWidget(m_boardStatus, 0, 1, Qt::AlignTop);
+    board->addWidget((*connectionLabels)[3], 0, 2, Qt::AlignTop);
+    board->addWidget(m_boardFaults, 0, 3, Qt::AlignTop);
+    board->setColumnStretch(1, 3);
+    board->setColumnStretch(3, 2);
+    connectionLayout->addLayout(board);
     connectionLayout->addWidget(new MaintenanceCommands(
         {m_connectButton, m_disconnectButton, restartButton, factoryRestoreButton},
         connectionCard));
@@ -352,7 +361,7 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
             detail = tr("尚未建立 TCP 连接");
         else if (m_connectionState == ConnectionState::Connected)
             detail = tr("TCP 已连接，未收到有效的首次读数");
-        stopConnection(tr("等待板卡上线超时（%1 秒）。%2，请检查设备和网络后手动重试")
+        stopConnection(tr("连接超时，请重试"), tr("等待板卡上线超时（%1 秒）。%2，请检查设备和网络后手动重试")
                            .arg(StartupWindowMs / 1000).arg(detail));
     });
     m_retryTimer.setSingleShot(true);
@@ -375,13 +384,13 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
         m_uptimeOnly = false;
         m_telemetryUnsupported = m_detectorNext = false;
         m_deadline.stop();
-        m_state->setText(tr("已连接，等待读取"));
+        setConnectionStatus(tr("读取中"), tr("已连接，等待读取"));
         m_pollTimer.start();
         sendRead(Read::Uptime);
     });
     connect(&m_socket, &QTcpSocket::disconnected, this, [this] {
         if (m_connectionState == ConnectionState::Connected)
-            handleConnectionLoss(tr("连接已中断"));
+            handleConnectionLoss(tr("连接中断"));
     });
 #if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
     connect(&m_socket, &QTcpSocket::errorOccurred, this, [this](QAbstractSocket::SocketError) {
@@ -391,7 +400,7 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
         if (m_connectionState == ConnectionState::Connecting)
             handleConnectionLoss(tr("连接失败：%1").arg(m_socket.errorString()));
         else if (m_connectionState == ConnectionState::Connected)
-            handleConnectionLoss(tr("连接已中断：%1").arg(m_socket.errorString()));
+            handleConnectionLoss(tr("连接中断：%1").arg(m_socket.errorString()));
     });
     connect(&m_socket, &QTcpSocket::readyRead, this, [this] {
         if (m_config && !m_config->begin) {
@@ -406,11 +415,11 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     connect(&m_pollTimer, &QTimer::timeout, this, [this] { sendRead(m_detectorNext && !m_telemetryUnsupported ? Read::Detectors : Read::Uptime); });
     connect(&m_deadline, &QTimer::timeout, this, [this] {
         if (m_pending == Read::Restart) {
-            stopConnection(tr("未收到重启应答，请重连确认设备状态"));
+            stopConnection(tr("重启未确认，请重连"), tr("未收到重启应答，请重连确认设备状态"));
             return;
         }
         if (m_pending == Read::FactoryRestore) {
-            stopConnection(tr("未收到恢复出厂固件应答，请重连确认设备状态"));
+            stopConnection(tr("恢复未确认，请重连"), tr("未收到恢复出厂固件应答，请重连确认设备状态"));
             return;
         }
         if (m_connectionState == ConnectionState::Connecting)
@@ -460,7 +469,7 @@ void ModbusUptimeWidget::beginConfigIfIdle()
 {
     if (m_pending!=Read::None || !m_config || !m_config->begin) return;
     m_beforeConfig=m_state->text();
-    m_state->setText(tr("配置通信中，监控轮询已暂停"));
+    setConnectionStatus(tr("配置中"), tr("配置通信中，监控轮询已暂停"));
     auto begin=std::exchange(m_config->begin,{});
     begin();
 }
@@ -476,7 +485,7 @@ void ModbusUptimeWidget::finishConfig(bool synchronized)
         handleConnectionLoss(tr("配置通信中断"));
         return;
     }
-    if (started) m_state->setText(m_beforeConfig);
+    if (started) setConnectionStatus(m_beforeConfig);
     refreshMaintenanceTarget();
     m_pollTimer.start();
 }
@@ -494,7 +503,7 @@ void ModbusUptimeWidget::startConnection()
         return;
     const auto target = requestedAddress();
     if (!m_session.tryAcquire(target, m_port)) {
-        m_state->setText(tr("维护口忙，未连接。请稍后重试。"));
+        setConnectionStatus(tr("维护口忙"), tr("维护口忙，未连接。请稍后重试。"));
         return;
     }
     // Reconnects keep their original target until the user disconnects.
@@ -520,9 +529,10 @@ void ModbusUptimeWidget::connectSocket()
     m_factoryProbeSupported = !m_factoryProbeRejected;
     m_connectionState = ConnectionState::Connecting;
     refreshMaintenanceTarget();
-    m_state->setText(m_hadConnection ? tr("正在重连，数据失效")
-                                     : tr("连接中，等待板卡上线（最多 %1 秒）").arg(StartupWindowMs / 1000));
-    m_value->setText(QStringLiteral("—"));
+    setConnectionStatus(m_hadConnection ? tr("重连中") : tr("连接中"),
+                        m_hadConnection ? tr("正在重连，数据失效")
+                                        : tr("等待板卡上线（最多 %1 秒）").arg(StartupWindowMs / 1000));
+    m_value->setText(QStringLiteral("–"));
     m_deadline.start(ConnectTimeoutMs);
     m_socket.connectToHost(m_sessionAddress, m_port);
 }
@@ -530,11 +540,11 @@ void ModbusUptimeWidget::connectSocket()
 void ModbusUptimeWidget::handleConnectionLoss(const QString &reason)
 {
     if (m_pending == Read::Restart) {
-        stopConnection(tr("重启结果未确认，请重新连接检查设备状态"));
+        stopConnection(tr("重启未确认，请重连"), tr("重启结果未确认，请重新连接检查设备状态"));
         return;
     }
     if (m_pending == Read::FactoryRestore) {
-        stopConnection(tr("恢复出厂固件结果未确认，请重新连接检查设备状态"));
+        stopConnection(tr("恢复未确认，请重连"), tr("恢复出厂固件结果未确认，请重新连接检查设备状态"));
         return;
     }
     // Legacy firmware can close or ignore the optional capability request.
@@ -551,10 +561,11 @@ void ModbusUptimeWidget::handleConnectionLoss(const QString &reason)
         ++m_retryIndex;
     m_connectionState = ConnectionState::RetryWait;
     resetSocket();
-    m_value->setText(QStringLiteral("—"));
-    m_state->setText(m_hadConnection
-        ? tr("%1，数据失效，%2 秒后重连").arg(reason).arg(delayMs / 1000)
-        : tr("%1，等待板卡上线，%2 秒后重试").arg(reason).arg(delayMs / 1000));
+    m_value->setText(QStringLiteral("–"));
+    const auto cause = reason.section(QChar(0xff1a), 0, 0);
+    const auto retry = m_hadConnection ? tr("%1 秒后重连") : tr("%1 秒后重试");
+    setConnectionStatus(tr("%1，%2").arg(cause, retry.arg(delayMs / 1000)),
+                        m_hadConnection ? tr("%1，数据失效").arg(reason) : reason);
     m_retryTimer.start(delayMs);
 }
 
@@ -618,7 +629,7 @@ void ModbusUptimeWidget::receiveRead()
     if (m_connectionState != ConnectionState::Connected)
         return;
     if (m_pending == Read::None) {
-        stopConnection(tr("收到非预期响应，数据失效"));
+        stopConnection(tr("响应异常"), tr("收到非预期响应，数据失效"));
         return;
     }
 
@@ -639,7 +650,7 @@ void ModbusUptimeWidget::receiveRead()
     if (word(m_response, 0) != m_transaction || word(m_response, 2) != 0 ||
         octet(m_response, 6) != UnitId || (length != normalLength && length != 3) ||
         m_response.size() > 6 + length) {
-        stopConnection(tr("Modbus 响应不匹配，数据失效"));
+        stopConnection(tr("响应不匹配"), tr("Modbus 响应不匹配，数据失效"));
         return;
     }
     if (m_response.size() < 6 + length)
@@ -654,7 +665,7 @@ void ModbusUptimeWidget::receiveRead()
             return;
         }
         if (length != normalLength || octet(m_response, 7) != 3 || octet(m_response, 8) != dataBytes) {
-            stopConnection(tr("版本响应格式错误，数据失效"));
+            stopConnection(tr("版本响应异常"), tr("版本响应格式错误，数据失效"));
             return;
         }
         if (word(m_response, Tags::VersionFormat.responseIndex(block)) != 1) {
@@ -687,12 +698,12 @@ void ModbusUptimeWidget::receiveRead()
             clearBoardStatus();
             sendRead(Read::Uptime);
         } else {
-            stopConnection(tr("Modbus 异常（0x%1），数据失效").arg(code, 2, 16, QLatin1Char('0')));
+            stopConnection(tr("Modbus 异常 0x%1").arg(code, 2, 16, QLatin1Char('0')));
         }
         return;
     }
     if (length != normalLength || octet(m_response, 7) != 3 || octet(m_response, 8) != dataBytes) {
-        stopConnection(tr("Modbus 数据格式错误，数据失效"));
+        stopConnection(tr("数据格式错误"), tr("Modbus 数据格式错误，数据失效"));
         return;
     }
 
@@ -728,7 +739,7 @@ void ModbusUptimeWidget::receiveRead()
         m_sessionReady = true;
         m_configPanel->setConnected(restartTargetMatches());
         m_value->setText(QString::number(seconds));
-        m_state->setText(tr("在线，数据有效"));
+        setConnectionStatus(tr("在线"));
     }
     m_pending = Read::None;
     m_deadline.stop();
@@ -770,13 +781,20 @@ void ModbusUptimeWidget::resetSocket()
     m_response.clear();
     clearBoardStatus();
     m_versionRead = false;
-    m_appVersion->setText(tr("未读取"));
-    m_bootVersion->setText(tr("未读取"));
+    m_appVersion->setText(QStringLiteral("–"));
+    m_bootVersion->setText(QStringLiteral("–"));
     invalidateDetectors(tr("连接已断开"),true);
     m_socket.abort();
 }
 
-void ModbusUptimeWidget::stopConnection(const QString &status)
+void ModbusUptimeWidget::setConnectionStatus(const QString &status, const QString &detail)
+{
+    m_state->setText(status);
+    m_state->setToolTip(detail);
+    m_state->setAccessibleDescription(detail.isEmpty() ? tr("通信状态") : detail);
+}
+
+void ModbusUptimeWidget::stopConnection(const QString &status, const QString &detail)
 {
     m_connectionState = ConnectionState::Idle;
     m_startupDeadline.stop();
@@ -787,8 +805,8 @@ void ModbusUptimeWidget::stopConnection(const QString &status)
     keepCommandFocus(m_factoryRestoreButton, m_connectButton);
     resetSocket();
     m_session.release();
-    m_value->setText(QStringLiteral("—"));
-    m_state->setText(status);
+    m_value->setText(QStringLiteral("–"));
+    setConnectionStatus(status, detail);
     m_disconnectButton->setEnabled(false);
     refreshMaintenanceTarget();
 }
@@ -831,7 +849,7 @@ void ModbusUptimeWidget::refreshMaintenanceTarget()
             m_factoryRestoreButton->finishFactoryRestoreRequest(queued);
         }
     } else {
-        m_targetState->setText(active ? target.toString() : QStringLiteral("—"));
+        m_targetState->setText(active ? target.toString() : QStringLiteral("–"));
         m_restartButton->setRestartAvailable(matches && !m_config && m_capable &&
                                              m_connectionState==ConnectionState::Connected &&
                                              m_factoryRestoreRequestId == 0 &&
@@ -845,7 +863,7 @@ void ModbusUptimeWidget::refreshMaintenanceTarget()
 void ModbusUptimeWidget::clearBoardStatus()
 {
     for (auto *label : {m_boardStatus, m_boardFaults})
-        label->setText(QStringLiteral("—"));
+        label->setText(QStringLiteral("–"));
 }
 
 void ModbusUptimeWidget::receiveRestartOperation()
@@ -863,7 +881,7 @@ void ModbusUptimeWidget::receiveRestartOperation()
     if (word(m_response, 0) != m_transaction || word(m_response, 2) != 0 ||
         octet(m_response, 6) != UnitId || (length != 3 && length != (writeCommand ? 6 : 5)) ||
         m_response.size() > 6 + length) {
-        stopConnection(tr("Modbus 响应不匹配，数据失效"));
+        stopConnection(tr("响应不匹配"), tr("Modbus 响应不匹配，数据失效"));
         return;
     }
     if (m_response.size() < 6 + length)
@@ -875,14 +893,14 @@ void ModbusUptimeWidget::receiveRestartOperation()
         if (restart) {
             finishRestart();
             refreshMaintenanceTarget();
-            m_state->setText(tr("设备拒绝重启请求"));
+            setConnectionStatus(tr("重启被拒绝"));
         } else if (factoryRestore) {
             finishFactoryRestore();
             refreshMaintenanceTarget();
             const auto code = octet(m_response, 8);
-            m_state->setText(code == 6
-                ? tr("设备忙，恢复出厂固件请求未受理，请稍后重试")
-                : tr("设备拒绝恢复出厂固件请求（异常码 %1），请检查设备状态后重试").arg(code));
+            setConnectionStatus(code == 6
+                ? tr("设备忙，恢复未受理")
+                : tr("恢复被拒绝（%1）").arg(code));
             sendRead(Read::FactoryCapability);
         } else if (capability) {
             m_probeSupported = false;
@@ -901,12 +919,12 @@ void ModbusUptimeWidget::receiveRestartOperation()
     }
     if (restart && length == 6 && octet(m_response, 7) == 6 &&
         word(m_response, 8) == 0x0310 && word(m_response, 10) == 1) {
-        stopConnection(tr("设备已接受重启请求，请重新连接确认"));
+        stopConnection(tr("重启已受理，请重连"), tr("设备已接受重启请求，请重新连接确认"));
         return;
     }
     if (factoryRestore && length == 6 && octet(m_response, 7) == 6 &&
         word(m_response, 8) == 0x0311 && word(m_response, 10) == 1) {
-        stopConnection(tr("设备已接受恢复出厂固件请求，重启后由 Bootloader 恢复出厂固件；请重新连接确认"));
+        stopConnection(tr("恢复已受理，请重连"), tr("设备已接受恢复出厂固件请求，重启后由 Bootloader 恢复出厂固件；请重新连接确认"));
         return;
     }
     if (capability && length == 5 && octet(m_response, 7) == 3 &&
@@ -947,7 +965,7 @@ void ModbusUptimeWidget::receiveRestartOperation()
             sendRead(Read::Restart);
         return;
     }
-    stopConnection(tr("Modbus 数据格式错误，数据失效"));
+    stopConnection(tr("数据格式错误"), tr("Modbus 数据格式错误，数据失效"));
 }
 
 void ModbusUptimeWidget::keepCommandFocus(QWidget *disabling, QWidget *preferred)
@@ -989,7 +1007,7 @@ void ModbusUptimeWidget::invalidateDetectors(const QString &reason, bool disconn
     const bool hadStream = m_detectorStreamActive;
     m_detectorStreamActive = false;
     const QDateTime atUtc = hadStream ? QDateTime::currentDateTimeUtc() : QDateTime{};
-    m_detectorPanel->setUnavailable(reason, atUtc, disconnected);
+    m_detectorPanel->setUnavailable(reason, disconnected);
     if (hadStream)
         emit detectorStreamInterrupted(atUtc);
 }

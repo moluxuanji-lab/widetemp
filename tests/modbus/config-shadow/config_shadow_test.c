@@ -38,9 +38,9 @@ static void test_codec(void)
     };
     ConfigStore config = config_store_default;
     assert(config_store_decode_fc16(f, sizeof(f), &config));
-    assert(config.node == 'B' && config.smoke == 520 && config.warn == 80 && config.alarm == 120);
+    assert(config.reserved0 == 'B' && config.smoke == 520 && config.warn == 80 && config.alarm == 120);
     assert(config.mask_hi == 0 && config.mask_lo == 0x80 && config.bms_mask == 1);
-    assert(config.cabinet == 3 && config.brightness == 100);
+    assert(config.reserved7 == 3 && config.brightness == 100);
     /* Invalid write does not change or truncate the candidate in memory. */
     assert(!config_store_decode_fc16(f, sizeof(f) - 1, &config));
     f[11] = 8;
@@ -70,12 +70,12 @@ static void test_storage(void)
     memset(s.slots, 0xff, sizeof(s.slots));
     const ConfigStoreSlots storage = { &s, read_record, write_record };
     ConfigStore out = {0}, a = config_store_default, b = a;
-    b.node = 'B';
+    b.reserved0 = 'B';
     b.smoke = 520;
     b.mask_lo = 0x80;
     b.bms_mask = 1;
 
-    assert(config_store_load(&storage, &out) == CONFIG_STORE_OK && out.node == 'A');
+    assert(config_store_load(&storage, &out) == CONFIG_STORE_OK && out.reserved0 == 'A');
     assert(config_store_save(&storage, &b) == CONFIG_STORE_OK);
     const unsigned writes_before = s.writes;
     assert(config_store_save(&storage, &b) == CONFIG_STORE_OK && s.writes == writes_before);
@@ -86,16 +86,16 @@ static void test_storage(void)
         s.write_count = n;
         assert(config_store_save(&storage, &a) == CONFIG_STORE_IO_ERROR);
         assert(config_store_load(&storage, &out) == CONFIG_STORE_OK);
-        assert(out.node == 'B' && out.smoke == 520 && out.mask_lo == 0x80 && out.bms_mask == 1);
+        assert(out.reserved0 == 'B' && out.smoke == 520 && out.mask_lo == 0x80 && out.bms_mask == 1);
     }
     s.write_count = CONFIG_STORE_RECORD_SIZE;
     assert(config_store_save(&storage, &a) == CONFIG_STORE_OK);
-    assert(config_store_load(&storage, &out) == CONFIG_STORE_OK && out.node == 'A' && out.smoke == 300);
+    assert(config_store_load(&storage, &out) == CONFIG_STORE_OK && out.reserved0 == 'A' && out.smoke == 300);
     s.slots[1][CONFIG_STORE_RECORD_SIZE - 1] ^= 1; /* CRC fallback */
-    assert(config_store_load(&storage, &out) == CONFIG_STORE_OK && out.node == 'B');
+    assert(config_store_load(&storage, &out) == CONFIG_STORE_OK && out.reserved0 == 'B');
     s.read_fail = true;
     assert(config_store_save(&storage, &a) == CONFIG_STORE_IO_ERROR);
-    assert(config_store_load(&storage, &out) == CONFIG_STORE_IO_ERROR && out.node == 'B');
+    assert(config_store_load(&storage, &out) == CONFIG_STORE_IO_ERROR && out.reserved0 == 'B');
 }
 
 static ConfigStore observed;
@@ -160,7 +160,7 @@ static void test_cached_config_reads(void)
     uint8_t out[CONFIG_STORE_REPLY_CAPACITY];
     const ConfigStore active = config_store_default;
     ConfigStore invalid = active;
-    invalid.cabinet = 0;
+    invalid.reserved7 = 0;
     config_store_cache_seed(&snapshot, CONFIG_STORE_OK, false, NULL, &invalid);
 #define READ_CACHED() config_store_reply(ro, sizeof(ro), cache_only_read, reject_unexpected_write, out)
     assert(READ_CACHED() == 9 && out[7] == 0x83 && out[8] == 3);
