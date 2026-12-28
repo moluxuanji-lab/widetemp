@@ -80,7 +80,7 @@ private:
     QWidget *m_connRight = nullptr;
     QLabel *m_connPill = nullptr;
     QLabel *m_connNotice = nullptr;
-    QLineEdit *m_dllPathEdit = nullptr;
+    QComboBox *m_dllCombo = nullptr;
     QPushButton *m_dllConfigBtn = nullptr;
     QComboBox *m_probeCombo = nullptr;
     QPushButton *m_refreshProbesBtn = nullptr;
@@ -88,6 +88,7 @@ private:
     QPushButton *m_connectBtn = nullptr;
     QPushButton *m_disconnectBtn = nullptr;
     QPushButton *m_goBtn = nullptr;
+    QList<QFrame *> m_infoDividers;
     QLabel *m_infoDllVer = nullptr;
     QLabel *m_infoVtref = nullptr;
     QLabel *m_infoMcu = nullptr;
@@ -166,7 +167,7 @@ private:
                     const QString &action2 = {}, std::function<void()> cb2 = {});
     void resetStepper();
     void updateProgressPhase(const QString &text, const QString &tone);
-    void openDllConfigDialog();
+    void pickCustomDllFile();
     void pickFirmwareFile(FirmwareImage::Slot slot);
     void clearSlot(FirmwareImage::Slot slot);
     void startFlashAction();

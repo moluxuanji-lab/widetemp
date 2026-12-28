@@ -25,6 +25,7 @@ struct JLinkProbeInfo {
 struct JLinkTargetInfo {
     QString dllPath;
     QString dllVersion;
+    QStringList availableDlls;
     bool dllCustom = false;
     bool dllLoaded = false;
     QString firmwareString;
@@ -69,6 +70,7 @@ enum class JLinkFlashRegion {
 
 QString jlinkFlashRegionKey(JLinkFlashRegion region);
 QString discoverJLinkDllInAppDir(const QString &appDir);
+QStringList discoverAllJLinkDllsInSeggerRoots(const QStringList &seggerRoots);
 QString discoverJLinkDllInSeggerRoots(const QStringList &seggerRoots);
 
 Q_DECLARE_METATYPE(JLinkFlashRegion)
@@ -90,6 +92,11 @@ public:
     virtual ~JLinkDriver() = default;
     virtual void setLogCallback(LogFn cb) = 0;
     virtual QString discoverDefaultDllPath() const = 0;
+    virtual QStringList discoverAvailableDllPaths() const
+    {
+        const QString p = discoverDefaultDllPath();
+        return p.isEmpty() ? QStringList{} : QStringList{p};
+    }
     virtual bool loadLibrary(const QString &customPath,
                              QString *resolvedPath,
                              QString *dllVersion,

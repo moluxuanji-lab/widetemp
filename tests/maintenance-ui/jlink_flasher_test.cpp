@@ -217,7 +217,7 @@ public:
             info->speedKhz = speedKhz;
             info->vtrefMv = vtrefMv.load();
             info->dpid = 0x2BA01477u;
-            info->firmwareString = QStringLiteral("Fake J-Link V9");
+            info->firmwareString = QStringLiteral("J-Link V9 compiled May  7 2021 16:26:12");
         }
         return true;
     }
@@ -794,7 +794,7 @@ private slots:
         // Wait for initial probe discovery.
         auto *probeCombo = widget.findChild<QComboBox *>(QStringLiteral("jlinkProbeCombo"));
         auto *speedCombo = widget.findChild<QComboBox *>(QStringLiteral("jlinkSpeedCombo"));
-        auto *dllPath = widget.findChild<QLineEdit *>(QStringLiteral("jlinkDllPath"));
+        auto *dllCombo = widget.findChild<QComboBox *>(QStringLiteral("jlinkDllCombo"));
         auto *dllConfigBtn = widget.findChild<QPushButton *>(QStringLiteral("jlinkDllConfigButton"));
         auto *refreshProbesBtn = widget.findChild<QPushButton *>(QStringLiteral("jlinkRefreshProbesButton"));
         auto *flashBtn = widget.findChild<QPushButton *>(QStringLiteral("jlinkFlashButton"));
@@ -816,7 +816,7 @@ private slots:
         auto *resultBanner = widget.findChild<QWidget *>(QStringLiteral("jlinkResultBanner"));
         auto *connNotice = widget.findChild<QLabel *>(QStringLiteral("jlinkConnectionNotice"));
         auto *logView = widget.findChild<QPlainTextEdit *>(QStringLiteral("jlinkLogView"));
-        QVERIFY(probeCombo && speedCombo && dllPath && dllConfigBtn && refreshProbesBtn);
+        QVERIFY(probeCombo && speedCombo && dllCombo && dllConfigBtn && refreshProbesBtn);
         QVERIFY(flashBtn && connectBtn && disconnectBtn && goBtn);
         QVERIFY(copyLogBtn && exportLogBtn && clearLogBtn && bootPickBtn && appPickBtn);
         QVERIFY(bootCheck && appCheck && optErase && optChipErase);
@@ -824,7 +824,7 @@ private slots:
 
         // Verify removed widgets & tabs are gone.
         for (const char *removed : {
-                 "jlinkResetButton", "jlinkHaltButton",
+                 "jlinkDllPath", "jlinkResetButton", "jlinkHaltButton",
                  "jlinkVerifyButton", "jlinkBlankCheckButton",
                  "jlinkEraseButton", "jlinkReadbackButton", "jlinkCancelButton",
                  "jlinkChipPresetTag", "jlinkHexSaveButton",
@@ -864,6 +864,8 @@ private slots:
         QVERIFY(widget.findChild<QWidget *>(QStringLiteral("jlinkLegendBl")));
         QVERIFY(widget.findChild<QWidget *>(QStringLiteral("jlinkLegendApp")));
         QVERIFY(widget.findChild<QWidget *>(QStringLiteral("jlinkLegendTail")));
+        QCOMPARE(dllConfigBtn->text(), QStringLiteral("选择"));
+        QCOMPARE(refreshProbesBtn->text(), QStringLiteral("刷新"));
         QCOMPARE(connectBtn->text(), QStringLiteral("连接"));
         QCOMPARE(disconnectBtn->text(), QStringLiteral("断开"));
         QCOMPARE(goBtn->text(), QStringLiteral("启动"));
@@ -882,20 +884,20 @@ private slots:
 
         // Verify pixel-level height & right-edge alignment consistency across all 3 rows.
         QCoreApplication::processEvents();
-        QCOMPARE(dllPath->height(), 36);
+        QCOMPARE(dllCombo->height(), 36);
         QCOMPARE(probeCombo->height(), 36);
         QCOMPARE(speedCombo->height(), 36);
         QCOMPARE(goBtn->height(), 36);
-        QCOMPARE(dllConfigBtn->height(), dllPath->height());
-        QCOMPARE(refreshProbesBtn->height(), probeCombo->height());
-        QCOMPARE(dllConfigBtn->size(), refreshProbesBtn->size());
+        QCOMPARE(dllConfigBtn->size(), QSize(76, 36));
+        QCOMPARE(refreshProbesBtn->size(), dllConfigBtn->size());
+        QCOMPARE(connectBtn->size(), dllConfigBtn->size());
+        QCOMPARE(disconnectBtn->size(), dllConfigBtn->size());
+        QCOMPARE(goBtn->size(), dllConfigBtn->size());
         const int cfgRight = dllConfigBtn->mapTo(&widget, QPoint(dllConfigBtn->width(), 0)).x();
         const int refRight = refreshProbesBtn->mapTo(&widget, QPoint(refreshProbesBtn->width(), 0)).x();
         const int goRight = goBtn->mapTo(&widget, QPoint(goBtn->width(), 0)).x();
         QVERIFY2(qAbs(cfgRight - refRight) <= 1, qPrintable(QStringLiteral("cfgRight=%1 refRight=%2").arg(cfgRight).arg(refRight)));
         QVERIFY2(qAbs(goRight - refRight) <= 1, qPrintable(QStringLiteral("goRight=%1 refRight=%2").arg(goRight).arg(refRight)));
-        QCOMPARE(disconnectBtn->size(), connectBtn->size());
-        QCOMPARE(goBtn->size(), connectBtn->size());
         QCOMPARE(exportLogBtn->size(), copyLogBtn->size());
         QCOMPARE(clearLogBtn->size(), copyLogBtn->size());
         auto *logFilter = widget.findChild<QComboBox *>(QStringLiteral("jlinkLogFilter"));
@@ -904,7 +906,17 @@ private slots:
 
         QTRY_VERIFY(probeCombo->isEnabled());
         QVERIFY(probeCombo->currentText().contains(QStringLiteral("150711394")));
+        QVERIFY(dllCombo->itemText(0).startsWith(QStringLiteral("自动探测")));
+        QVERIFY(dllCombo->itemData(0).toString().isEmpty());
         QVERIFY(!flashBtn->isEnabled());
+
+        // Switching DLL combo from concrete path back to 自动探测 clears LocalPreferences.
+        QVERIFY(dllCombo->count() >= 2);
+        dllCombo->setCurrentIndex(1);
+        QTRY_VERIFY(!LocalPreferences::jlinkDllPath().isEmpty());
+        dllCombo->setCurrentIndex(0);
+        QTRY_VERIFY(LocalPreferences::jlinkDllPath().isEmpty());
+        QTRY_VERIFY(probeCombo->isEnabled());
 
         // Low VTref failure path.
         fakePtr->vtrefMv.store(0);
@@ -920,6 +932,9 @@ private slots:
         goBtn->click();
         QTRY_VERIFY(fakePtr->resetCount.load() == 1 && fakePtr->goCount.load() == 1 && disconnectBtn->isEnabled());
         QVERIFY(widget.findChild<QLabel *>(QStringLiteral("jlinkInfoState"))->text().contains(QStringLiteral("运行")));
+        QCOMPARE(widget.findChild<QLabel *>(QStringLiteral("jlinkInfoFirmware"))->text(), QStringLiteral("J-Link V9"));
+        QVERIFY(widget.findChild<QLabel *>(QStringLiteral("jlinkInfoFirmware"))->toolTip().contains(QStringLiteral("compiled")));
+        QVERIFY(!widget.findChild<QLabel *>(QStringLiteral("jlinkInfoDllVersion"))->text().contains(QStringLiteral("自动")));
 
         // Save valid BL .bin and App .hex to temp dir and load.
         const QByteArray blBin = makeValidImage(FirmwareImage::Slot::Bootloader, 4096, 11);

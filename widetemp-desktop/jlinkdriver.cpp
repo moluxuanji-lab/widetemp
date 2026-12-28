@@ -157,21 +157,35 @@ public:
 
     QString discoverDefaultDllPath() const override
     {
+        const QStringList all = discoverAvailableDllPaths();
+        return all.isEmpty() ? QString() : all.first();
+    }
+
+    QStringList discoverAvailableDllPaths() const override
+    {
 #ifdef Q_OS_WIN
-        const QString appLocal = discoverJLinkDllInAppDir(QCoreApplication::applicationDirPath());
-        if (!appLocal.isEmpty())
-            return appLocal;
+        QStringList out;
+        const auto addUnique = [&out](const QString &raw) {
+            if (raw.isEmpty() || !QFileInfo::exists(raw))
+                return;
+            const QString canon = QFileInfo(raw).canonicalFilePath();
+            const QString norm = QDir::toNativeSeparators(canon.isEmpty() ? QFileInfo(raw).absoluteFilePath() : canon);
+            for (const QString &existing : out) {
+                if (existing.compare(norm, Qt::CaseInsensitive) == 0)
+                    return;
+            }
+            out.append(norm);
+        };
+
+        addUnique(discoverJLinkDllInAppDir(QCoreApplication::applicationDirPath()));
 
         const QString envDll = qEnvironmentVariable("WIDETEMP_JLINK_DLL").trimmed();
-        if (!envDll.isEmpty() && QFileInfo::exists(envDll))
-            return QDir::toNativeSeparators(QFileInfo(envDll).canonicalFilePath());
+        if (!envDll.isEmpty())
+            addUnique(envDll);
 
         const QString envTool = qEnvironmentVariable("WIDETEMP_JLINK").trimmed();
-        if (!envTool.isEmpty()) {
-            const QString sibling = QFileInfo(envTool).dir().filePath(QStringLiteral("JLink_x64.dll"));
-            if (QFileInfo::exists(sibling))
-                return QDir::toNativeSeparators(QFileInfo(sibling).canonicalFilePath());
-        }
+        if (!envTool.isEmpty())
+            addUnique(QFileInfo(envTool).dir().filePath(QStringLiteral("JLink_x64.dll")));
 
         QStringList seggerRoots;
         for (const QString &root : {
@@ -181,7 +195,9 @@ public:
             if (!root.isEmpty())
                 seggerRoots.append(root + QStringLiteral("/SEGGER"));
         }
-        return discoverJLinkDllInSeggerRoots(seggerRoots);
+        for (const QString &p : discoverAllJLinkDllsInSeggerRoots(seggerRoots))
+            addUnique(p);
+        return out;
 #else
         return {};
 #endif
@@ -1017,7 +1033,7 @@ QString discoverJLinkDllInAppDir(const QString &appDir)
     return {};
 }
 
-QString discoverJLinkDllInSeggerRoots(const QStringList &seggerRoots)
+QStringList discoverAllJLinkDllsInSeggerRoots(const QStringList &seggerRoots)
 {
     struct Candidate {
         bool hasVersion = false;
@@ -1078,7 +1094,26 @@ QString discoverJLinkDllInSeggerRoots(const QStringList &seggerRoots)
         if (a.rootIndex != b.rootIndex) return a.rootIndex < b.rootIndex;
         return a.dirName.compare(b.dirName, Qt::CaseInsensitive) > 0;
     });
-    return found.first().dllPath;
+    QStringList result;
+    result.reserve(found.size());
+    for (const Candidate &c : found) {
+        bool dup = false;
+        for (const QString &existing : result) {
+            if (existing.compare(c.dllPath, Qt::CaseInsensitive) == 0) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup)
+            result.append(c.dllPath);
+    }
+    return result;
+}
+
+QString discoverJLinkDllInSeggerRoots(const QStringList &seggerRoots)
+{
+    const QStringList all = discoverAllJLinkDllsInSeggerRoots(seggerRoots);
+    return all.isEmpty() ? QString() : all.first();
 }
 
 QString JLinkProbeInfo::displayText() const
@@ -1139,6 +1174,7 @@ public:
     {
         QString resolved, ver;
         bool isCustom = false;
+        target.availableDlls = driver->discoverAvailableDllPaths();
         const bool ok = driver->loadLibrary(customDllPath, &resolved, &ver, &isCustom, error);
         target.dllPath = resolved;
         target.dllVersion = ver;

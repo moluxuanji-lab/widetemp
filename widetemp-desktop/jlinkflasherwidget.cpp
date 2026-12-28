@@ -123,6 +123,17 @@ QFont monoFont()
     return f;
 }
 
+QString formatProbeFirmware(const QString &raw)
+{
+    const QString clean = raw.simplified();
+    if (clean.isEmpty())
+        return QStringLiteral("—");
+    const int compiledIdx = clean.indexOf(QStringLiteral(" compiled "), 0, Qt::CaseInsensitive);
+    if (compiledIdx > 0)
+        return clean.left(compiledIdx).trimmed();
+    return clean;
+}
+
 QString stepLabel(int idx)
 {
     switch (idx) {
@@ -612,15 +623,16 @@ void JLinkFlasherWidget::buildConnectionCard(QWidget *parent)
     auto *dllLayout = new QHBoxLayout(dllRow);
     dllLayout->setContentsMargins(0, 0, 0, 0);
     dllLayout->setSpacing(8);
-    m_dllPathEdit = new QLineEdit(dllRow);
-    m_dllPathEdit->setObjectName(QStringLiteral("jlinkDllPath"));
-    m_dllPathEdit->setReadOnly(true);
-    m_dllPathEdit->setFont(monoFont());
-    m_dllPathEdit->setMinimumWidth(120);
-    m_dllPathEdit->setFixedHeight(36);
-    m_dllConfigBtn = new QPushButton(tr("配置路径…"), dllRow);
+    m_dllCombo = new QComboBox(dllRow);
+    m_dllCombo->setObjectName(QStringLiteral("jlinkDllCombo"));
+    m_dllCombo->setMinimumWidth(180);
+    m_dllCombo->setFixedHeight(36);
+    m_dllCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_dllCombo->setMinimumContentsLength(16);
+    m_dllConfigBtn = new QPushButton(tr("选择"), dllRow);
     m_dllConfigBtn->setObjectName(QStringLiteral("jlinkDllConfigButton"));
-    dllLayout->addWidget(m_dllPathEdit, 1);
+    m_dllConfigBtn->setToolTip(tr("手动选择 JLink_x64.dll"));
+    dllLayout->addWidget(m_dllCombo, 1);
     dllLayout->addWidget(m_dllConfigBtn);
 
     auto *probeRow = new QWidget(m_connLeft);
@@ -631,19 +643,18 @@ void JLinkFlasherWidget::buildConnectionCard(QWidget *parent)
     m_probeCombo->setObjectName(QStringLiteral("jlinkProbeCombo"));
     m_probeCombo->setMinimumWidth(180);
     m_probeCombo->setFixedHeight(36);
-    m_refreshProbesBtn = new QPushButton(tr("刷新探头"), probeRow);
+    m_refreshProbesBtn = new QPushButton(tr("刷新"), probeRow);
     m_refreshProbesBtn->setObjectName(QStringLiteral("jlinkRefreshProbesButton"));
+    m_refreshProbesBtn->setToolTip(tr("刷新 J-Link 探头列表"));
+    m_refreshProbesBtn->setAccessibleName(tr("刷新探头"));
     probeLayout->addWidget(m_probeCombo, 1);
     probeLayout->addWidget(m_refreshProbesBtn);
 
-    m_dllConfigBtn->ensurePolished();
-    m_refreshProbesBtn->ensurePolished();
-    const int sideBtnW = qMax(88, qMax(m_dllConfigBtn->sizeHint().width(),
-                                       m_refreshProbesBtn->sizeHint().width()) + 16);
+    constexpr int sideBtnW = 76;
     m_dllConfigBtn->setFixedSize(sideBtnW, 36);
     m_refreshProbesBtn->setFixedSize(sideBtnW, 36);
 
-    FluentUI::addFormRow(form, tr("J-Link 动态库"), dllRow, m_dllPathEdit);
+    FluentUI::addFormRow(form, tr("J-Link 动态库"), dllRow, m_dllCombo);
     FluentUI::addFormRow(form, tr("J-Link 探头"), probeRow, m_probeCombo);
 
     auto *speedRow = new QWidget(m_connLeft);
@@ -667,49 +678,87 @@ void JLinkFlasherWidget::buildConnectionCard(QWidget *parent)
     speedLayout->addWidget(m_speedCombo);
     speedLayout->addStretch(1);
     for (QPushButton *b : {m_connectBtn, m_disconnectBtn, m_goBtn}) {
-        b->setFixedSize(76, 36);
+        b->setFixedSize(sideBtnW, 36);
         speedLayout->addWidget(b);
     }
     FluentUI::addFormRow(form, tr("SWD 速率"), speedRow, m_speedCombo);
     leftLayout->addLayout(form);
 
-    // Right KV info box (subtle tint, no heavy border)
+    // Right structured 3x2 horizontal KV info card matching left 3-row height.
     auto *infoBox = new QFrame(cardFrame);
     infoBox->setObjectName(QStringLiteral("jlinkTargetInfoBox"));
-    infoBox->setFrameShape(QFrame::NoFrame);
     m_connRight = infoBox;
-    auto *kv = new QGridLayout(infoBox);
-    kv->setContentsMargins(14, 10, 14, 10);
-    kv->setHorizontalSpacing(14);
-    kv->setVerticalSpacing(8);
-    const auto addKv = [kv, this](int row, int col, const QString &title, const QString &objName, bool mono) -> QLabel * {
-        auto *box = new QVBoxLayout;
-        box->setSpacing(1);
-        auto *cap = new QLabel(title, m_connRight);
-        cap->setProperty("tone", "muted");
-        auto *val = new QLabel(QStringLiteral("—"), m_connRight);
-        val->setObjectName(objName);
-        val->setTextFormat(Qt::PlainText);
-        val->setWordWrap(false);
-        if (mono)
-            val->setFont(monoFont());
-        auto f = val->font();
-        f.setWeight(QFont::DemiBold);
-        val->setFont(f);
-        box->addWidget(cap);
-        box->addWidget(val);
-        kv->addLayout(box, row, col);
-        return val;
+    m_infoDividers.clear();
+    auto *infoVBox = new QVBoxLayout(infoBox);
+    infoVBox->setContentsMargins(0, 0, 0, 0);
+    infoVBox->setSpacing(0);
+
+    const auto makeDivider = [infoBox, this](bool horizontal) -> QFrame * {
+        auto *line = new QFrame(infoBox);
+        line->setFrameShape(horizontal ? QFrame::HLine : QFrame::VLine);
+        line->setFrameShadow(QFrame::Plain);
+        if (horizontal) line->setFixedHeight(1);
+        else line->setFixedWidth(1);
+        m_infoDividers.append(line);
+        return line;
     };
-    m_infoDllVer = addKv(0, 0, tr("DLL 版本"), QStringLiteral("jlinkInfoDllVersion"), true);
-    m_infoVtref = addKv(0, 1, tr("目标电压"), QStringLiteral("jlinkInfoVtref"), true);
-    m_infoMcu = addKv(1, 0, tr("目标芯片"), QStringLiteral("jlinkInfoMcu"), true);
+
+    const auto addInfoRow = [&](const QString &k1, const QString &n1, bool mono1, QLabel **v1Out,
+                                const QString &k2, const QString &n2, bool mono2, QLabel **v2Out) {
+        auto *rowW = new QWidget(infoBox);
+        rowW->setMinimumHeight(38);
+        auto *rowL = new QHBoxLayout(rowW);
+        rowL->setContentsMargins(0, 0, 0, 0);
+        rowL->setSpacing(0);
+
+        const auto makeCell = [rowW](const QString &key, const QString &objName, bool mono) -> std::pair<QWidget *, QLabel *> {
+            auto *cell = new QWidget(rowW);
+            auto *cl = new QHBoxLayout(cell);
+            cl->setContentsMargins(12, 0, 12, 0);
+            cl->setSpacing(8);
+            auto *cap = new QLabel(key, cell);
+            cap->setProperty("tone", "muted");
+            auto *val = new QLabel(QStringLiteral("—"), cell);
+            val->setObjectName(objName);
+            val->setTextFormat(Qt::PlainText);
+            val->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            val->setWordWrap(false);
+            if (mono) {
+                val->setFont(monoFont());
+                val->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            }
+            auto vf = val->font();
+            vf.setWeight(QFont::DemiBold);
+            val->setFont(vf);
+            cl->addWidget(cap);
+            cl->addStretch(1);
+            cl->addWidget(val);
+            return {cell, val};
+        };
+
+        const auto c1 = makeCell(k1, n1, mono1);
+        const auto c2 = makeCell(k2, n2, mono2);
+        *v1Out = c1.second;
+        *v2Out = c2.second;
+        rowL->addWidget(c1.first, 1);
+        rowL->addWidget(makeDivider(false));
+        rowL->addWidget(c2.first, 1);
+        infoVBox->addWidget(rowW, 1);
+    };
+
+    addInfoRow(tr("目标芯片"), QStringLiteral("jlinkInfoMcu"), true, &m_infoMcu,
+               tr("目标电压"), QStringLiteral("jlinkInfoVtref"), true, &m_infoVtref);
+    infoVBox->addWidget(makeDivider(true));
+    addInfoRow(tr("内核 ID"), QStringLiteral("jlinkInfoDpid"), true, &m_infoDpid,
+               tr("运行状态"), QStringLiteral("jlinkInfoState"), false, &m_infoTargetState);
+    infoVBox->addWidget(makeDivider(true));
+    addInfoRow(tr("动态库"), QStringLiteral("jlinkInfoDllVersion"), true, &m_infoDllVer,
+               tr("探头固件"), QStringLiteral("jlinkInfoFirmware"), true, &m_infoFw);
+
     m_infoMcu->setText(QStringLiteral("STM32F407ZE"));
     m_infoMcu->setToolTip(QStringLiteral("STM32F407ZE · 512 KiB Flash / 128 KiB SRAM · SWD"));
-    m_infoDpid = addKv(1, 1, tr("内核 ID"), QStringLiteral("jlinkInfoDpid"), true);
-    m_infoFw = addKv(2, 0, tr("探头固件"), QStringLiteral("jlinkInfoFirmware"), true);
-    m_infoTargetState = addKv(2, 1, tr("运行状态"), QStringLiteral("jlinkInfoState"), false);
-    m_infoTargetState->setText(tr("未连接"));
+    styleStatusDot(m_infoTargetState, tr("未连接"), QStringLiteral("idle"));
+    m_infoTargetState->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
 
     m_connGrid->addWidget(m_connLeft, 0, 0);
     m_connGrid->addWidget(m_connRight, 0, 1);
@@ -717,7 +766,17 @@ void JLinkFlasherWidget::buildConnectionCard(QWidget *parent)
     m_connGrid->setColumnStretch(1, 2);
     cardLayout->addLayout(m_connGrid);
 
-    connect(m_dllConfigBtn, &QPushButton::clicked, this, &JLinkFlasherWidget::openDllConfigDialog);
+    connect(m_dllCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+        if (idx < 0)
+            return;
+        const QString picked = m_dllCombo->itemData(idx).toString().trimmed();
+        if (picked.compare(m_customDllPath.trimmed(), Qt::CaseInsensitive) == 0 && (picked.isEmpty() == m_customDllPath.trimmed().isEmpty()))
+            return;
+        m_customDllPath = picked;
+        LocalPreferences::saveJlinkDllPath(m_customDllPath);
+        refreshEnvironment();
+    });
+    connect(m_dllConfigBtn, &QPushButton::clicked, this, &JLinkFlasherWidget::pickCustomDllFile);
     connect(m_refreshProbesBtn, &QPushButton::clicked, this, &JLinkFlasherWidget::refreshEnvironment);
     connect(m_probeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         if (idx >= 0)
@@ -1250,11 +1309,41 @@ void JLinkFlasherWidget::refreshConnectionUi()
 {
     const bool busy = m_service->isBusy();
     const bool custom = !m_customDllPath.trimmed().isEmpty();
-    const QString pathText = !m_target.dllPath.isEmpty()
-        ? m_target.dllPath
-        : tr("未找到 JLink_x64.dll");
-    m_dllPathEdit->setText(pathText);
-    m_dllPathEdit->setToolTip(pathText);
+    {
+        const QSignalBlocker block(m_dllCombo);
+        m_dllCombo->clear();
+        const QString autoLabel = !custom
+            ? (m_target.dllPath.isEmpty()
+                   ? tr("自动探测 · 未找到")
+                   : tr("自动探测 · %1").arg(m_target.dllPath))
+            : tr("自动探测");
+        m_dllCombo->addItem(autoLabel, QString());
+        int selIdx = 0;
+
+        QStringList added;
+        const auto addEntry = [&](const QString &p) {
+            const QString trimmed = p.trimmed();
+            if (trimmed.isEmpty())
+                return;
+            for (const QString &ex : added) {
+                if (ex.compare(trimmed, Qt::CaseInsensitive) == 0)
+                    return;
+            }
+            added.append(trimmed);
+            m_dllCombo->addItem(trimmed, trimmed);
+            if (custom && trimmed.compare(m_customDllPath.trimmed(), Qt::CaseInsensitive) == 0)
+                selIdx = m_dllCombo->count() - 1;
+        };
+        for (const QString &p : m_target.availableDlls)
+            addEntry(p);
+        if (custom)
+            addEntry(m_customDllPath);
+        m_dllCombo->setCurrentIndex(selIdx);
+        m_dllCombo->setEnabled(!busy);
+        m_dllCombo->setToolTip(!m_target.dllPath.isEmpty()
+                                   ? m_target.dllPath
+                                   : (custom ? m_customDllPath : tr("自动扫描程序目录、jlink/ 子目录与 SEGGER 安装目录")));
+    }
 
     {
         const QSignalBlocker block(m_probeCombo);
@@ -1299,10 +1388,14 @@ void JLinkFlasherWidget::refreshConnectionUi()
     styleStatusDot(m_connPill, pillText, m_connPillState);
 
     if (m_target.dllLoaded && !m_target.dllVersion.isEmpty()) {
-        m_infoDllVer->setText(QStringLiteral("%1 · %2")
-                                  .arg(m_target.dllVersion, custom ? tr("自定义") : tr("自动")));
+        m_infoDllVer->setText(m_target.dllVersion);
+        m_infoDllVer->setToolTip(tr("%1（%2）\n%3")
+                                     .arg(m_target.dllVersion,
+                                          custom ? tr("自定义") : tr("自动探测"),
+                                          m_target.dllPath));
     } else {
         m_infoDllVer->setText(tr("未加载"));
+        m_infoDllVer->setToolTip(m_target.dllPath);
     }
     if (m_target.connected) {
         const double volts = m_target.vtrefMv / 1000.0;
@@ -1310,21 +1403,24 @@ void JLinkFlasherWidget::refreshConnectionUi()
         m_infoVtref->setStyleSheet(QStringLiteral("color:%1;")
                                        .arg(toneFg(volts < 1.8 ? QStringLiteral("err") : QStringLiteral("ok"),
                                                    qApp->palette(), isDarkPalette(qApp->palette())).name()));
-        m_infoDpid->setText(QStringLiteral("%1 · Cortex-M4").arg(FirmwareImage::formatHexAddress(m_target.dpid)));
-        m_infoFw->setText(m_target.firmwareString.isEmpty() ? QStringLiteral("—") : m_target.firmwareString);
+        const QString dpidHex = FirmwareImage::formatHexAddress(m_target.dpid);
+        m_infoDpid->setText(dpidHex);
+        m_infoDpid->setToolTip(QStringLiteral("%1 · Cortex-M4").arg(dpidHex));
+        m_infoFw->setText(formatProbeFirmware(m_target.firmwareString));
         m_infoFw->setToolTip(m_target.firmwareString);
-        m_infoTargetState->setText(m_target.halted ? tr("已暂停") : tr("运行中"));
-        m_infoTargetState->setStyleSheet(QStringLiteral("color:%1;")
-                                             .arg(toneFg(m_target.halted ? QStringLiteral("warn") : QStringLiteral("ok"),
-                                                         qApp->palette(), isDarkPalette(qApp->palette())).name()));
+        styleStatusDot(m_infoTargetState,
+                       m_target.halted ? tr("已暂停") : tr("运行中"),
+                       m_target.halted ? QStringLiteral("warn") : QStringLiteral("ok"));
+        m_infoTargetState->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     } else {
         m_infoVtref->setText(QStringLiteral("—"));
         m_infoVtref->setStyleSheet({});
         m_infoDpid->setText(QStringLiteral("—"));
+        m_infoDpid->setToolTip({});
         m_infoFw->setText(QStringLiteral("—"));
         m_infoFw->setToolTip({});
-        m_infoTargetState->setText(tr("未连接"));
-        m_infoTargetState->setStyleSheet({});
+        styleStatusDot(m_infoTargetState, tr("未连接"), QStringLiteral("idle"));
+        m_infoTargetState->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     }
 
     m_connectBtn->setEnabled(!busy && !m_target.connected);
@@ -1641,55 +1737,19 @@ bool JLinkFlasherWidget::saveBytesAtomically(const QString &path, const QByteArr
     return true;
 }
 
-void JLinkFlasherWidget::openDllConfigDialog()
+void JLinkFlasherWidget::pickCustomDllFile()
 {
-    QDialog dlg(this);
-    dlg.setWindowTitle(tr("配置 J-Link 动态库路径"));
-    dlg.setMinimumWidth(460);
-    auto *layout = new QVBoxLayout(&dlg);
-    auto *tip = new QLabel(tr("默认自动扫描程序目录（或 jlink/ 子目录）、环境变量 WIDETEMP_JLINK_DLL 以及 SEGGER 安装目录下的 JLink_x64.dll。"), &dlg);
-    tip->setWordWrap(true);
-    layout->addWidget(tip);
-
-    auto *row = new QHBoxLayout;
-    auto *edit = new QLineEdit(m_customDllPath, &dlg);
-    edit->setObjectName(QStringLiteral("jlinkDllDialogEdit"));
-    edit->setFont(monoFont());
-    edit->setPlaceholderText(QStringLiteral("C:\\Program Files\\SEGGER\\JLink_V1012\\JLink_x64.dll"));
-    auto *browse = new QPushButton(tr("浏览…"), &dlg);
-    row->addWidget(edit, 1);
-    row->addWidget(browse);
-    layout->addLayout(row);
-
-    connect(browse, &QPushButton::clicked, &dlg, [&] {
-        const QString p = QFileDialog::getOpenFileName(
-            &dlg, tr("选择 JLink_x64.dll"), edit->text(),
-            tr("动态链接库 (*.dll);;所有文件 (*.*)"), nullptr, dialogOptions(m_useNativeDialogs));
-        if (!p.isEmpty())
-            edit->setText(QDir::toNativeSeparators(p));
-    });
-
-    auto *buttons = new QDialogButtonBox(&dlg);
-    auto *autoBtn = buttons->addButton(tr("恢复自动发现"), QDialogButtonBox::ResetRole);
-    auto *cancelBtn = buttons->addButton(tr("取消"), QDialogButtonBox::RejectRole);
-    auto *saveBtn = buttons->addButton(tr("保存"), QDialogButtonBox::AcceptRole);
-    saveBtn->setProperty("primary", true);
-    cancelBtn->setDefault(false);
-    saveBtn->setDefault(true);
-    layout->addWidget(buttons);
-
-    connect(autoBtn, &QPushButton::clicked, &dlg, [&] {
-        edit->clear();
-        dlg.accept();
-    });
-    connect(cancelBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
-    connect(saveBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
-
-    if (dlg.exec() == QDialog::Accepted) {
-        m_customDllPath = edit->text().trimmed();
-        LocalPreferences::saveJlinkDllPath(m_customDllPath);
-        refreshEnvironment();
-    }
+    const QString startDir = !m_customDllPath.isEmpty()
+        ? QFileInfo(m_customDllPath).absolutePath()
+        : (!m_target.dllPath.isEmpty() ? QFileInfo(m_target.dllPath).absolutePath() : QString());
+    const QString path = QFileDialog::getOpenFileName(
+        this, tr("选择 JLink_x64.dll"), startDir,
+        tr("动态链接库 (*.dll);;所有文件 (*.*)"), nullptr, dialogOptions(m_useNativeDialogs));
+    if (path.isEmpty())
+        return;
+    m_customDllPath = QDir::toNativeSeparators(path.trimmed());
+    LocalPreferences::saveJlinkDllPath(m_customDllPath);
+    refreshEnvironment();
 }
 
 void JLinkFlasherWidget::startFlashAction()
@@ -1766,8 +1826,13 @@ void JLinkFlasherWidget::applyThemeColors()
     const bool dark = isDarkPalette(pal);
     if (m_connRight) {
         m_connRight->setStyleSheet(
-            QStringLiteral("#jlinkTargetInfoBox { background:%1; border:0; border-radius:6px; }")
-                .arg(pal.color(QPalette::Window).name()));
+            QStringLiteral("#jlinkTargetInfoBox { background:%1; border:1px solid %2; border-radius:6px; }")
+                .arg(pal.color(QPalette::Window).name(), pal.color(QPalette::Mid).name()));
+    }
+    const QColor divCol = pal.color(QPalette::Mid);
+    for (QFrame *div : m_infoDividers) {
+        if (div)
+            div->setStyleSheet(QStringLiteral("background:%1; border:0;").arg(divCol.name()));
     }
     if (m_actionDivider) {
         m_actionDivider->setStyleSheet(QStringLiteral("background:%1; border:0;")
