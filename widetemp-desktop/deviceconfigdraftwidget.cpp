@@ -90,6 +90,17 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         box->setMaximumWidth(160);
         FluentUI::addFormRow(forms[i / 3], names[i], box)->setBuddy(box->focusProxy());
     }
+    auto *count = new QSpinBox(full);
+    count->setObjectName(QStringLiteral("configInstalledCount"));
+    count->setRange(1, DETECTOR_CAPACITY);
+    count->setValue(DETECTOR_CAPACITY);
+    const auto countLabel = tr("安装探测器数量");
+    auto *countBox = FluentUI::numberBox(count, tr("减少安装数量"), tr("增加安装数量"),
+                                         QStringLiteral("configInstalled"));
+    countBox->focusProxy()->setAccessibleName(countLabel);
+    countBox->setMaximumWidth(160);
+    countBox->setToolTip(tr("按地址 1 至 N 轮询，保留手动屏蔽位。需要支持数量配置的固件。"));
+    FluentUI::addFormRow(forms[1], countLabel, countBox)->setBuddy(countBox->focusProxy());
     full->hide();
 
     auto *buttons = new QHBoxLayout;
@@ -144,6 +155,9 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
     auto *monitor = &connection;
     auto loadingValues = std::make_shared<bool>(false);
     auto lastDeviceValues = std::make_shared<std::optional<Batch>>();
+    // V1/V2 drafts do not specify an installation size. Preserve the
+    // device word unless the user edits it or imports a V3 count.
+    auto countEdited = std::make_shared<bool>(false);
     auto draftDirty = std::make_shared<bool>(false);
     syncControls = [=] {
         read->setEnabled(m_connected && !m_busy);
@@ -157,6 +171,8 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         Batch values = lastDeviceValues->value_or(DeviceConfigDraft::Defaults);
         for (size_t i = 0; i < fields.size(); ++i)
             values[offsets[i]] = static_cast<quint16>(fields[i]->value());
+        if (*countEdited)
+            values[7] = DETECTOR_COUNT_TAG + count->value();
         return values;
     };
     const auto showBusy = [snapshot] {
@@ -208,7 +224,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
             timer->deleteLater();
             m_busy = false;
             m_verified = supported && m_connected && epoch == m_epoch;
-            if (!supported)
+            if (!m_verified)
                 lastDeviceValues->reset();
             // Use the verified device reply even if the user kept a local draft.
             const auto &actual = m_verified && *lastDeviceValues
@@ -325,7 +341,14 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
             // Leave readyRead before showing a modal dialog so polling replies
             // can be delivered while the user reviews the draft.
             QTimer::singleShot(0, this, [=] {
-                *lastDeviceValues = info;
+                const auto stale = [=] {
+                    if (m_connected && epoch == m_epoch)
+                        return false;
+                    finish(tr("连接已变更，请重新读取设备。"), false);
+                    return true;
+                };
+                if (stale())
+                    return;
                 bool overwriteFields = true;
                 if (!writing && *draftDirty && info != currentValues()) {
                     overwriteFields = UiDialogs::confirm(
@@ -336,10 +359,22 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
                         tr("保留草稿"),
                         QMessageBox::Question);
                 }
+                // The confirmation runs a nested event loop. The target may
+                // have changed even if it is online again when the dialog closes.
+                if (stale())
+                    return;
+                *lastDeviceValues = info;
+                if (!overwriteFields && !*countEdited) {
+                    *loadingValues = true;
+                    count->setValue(installed_detectors(info[7]));
+                    *loadingValues = false;
+                }
                 if (overwriteFields) {
                     *loadingValues = true;
                     for (size_t i = 0; i < fields.size(); ++i)
                         fields[i]->setValue(info[offsets[i]]);
+                    count->setValue(installed_detectors(info[7]));
+                    *countEdited = false;
                     *loadingValues = false;
                     *draftDirty = false;
                 }
@@ -367,6 +402,12 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         QStringList changes;
         if (lastDeviceValues->has_value()) {
             const Batch &oldValues = **lastDeviceValues;
+            if (values[7] != oldValues[7]) {
+                changes.append(tr("安装探测器数量：%1 → %2（仅轮询地址 1 至 %2，保留手动屏蔽）")
+                                   .arg(installed_detectors(oldValues[7])).arg(installed_detectors(values[7])));
+                if (installed_detectors(values[7]) < installed_detectors(oldValues[7]))
+                    changes.append(tr("请确认范围外未安装探测器，这些地址将停止监测。"));
+            }
             for (size_t i = 0; i < fields.size(); ++i) {
                 const quint16 oldVal = oldValues[offsets[i]];
                 const quint16 newVal = values[offsets[i]];
@@ -391,11 +432,11 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         }
         if (UiDialogs::confirm(
                 this, tr("恢复默认"),
-                tr("恢复设备配置默认值？\n\n"
+                tr("恢复设备配置默认值？保留安装探测器数量。\n\n"
                    "立即生效，重启后保留。阈值和屏蔽参与火警判定，亮度立即应用。"),
                 tr("恢复默认"), tr("取消"), QMessageBox::Question)) {
             auto defaults = DeviceConfigDraft::Defaults;
-            // Preserve the two reserved words for devices running older firmware.
+            // Restoring thresholds must not change the physical installation.
             if (*lastDeviceValues) {
                 defaults[0] = (**lastDeviceValues)[0];
                 defaults[7] = (**lastDeviceValues)[7];
@@ -404,6 +445,13 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         }
     });
 
+    connect(count, qOverload<int>(&QSpinBox::valueChanged), this, [=](int) {
+        if (!*loadingValues) {
+            *countEdited = *draftDirty = true;
+            status->setText(tr("安装数量已修改，尚未写入。请核对实际接线和屏蔽位。"));
+            status->show();
+        }
+    });
     for (auto *field : fields) {
         connect(field, qOverload<int>(&QSpinBox::valueChanged), this, [loadingValues, draftDirty, status](int) {
             if (!*loadingValues) {
@@ -435,6 +483,9 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         *loadingValues = true;
         for (size_t i = 0; i < fields.size(); ++i)
             fields[i]->setValue(values[offsets[i]]);
+        *countEdited = detector_count_tagged(values[7]);
+        count->setValue(installed_detectors(*countEdited ? values[7] :
+                            lastDeviceValues->value_or(DeviceConfigDraft::Defaults)[7]));
         *loadingValues = false;
         *draftDirty = true;
         syncControls();

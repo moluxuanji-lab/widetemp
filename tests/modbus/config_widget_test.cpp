@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "modbusuptimewidget.h"
 #include "deviceconfigdraft.h"
+#include "deviceconfigdraftwidget.h"
 extern "C" {
 #include "modbus_uptime_protocol.h"
 #include "config_store.h"
@@ -121,6 +122,10 @@ int main(int argc, char **argv)
         assert(legacyDraft.write(R"({"schema":"widetemp-device-configuration","version":1,"businessEthernetPosition":"B","cabinet":3,"smokeThreshold":520,"temperatureWarning":41,"temperatureAlarm":152,"detectorMask":131,"bmsMask":1,"brightness":22})") > 0);
         legacyDraft.close();
         assert(loadFull(legacy, actual, error) && expected == actual);
+        auto two = expected;
+        two[7] = DETECTOR_COUNT_TAG + 2;
+        assert(saveFull(legacy, two, error));
+        assert(loadFull(legacy, actual, error) && actual == two);
         auto invalid = expected;
         invalid[3] = invalid[2];
         assert(!saveFull(file, invalid, error));
@@ -393,6 +398,34 @@ int main(int argc, char **argv)
     select(QMessageBox::Yes);
     read->click();
     assert(done() && smoke->value() == 350);
+
+    // A target change inside the modal event loop invalidates the reply.
+    smoke->setValue(409);
+    auto *panel = view.findChild<DeviceConfigDraftWidget *>();
+    assert(panel);
+    respondToModal(10000, [panel](QMessageBox *box) {
+        panel->setConnected(false);
+        panel->setConnected(true);
+        box->button(QMessageBox::Yes)->click();
+        return true;
+    });
+    read->click();
+    assert(done() && !write->isEnabled() && smoke->value() == 409);
+    assert(status->text().contains(QStringLiteral("连接已变更")));
+    select(QMessageBox::Yes);
+    read->click();
+    assert(done() && write->isEnabled() && smoke->value() == 350);
+    auto *count = view.findChild<QSpinBox *>("configInstalledCount");
+    assert(count && count->value() == 8);
+    count->setValue(2);
+    select(QMessageBox::Yes);
+    write->click();
+    assert(done() && write->isEnabled() && full.reserved7 == DETECTOR_COUNT_TAG + 2);
+    assert(count->value() == 2 && full.mask_lo == 0);
+    count->setValue(8);
+    select(QMessageBox::Yes);
+    write->click();
+    assert(done() && full.reserved7 == DETECTOR_COUNT_TAG + 8 && count->value() == 8);
 
     // P2-7: a failed write hides the editor but must retain the dirty draft,
     // and a later conflicting read must still ask before overwriting it.

@@ -257,9 +257,8 @@ protected:
             repaintTheme();
         return handled;
     }
-    void resizeEvent(QResizeEvent *event) override {
-        QWidget::resizeEvent(event);
-        const bool rows=width()<RowThreshold;
+public:
+    void setRowLayout(bool rows) {
         if (rows!=m_rows) {
             m_rows=rows;
             for (int i=0;i<3;++i) {
@@ -274,7 +273,12 @@ protected:
                 else m_metrics->addWidget(m_columns[i],0,i*2);
             }
             setFixedHeight(rows ? RowHeight : Height);
+            reserveMetricWidths();
         }
+    }
+protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QWidget::resizeEvent(event);
         const bool narrow=event->size().width()<310;
         const int pad=narrow?10:13, gap=narrow?3:6;
         if (m_body && m_body->contentsMargins().left()!=pad) m_body->setContentsMargins(pad,11,pad,10);
@@ -354,7 +358,7 @@ private:
         for (int i=0;i<m_added;++i) {
             layout->removeWidget(cards[i]);
             // Reserve the final row geometry before the child's first resize.
-            cards[i]->setFixedHeight(rows ? Card::RowHeight : Card::Height);
+            cards[i]->setRowLayout(rows);
             if (i<m_count) layout->addWidget(cards[i],i/cols,i%cols);
             cards[i]->setVisible(i<m_count);
         }

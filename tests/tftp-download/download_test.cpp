@@ -300,6 +300,37 @@ private slots:
         QVERIFY(QDir(temp.path()).entryList(QDir::Files | QDir::Hidden).isEmpty());
     }
 
+    void pinnedUploadRetriesOnEphemeralPort()
+    {
+        QUdpSocket blocker, server;
+        QVERIFY(blocker.bind(QHostAddress::AnyIPv4, quint16(0), QAbstractSocket::DontShareAddress));
+        QVERIFY(server.bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
+        TftpClientWorker worker;
+        QSignalSpy finished(&worker, &TftpClientWorker::transferFinished);
+        QSignalSpy logs(&worker, &TftpClientWorker::logMessage);
+        worker.setServer(QHostAddress::LocalHost, server.localPort());
+        worker.setPinnedLocalPort(blocker.localPort(), 1);
+        const QByteArray image = QByteArray(512, char(0xA5)) + QByteArray("\0end", 4);
+        worker.startUploadData(image, "app.rbl");
+        QTRY_VERIFY(server.hasPendingDatagrams());
+        quint16 port = 0;
+        QCOMPARE(take(server, &port), QByteArray("\0\2app.rbl\0octet\0", 16));
+        QVERIFY(port && port != blocker.localPort());
+        for (int block = 0; block <= 2; ++block) {
+            QVERIFY(server.writeDatagram(packet(4, block), QHostAddress::LocalHost, port) > 0);
+            if (block < 2) {
+                QTRY_VERIFY(server.hasPendingDatagrams());
+                QCOMPARE(take(server), packet(3, block + 1, image.mid(512 * block, 512)));
+            }
+        }
+        QTRY_COMPARE(finished.count(), 1);
+        QVERIFY(finished.first().first().toBool());
+        bool retried = false;
+        for (const auto &entry : logs)
+            retried |= entry.first().toString().contains(QStringLiteral("回退"));
+        QVERIFY(retried);
+    }
+
     void pinnedLocalPortExhaustionFallsBackToEphemeral()
     {
         QUdpSocket blocker;

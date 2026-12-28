@@ -18,6 +18,7 @@ typedef struct {
     uint8_t tempWarn;
     uint8_t tempAlarm;
     uint32_t detector_mask;
+    uint8_t detector_count;
     uint8_t bms_mask;
 } ParasStatusSnapshot;
 

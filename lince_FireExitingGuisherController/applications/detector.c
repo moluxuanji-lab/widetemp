@@ -9,6 +9,7 @@
 #include <rtdevice.h>
 #include "qpc.h"
 #include "detector.h"
+#include "installed_detectors.h"
 #include "canbus.h"
 #include "paras.h"
 #include "config.h"
@@ -32,6 +33,7 @@ Q_DEFINE_THIS_FILE
 
 typedef char DetectorModbusCountIsRepresentable[
     (DETECTOR_DEF_NUM > 0 && DETECTOR_DEF_NUM <= MODBUS_DETECTOR_MAX) ? 1 : -1];
+static uint8_t installed_count = DETECTOR_DEF_NUM;
 static ModbusDetectorState modbus_detectors[DETECTOR_DEF_NUM];
 
 void Detector_getModbusSnapshot(ModbusDetectorSnapshot *snapshot)
@@ -39,10 +41,16 @@ void Detector_getModbusSnapshot(ModbusDetectorSnapshot *snapshot)
    ModbusDetectorState observations[DETECTOR_DEF_NUM];
    rt_base_t level = rt_hw_interrupt_disable();
    rt_tick_t now = rt_tick_get();
+   unsigned count = installed_count;
    rt_memcpy(observations, modbus_detectors, sizeof(observations));
    rt_hw_interrupt_enable(level);
 
-   modbus_detector_snapshot(observations, DETECTOR_DEF_NUM, now,
+   /* A confirmed alarm blocks masking. Keep that slot visible until reset. */
+   for (unsigned i = count; i < DETECTOR_DEF_NUM; ++i) {
+       if (!observations[i].masked)
+           count = i + 1;
+   }
+   modbus_detector_snapshot(observations, count, now,
                             rt_tick_from_millisecond(DETECTOR_OFFLINE_MS), snapshot);
 }
 
@@ -259,6 +267,9 @@ static QState Detector_active(Detector * const me, QEvt const * const e){
                for(uint8_t i = 0U; i < DETECTOR_DEF_NUM; ++i){
                    Detector_processMask(me, i);
                }
+               rt_base_t level = rt_hw_interrupt_disable();
+               installed_count = (uint8_t)installed_detectors(me->currentSetting.reserved9);
+               rt_hw_interrupt_enable(level);
            }
            
            if((evt->change_flags == CFG_CHG_ALL) ||
@@ -574,6 +585,8 @@ static void Detector_resetOne(Detector * const me, uint8_t idx){
        rt_hw_interrupt_enable(level);
    }
    
+   /* Apply any exclusion deferred by a confirmed alarm. */
+   Detector_processMask(me, idx);
    /* 强制下次发布 */
    d->lastPublishedStatus = 0xFFFFFFFFU;
    Detector_publishStatusIfChanged(me, idx);
@@ -621,7 +634,8 @@ static uint8_t Detector_shouldBeMasked(Detector * const me, uint8_t idx){
        return d->isMasked;
    }
    
-   uint8_t newMasked = (uint8_t)((me->currentSetting.detector_mask >> idx) & 1U);
+   const int newMasked = detector_excluded(me->currentSetting.reserved9,
+                                           me->currentSetting.detector_mask, idx);
    
    if(newMasked){
        /* 火警确认时保持原状态，否则允许屏蔽 */
@@ -641,6 +655,11 @@ static void Detector_processMask(Detector * const me, uint8_t idx){
    if(shouldMask != d->isMasked){
        if(shouldMask){
            LOG_W("[%d] masked", (int)(idx + 1));
+           /* Re-enabling a slot must wait for a new frame. */
+           d->lastRxTickPort1 = d->lastRxTickPort2 = 0U;
+           d->temperature = 0;
+           d->smoke = d->co = 0U;
+           d->sensorFault = 0U;
            /* 屏蔽时停止定时器并清除 pending */
            QTimeEvt_disarm(&d->tmrL1);
            QTimeEvt_disarm(&d->tmrL2);

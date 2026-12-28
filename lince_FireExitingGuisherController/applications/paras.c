@@ -660,7 +660,8 @@ static uint16_t setting_diff(const struct setting *old_cfg, const struct setting
     if (old_cfg->smokepre != new_cfg->smokepre)         flags |= CFG_CHG_SMOKE_PRE;
     if (old_cfg->tempWarn != new_cfg->tempWarn)         flags |= CFG_CHG_TEMP_WARN;
     if (old_cfg->tempAlarm != new_cfg->tempAlarm)       flags |= CFG_CHG_TEMP_ALARM;
-    if (old_cfg->detector_mask != new_cfg->detector_mask) flags |= CFG_CHG_DET_MASK;
+    if (old_cfg->detector_mask != new_cfg->detector_mask || old_cfg->reserved9 != new_cfg->reserved9)
+        flags |= CFG_CHG_DET_MASK;
     if (old_cfg->bms_mask != new_cfg->bms_mask)         flags |= CFG_CHG_BMS_MASK;
     if (old_cfg->bright != new_cfg->bright)             flags |= CFG_CHG_BRIGHT;
     
@@ -706,6 +707,7 @@ static uint16_t paras_apply_setting(struct setting *target, const struct setting
     
     if (flags & CFG_CHG_DET_MASK) {
         target->detector_mask = new_cfg->detector_mask;
+        target->reserved9 = new_cfg->reserved9;
         applied |= CFG_CHG_DET_MASK;
         LOG_I("detector_mask->0x%08X", (unsigned)new_cfg->detector_mask);
     }
@@ -1050,6 +1052,7 @@ bool paras_get_status_snapshot(ParasStatusSnapshot *out)
     out->tempWarn = paras_inst.setting.tempWarn;
     out->tempAlarm = paras_inst.setting.tempAlarm;
     out->detector_mask = paras_inst.setting.detector_mask;
+    out->detector_count = installed_detectors(paras_inst.setting.reserved9);
     out->bms_mask = paras_inst.setting.bms_mask;
     return true;
 }

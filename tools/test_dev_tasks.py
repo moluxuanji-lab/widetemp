@@ -648,6 +648,26 @@ class FirmwareArtifacts(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "dll_cfg"):
                 run_desktop("empty-ini")
             (sdk / "kerneldlls/dll_cfg.ini").write_text("[cfg]\n", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "USBCAN"):
+                run_desktop("missing-driver")
+            driver = sdk / "kerneldlls/USBCAN.dll"
+            driver.write_bytes(pe(0x14C, 0x10B))
+            with self.assertRaisesRegex(RuntimeError, "x64"):
+                run_desktop("wrong-driver")
+            driver.write_bytes(pe(0x8664, 0x20B))
+            (driver.parent / "CANDevCore.dll").write_bytes(pe(0x14C, 0x10B))
+            link = driver.parent / "external"
+            try:
+                link.symlink_to(root, target_is_directory=True)
+            except OSError:
+                # Windows without developer mode cannot create symlinks.
+                with patch.object(Path, "is_symlink", return_value=True):
+                    with self.assertRaisesRegex(RuntimeError, "SDK link"):
+                        release.validate_zlg_sdk(sdk)
+            else:
+                with self.assertRaisesRegex(RuntimeError, "SDK link"):
+                    release.validate_zlg_sdk(sdk)
+                link.unlink()
             case_work = run_desktop("complete")
             with ZipFile(case_work / release.DESKTOP) as zf:
                 names = set(zf.namelist())

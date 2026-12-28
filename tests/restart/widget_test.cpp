@@ -198,6 +198,7 @@ private slots:
         QVERIFY(server.listen(QHostAddress::LocalHost));
         QFETCH(int, availability);
         int writes = 0;
+        int telemetryReads = 0;
         int probes = 0;
         QByteArray pending;
         bool armed = availability == 1;
@@ -216,6 +217,7 @@ private slots:
                         socket->write(frame.left(2) + QByteArray::fromHex("00000003018302"));
                     else if (frame.mid(7, 5) == QByteArray::fromHex("030080002a")) {
                         // Continue the real telemetry polling sequence on this same loopback socket.
+                        ++telemetryReads;
                         QByteArray payload(DetectorTelemetry::PayloadBytes, '\0');
                         payload[1] = 1; // Version 1.
                         payload[3] = 8; // Eight offline slots.
@@ -246,12 +248,11 @@ private slots:
         auto *connectButton = page.findChild<QPushButton *>(QStringLiteral("modbusUptimeConnect"));
         auto *state = page.findChild<QLabel *>(QStringLiteral("modbusUptimeState"));
         QVERIFY(button && connectButton && state);
-        QSignalSpy snapshots(&page, &ModbusUptimeWidget::detectorSnapshotReceived);
         connectButton->click();
-        QTRY_VERIFY(snapshots.size() >= 1);
+        QTRY_VERIFY(telemetryReads >= 1);
         QTRY_VERIFY(probes >= 1);
         if (!armed) {
-            QTRY_VERIFY(snapshots.size() >= 2);
+            QTRY_VERIFY(telemetryReads >= 2);
             QVERIFY(!button->isEnabled());
             button->click();
             QCOMPARE(writes, 0);

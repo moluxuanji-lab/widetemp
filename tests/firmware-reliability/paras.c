@@ -565,7 +565,11 @@ static void check_maintenance(void)
     assert(shell_update(false, "cabinet", "2") == CONFIG_STORE_INVALID);
     assert(paras_production_config_read(&out) == CONFIG_STORE_OK);
     assert(out.brightness == 8 && out.mask_lo == 31);
+    assert(shell_update(false, "count", "0") == CONFIG_STORE_INVALID);
+    assert(shell_update(false, "count", "9") == CONFIG_STORE_INVALID);
+    assert(shell_update(false, "count", "2") == CONFIG_STORE_OK);
     assert(boot() != RT_EOK && me->setting.detector_mask == 31);
+    assert(installed_detectors(me->setting.reserved9) == 2);
     me->super.prio = 1;
     assert(shell_update(true, NULL, NULL) == CONFIG_STORE_OK);
     assert(posts == PFLAG_RESET_ALL && me->setting.bright == 7);

@@ -48,6 +48,7 @@ static void paras_cmd_status(void)
                (unsigned)snap.smokepre,
                (unsigned)snap.tempWarn,
                (unsigned)snap.tempAlarm);
+    rt_kprintf("Count:%u ", (unsigned)snap.detector_count);
     rt_kprintf("Det:0x%08X Bms:0x%08X\n",
                (unsigned)snap.detector_mask,
                (unsigned)snap.bms_mask);
@@ -89,6 +90,8 @@ static bool edit_setting(ConfigStore *cfg, const char *key, const char *text)
     if (!rt_strcmp(key, "smoke"))        cfg->smoke = value;
     else if (!rt_strcmp(key, "warn"))    cfg->warn = value;
     else if (!rt_strcmp(key, "alarm"))   cfg->alarm = value;
+    else if (!rt_strcmp(key, "count") && value >= 1 && value <= DETECTOR_DEF_NUM)
+        cfg->reserved7 = DETECTOR_COUNT_TAG + value;
     else if (!rt_strcmp(key, "dmask"))   cfg->mask_lo = value;
     else if (!rt_strcmp(key, "bmask"))   cfg->bms_mask = value;
     else if (!rt_strcmp(key, "bright"))  cfg->brightness = value;
@@ -127,7 +130,7 @@ static void paras(int argc, char **argv)
     } else if (!rt_strcmp(cmd, "help") || !rt_strcmp(cmd, "?") ||
                !rt_strcmp(cmd, "set") || reset) {
         rt_kprintf("paras                 - status\n");
-        rt_kprintf("paras set <key> <val> - smoke warn alarm dmask bmask bright\n");
+        rt_kprintf("paras set <key> <val> - smoke warn alarm count dmask bmask bright\n");
         rt_kprintf("paras reset           - factory defaults, reset record and running history\n");
     } else {
         rt_kprintf("Unknown: %s (paras help)\n", cmd);

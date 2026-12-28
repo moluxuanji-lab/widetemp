@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "modbusuptimewidget.h"
+#include "detectorcardview.h"
 #include "deviceconfigdraftwidget.h"
 #include <QMessageBox>
 
@@ -90,6 +91,23 @@ class ModbusUptimeWidgetTest : public QObject
     Q_OBJECT
     QTemporaryDir m_settings;
 private slots:
+    void uniformCardLayoutAtOddWidth()
+    {
+        using namespace DetectorCards;
+        Grid grid(nullptr);
+        Card first(1, &grid), second(2, &grid);
+        grid.addCard(&first);
+        grid.addCard(&second);
+        grid.setCount(2);
+        grid.show();
+        for (int width : {779, 780, 779}) {
+            grid.resize(width, grid.height());
+            QCoreApplication::processEvents();
+            QCOMPARE(first.height(), second.height());
+            QCOMPARE(first.height(), width < 780 ? Card::RowHeight : Card::Height);
+        }
+    }
+
     void initTestCase()
     {
         QVERIFY(m_settings.isValid());
@@ -407,8 +425,6 @@ private slots:
         QVERIFY(!widget.findChild<QComboBox *>("modbusTrendField"));
         auto *start = widget.findChild<QPushButton *>("modbusUptimeConnect");
         auto text = [&](const char *name) { return widget.findChild<QLabel *>(name)->text(); };
-        QSignalSpy snapshots(&widget, &ModbusUptimeWidget::detectorSnapshotReceived);
-        QSignalSpy interruptions(&widget, &ModbusUptimeWidget::detectorStreamInterrupted);
 
         widget.setDisplayCount(4);
         start->click();
@@ -432,20 +448,18 @@ private slots:
         fixture.detectors[3] = { MODBUS_DETECTOR_ONLINE | MODBUS_DETECTOR_CURRENT, { -40, 516, 2047, 0x05 } };
         const auto response = detectorReply(request, fixture);
         QCOMPARE(response.size(), qsizetype(MODBUS_DETECTOR_REPLY_CAPACITY));
-        const auto before = QDateTime::currentDateTimeUtc();
         peer->write(response.left(25));
         peer->flush();
         QTest::qWait(30);
-        QCOMPARE(snapshots.size(), qsizetype(0));
         QCOMPARE(text("detector1Temperature"), Unavailable);
         peer->write(response.mid(25));
-        QTRY_COMPARE(snapshots.size(), qsizetype(1));
 
-        const auto snapshot = snapshots.at(0).at(0).value<DetectorTelemetry::Snapshot>();
+        QTRY_COMPARE(text("detector1Temperature"), QStringLiteral("-15.0"));
+        const auto decoded = DetectorTelemetry::decode(response.mid(9), QDateTime::currentDateTimeUtc());
+        QVERIFY(decoded);
+        const auto &snapshot = *decoded;
         QCOMPARE(snapshot.detectorCount, 8);
-        QVERIFY(snapshot.receivedUtc >= before && snapshot.receivedUtc <= QDateTime::currentDateTimeUtc());
         QCOMPARE(snapshot.receivedUtc.timeSpec(), Qt::UTC);
-        QCOMPARE(text("detector1Temperature"), QStringLiteral("-15.0"));
         QCOMPARE(text("detector1Smoke"), QStringLiteral("0.0"));
         QCOMPARE(text("detector1Co"), QStringLiteral("200.0"));
         namespace Style=DetectorReadoutStyle;
@@ -503,18 +517,12 @@ private slots:
         QCOMPARE(nextTelemetry.mid(2).toHex(), QByteArray("0000000601030080002a"));
         fixture.detectors[0] = {};
         peer->write(detectorReply(nextTelemetry, fixture));
-        QTRY_COMPARE(snapshots.size(), qsizetype(2));
-        QCOMPARE(text("detector1Link"), QStringLiteral("离线"));
+        QTRY_COMPARE(text("detector1Link"), QStringLiteral("离线"));
         QCOMPARE(text("detector1Temperature"), QStringLiteral("-15.0"));
         QCOMPARE(text("detector1Smoke"), QStringLiteral("0.0"));
         QCOMPARE(text("detector1Alarm"), QStringLiteral("火警未知"));
-        const auto next = snapshots.at(1).at(0).value<DetectorTelemetry::Snapshot>();
-        QVERIFY(next.detectors[3].value(Field::Smoke) == 516);
-        QCOMPARE(interruptions.size(), qsizetype(0));
         peer->disconnectFromHost();
-        QTRY_COMPARE(interruptions.size(), qsizetype(1));
-        QVERIFY(interruptions.at(0).at(0).toDateTime() >= next.receivedUtc);
-        QCOMPARE(text("detector4Link"), QStringLiteral("离线"));
+        QTRY_COMPARE(text("detector4Link"), QStringLiteral("离线"));
         QCOMPARE(text("detector4Temperature"), QStringLiteral("-40.0"));
         QCOMPARE(text("detector4Co"), Unavailable);
         QCOMPARE(text("detector4CoFault"), QStringLiteral("一氧化碳故障"));

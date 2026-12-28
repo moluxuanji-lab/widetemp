@@ -41,6 +41,21 @@ static void test_codec(void)
     assert(config.reserved0 == 'B' && config.smoke == 520 && config.warn == 80 && config.alarm == 120);
     assert(config.mask_hi == 0 && config.mask_lo == 0x80 && config.bms_mask == 1);
     assert(config.reserved7 == 3 && config.brightness == 100);
+    for (unsigned count = 1; count <= 8; ++count) {
+        f[28] = DETECTOR_COUNT_TAG + count;
+        assert(config_store_decode_fc16(f, sizeof(f), &config));
+        assert(installed_detectors(config.reserved7) == count);
+        for (unsigned i = 0; i < 8; ++i)
+            assert(detector_excluded(config.reserved7, 0, i) == (i >= count));
+        assert(detector_excluded(config.reserved7, 1, 0));
+    }
+    f[28] = DETECTOR_COUNT_TAG;
+    assert(!config_store_decode_fc16(f, sizeof(f), &config));
+    f[28] = DETECTOR_COUNT_TAG + 9;
+    assert(!config_store_decode_fc16(f, sizeof(f), &config));
+    f[28] = 3;
+    assert(config_store_decode_fc16(f, sizeof(f), &config));
+    assert(installed_detectors(config.reserved7) == 8);
     /* Invalid write does not change or truncate the candidate in memory. */
     assert(!config_store_decode_fc16(f, sizeof(f) - 1, &config));
     f[11] = 8;

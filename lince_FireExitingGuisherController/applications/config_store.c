@@ -54,7 +54,8 @@ bool config_store_valid(const ConfigStore *c)
         c->smoke >= 1 && c->smoke <= 520 &&
         c->warn >= 1 && c->warn <= 200 && c->alarm > c->warn && c->alarm <= 200 &&
         c->mask_hi == 0 && c->mask_lo <= UINT8_MAX && c->bms_mask <= 1 &&
-        c->reserved7 >= 1 && c->reserved7 <= 3 && c->brightness <= 100;
+        ((c->reserved7 >= 1 && c->reserved7 <= 3) || detector_count_tagged(c->reserved7)) &&
+        c->brightness <= 100;
 }
 
 bool config_store_decode_fc16(const uint8_t *frame, size_t length, ConfigStore *config)

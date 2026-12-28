@@ -26,7 +26,7 @@ bool validFull(const FullConfig &v)
 {
     return (v[0] == 'A' || v[0] == 'B') && v[1] >= 1 && v[1] <= 520 &&
         v[2] >= 1 && v[3] > v[2] && v[3] <= 200 && v[4] == 0 && v[5] <= 255 &&
-        v[6] <= 1 && v[7] >= 1 && v[7] <= 3 && v[8] <= 100;
+        v[6] <= 1 && ((v[7] >= 1 && v[7] <= 3) || detector_count_tagged(v[7])) && v[8] <= 100;
 }
 
 bool loadFull(const QString &path, FullConfig &values, QString &error)
@@ -50,7 +50,7 @@ bool loadFull(const QString &path, FullConfig &values, QString &error)
     const bool legacy = version == 1 && obj.size() == 10 &&
         obj.contains(QStringLiteral("businessEthernetPosition")) && obj.contains(QStringLiteral("cabinet"));
     if (obj.value(QStringLiteral("schema")).toString() != FullSchema ||
-        (!legacy && !(version == 2 && obj.size() == 8))) {
+        (!legacy && !(version == 2 && obj.size() == 8) && !(version == 3 && obj.size() == 9))) {
         error = tr("不支持此整组配置文件格式或版本。");
         return false;
     }
@@ -63,6 +63,14 @@ bool loadFull(const QString &path, FullConfig &values, QString &error)
             return false;
         }
         parsed[indices[i]] = static_cast<quint16>(value);
+    }
+    if (version == 3) {
+        const int count = obj.value(QStringLiteral("detectorCount")).toInt(-1);
+        if (count < 1 || count > DETECTOR_CAPACITY) {
+            error = tr("安装探测器数量必须为 1 至 8 的整数。");
+            return false;
+        }
+        parsed[7] = DETECTOR_COUNT_TAG + count;
     }
     if (!validFull(parsed)) {
         error = tr("整组配置含越界的参数。");
@@ -82,6 +90,10 @@ bool saveFull(const QString &path, const FullConfig &values, QString &error)
     QJsonObject obj{{QStringLiteral("schema"), FullSchema}, {QStringLiteral("version"), 2}};
     for (size_t i = 0; i < indices.size(); ++i)
         obj.insert(FullKeys[i], static_cast<int>(values[indices[i]]));
+    if (detector_count_tagged(values[7])) {
+        obj.insert(QStringLiteral("version"), 3);
+        obj.insert(QStringLiteral("detectorCount"), int(installed_detectors(values[7])));
+    }
     const auto data = QJsonDocument(obj).toJson(QJsonDocument::Indented);
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {

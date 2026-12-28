@@ -25,6 +25,7 @@ add_executable(mainwindow_settings_test mainwindow_settings_test.cpp
     "${APP}/deviceconfigdraft.cpp" "${APP}/deviceconfigdraft.h"
     "${APP}/deviceconfigdraftwidget.cpp" "${APP}/deviceconfigdraftwidget.h"
     "${APP}/modbusuptimewidget.cpp" "${APP}/modbusuptimewidget.h"
+    "${APP}/modbusmaintenanceclient.cpp" "${APP}/modbusmaintenanceclient.h"
     "${APP}/detectortelemetry.cpp" "${APP}/detectortelemetry.h"
     "${APP}/detectorpanel.cpp" "${APP}/detectorpanel.h"
     "${APP}/devicerestartbutton.cpp" "${APP}/devicerestartbutton.h"

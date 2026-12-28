@@ -9,6 +9,7 @@ set(APP "${CMAKE_CURRENT_SOURCE_DIR}/../../widetemp-desktop")
 add_executable(maintenance_ui_test maintenance_ui_test.cpp
     "${APP}/deviceconfigdraft.cpp" "${APP}/deviceconfigdraftwidget.cpp"
     "${APP}/modbusuptimewidget.cpp" "${APP}/modbusuptimewidget.h"
+    "${APP}/modbusmaintenanceclient.cpp" "${APP}/modbusmaintenanceclient.h"
     "${APP}/devicerestartbutton.cpp" "${APP}/devicerestartbutton.h"
     "${APP}/devicefactoryrestorebutton.cpp" "${APP}/devicefactoryrestorebutton.h"
     "${APP}/detectorpanel.cpp" "${APP}/detectorpanel.h"
