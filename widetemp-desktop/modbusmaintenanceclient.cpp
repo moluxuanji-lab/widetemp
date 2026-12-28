@@ -216,6 +216,7 @@ void ModbusMaintenanceClient::finishConfig(bool synchronized)
     if (started) setConnectionStatus(m_beforeConfig);
     refreshMaintenanceTarget();
     m_pollTimer.start();
+    emit configurationFinished();
 }
 
 void ModbusMaintenanceClient::cancelConfig()

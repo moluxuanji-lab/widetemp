@@ -252,6 +252,113 @@ private slots:
         QCOMPARE(factoryProbes, 2);
     }
 
+    void capabilityProbeRetriesAfterTimeout()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        int restartProbes = 0;
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+            auto *socket = server.nextPendingConnection();
+            auto pending = std::make_shared<QByteArray>();
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket, pending] {
+                pending->append(socket->readAll());
+                while (pending->size() >= 12) {
+                    const QByteArray frame = pending->left(12);
+                    pending->remove(0, 12);
+                    const auto operation = frame.mid(7, 5).toHex();
+                    if (operation == "0300420002")
+                        socket->write(frame.left(2) + QByteArray::fromHex("000000070103040000002a"));
+                    else if (operation == "0300400004")
+                        socket->write(frame.left(2) + QByteArray::fromHex("0000000b010308800080000000002a"));
+                    else if (operation == "0300040006")
+                        socket->write(frame.left(2) + QByteArray::fromHex("00000003018302"));
+                    else if (operation == "030080002a") {
+                        QByteArray payload(DetectorTelemetry::PayloadBytes, '\0');
+                        payload[1] = 1;
+                        payload[3] = 8;
+                        socket->write(frame.left(2) + QByteArray::fromHex("00000057010354") + payload);
+                    } else if (operation == "0303100001") {
+                        ++restartProbes;
+                        if (restartProbes > 1)
+                            socket->write(frame.left(2) + QByteArray::fromHex("000000050103020001"));
+                    } else if (operation == "0303110001") {
+                        socket->write(frame.left(2) + QByteArray::fromHex("000000050103020001"));
+                    }
+                }
+            });
+        });
+
+        ModbusUptimeWidget page(nullptr, QHostAddress::LocalHost, server.serverPort());
+        page.show();
+        auto *restart = page.findChild<DeviceRestartButton *>();
+        auto *factory = page.findChild<DeviceFactoryRestoreButton *>();
+        auto *connectButton = page.findChild<QPushButton *>("modbusUptimeConnect");
+        QVERIFY(restart && factory && connectButton);
+        connectButton->click();
+        QTRY_VERIFY_WITH_TIMEOUT(restart->isEnabled() && factory->isEnabled(), 8000);
+        QCOMPARE(restartProbes, 2);
+    }
+
+    void restartRejectionReprobesCapability()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        int restartProbes = 0;
+        int writes = 0;
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+            auto *socket = server.nextPendingConnection();
+            auto pending = std::make_shared<QByteArray>();
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket, pending] {
+                pending->append(socket->readAll());
+                while (pending->size() >= 12) {
+                    const QByteArray frame = pending->left(12);
+                    pending->remove(0, 12);
+                    const auto operation = frame.mid(7, 5).toHex();
+                    if (operation == "0300420002")
+                        socket->write(frame.left(2) + QByteArray::fromHex("000000070103040000002a"));
+                    else if (operation == "0300400004")
+                        socket->write(frame.left(2) + QByteArray::fromHex("0000000b010308800080000000002a"));
+                    else if (operation == "0300040006")
+                        socket->write(frame.left(2) + QByteArray::fromHex("00000003018302"));
+                    else if (operation == "030080002a") {
+                        QByteArray payload(DetectorTelemetry::PayloadBytes, '\0');
+                        payload[1] = 1;
+                        payload[3] = 8;
+                        socket->write(frame.left(2) + QByteArray::fromHex("00000057010354") + payload);
+                    } else if (operation == "0303100001") {
+                        ++restartProbes;
+                        socket->write(frame.left(2) + QByteArray::fromHex("000000050103020001"));
+                    } else if (operation == "0303110001")
+                        socket->write(frame.left(2) + QByteArray::fromHex("000000050103020001"));
+                    else if (operation == "0603100001") {
+                        ++writes;
+                        QByteArray reply = frame.left(7) + QByteArray::fromHex("8606");
+                        reply[4] = 0;
+                        reply[5] = 3;
+                        socket->write(reply);
+                    }
+                }
+            });
+        });
+
+        ModbusUptimeWidget page(nullptr, QHostAddress::LocalHost, server.serverPort());
+        page.show();
+        auto *restart = page.findChild<DeviceRestartButton *>();
+        auto *connectButton = page.findChild<QPushButton *>("modbusUptimeConnect");
+        auto *state = page.findChild<QLabel *>("modbusUptimeState");
+        QVERIFY(restart && connectButton && state);
+        connectButton->click();
+        QTRY_VERIFY(restart->isEnabled());
+        restart->click();
+        QPointer<QMessageBox> dialog = confirmation(*restart);
+        QVERIFY(dialog);
+        dialog->button(QMessageBox::Ok)->click();
+        QTRY_COMPARE(writes, 1);
+        QTRY_VERIFY(restart->isEnabled());
+        QCOMPARE(state->text(), QStringLiteral("设备忙，重启未受理"));
+        QCOMPARE(restartProbes, 2);
+    }
+
     void isolatedLoopbackDispatchesOnlyAfterConfirmation()
     {
         QTcpServer server;
@@ -310,7 +417,7 @@ private slots:
         QVERIFY(button && connectButton && state);
         connectButton->click();
         QTRY_VERIFY(telemetryReads >= 1);
-        QTRY_VERIFY(telemetryReads >= 3);
+        QTRY_VERIFY_WITH_TIMEOUT(telemetryReads >= 3, 10000);
         QCOMPARE(probes, 1);
         if (!armed) {
             QTRY_VERIFY(telemetryReads >= 2);

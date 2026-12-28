@@ -459,6 +459,13 @@ static inline void BMS_parseTemp(BMS * const me, const uint8_t * const data) {
     const uint8_t temp_raw    = data[3];
     
     if (temp_raw > 240U) {
+        /* 校验正确但温度字段无效：通信仍存活，陈旧样本立即失效。 */
+        me->temperature = 0;
+        me->pendingL1 = 0U;
+        me->pendingL2 = 0U;
+        QTimeEvt_disarm(&me->tmrL1);
+        QTimeEvt_disarm(&me->tmrL2);
+        LOG_W("invalid BMS temperature raw=%u", (unsigned)temp_raw);
         return;
     }
     
@@ -487,6 +494,11 @@ static inline void BMS_parseTime(BMS * const me, const uint8_t * const data) {
     uint8_t  hour   = data[4];
     uint8_t  minute = data[5];
     uint8_t  second = data[6];
+    if (year < 1970U || year > 9999U || month < 1U || month > 12U ||
+        day < 1U || day > 31U || hour > 23U || minute > 59U || second > 59U) {
+        LOG_W("invalid BMS time fields");
+        return;
+    }
     
     struct tm tm_val = {0};
     tm_val.tm_year = (int)year - 1900;
@@ -497,7 +509,15 @@ static inline void BMS_parseTime(BMS * const me, const uint8_t * const data) {
     tm_val.tm_sec  = (int)second;
     tm_val.tm_isdst = -1;
     
-    me->unixTime = (uint32_t)mktime(&tm_val);
+    const time_t raw_time = mktime(&tm_val);
+    if (raw_time == (time_t)-1 || (uint64_t)raw_time > UINT32_MAX ||
+        tm_val.tm_year != (int)year - 1900 || tm_val.tm_mon != (int)month - 1 ||
+        tm_val.tm_mday != (int)day || tm_val.tm_hour != (int)hour ||
+        tm_val.tm_min != (int)minute || tm_val.tm_sec != (int)second) {
+        LOG_W("invalid or unrepresentable BMS time");
+        return;
+    }
+    me->unixTime = (uint32_t)raw_time;
     
     LOG_D("TIME %04u-%02u-%02u %02u:%02u:%02u -> unix=%u",
           (unsigned)year, (unsigned)month, (unsigned)day,

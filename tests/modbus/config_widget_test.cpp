@@ -32,23 +32,6 @@ extern "C" {
 #include <cassert>
 
 namespace {
-// finishConfig restores the connection label synchronously after readback.
-class ChangeTargetOnReadback : public QObject {
-public:
-    DeviceConfigDraftWidget *panel;
-    bool changed = false;
-    bool eventFilter(QObject *object, QEvent *event) override {
-        auto *label = qobject_cast<QLabel *>(object);
-        if (!changed && label && event->type() == QEvent::ToolTipChange &&
-            label->text() == QStringLiteral("在线")) {
-            changed = true;
-            panel->setConnected(false);
-            panel->setConnected(true);
-        }
-        return false;
-    }
-};
-
 ConfigStore full = config_store_default;
 int fullWrites = 0;
 ConfigStoreResult fullReadResult = CONFIG_STORE_OK;
@@ -446,20 +429,30 @@ int main(int argc, char **argv)
         box->button(QMessageBox::Yes)->click();
         return true;
     });
-    ChangeTargetOnReadback targetChange;
-    targetChange.panel = panel;
-    auto *connectionLabel = view.findChild<QLabel *>("modbusUptimeState");
-    assert(connectionLabel);
-    connectionLabel->installEventFilter(&targetChange);
+    bool targetChanged = false;
+    const auto targetChange = QObject::connect(
+        &view, &ModbusUptimeWidget::configurationFinished, &view, [&] {
+            if (targetChanged)
+                return;
+            targetChanged = true;
+            panel->setConnected(false);
+            panel->setConnected(true);
+        });
     write->click();
-    assert(done() && targetChange.changed && !write->isEnabled());
+    assert(done() && targetChanged && !write->isEnabled());
     assert(full.reserved7 == DETECTOR_COUNT_TAG + 8);
     assert(status->text().contains(QStringLiteral("原目标已写入并读回确认")));
-    connectionLabel->removeEventFilter(&targetChange);
+    QObject::disconnect(targetChange);
     read->click();
     assert(done() && write->isEnabled());
     count->setValue(2);
-    select(QMessageBox::Yes);
+    respondToModal(10000, [](QMessageBox *box) {
+        assert(box->text().contains(QStringLiteral("安装探测器数量：8 → 2")));
+        assert(box->text().contains(QStringLiteral("范围外未安装探测器")));
+        assert(box->text().contains(QStringLiteral("这些地址将停止监测")));
+        box->button(QMessageBox::Yes)->click();
+        return true;
+    });
     write->click();
     assert(done() && write->isEnabled() && full.reserved7 == DETECTOR_COUNT_TAG + 2);
     assert(count->value() == 2 && full.mask_lo == 0);

@@ -28,6 +28,7 @@ signals:
     void sessionStarted(const QString &address);
     void statusChanged(const QString &status, const QString &detail);
     void configurationReady(bool ready);
+    void configurationFinished();
     void restartAvailable(bool available);
     void factoryRestoreAvailable(bool available);
     void restartFinished(quint64 id);

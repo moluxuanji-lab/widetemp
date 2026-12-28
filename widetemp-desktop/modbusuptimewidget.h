@@ -28,6 +28,7 @@ public:
 
 signals:
     void alarmThresholdsChanged(int warning, int alarm);
+    void configurationFinished();
 
 private:
     void bindClient();

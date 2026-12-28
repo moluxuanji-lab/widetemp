@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "tftpclientwidget.h"
+#include "tftplogfilepolicy.h"
 #include "maintenanceendpoint.h"
 #include "../network_settings/readonly_ini_fixture.h"
 #include <QDialog>
@@ -100,6 +101,34 @@ void refreshLe32(QByteArray &bytes, int offset, quint32 value)
 class TransferWidgetTest : public QObject {
     Q_OBJECT
 private slots:
+    void logFilePolicyRejectsUnsafeNamesAndPaths()
+    {
+        for (const auto &name : {QStringLiteral("data.log"), QStringLiteral("A-1_2.TXT"),
+                                 QStringLiteral("widetemp-20261228.log")})
+            QVERIFY2(TftpLogFilePolicy::isSafeName(name), qPrintable(name));
+        for (const auto &name : {QString(), QStringLiteral(" data.log"),
+                                 QStringLiteral("data.log "), QStringLiteral("../data.log"),
+                                 QStringLiteral("a/b.log"), QStringLiteral("a\\b.log"),
+                                 QStringLiteral("a..b.log"), QStringLiteral("a:b.log"),
+                                 QStringLiteral("a\nb.log"), QStringLiteral(".log"),
+                                 QStringLiteral("data.csv"), QStringLiteral("data.1.log"),
+                                 QStringLiteral("CON.log"), QStringLiteral("nul.TXT"),
+                                 QStringLiteral("COM1.log"), QStringLiteral("LPT9.txt")})
+            QVERIFY2(!TftpLogFilePolicy::isSafeName(name), qPrintable(name));
+
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QString expected = QDir::cleanPath(temp.filePath("data.log"));
+        QCOMPARE(TftpLogFilePolicy::directChildPath(temp.path(), QStringLiteral("data.log")), expected);
+        QFile safe(expected);
+        QVERIFY(safe.open(QIODevice::WriteOnly));
+        safe.close();
+        QCOMPARE(TftpLogFilePolicy::directChildPath(temp.path(), QStringLiteral("data.log")), expected);
+        QVERIFY(QDir(temp.path()).mkdir(QStringLiteral("folder.log")));
+        QVERIFY(TftpLogFilePolicy::directChildPath(temp.path(), QStringLiteral("folder.log")).isEmpty());
+        QVERIFY(TftpLogFilePolicy::directChildPath(temp.filePath("missing"), QStringLiteral("data.log")).isEmpty());
+    }
+
     void invalidTransferDirectories()
     {
         QTemporaryDir temp;
@@ -871,7 +900,7 @@ private slots:
         QVERIFY(!QFile::exists(logs.filePath("widetemp-desktop.log.4")));
     }
 
-    void logSelectionUsesPlainTextForAngleBrackets()
+    void logSelectionRejectsMarkupLikeNames()
     {
         QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
         QTemporaryDir temp;
@@ -910,7 +939,8 @@ private slots:
         QVERIFY(server.writeDatagram(reply, QHostAddress::LocalHost, port) > 0);
         QTRY_VERIFY(server.hasPendingDatagrams());
         QCOMPARE(take(server), QByteArray::fromHex("00040001"));
-        QTRY_VERIFY(result->text().contains(QStringLiteral("索引读取完成")));
+        QTRY_VERIFY(result->text().contains(QStringLiteral("没有任何合法日志文件名")));
+        QVERIFY(log->toPlainText().contains(QStringLiteral("文件名不合法（跳过）")));
         QVERIFY(log->toPlainText().contains(QStringLiteral("<b>evil.log")));
         QVERIFY(QFile(temp.filePath("logs/widetemp-desktop.log")).exists());
     }

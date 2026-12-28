@@ -287,6 +287,7 @@ void ModbusUptimeWidget::bindClient()
     connect(m_restartButton, &DeviceRestartButton::restartRequested, &m_client, &Client::requestRestart);
     connect(m_factoryRestoreButton, &DeviceFactoryRestoreButton::factoryRestoreRequested,
             &m_client, &Client::requestFactoryRestore);
+    connect(&m_client, &Client::configurationFinished, this, &ModbusUptimeWidget::configurationFinished);
     connect(&m_client, &Client::configurationReady, m_configPanel, &DeviceConfigDraftWidget::setConnected);
     connect(&m_client, &Client::resetDetectorCache, m_detectorPanel, &DetectorPanel::resetReadoutCache);
     connect(&m_client, &Client::detectorsUpdated, m_detectorPanel, &DetectorPanel::present);

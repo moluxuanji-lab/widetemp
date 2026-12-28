@@ -1,5 +1,6 @@
 """Check the versioned IDE contract without a compiler or hardware."""
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
@@ -7,6 +8,7 @@ import runpy
 import struct
 from tempfile import TemporaryDirectory
 import unittest
+from contextlib import redirect_stderr
 from subprocess import CompletedProcess
 from zipfile import ZipFile
 from unittest.mock import patch
@@ -347,6 +349,7 @@ class FirmwareArtifacts(unittest.TestCase):
                     (out / f"{target}.{suffix}").write_bytes(out.name.encode())
 
             with patch.object(release, "ROOT", root), patch.object(release.dev, "prepare_curl"), \
+                    patch.dict(release.os.environ, {"WIDETEMP_ALLOW_MISSING_ZLGCAN": "1"}), \
                     patch.object(release.dev, "find_tools", return_value=tools), \
                     patch.object(release, "run", side_effect=build), \
                     patch.object(release, "collect", side_effect=collect), \
@@ -393,6 +396,7 @@ class FirmwareArtifacts(unittest.TestCase):
             for mode in ("missing", "empty"):
                 with self.subTest(omit=omit, mode=mode), TemporaryDirectory() as tmp, \
                         patch.object(release, "ROOT", Path(tmp)), \
+                        patch.dict(release.os.environ, {"WIDETEMP_ALLOW_MISSING_ZLGCAN": "1"}), \
                         patch.object(release.dev, "prepare_curl"):
                     work = Path(tmp)
                     for name in ("README.md", "LICENSE", "qt/Widetemp.exe",
@@ -423,6 +427,7 @@ class FirmwareArtifacts(unittest.TestCase):
             for mode in ("missing", "empty"):
                 with self.subTest(omit=omit, mode=mode), TemporaryDirectory() as tmp, \
                         patch.object(release, "ROOT", Path(tmp)), \
+                        patch.dict(release.os.environ, {"WIDETEMP_ALLOW_MISSING_ZLGCAN": "1"}), \
                         patch.object(release.dev, "prepare_curl"):
                     work = Path(tmp)
                     for name in ("README.md", "LICENSE", "qt/Widetemp.exe",
@@ -598,9 +603,16 @@ class FirmwareArtifacts(unittest.TestCase):
             )
             tools = {"mingw": str(root / "mingw"), "cmake": "cmake", "qt": str(root / "qt")}
 
-            def run_desktop(case_name):
+            def run_desktop(case_name, sdk_root=str(sdk), allow_missing=None):
                 case_work = work / case_name
                 case_work.mkdir()
+                environment = dict(release.os.environ)
+                environment.pop("ZLGCAN_SDK_ROOT", None)
+                environment.pop("WIDETEMP_ALLOW_MISSING_ZLGCAN", None)
+                if sdk_root is not None:
+                    environment["ZLGCAN_SDK_ROOT"] = sdk_root
+                if allow_missing is not None:
+                    environment["WIDETEMP_ALLOW_MISSING_ZLGCAN"] = allow_missing
                 with patch.object(release, "ROOT", root), \
                      patch.object(release.dev, "prepare_curl"), \
                      patch.object(release, "run", side_effect=lambda *a, **k: (
@@ -613,9 +625,19 @@ class FirmwareArtifacts(unittest.TestCase):
                              for rel in deps
                          ] if "windeployqt.exe" in str(a[0]) else None
                      )), \
-                     patch.dict(release.os.environ, {"ZLGCAN_SDK_ROOT": str(sdk)}):
+                     patch.dict(release.os.environ, environment, clear=True):
                     release.desktop(case_work, tools, {})
                 return case_work
+
+            with self.assertRaisesRegex(RuntimeError, "ZLGCAN_SDK_ROOT"):
+                run_desktop("missing-env", sdk_root=None)
+            with redirect_stderr(io.StringIO()) as warning:
+                no_can = run_desktop("explicit-no-can", sdk_root=None, allow_missing="1")
+            self.assertIn("CAN-less", warning.getvalue())
+            with ZipFile(no_can / release.DESKTOP) as zf:
+                names = set(zf.namelist())
+                self.assertNotIn("zlgcan.dll", names)
+                self.assertNotIn("kerneldlls/dll_cfg.ini", names)
 
             # Missing both files -> fails on zlgcan.dll first.
             with self.assertRaisesRegex(RuntimeError, "zlgcan\\.dll"):

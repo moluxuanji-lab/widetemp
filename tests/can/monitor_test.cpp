@@ -80,6 +80,7 @@ private slots:
     void confirmedOfflinePreservesFaults();
     void sysAlarmConfirmedAndPrecedence();
     void usbLifecycle();
+    void dualChannelPartialFailureRollsBack();
     void routeSwitchStopsMonitoringWithoutError();
     void userStopAndCloseStopMonitoringWithoutError();
     void canTimeoutAppliesImmediately();
@@ -609,6 +610,31 @@ void CanMonitorTest::usbLifecycle()
     bus->close();
     QTRY_VERIFY(!bus->busy());
     QVERIFY(!bus->ready());
+}
+
+void CanMonitorTest::dualChannelPartialFailureRollsBack()
+{
+    auto driver = std::make_unique<FakeDriver>();
+    auto *fake = driver.get();
+    MainController controller(nullptr, std::move(driver));
+    auto *bus = controller.bus;
+    fake->failChannelIndex = 1;
+    bus->openDevice(0);
+    QTRY_VERIFY(bus->deviceOpen());
+    bus->startAll({0, 250, false});
+    QTRY_VERIFY(!bus->busy());
+    QCOMPARE(bus->runningMask(), 0);
+    QVERIFY(bus->lastError().contains(QStringLiteral("CAN1")));
+    QVERIFY(fake->closeMask.load() & 1);
+    QVERIFY(fake->closeMask.load() & 2);
+
+    fake->failChannelIndex = -1;
+    fake->closeMask = 0;
+    bus->startAll({0, 250, false});
+    QTRY_VERIFY(!bus->busy());
+    QCOMPARE(bus->runningMask(), 3);
+    QVERIFY(bus->lastError().isEmpty());
+    QVERIFY(bus->ready());
 }
 
 void CanMonitorTest::routeSwitchStopsMonitoringWithoutError()

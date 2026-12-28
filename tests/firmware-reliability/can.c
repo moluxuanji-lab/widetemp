@@ -20,6 +20,16 @@ static ModbusDetectorState modbus_detectors[DETECTOR_DEF_NUM];
 static rt_tick_t now;
 static unsigned publications;
 static rt_tick_t rt_tick_get(void) { return now; }
+static unsigned bmsUploads;
+static uint8_t bmsUpload[8];
+#define QACTIVE_POST(ao, event, margin) do { \
+    const CanTxEvt *tx = (const CanTxEvt *)(event); \
+    memcpy(bmsUpload, tx->msg.data, sizeof(bmsUpload)); \
+    ++bmsUploads; \
+} while (0)
+#define rt_tick_from_millisecond(ms) (ms)
+#define rt_memcpy memcpy
+#define DETECTOR_OFFLINE_MS (DETECTOR_REQ_INTERVAL_MS * DETECTOR_DEF_NUM * 3U)
 #define QACTIVE_PUBLISH(...) (++publications)
 #define QTimeEvt_disarm(...) ((void)0)
 #define Detector_evaluateFireCondition(...) ((void)0)
@@ -254,10 +264,134 @@ static void check_unmasked_zero_sample(void)
     assert(publications == 1U);
 }
 
+static void check_bms_frame_validation(void)
+{
+    BMS b = {0};
+    now = 1000U;
+    CanRxEvt e = {.port = CAN_PORT_2, .msg = {
+        .id = BMS_CAN_ID_TEMP, .ide = RT_CAN_EXTID, .len = 8U,
+        .data = {0, 1, 2, 240, 0, 0, 0, 0}}};
+    e.msg.data[7] = bms_codec_checksum(e.msg.data, 7U);
+    BMS_processRx(&b, &e);
+    assert(b.temperature == 200 && b.lastRxTick == now);
+
+    /* Invalid temperature is a live frame: discard stale temperature and
+     * pending confirmation, but preserve confirmed/latched alarm levels. */
+    b.alarmLevel = ALARM_L1;
+    b.pendingL1 = 1U;
+    b.txFireLevel = ALARM_L2;
+    now = 2000U;
+    e.msg.data[3] = 241U;
+    e.msg.data[7] = bms_codec_checksum(e.msg.data, 7U);
+    publications = 0U;
+    BMS_processRx(&b, &e);
+    assert(b.lastRxTick == now && !b.temperature);
+    assert(!b.pendingL1 && !b.pendingL2);
+    assert(b.alarmLevel == ALARM_L1 && b.txFireLevel == ALARM_L2);
+    assert(publications == 0U);
+
+    e.msg.id = BMS_CAN_ID_TIME;
+    memcpy(e.msg.data, (uint8_t[]){7, 234, 12, 1, 12, 0, 0, 0}, 8U);
+    e.msg.data[7] = bms_codec_checksum(e.msg.data, 7U);
+    BMS_processRx(&b, &e);
+    const uint32_t validTime = b.unixTime;
+    assert(validTime != 0U);
+
+    /* mktime would normalize February 30; validation must retain last time. */
+    memcpy(e.msg.data, (uint8_t[]){7, 234, 2, 30, 12, 0, 0, 0}, 8U);
+    e.msg.data[7] = bms_codec_checksum(e.msg.data, 7U);
+    publications = 0U;
+    BMS_processRx(&b, &e);
+    assert(b.unixTime == validTime && publications == 0U);
+
+    memcpy(e.msg.data, (uint8_t[]){7, 234, 12, 1, 25, 0, 0, 0}, 8U);
+    e.msg.data[7] = bms_codec_checksum(e.msg.data, 7U);
+    BMS_processRx(&b, &e);
+    assert(b.unixTime == validTime && publications == 0U);
+}
+
+static void check_detector_installation_lifecycle(void)
+{
+    Detector d = {0};
+    memset(modbus_detectors, 0, sizeof(modbus_detectors));
+    now = 100U;
+    d.isSettingValid = RT_TRUE;
+    d.currentSetting.reserved9 = DETECTOR_COUNT_TAG + 8U;
+    d.currentSetting.detector_mask = 1UL << 4U;
+    d.detectors[2].alarmLevel = ALARM_L1;
+    for (int i = 0; i < 8; ++i) {
+        const ModbusDetectorReading reading = {20, 5, 10, 0};
+        modbus_detector_note_reply(&modbus_detectors[i], 0U, now, &reading);
+    }
+    for (int i = 0; i < 8; ++i)
+        Detector_processMask(&d, (uint8_t)i);
+
+    installed_count = 2U;
+    d.currentSetting.reserved9 = DETECTOR_COUNT_TAG + 2U;
+    for (int i = 0; i < 8; ++i)
+        Detector_processMask(&d, (uint8_t)i);
+    ModbusDetectorSnapshot snapshot;
+    Detector_getModbusSnapshot(&snapshot);
+    assert(snapshot.count == 3U);
+    assert(!d.detectors[2].isMasked && (snapshot.detectors[2].flags & MODBUS_DETECTOR_ONLINE));
+    for (int i = 3; i < 8; ++i)
+        assert(d.detectors[i].isMasked);
+
+    d.detectors[2].alarmLevel = ALARM_NORM;
+    Detector_processMask(&d, 2U);
+    Detector_getModbusSnapshot(&snapshot);
+    assert(snapshot.count == 2U && d.detectors[2].isMasked);
+
+    installed_count = 8U;
+    d.currentSetting.reserved9 = DETECTOR_COUNT_TAG + 8U;
+    for (int i = 0; i < 8; ++i)
+        Detector_processMask(&d, (uint8_t)i);
+    Detector_getModbusSnapshot(&snapshot);
+    assert(snapshot.count == 8U);
+    assert(!d.detectors[2].isMasked && d.detectors[4].isMasked);
+    assert((snapshot.detectors[4].flags & MODBUS_DETECTOR_MASKED));
+}
+
+static void check_bms_detector_upload_semantics(void)
+{
+    BMS b = {0};
+    b.isInit = 1U;
+    bms_detector_status(&b.detCache[1], 0U, 1U, ALARM_L2, 0x0EU);
+    bms_detector_status(&b.detCache[1], 1U, 0U, 0U, 0U);
+    BMS_updateDetectorSummary(&b);
+    assert(!b.txAnyFltSmoke && !b.txAnyFltCo && !b.txAnyFltTemp && !b.txAnyDetOffline);
+
+    b.txDetectorIndex = 1U;
+    bmsUploads = 0U;
+    for (unsigned i = 0; i < DETECTOR_DEF_NUM; ++i) {
+        memset(bmsUpload, 0xFF, sizeof(bmsUpload));
+        BMS_processPollTx(&b);
+        const unsigned idx = (i + 1U) % DETECTOR_DEF_NUM;
+        assert(bmsUpload[0] == (uint8_t)(idx + 1U));
+        const bool masked = idx == 1U;
+        assert(bmsUpload[3] == 0U && bmsUpload[4] == 0U);
+        assert(!(bmsUpload[7] & 0x1EU));
+        assert(((bmsUpload[7] & 0x40U) != 0U) == masked);
+        assert(((bmsUpload[7] & 0x20U) != 0U) == masked);
+        assert(!(bmsUpload[2] & 0x20U));
+    }
+    assert(bmsUploads == DETECTOR_DEF_NUM && b.txDetectorIndex == 1U);
+
+    bms_detector_status(&b.detCache[2], 0U, 0U, 0U, 0U);
+    BMS_updateDetectorSummary(&b);
+    assert(b.txAnyDetOffline);
+    b.txDetectorIndex = 1U;
+    BMS_processPollTx(&b);
+    assert(!(bmsUpload[7] & 0x10U) && (bmsUpload[2] & 0x20U));
+}
+
 int main(void)
 {
     check_mailbox();
     check_frames();
     check_unmasked_zero_sample();
+    check_bms_frame_validation();
+    check_detector_installation_lifecycle();
+    check_bms_detector_upload_semantics();
     assert(!irq);
 }
