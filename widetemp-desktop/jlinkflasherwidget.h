@@ -17,7 +17,6 @@ class QLineEdit;
 class QPlainTextEdit;
 class QProgressBar;
 class QPushButton;
-class QTabWidget;
 
 class FlashMapBarWidget;
 class FlashStepperWidget;
@@ -50,8 +49,10 @@ private:
         QPushButton *pickBtn = nullptr;
         QPushButton *clearBtn = nullptr;
         QLabel *errorLabel = nullptr;
+        QLabel *rangeVal = nullptr;
         QLabel *vectorVal = nullptr;
         QLabel *crcVal = nullptr;
+        QLabel *shaVal = nullptr;
 
         bool enabled = true;
         FirmwareImage::ParsedImage image;
@@ -109,6 +110,7 @@ private:
     QCheckBox *m_optChipErase = nullptr;
     QLabel *m_chipEraseWarn = nullptr;
     QPushButton *m_flashBtn = nullptr;
+    QFrame *m_actionDivider = nullptr;
     QFrame *m_progressPanel = nullptr;
     FlashStepperWidget *m_stepper = nullptr;
     FlashProgressBarWidget *m_progressBar = nullptr;
@@ -121,8 +123,7 @@ private:
     QPushButton *m_resultAction1 = nullptr;
     QPushButton *m_resultAction2 = nullptr;
 
-    // Card 4: Log & Hex View
-    QTabWidget *m_consoleTabs = nullptr;
+    // Card 3: Log
     QComboBox *m_logFilter = nullptr;
     QPushButton *m_copyLogBtn = nullptr;
     QPushButton *m_exportLogBtn = nullptr;
@@ -130,20 +131,8 @@ private:
     QPlainTextEdit *m_logView = nullptr;
     QVector<LogEntry> m_logs;
 
-    QComboBox *m_hexSourceCombo = nullptr;
-    QLineEdit *m_hexAddrEdit = nullptr;
-    QPushButton *m_hexJumpBtn = nullptr;
-    QPushButton *m_hexVecBtn = nullptr;
-    QPushButton *m_hexTailBtn = nullptr;
-    QPushButton *m_hexDiffBtn = nullptr;
-    QPlainTextEdit *m_hexView = nullptr;
-    QLabel *m_hexInfo = nullptr;
-    QPushButton *m_hexPrevBtn = nullptr;
-    QPushButton *m_hexNextBtn = nullptr;
-
     // Verify mismatch state
     JLinkVerifyResult m_lastVerify;
-    int m_hexOffset = 0;
     QString m_resultTone;
     QString m_connNoticeTone;
     QString m_connPillState;
@@ -159,7 +148,6 @@ private:
     void buildUi();
     void buildConnectionCard(QWidget *parent);
     void buildFirmwareCard(QWidget *parent);
-    void buildActionsCard(QWidget *parent);
     void buildConsoleCard(QWidget *parent);
     void wireService();
 
@@ -172,14 +160,12 @@ private:
     void refreshStepper();
     void appendLog(const QString &level, const QString &message);
     void renderLogs();
-    void renderHex();
     void showConnNotice(const QString &tone, const QString &text);
     void showResult(const QString &tone, const QString &text,
                     const QString &action1 = {}, std::function<void()> cb1 = {},
                     const QString &action2 = {}, std::function<void()> cb2 = {});
     void resetStepper();
     void updateProgressPhase(const QString &text, const QString &tone);
-    void jumpToVerifyMismatch();
     void openDllConfigDialog();
     void pickFirmwareFile(FirmwareImage::Slot slot);
     void clearSlot(FirmwareImage::Slot slot);

@@ -1331,9 +1331,9 @@ public:
                     vr.expected = exp[i];
                     vr.actual = act[i];
                     vr.error = QObject::tr("回读校验失败：%1（期望 0x%2，实际 0x%3）。")
-                                   .arg(FirmwareImage::formatHexAddress(failAddr))
-                                   .arg(exp[i], 2, 16, QLatin1Char('0'))
-                                   .arg(act[i], 2, 16, QLatin1Char('0')).toUpper();
+                                   .arg(FirmwareImage::formatHexAddress(failAddr),
+                                        QStringLiteral("%1").arg(exp[i], 2, 16, QLatin1Char('0')).toUpper(),
+                                        QStringLiteral("%1").arg(act[i], 2, 16, QLatin1Char('0')).toUpper());
                     *summary = vr.error;
                     emit owner->logEmitted(QStringLiteral("ERR"), vr.error);
                     emit owner->slotStatusChanged(task.slot, QStringLiteral("error"));

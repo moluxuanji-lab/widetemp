@@ -815,24 +815,36 @@ private slots:
         auto *progressPhase = widget.findChild<QLabel *>(QStringLiteral("jlinkProgressPhase"));
         auto *resultBanner = widget.findChild<QWidget *>(QStringLiteral("jlinkResultBanner"));
         auto *connNotice = widget.findChild<QLabel *>(QStringLiteral("jlinkConnectionNotice"));
-        auto *tabs = widget.findChild<QTabWidget *>(QStringLiteral("jlinkConsoleTabs"));
-        auto *hexView = widget.findChild<QPlainTextEdit *>(QStringLiteral("jlinkHexView"));
-        auto *hexSrc = widget.findChild<QComboBox *>(QStringLiteral("jlinkHexSourceCombo"));
+        auto *logView = widget.findChild<QPlainTextEdit *>(QStringLiteral("jlinkLogView"));
         QVERIFY(probeCombo && speedCombo && dllPath && dllConfigBtn && refreshProbesBtn);
         QVERIFY(flashBtn && connectBtn && disconnectBtn && goBtn);
         QVERIFY(copyLogBtn && exportLogBtn && clearLogBtn && bootPickBtn && appPickBtn);
         QVERIFY(bootCheck && appCheck && optErase && optChipErase);
-        QVERIFY(stepper && progressBar && progressPhase && resultBanner && connNotice && tabs && hexView && hexSrc);
+        QVERIFY(stepper && progressBar && progressPhase && resultBanner && connNotice && logView);
 
-        // Verify removed buttons are gone.
+        // Verify removed widgets & tabs are gone.
         for (const char *removed : {
                  "jlinkResetButton", "jlinkHaltButton",
                  "jlinkVerifyButton", "jlinkBlankCheckButton",
                  "jlinkEraseButton", "jlinkReadbackButton", "jlinkCancelButton",
                  "jlinkChipPresetTag", "jlinkHexSaveButton",
+                 "jlinkActionsCard", "jlinkConsoleTabs",
+                 "jlinkHexView", "jlinkHexSourceCombo", "jlinkHexDiffButton",
              }) {
             QVERIFY2(!widget.findChild<QWidget *>(QLatin1String(removed)), removed);
         }
+
+        // Verify concise card titles exist.
+        const auto hasTitle = [&widget](const QString &expected) {
+            for (auto *lbl : widget.findChildren<QLabel *>()) {
+                if (lbl->property("typeRole").toString() == QLatin1String("card") && lbl->text() == expected)
+                    return true;
+            }
+            return false;
+        };
+        QVERIFY(hasTitle(QStringLiteral("调试连接")));
+        QVERIFY(hasTitle(QStringLiteral("固件烧录")));
+        QVERIFY(hasTitle(QStringLiteral("日志")));
 
         // Verify compiled Fluent icon resources exist.
         QVERIFY(QFile::exists(QStringLiteral(":/fluent/fluent-icons/check-paper.xpm")));
@@ -861,9 +873,6 @@ private slots:
         QCOMPARE(clearLogBtn->text(), QStringLiteral("清空"));
         QCOMPARE(bootPickBtn->text(), QStringLiteral("选择"));
         QCOMPARE(appPickBtn->text(), QStringLiteral("选择"));
-        QCOMPARE(tabs->tabText(0), QStringLiteral("日志"));
-        QCOMPARE(tabs->tabText(1), QStringLiteral("十六进制查看"));
-        QCOMPARE(hexSrc->count(), 2);
 
         // Chip erase disables sector erase checkbox cleanly.
         optChipErase->setChecked(true);
@@ -871,17 +880,20 @@ private slots:
         optChipErase->setChecked(false);
         QVERIFY(optErase->isEnabled());
 
-        // Verify pixel-level height & alignment consistency.
+        // Verify pixel-level height & right-edge alignment consistency across all 3 rows.
         QCoreApplication::processEvents();
         QCOMPARE(dllPath->height(), 36);
         QCOMPARE(probeCombo->height(), 36);
         QCOMPARE(speedCombo->height(), 36);
+        QCOMPARE(goBtn->height(), 36);
         QCOMPARE(dllConfigBtn->height(), dllPath->height());
         QCOMPARE(refreshProbesBtn->height(), probeCombo->height());
         QCOMPARE(dllConfigBtn->size(), refreshProbesBtn->size());
         const int cfgRight = dllConfigBtn->mapTo(&widget, QPoint(dllConfigBtn->width(), 0)).x();
         const int refRight = refreshProbesBtn->mapTo(&widget, QPoint(refreshProbesBtn->width(), 0)).x();
+        const int goRight = goBtn->mapTo(&widget, QPoint(goBtn->width(), 0)).x();
         QVERIFY2(qAbs(cfgRight - refRight) <= 1, qPrintable(QStringLiteral("cfgRight=%1 refRight=%2").arg(cfgRight).arg(refRight)));
+        QVERIFY2(qAbs(goRight - refRight) <= 1, qPrintable(QStringLiteral("goRight=%1 refRight=%2").arg(goRight).arg(refRight)));
         QCOMPARE(disconnectBtn->size(), connectBtn->size());
         QCOMPARE(goBtn->size(), connectBtn->size());
         QCOMPARE(exportLogBtn->size(), copyLogBtn->size());
@@ -923,6 +935,14 @@ private slots:
         QCOMPARE(flashBtn->text(), QStringLiteral("开始烧录"));
         QCOMPARE(widget.findChild<QLabel *>(QStringLiteral("jlinkBootFileLabel"))->text(), QStringLiteral("bl.bin"));
         QCOMPARE(widget.findChild<QLabel *>(QStringLiteral("jlinkAppFileLabel"))->text(), QStringLiteral("app.hex"));
+        QVERIFY(widget.findChild<QLabel *>(QStringLiteral("jlinkBootRange"))->text().contains(QStringLiteral("0x08000FFF")));
+        QVERIFY(widget.findChild<QLabel *>(QStringLiteral("jlinkBootRange"))->text().contains(QStringLiteral("4096 B")));
+        QVERIFY(widget.findChild<QLabel *>(QStringLiteral("jlinkAppRange"))->text().contains(QStringLiteral("0x08021FFF")));
+        QVERIFY(widget.findChild<QLabel *>(QStringLiteral("jlinkAppRange"))->text().contains(QStringLiteral("8192 B")));
+        QCOMPARE(widget.findChild<QLabel *>(QStringLiteral("jlinkBootSha"))->toolTip(), FirmwareImage::sha256Hex(blBin));
+        QCOMPARE(widget.findChild<QLabel *>(QStringLiteral("jlinkAppSha"))->toolTip(), FirmwareImage::sha256Hex(appBin));
+        QVERIFY(widget.findChild<QLabel *>(QStringLiteral("jlinkBootSha"))->text().contains(FirmwareImage::sha256Hex(blBin).left(16)));
+        QVERIFY(widget.findChild<QLabel *>(QStringLiteral("jlinkAppSha"))->text().contains(FirmwareImage::sha256Hex(appBin).left(16)));
 
         // Full auto flash (both slots): success hides resultBanner and completes stepper/bar.
         flashBtn->click();
@@ -947,27 +967,22 @@ private slots:
         QCOMPARE(flashBtn->text(), QStringLiteral("开始烧录"));
         fakePtr->setProgramHook({});
 
-        // Verify failure during flash shows resultBanner + diff button and jumps to Hex View.
+        // Verify failure during flash shows resultBanner with mismatch address.
         fakePtr->corruptAddr.store(FirmwareImage::AppBase + 0x1A0u);
         fakePtr->corruptOnReadOnce.store(true);
         flashBtn->click();
-        QTRY_VERIFY(resultBanner->isVisible() && !widget.findChild<QPushButton *>(QStringLiteral("jlinkHexDiffButton"))->isHidden());
-        widget.findChild<QPushButton *>(QStringLiteral("jlinkHexDiffButton"))->click();
-        QCOMPARE(tabs->currentIndex(), 1);
-        QVERIFY(widget.findChild<QPushButton *>(QStringLiteral("jlinkHexDiffButton"))->isVisible());
-        QVERIFY(hexView->toPlainText().contains(QStringLiteral("[")));
+        QTRY_VERIFY(resultBanner->isVisible()
+                    && resultBanner->findChild<QLabel *>()->text().contains(QStringLiteral("0x080201A0")));
 
-        // Verify all 4 cards are placed cleanly in vertical layout (never orphaned at 0,0).
+        // Verify all 3 cards are placed cleanly in vertical layout (never orphaned at 0,0).
         auto *connCard = widget.findChild<QWidget *>(QStringLiteral("jlinkConnectionCard"));
         auto *fwCard = widget.findChild<QWidget *>(QStringLiteral("jlinkFirmwareCard"));
-        auto *actCard = widget.findChild<QWidget *>(QStringLiteral("jlinkActionsCard"));
         auto *conCard = widget.findChild<QWidget *>(QStringLiteral("jlinkConsoleCard"));
-        QVERIFY(connCard && fwCard && actCard && conCard);
-        QVERIFY(connCard->isVisible() && fwCard->isVisible() && actCard->isVisible() && conCard->isVisible());
+        QVERIFY(connCard && fwCard && conCard);
+        QVERIFY(connCard->isVisible() && fwCard->isVisible() && conCard->isVisible());
         QVERIFY(connCard->geometry().height() > 100 && fwCard->geometry().height() > 100);
         QVERIFY(connCard->geometry().bottom() <= fwCard->geometry().top());
-        QVERIFY(fwCard->geometry().bottom() <= actCard->geometry().top());
-        QVERIFY(actCard->geometry().bottom() <= conCard->geometry().top());
+        QVERIFY(fwCard->geometry().bottom() <= conCard->geometry().top());
 
         // Dark theme + narrow layout smoke check.
         FluentUI::applyTheme(true);
