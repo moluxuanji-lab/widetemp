@@ -80,6 +80,17 @@ private slots:
         QVERIFY(settingsNav);
         QCOMPARE(settingsNav->accessibleName(), QStringLiteral("设置"));
         QVERIFY(window.findChild<QLabel *>(QStringLiteral("canGatewayError")) != nullptr);
+
+        auto *maintenanceStack = window.findChild<QStackedWidget *>(QStringLiteral("maintenanceStack"));
+        auto *flasherEntry = window.findChild<QPushButton *>(QStringLiteral("maintenanceFlasherEntry"));
+        auto *flasherPage = window.findChild<QWidget *>(QStringLiteral("maintenanceFlasherPage"));
+        auto *flasherBack = window.findChild<QPushButton *>(QStringLiteral("maintenanceFlasherBack"));
+        QVERIFY(maintenanceStack && flasherEntry && flasherPage && flasherBack);
+        QCOMPARE(flasherEntry->accessibleName(), QStringLiteral("程序烧录"));
+        flasherEntry->click();
+        QCOMPARE(maintenanceStack->currentWidget(), flasherPage);
+        flasherBack->click();
+        QVERIFY(maintenanceStack->currentWidget() != flasherPage);
     }
 
     void narrowMaintenanceAndAccessibleNames()

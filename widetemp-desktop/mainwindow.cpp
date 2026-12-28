@@ -5,6 +5,7 @@
 #include "canreceiverwidget.h"
 #include "cansenderwidget.h"
 #include "tftpclientwidget.h"
+#include "jlinkflasherwidget.h"
 #include "cangateway.h"
 #include "modbusuptimewidget.h"
 #include <QTimer>
@@ -155,6 +156,9 @@ MainWindow::MainWindow(QWidget *parent)
     addTool(tr("设备连接"), tr("运行状态、版本信息、设备配置"), QStringLiteral("maintenanceModbus"), 7, modbus);
     auto *files = scrollTool(new TftpClientWidget);
     addTool(tr("文件传输"), tr("固件上传、日志下载"), QStringLiteral("maintenanceFiles"), 4, files);
+    auto *flasher = scrollTool(new JLinkFlasherWidget);
+    addTool(tr("程序烧录"), tr("J-Link 烧录 Bootloader 与应用固件、校验、擦除与回读"),
+            QStringLiteral("maintenanceFlasher"), 9, flasher);
 
     struct NavPage {
         QWidget *widget;

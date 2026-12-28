@@ -37,5 +37,15 @@ target_link_libraries(desktop_ux_test PRIVATE
     Qt6::Widgets Qt6::Network Qt6::Test)
 add_test(NAME desktop_ux COMMAND desktop_ux_test)
 
+add_executable(jlink_flasher_test jlink_flasher_test.cpp
+    "${APP}/firmwareimage.cpp" "${APP}/firmwareimage.h"
+    "${APP}/jlinkdriver.cpp" "${APP}/jlinkdriver.h"
+    "${APP}/jlinkflasherwidget.cpp" "${APP}/jlinkflasherwidget.h"
+    "${APP}/fluent-icons.qrc")
+set_target_properties(jlink_flasher_test PROPERTIES AUTORCC ON)
+target_include_directories(jlink_flasher_test PRIVATE "${APP}")
+target_link_libraries(jlink_flasher_test PRIVATE Qt6::Widgets Qt6::Test)
+add_test(NAME jlink_flasher COMMAND jlink_flasher_test)
+
 include("${CMAKE_CURRENT_LIST_DIR}/../qt-offscreen.cmake")
-widetemp_offscreen_tests(maintenance_ui combo_style desktop_ux)
+widetemp_offscreen_tests(maintenance_ui combo_style desktop_ux jlink_flasher)
