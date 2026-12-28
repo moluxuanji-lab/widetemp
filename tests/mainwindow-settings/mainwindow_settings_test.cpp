@@ -521,7 +521,7 @@ private slots:
                             {"canTxBindAddress", "192.0.2.3"}};
         QVERIFY(LocalPreferences::saveValues({{"network/local", network}}));
         ConfigManager::instance()->loadSettings();
-        QCOMPARE(LocalPreferences::saveDetectorDisplayCount(5), 5);
+        QVERIFY(LocalPreferences::saveValues({{"modbus/detectorDisplayCount", 2}}));
         MainWindow window;
         auto *timeout = window.findChild<QLineEdit *>("localCanTimeout");
         auto *count = window.findChild<QSpinBox *>("modbusDetectorDisplayCount");
@@ -529,15 +529,12 @@ private slots:
         auto *modbus = window.findChild<ModbusUptimeWidget *>();
         auto *card = window.findChild<QWidget *>("detectorCard3");
         auto *receiver = window.findChild<CanReceiver *>();
-        QVERIFY(timeout && count && save && modbus && card && receiver);
+        QVERIFY(timeout && !count && save && modbus && card && receiver);
         timeout->setText("7");
-        count->setValue(2);
-        QCOMPARE(modbus->displayCount(), 5);
         QVERIFY(!card->isHidden());
         QCOMPARE(receiver->canTimeoutSec(), 3);
         save->click();
-        QCOMPARE(modbus->displayCount(), 2);
-        QVERIFY(card->isHidden());
+        QVERIFY(!card->isHidden());
         QCOMPARE(receiver->canTimeoutSec(), 7);
         QCOMPARE(ConfigManager::instance()->canTimeoutSec(), 7);
         network["canTimeoutSec"] = 7;
@@ -557,14 +554,14 @@ private slots:
         ConfigManager::instance()->loadSettings();
         QVERIFY(LocalPreferences::saveThemeChoice(0));
         QVERIFY(DetectorReadoutStyle::save({}).isEmpty());
-        QCOMPARE(LocalPreferences::saveDetectorDisplayCount(5), 5);
+        QVERIFY(LocalPreferences::saveValues({{"modbus/detectorDisplayCount", 2}}));
         MainWindow window;
         auto *ip = window.findChild<QLineEdit *>("maintenanceTargetIp");
         auto *timeout = window.findChild<QLineEdit *>("localCanTimeout");
         auto *count = window.findChild<QSpinBox *>("modbusDetectorDisplayCount");
         auto *save = window.findChild<QPushButton *>("saveSettings");
         auto *result = window.findChild<QLabel *>("settingsSaveMessage");
-        QVERIFY(ip && timeout && count && save && result);
+        QVERIFY(ip && timeout && !count && save && result);
         auto *theme = window.findChild<QComboBox *>("workbenchTheme");
         auto *unit = window.findChild<QComboBox *>("detectorUnitChoiceTemperature");
         auto *live = window.findChild<QLabel *>("detector1TemperatureUnit");
@@ -576,7 +573,6 @@ private slots:
         const auto preview = qApp->palette().window().color();
         ip->setText(next);
         timeout->setText(QStringLiteral("9"));
-        count->setValue(2);
 
         QFile file(LocalPreferences::open().fileName());
         QVERIFY(file.open(QIODevice::ReadOnly));
@@ -598,10 +594,8 @@ private slots:
             QVERIFY(live->accessibleName().contains(QStringLiteral("℃")));
             QCOMPARE(receiver->canTimeoutSec(), 3);
             QCOMPARE(ConfigManager::instance()->canTimeoutSec(), 3);
-            QCOMPARE(modbus->displayCount(), 5);
             QCOMPARE(WidetempMaintenance::savedAddress().toString(), original);
             QCOMPARE(ConfigManager::savedNetworkSettings().canTimeoutSec, 3);
-            QCOMPARE(LocalPreferences::detectorDisplayCount(), 5);
         }
         QVERIFY(file.open(QIODevice::ReadOnly));
         QCOMPARE(file.readAll(), before);
@@ -609,12 +603,10 @@ private slots:
         save->click();
         QCOMPARE(WidetempMaintenance::savedAddress().toString(), next);
         QCOMPARE(ConfigManager::savedNetworkSettings().canTimeoutSec, 9);
-        QCOMPARE(LocalPreferences::detectorDisplayCount(), 2);
         QCOMPARE(LocalPreferences::themeChoice(), 1);
         QCOMPARE(DetectorReadoutStyle::saved()[0].selection, 1);
         QVERIFY(live->accessibleName().contains(QStringLiteral("摄氏度")));
         QCOMPARE(receiver->canTimeoutSec(), 9);
-        QCOMPARE(modbus->displayCount(), 2);
     }
 #endif
 

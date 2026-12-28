@@ -468,7 +468,12 @@ void TftpClientWidget::on_btnSend_clicked()
     m_worker->setMaxUploadBytes(MAX_RBL_FILE_BYTES);
     setTransferActive(true);
     onLogMessage(tr("开始上传（已校验 RBL）：%1 -> %2").arg(localFile, remotePath));
-    m_worker->startUploadData(uploadBytes, remotePath);
+    auto check = TftpClientWorker::UploadCheck::Direct;
+#ifdef Q_OS_WIN
+    if (!uploadTarget.isLoopback())
+        check = TftpClientWorker::UploadCheck::ReadIndex;
+#endif
+    m_worker->startUploadData(uploadBytes, remotePath, check);
 }
 
 void TftpClientWidget::setTransferActive(bool active)

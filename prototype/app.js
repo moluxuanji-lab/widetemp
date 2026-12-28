@@ -137,6 +137,9 @@ function deviceWrite(value){
  if(S.mb!=='on'||S.mbTarget!==pref.target||!S.cfgRead||S.cfgRead!==S.mbTarget||S.cfgBusy)return;
  if(validCfg(value)){warning('配置无效','二级温度阈值必须高于一级。');return}
  const dest=S.cfgRead,copy=clone(value);
+ if(copy.version===2&&S.devices[dest]?.version===3){
+  copy.version=3;copy.detectorCount=S.devices[dest].detectorCount;
+ }
  const epoch=S.mbEpoch,request=++S.cfgEpoch;
  S.draftStatus='';S.cfgBusy=true;S.cfgStatus='正在写入，等待设备确认…';draw();
  setTimeout(()=>{
@@ -207,12 +210,17 @@ function press(id){
  else if(id==='clear-transfer'){S.transferLog=''}
  else if(id.startsWith('save-log-')){let n=+id.slice(9);download(S.downloads[n],FIXLOG(n),'text/plain');return}
  else if(id==='cfg-read'){deviceRead();return}
- else if(id==='cfg-write'){deviceWrite(S.cfg);return}
+ else if(id==='cfg-write'){
+  const before=S.devices[S.mbTarget]?.detectorCount??8;
+  if(S.cfg.detectorCount<before)dialog('确认写入设备配置',quiet('安装探测器数量：'+before+' → '+S.cfg.detectorCount+'。范围外的地址将停止监测。'),'确认写入',()=>deviceWrite(S.cfg));
+  else deviceWrite(S.cfg);
+  return
+ }
  else if(id==='cfg-default'){dialog('恢复默认',quiet('将整组配置恢复为默认值？'),'是',()=>deviceWrite(DEFS));return}
  else if(id==='cfg-load'){pick('.json,.wdcfg.json',false,async files=>{let f=files[0],o,err='';try{if(!f.size||f.size>4096)throw Error();o=importConfig(JSON.parse(await f.text()));if(typeof o!=='object'||!o||Array.isArray(o))throw Error();err=validCfg(o)}catch{err='配置文件为空、过大或格式无效。'}if(err){warning('导入失败',err);return}S.cfg=clone(o);S.cfgShown=true;S.draftStatus='已导入配置，未写入设备。';draw()});return}
  else if(id==='cfg-save'){if(!S.cfgShown)return;let err=validCfg(S.cfg);if(err){warning('保存失败',err);return}let draft=clone(S.cfg);exportAs('导出配置','config.wdcfg.json','.wdcfg.json',()=>JSON.stringify(draft,null,4)+'\n',()=>S.draftStatus='配置已导出。','Widetemp 配置 (*.wdcfg.json)');return}
  else if(id==='reset-settings'){
-  S.editTheme=defaults.theme;S.target=defaults.target;S.net={...defaults.net};S.editCount=defaults.count;S.editUnits=clone(defaults.units);
+  S.editTheme=defaults.theme;S.target=defaults.target;S.net={...defaults.net};S.editUnits=clone(defaults.units);
   S.note.settings=settingsMatch(pref)?'':'已恢复为默认设置，点击「保存设置」即可保存生效。';S.note.settingsTone='';
   draw('save-settings');return;
  }
@@ -222,14 +230,13 @@ function press(id){
   const netErr=validNetwork(S.net);
   if(netErr){S.note.settings='⚠ '+netErr;S.note.settingsTone='danger';draw('net-canTimeoutSec');return}
   let uErr;for(let [i,it] of S.editUnits.entries())if(it.pick==='自定义标签'&&(uErr=customError(i,it.custom))){S.note.settings='⚠ '+unitNames[i]+'：'+uErr;S.note.settingsTone='danger';draw('custom-'+i);return}
-  const countVal=Math.max(1,Math.min(8,Number(S.editCount)||8));
-  const updated={...pref,target:a,net:{...S.net},units:clone(S.editUnits),theme:S.editTheme,count:countVal};
+  const updated={...pref,target:a,net:{...S.net},units:clone(S.editUnits),theme:S.editTheme};
   if(!save('preferences',updated)){
    S.note.settings='⚠ 无法保存设置。'+(S.editTheme!==pref.theme?'当前主题仅供预览，更改尚未保存。':'原设置未更改。')+'请检查浏览器存储权限和可用空间后重试。';
    S.note.settingsTone='danger';draw(id);return
   }
   Object.assign(pref,updated);
-  S.target=a;S.editCount=countVal;
+  S.target=a;
   if(old!==a){if(S.mb==='off'&&S.mbTarget!==a){S.samples=[];S.detState='等待读取探测器';S.mbTarget=''}invalidateConfig();S.cfgStatus='维护目标 IP 已更改。请先读取新设备，再写入配置。';if(!S.busy){S.files=[];S.logTarget='';S.downloads=[]}}
   S.note.settings=old!==a?'已保存，所有设置已生效。重连 Modbus 后将使用新目标 IP，配置前请先读取新设备；进行中的操作仍用旧目标。':'已保存，所有设置已生效。';
   S.note.settingsTone='ok';
@@ -253,15 +260,13 @@ document.addEventListener('input',ev=>{const t=ev.target,id=t.id,v=t.value;if(bo
   $('tx-start').disabled=!canWritable()||selectedTemperature()===null;
  }
  else if(id.startsWith('net-')){S.net[id.slice(4)]=t.type==='number'?t.valueAsNumber:v;settingsDraftChanged()}
- else if(id==='count'){S.editCount=Math.max(1,Math.min(8,+v||1));settingsDraftChanged()}
  else if(id.startsWith('custom-')){S.editUnits[+id.slice(7)].custom=v;settingsDraftChanged()}
- else if(id.startsWith('cfg-')&&Object.hasOwn(RANGES,id.slice(4))){S.cfg[id.slice(4)]=t.valueAsNumber;S.draftStatus='配置已修改，未导出。';const message=$('cfg-draft-status');if(message){message.hidden=false;message.textContent=S.draftStatus}}else if(['target','transferLog'].includes(id)){S[id]=v;if(id==='target')settingsDraftChanged();}})
+ else if(id.startsWith('cfg-')&&Object.hasOwn(RANGES,id.slice(4))){S.cfg[id.slice(4)]=t.valueAsNumber;if(id==='cfg-detectorCount')S.cfg.version=3;S.draftStatus='配置已修改，未导出。';const message=$('cfg-draft-status');if(message){message.hidden=false;message.textContent=S.draftStatus}}else if(['target','transferLog'].includes(id)){S[id]=v;if(id==='target')settingsDraftChanged();}})
 document.addEventListener('change',ev=>{
  const t=ev.target,id=t.id,v=t.value;
  if(id==='theme'){S.editTheme=v;settingsDraftChanged();draw(id)}
  else if(id==='can-index'){S.canIndex=Number(v)||0;saveCanPrefs()}
  else if(t.name==='canRoute'){const ch=Number(v);if((S.canRunning&(1<<ch))&&ch!==S.canSelected){stopCanActivity();S.canSelected=ch;draw(id)}}
- else if(id==='count'){S.editCount=Math.max(1,Math.min(8,+v||1));settingsDraftChanged()}
  else if(id.startsWith('unit-')){const j=+id.slice(5);S.editUnits[j].pick=v;$('wrap-custom-'+j).hidden=v!=='自定义标签';settingsDraftChanged()}
  else if(id==='progType'){S[id]=+v;draw(id)}
 });

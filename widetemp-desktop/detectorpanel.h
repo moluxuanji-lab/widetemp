@@ -17,9 +17,6 @@ class DetectorPanel : public QWidget
 
 public:
     explicit DetectorPanel(QWidget *parent = nullptr);
-    int displayCount() const { return m_displayCount; }
-    void setDisplayCount(int count);
-    void reloadDisplayCount();
     void setReadoutUnits(const DetectorReadoutStyle::Units &units);
     void present(const DetectorTelemetry::Snapshot &snapshot);
     void setUnavailable(const QString &reason, bool disconnected = false);
@@ -36,7 +33,8 @@ private:
     std::array<DetectorCards::Card *, DetectorTelemetry::MaxDetectors> m_cards{};
     std::array<Memory, DetectorTelemetry::MaxDetectors> m_lastKnown{};
     DetectorCards::Grid *m_grid;
-    int m_displayCount = 32;
+    int m_displayCount = DetectorTelemetry::MaxDetectors;
+    void showDetectors(int count);
     QLabel *m_state;
 };
 

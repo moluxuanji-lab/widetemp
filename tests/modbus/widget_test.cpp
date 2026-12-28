@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "modbusuptimewidget.h"
 #include "detectorcardview.h"
+#include "detectorpanel.h"
 #include "deviceconfigdraftwidget.h"
 #include <QMessageBox>
 
@@ -373,7 +374,7 @@ private slots:
         QVERIFY(!live.findChild<QPushButton *>("configReadDevice")->isEnabled());
     }
 
-    void detectorCountSettingsAreLocalAndPersistent()
+    void detectorCountFollowsController()
     {
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
@@ -399,17 +400,24 @@ private slots:
             }
             return visible;
         };
-        widget.setDisplayCount(3);
-        QCOMPARE(visibleCards(widget), 3);
-        widget.setDisplayCount(4);
-        QCOMPARE(visibleCards(widget), 4);
-        widget.setDisplayCount(10);
         QCOMPARE(visibleCards(widget), 8);
         QVERIFY(!server.hasPendingConnections());
-
-        ModbusUptimeWidget reopened;
-        QCOMPARE(visibleCards(reopened), 8);
-        QCOMPARE(reopened.displayCount(), 10);
+        auto *panel = widget.findChild<DetectorPanel *>();
+        QVERIFY(panel);
+        DetectorTelemetry::Snapshot snapshot{};
+        snapshot.detectorCount = 2;
+        panel->present(snapshot);
+        QCOMPARE(visibleCards(widget), 2);
+        panel->setUnavailable(QStringLiteral("读取失败"));
+        QCOMPARE(visibleCards(widget), 2);
+        snapshot.detectorCount = 8;
+        panel->present(snapshot);
+        QCOMPARE(visibleCards(widget), 8);
+        snapshot.detectorCount = 1;
+        panel->present(snapshot);
+        QCOMPARE(visibleCards(widget), 1);
+        panel->setUnavailable(QStringLiteral("已断开"), true);
+        QCOMPARE(visibleCards(widget), 8);
     }
 
     void readsActualFlagsAndSamplesOnOneSession()
@@ -426,7 +434,6 @@ private slots:
         auto *start = widget.findChild<QPushButton *>("modbusUptimeConnect");
         auto text = [&](const char *name) { return widget.findChild<QLabel *>(name)->text(); };
 
-        widget.setDisplayCount(4);
         start->click();
         QTRY_VERIFY(server.hasPendingConnections());
         auto *peer = server.nextPendingConnection();
@@ -441,7 +448,7 @@ private slots:
         QVERIFY(!server.hasPendingConnections());
 
         ModbusDetectorSnapshot fixture{};
-        fixture.count = MODBUS_DETECTOR_MAX;
+        fixture.count = 4;
         fixture.detectors[0] = { MODBUS_DETECTOR_ONLINE | MODBUS_DETECTOR_CURRENT, { -15, 0, 200, 0 } };
         fixture.detectors[1].flags = MODBUS_DETECTOR_ONLINE;
         fixture.detectors[2].flags = MODBUS_DETECTOR_MASKED;
@@ -458,7 +465,8 @@ private slots:
         const auto decoded = DetectorTelemetry::decode(response.mid(9), QDateTime::currentDateTimeUtc());
         QVERIFY(decoded);
         const auto &snapshot = *decoded;
-        QCOMPARE(snapshot.detectorCount, 8);
+        QCOMPARE(snapshot.detectorCount, 4);
+        QVERIFY(widget.findChild<QWidget *>("detectorCard5")->isHidden());
         QCOMPARE(snapshot.receivedUtc.timeSpec(), Qt::UTC);
         QCOMPARE(text("detector1Smoke"), QStringLiteral("0.0"));
         QCOMPARE(text("detector1Co"), QStringLiteral("200.0"));
@@ -485,7 +493,7 @@ private slots:
         QCOMPARE(text("detector4Smoke"), QStringLiteral("516.0"));
         QCOMPARE(text("detector4Co"), Unavailable);
         QCOMPARE(text("detector4CoFault"), QStringLiteral("一氧化碳故障"));
-        QCOMPARE(text("detector5Link"), QStringLiteral("离线"));
+        QCOMPARE(text("detector5Link"), QStringLiteral("无此槽"));
         QVERIFY(snapshot.detectors[0].value(Field::Smoke) == 0);
         QVERIFY(snapshot.detectors[1].link == LinkState::Online);
         QVERIFY(!snapshot.detectors[1].value(Field::Temperature));
@@ -493,12 +501,8 @@ private slots:
         QVERIFY(snapshot.detectors[3].value(Field::Fault) == 5);
         QVERIFY(!snapshot.detectors[3].value(Field::Co));
 
-        widget.setDisplayCount(2);
-        QVERIFY(widget.findChild<QWidget *>("detectorCard4")->isHidden());
-        ModbusUptimeWidget reopened;
-        QCOMPARE(reopened.displayCount(), 2);
+        QVERIFY(!widget.findChild<QWidget *>("detectorCard4")->isHidden());
 
-        // A display setting changes only the PC, not requests or collected slots.
         // The default UI now probes restart support; behave like legacy firmware.
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         const auto capability = peer->readAll();

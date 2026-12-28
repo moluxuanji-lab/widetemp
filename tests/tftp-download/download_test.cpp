@@ -300,6 +300,38 @@ private slots:
         QVERIFY(QDir(temp.path()).entryList(QDir::Files | QDir::Hidden).isEmpty());
     }
 
+    void uploadCheckPrecedesWriteAndPinsDestination()
+    {
+        QUdpSocket server, transfer, other;
+        for (auto *socket : {&server, &transfer, &other})
+            QVERIFY(socket->bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
+        TftpClientWorker worker;
+        QSignalSpy finished(&worker, &TftpClientWorker::transferFinished);
+        worker.setServer(QHostAddress::LocalHost, server.localPort());
+        worker.startUploadData("image", "app.rbl", TftpClientWorker::UploadCheck::ReadIndex);
+        QTRY_VERIFY(server.hasPendingDatagrams());
+        quint16 port = 0;
+        const QByteArray rrq("\0\1log/index.txt\0octet\0", 22);
+        QCOMPARE(take(server, &port), rrq);
+        worker.setServer(QHostAddress::LocalHost, other.localPort());
+        // Drop the first response. Only the harmless read may repeat.
+        QTRY_VERIFY_WITH_TIMEOUT(server.hasPendingDatagrams(), 7000);
+        QCOMPARE(take(server, &port), rrq);
+        QVERIFY(transfer.writeDatagram(packet(3, 1, "list"), QHostAddress::LocalHost, port) > 0);
+        QTRY_VERIFY(transfer.hasPendingDatagrams());
+        QCOMPARE(take(transfer), packet(4, 1));
+        QTRY_VERIFY(server.hasPendingDatagrams());
+        QCOMPARE(take(server, &port), QByteArray("\0\2app.rbl\0octet\0", 16));
+        QVERIFY(!other.hasPendingDatagrams());
+        QCOMPARE(finished.count(), 0);
+        QVERIFY(transfer.writeDatagram(packet(4, 0), QHostAddress::LocalHost, port) > 0);
+        QTRY_VERIFY(transfer.hasPendingDatagrams());
+        QCOMPARE(take(transfer), packet(3, 1, "image"));
+        QVERIFY(transfer.writeDatagram(packet(4, 1), QHostAddress::LocalHost, port) > 0);
+        QTRY_COMPARE(finished.count(), 1);
+        QVERIFY(finished.first().first().toBool());
+    }
+
     void pinnedUploadRetriesOnEphemeralPort()
     {
         QUdpSocket blocker, server;

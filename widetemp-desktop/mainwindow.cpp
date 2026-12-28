@@ -228,23 +228,11 @@ MainWindow::MainWindow(QWidget *parent)
     generalCard->addLayout(generalForm);
     settings->addWidget(generalCard->parentWidget());
 
-    // Card 2: 探测器显示 (Display Count + Unit Labels)
+    // Card 2: 探测器显示 (Unit Labels)
     namespace Readout = DetectorReadoutStyle;
     auto *detectorCard = FluentUI::card(tr("探测器显示"), settingsPage);
     auto *detectorForm = new QFormLayout;
     detectorForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
-
-    auto *count = new QSpinBox;
-    count->setObjectName(QStringLiteral("modbusDetectorDisplayCount"));
-    count->setRange(1, DetectorTelemetry::MaxDetectors);
-    count->setValue(qMin(modbus->displayCount(), DetectorTelemetry::MaxDetectors));
-    auto *countLabel = new QLabel(tr("本机显示数量"), settingsPage);
-    auto *countBox = FluentUI::numberBox(count, tr("减少探测器显示数量"), tr("增加探测器显示数量"),
-                                         QStringLiteral("detectorDisplay"));
-    countLabel->setBuddy(countBox->focusProxy());
-    countBox->focusProxy()->setAccessibleName(countLabel->text());
-    countBox->setMaximumWidth(160);
-    FluentUI::addFormRow(detectorForm, countLabel, countBox);
 
     const auto preferences = Readout::saved();
     const std::array<QString, Readout::Count> names{tr("温度"), tr("烟雾"), tr("CO")};
@@ -311,8 +299,6 @@ MainWindow::MainWindow(QWidget *parent)
 
     QWidget::setTabOrder(canTimeoutBox->focusProxy(), canTimeoutBox->findChild<QPushButton *>(QStringLiteral("localCanTimeoutDecrease")));
     QWidget::setTabOrder(canTimeoutBox->findChild<QPushButton *>(QStringLiteral("localCanTimeoutDecrease")), canTimeoutBox->findChild<QPushButton *>(QStringLiteral("localCanTimeoutIncrease")));
-    QWidget::setTabOrder(countBox->focusProxy(), countBox->findChild<QPushButton *>(QStringLiteral("detectorDisplayDecrease")));
-    QWidget::setTabOrder(countBox->findChild<QPushButton *>(QStringLiteral("detectorDisplayDecrease")), countBox->findChild<QPushButton *>(QStringLiteral("detectorDisplayIncrease")));
     QWidget::setTabOrder(saveSettings, resetDefaults);
 
     auto *settingsScroll = new QScrollArea;
@@ -499,14 +485,12 @@ MainWindow::MainWindow(QWidget *parent)
         int theme = 2;
         QString ip;
         int timeoutSec = 3;
-        int count = DetectorTelemetry::MaxDetectors;
         Readout::Units units{};
     };
     auto savedState = std::make_shared<SavedSettingsState>(SavedSettingsState{
         theme->currentIndex(),
         WidetempMaintenance::savedAddress().toString(),
         savedNet.canTimeoutSec,
-        count->value(),
         preferences
     });
 
@@ -514,7 +498,6 @@ MainWindow::MainWindow(QWidget *parent)
         if (theme->currentIndex() != 2) return false;
         if (targetIp->text().trimmed() != QLatin1String(WidetempMaintenance::Address)) return false;
         if (canTimeout->value() != 3) return false;
-        if (count->value() != DetectorTelemetry::MaxDetectors) return false;
         for (int i = 0; i < Readout::Count; ++i) {
             if (choices[i]->currentIndex() != 0)
                 return false;
@@ -525,7 +508,6 @@ MainWindow::MainWindow(QWidget *parent)
         if (theme->currentIndex() != savedState->theme) return true;
         if (targetIp->text().trimmed() != savedState->ip) return true;
         if (canTimeout->value() != savedState->timeoutSec) return true;
-        if (count->value() != savedState->count) return true;
         for (int i = 0; i < Readout::Count; ++i) {
             if (choices[i]->currentIndex() != savedState->units[i].selection) return true;
             if (choices[i]->currentIndex() == choices[i]->count() - 1
@@ -552,7 +534,6 @@ MainWindow::MainWindow(QWidget *parent)
     });
     connect(targetIp, &QLineEdit::textChanged, this, onDraftChanged);
     connect(canTimeout, QOverload<int>::of(&QSpinBox::valueChanged), this, onDraftChanged);
-    connect(count, QOverload<int>::of(&QSpinBox::valueChanged), this, onDraftChanged);
     for (int i = 0; i < Readout::Count; ++i) {
         connect(choices[i], QOverload<int>::of(&QComboBox::currentIndexChanged), this, onDraftChanged);
         connect(custom[i], &QLineEdit::textChanged, this, onDraftChanged);
@@ -560,13 +541,11 @@ MainWindow::MainWindow(QWidget *parent)
 
     connect(resetDefaults, &QPushButton::clicked, this, [=] {
         {
-            const QSignalBlocker bt(theme), bi(targetIp), bn(canTimeout), bc(count);
+            const QSignalBlocker bt(theme), bi(targetIp), bn(canTimeout);
             theme->setCurrentIndex(2);
             targetIp->setText(QLatin1String(WidetempMaintenance::Address));
             canTimeout->setValue(3);
-            count->setValue(DetectorTelemetry::MaxDetectors);
             FluentUI::syncNumberBox(canTimeout);
-            FluentUI::syncNumberBox(count);
             for (int i = 0; i < Readout::Count; ++i) {
                 const QSignalBlocker bChoice(choices[i]), bCustom(custom[i]);
                 choices[i]->setCurrentIndex(0);
@@ -614,13 +593,11 @@ MainWindow::MainWindow(QWidget *parent)
         const QString prevIp = WidetempMaintenance::savedAddress().toString();
         const int nextTheme = theme->currentIndex();
         const int nextTimeout = canTimeout->value();
-        const int nextCount = count->value();
 
         // Commit the whole draft before publishing the new maintenance target.
         auto values = ConfigManager::networkPreferences({nextTimeout});
         values.insert(QString::fromLatin1(WidetempMaintenance::AddressKey), parsedIp.toString());
         values.insert(QStringLiteral("appearance/theme"), nextTheme);
-        values.insert(QStringLiteral("modbus/detectorDisplayCount"), nextCount);
         const auto unitErr = Readout::appendPreferences(units, values);
         if (!unitErr.isEmpty()) {
             showSettingsMessage(tr("⚠ %1").arg(unitErr), "danger");
@@ -632,7 +609,6 @@ MainWindow::MainWindow(QWidget *parent)
                 : tr("⚠ 无法保存设置，原设置未更改。请检查配置文件写入权限后重试。"), "danger");
             return;
         }
-        modbus->reloadDisplayCount();
 
         {
             const QSignalBlocker bi(targetIp);
@@ -650,7 +626,6 @@ MainWindow::MainWindow(QWidget *parent)
             nextTheme,
             WidetempMaintenance::savedAddress().toString(),
             nextTimeout,
-            nextCount,
             units
         };
         refreshResetButton();

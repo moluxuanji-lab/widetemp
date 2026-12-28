@@ -30,7 +30,7 @@ def run(screens=None):
   def shot(k):
    if screens:p.screenshot(path=str(screens/(k+'.png')))
   def card(i):return L('detectorCard'+str(i))
-  start('detector-states');N('settings');L('count').fill('8');L('count').press('Tab')
+  start('detector-states');N('settings');expect(L('count')).to_have_count(0)
   for i,u in enumerate(['摄氏度','毫克/立方米','百万分之一']):L('unit-'+str(i)).select_option(u)
   C('save-settings');go('modbus');C('mb-connect');expect(L('mb-state')).to_have_text('在线');txt('1.0.0')
   expect(L('det-state')).to_contain_text('快照时间（')

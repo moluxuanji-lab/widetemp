@@ -98,7 +98,6 @@ void NetworkSettingsTest::oneLocalFileSurvivesRestart()
     }
     QVERIFY(saveAddress(QStringLiteral("127.0.0.2")).isEmpty());
     QVERIFY(LocalPreferences::saveThemeChoice(1));
-    QCOMPARE(LocalPreferences::saveDetectorDisplayCount(6), 6);
     {
         namespace Style=DetectorReadoutStyle;
         Style::Units units{};
@@ -157,7 +156,6 @@ void NetworkSettingsTest::failedSaveRetainsPersistedTarget()
     using namespace WidetempMaintenance;
     QVERIFY(saveAddress(QStringLiteral("127.0.0.1")).isEmpty());
     QVERIFY(LocalPreferences::saveThemeChoice(1));
-    QCOMPARE(LocalPreferences::saveDetectorDisplayCount(7),7);
     LocalNetworkSettings net;
     net.canTimeoutSec=19041;
     QVERIFY(ConfigManager::saveNetworkSettings(net).isEmpty());
@@ -175,7 +173,6 @@ void NetworkSettingsTest::failedSaveRetainsPersistedTarget()
     QCOMPARE(savedAddress().toString(),QStringLiteral("127.0.0.1"));
     QVERIFY(!LocalPreferences::saveThemeChoice(0));
     QCOMPARE(LocalPreferences::themeChoice(),1);
-    QCOMPARE(LocalPreferences::saveDetectorDisplayCount(1),7);
     net.canTimeoutSec=19042;
     QVERIFY(!ConfigManager::saveNetworkSettings(net).isEmpty());
     QCOMPARE(ConfigManager::savedNetworkSettings().canTimeoutSec,19041);
@@ -215,7 +212,7 @@ int main(int argc, char **argv)
         namespace Style=DetectorReadoutStyle;
         const auto units=Style::saved();
         return network.canTimeoutSec == 23
-               && LocalPreferences::themeChoice() == 1 && LocalPreferences::detectorDisplayCount() == 6
+               && LocalPreferences::themeChoice() == 1
                && WidetempMaintenance::savedAddress().toString()==QStringLiteral("127.0.0.2")
                && Style::label(Style::Temperature,units[Style::Temperature])==QStringLiteral("摄氏度")
                && Style::label(Style::Smoke,units[Style::Smoke])==QStringLiteral("%")

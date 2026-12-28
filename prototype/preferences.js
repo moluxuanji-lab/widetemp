@@ -3,7 +3,6 @@ function settingsMatch(saved){
  return S.editTheme===saved.theme &&
   S.target.trim()===saved.target &&
   Number(S.net.canTimeoutSec)===saved.net.canTimeoutSec &&
-  Number(S.editCount)===saved.count &&
   S.editUnits.every((u,i)=>u.pick===saved.units[i].pick &&
    (u.pick!=='自定义标签'||u.custom===saved.units[i].custom));
 }
@@ -24,7 +23,6 @@ function settings(){
   field('CAN 离线超时（秒）','net-canTimeoutSec',spin('net-canTimeoutSec',S.net.canTimeoutSec,1,86400,123,'CAN 离线超时（秒）'))
  );
  const detector=card('探测器显示',
-  field('本机显示数量','count',spin('count',S.editCount,1,8,112,'本机显示数量','减少探测器显示数量','增加探测器显示数量'))+
   PRESETS.map((common,i)=>field(unitNames[i]+'单位','unit-'+i,
    '<div class="unit-control">'+sel('unit-'+i,[...common,'自定义标签'],S.editUnits[i].pick,113+i,false,unitNames[i]+'单位标签')+
    '<div id="wrap-custom-'+i+'"'+(S.editUnits[i].pick==='自定义标签'?'':' hidden')+'>'+inp('custom-'+i,S.editUnits[i].custom,116+i,'不超过 16 个字符',unitNames[i]+'自定义标签')+'</div></div>',

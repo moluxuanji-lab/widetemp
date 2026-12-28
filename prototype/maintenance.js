@@ -18,7 +18,7 @@ function detector(n){
 }
 function deviceConfigCard(){
  const c=S.cfg,on=S.mb==='on'&&S.mbTarget===pref.target&&!S.cfgBusy,verified=on&&!!S.cfgRead&&S.cfgRead===S.mbTarget;
- const cfgFields=Object.entries(RANGES).map(([k,[a,b,l]],i)=>field(l,'cfg-'+k,spin('cfg-'+k,c[k],a,b,97+i,l,'减小'+l,'增大'+l,S.cfgBusy))).join('');
+ const cfgFields=Object.entries(RANGES).map(([k,[a,b,l]],i)=>field(l,'cfg-'+k,spin('cfg-'+k,c[k]??S.devices[S.mbTarget]?.detectorCount??8,a,b,97+i,l,'减小'+l,'增大'+l,S.cfgBusy))).join('');
  return '<section class="card" id="cfg-section"><h2>设备配置</h2>'+
   '<p id="cfg-status" class="quiet" role="status">'+e(S.cfgStatus)+'</p>'+
   '<div class="cfg-actions">'+
@@ -35,7 +35,7 @@ function deviceConfigCard(){
 }
 function modbus(){
  let on=S.mb==='on',capable=on&&FIX!=='legacy',busy=S.mb!=='off',same=S.mbTarget===pref.target,
-  n=Math.min(pref.count,8);
+  n=on?(S.devices[S.mbTarget]?.detectorCount??8):8;
  return back(41)+title('设备连接')+
   '<section class="card">'+
    '<div class="mb-head"><h2>连接</h2><span id="mb-state" class="pill-state">'+e(S.cfgBusy?'配置中':S.mbStatus)+'</span></div>'+

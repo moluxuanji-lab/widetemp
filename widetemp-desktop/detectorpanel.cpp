@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "detectorpanel.h"
 #include "detectorcardview.h"
-#include "localpreferences.h"
 
 #include <QHBoxLayout>
 #include <QLabel>
@@ -33,7 +32,6 @@ DetectorPanel::DetectorPanel(QWidget *parent)
     summary->addStretch(1);
     summary->addWidget(m_state);
     layout->addLayout(summary);
-    m_displayCount = LocalPreferences::detectorDisplayCount();
 
     for (int i=0; i<DetectorTelemetry::MaxDetectors; ++i) {
         m_cards[i]=new DetectorCards::Card(i+1,m_grid);
@@ -52,20 +50,17 @@ void DetectorPanel::setReadoutUnits(const DetectorReadoutStyle::Units &units)
         card->showUnits(units);
 }
 
-void DetectorPanel::setDisplayCount(int count)
+void DetectorPanel::showDetectors(int count)
 {
-    m_displayCount = LocalPreferences::saveDetectorDisplayCount(count);
-    m_grid->setCount(m_displayCount);
-}
-
-void DetectorPanel::reloadDisplayCount()
-{
-    m_displayCount = LocalPreferences::detectorDisplayCount();
-    m_grid->setCount(m_displayCount);
+    if (count < 1 || count > DetectorTelemetry::MaxDetectors || count == m_displayCount)
+        return;
+    m_displayCount = count;
+    m_grid->setCount(count);
 }
 
 void DetectorPanel::resetReadoutCache()
 {
+    showDetectors(DetectorTelemetry::MaxDetectors);
     m_lastKnown={};
     m_state->setText(tr("等待读取探测器"));
     updateCards(nullptr);
@@ -117,11 +112,16 @@ void DetectorPanel::updateCards(const Snapshot *snapshot, bool disconnected)
 void DetectorPanel::present(const Snapshot &snapshot)
 {
     m_state->setText(tr("快照时间（%1）").arg(snapshot.receivedUtc.toLocalTime().time().toString(QStringLiteral("HH:mm:ss"))));
+    // The validated snapshot reports the active range, including any
+    // confirmed alarm whose exclusion is deferred by the controller.
     updateCards(&snapshot);
+    showDetectors(snapshot.detectorCount);
 }
 
 void DetectorPanel::setUnavailable(const QString &reason, bool disconnected)
 {
+    if (disconnected)
+        showDetectors(DetectorTelemetry::MaxDetectors);
     m_state->setText(reason);
     updateCards(nullptr,disconnected);
 }

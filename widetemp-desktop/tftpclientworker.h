@@ -29,7 +29,9 @@ public:
     void setServer(const QHostAddress& ip, quint16 port);
     //PUT
     void startUpload(const QString& localFile, const QString& remoteFile);
-    void startUploadData(const QByteArray& data, const QString& remoteFile);
+    enum class UploadCheck { Direct, ReadIndex };
+    void startUploadData(const QByteArray& data, const QString& remoteFile,
+                         UploadCheck check = UploadCheck::Direct);
     //GET
     void startDownload(const QString& remoteFile, const QString& localSavePath);
 
@@ -59,6 +61,7 @@ private:
     static constexpr long StartupTimeoutMs = 12000L;
     static constexpr long InactivityTimeoutMs = 12000L;
     TftpJob m_currentJob;
+    bool m_checkingUpload = false;
 
     qint64 m_maxUploadBytes = -1;     //-1 = unlimited
     qint64 m_maxDownloadBytes = -1;   //-1 = unlimited

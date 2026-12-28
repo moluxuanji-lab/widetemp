@@ -23,9 +23,6 @@ public:
     explicit ModbusUptimeWidget(QWidget *parent = nullptr,
                                 QHostAddress address = {},
                                 quint16 port = 502);
-    int displayCount() const;
-    void setDisplayCount(int count);
-    void reloadDisplayCount();
     void setReadoutUnits(const DetectorReadoutStyle::Units &units);
     void refreshMaintenanceTarget();
 
