@@ -32,6 +32,23 @@ extern "C" {
 #include <cassert>
 
 namespace {
+// finishConfig restores the connection label synchronously after readback.
+class ChangeTargetOnReadback : public QObject {
+public:
+    DeviceConfigDraftWidget *panel;
+    bool changed = false;
+    bool eventFilter(QObject *object, QEvent *event) override {
+        auto *label = qobject_cast<QLabel *>(object);
+        if (!changed && label && event->type() == QEvent::ToolTipChange &&
+            label->text() == QStringLiteral("在线")) {
+            changed = true;
+            panel->setConnected(false);
+            panel->setConnected(true);
+        }
+        return false;
+    }
+};
+
 ConfigStore full = config_store_default;
 int fullWrites = 0;
 ConfigStoreResult fullReadResult = CONFIG_STORE_OK;
@@ -417,6 +434,26 @@ int main(int argc, char **argv)
     assert(done() && write->isEnabled() && smoke->value() == 350);
     auto *count = view.findChild<QSpinBox *>("configInstalledCount");
     assert(count && count->value() == 8);
+    count->setValue(7);
+    count->setValue(8);
+    respondToModal(10000, [](QMessageBox *box) {
+        assert(!box->text().contains(QStringLiteral("8 → 8")));
+        assert(box->text().contains(QStringLiteral("显式保存为 8 路")));
+        box->button(QMessageBox::Yes)->click();
+        return true;
+    });
+    ChangeTargetOnReadback targetChange;
+    targetChange.panel = panel;
+    auto *connectionLabel = view.findChild<QLabel *>("modbusUptimeState");
+    assert(connectionLabel);
+    connectionLabel->installEventFilter(&targetChange);
+    write->click();
+    assert(done() && targetChange.changed && !write->isEnabled());
+    assert(full.reserved7 == DETECTOR_COUNT_TAG + 8);
+    assert(status->text().contains(QStringLiteral("原目标已写入并读回确认")));
+    connectionLabel->removeEventFilter(&targetChange);
+    read->click();
+    assert(done() && write->isEnabled());
     count->setValue(2);
     select(QMessageBox::Yes);
     write->click();

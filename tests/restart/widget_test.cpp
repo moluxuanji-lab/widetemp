@@ -250,7 +250,8 @@ private slots:
         QVERIFY(button && connectButton && state);
         connectButton->click();
         QTRY_VERIFY(telemetryReads >= 1);
-        QTRY_VERIFY(probes >= 1);
+        QTRY_VERIFY(telemetryReads >= 3);
+        QCOMPARE(probes, 1);
         if (!armed) {
             QTRY_VERIFY(telemetryReads >= 2);
             QVERIFY(!button->isEnabled());

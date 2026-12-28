@@ -96,6 +96,7 @@ private:
     QHostAddress requestedAddress() const;
     bool restartTargetMatches() const;
     bool m_probeSupported = true;
+    bool m_restartProbeRejected = false;
     bool m_capable = false;
     quint64 m_restartRequestId = 0;
     bool m_factoryProbeSupported = true;

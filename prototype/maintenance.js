@@ -72,4 +72,3 @@ function transfer(){
   )+
   card('传输日志',act(btn('clear-transfer','清空日志',56,false,'right'))+'<textarea id="transferLog" aria-label="传输日志"'+q(64)+'>'+e(S.transferLog)+'</textarea>'+S.downloads.map((name,i)=>btn('save-log-'+i,name)).join(' '))
 }
-const lhead=['时间 (UTC)','探测器','温度 (℃)','烟雾 (mg/m³)','CO (ppm)','状态码','状态说明'],mhead=['来源文件','行号','MCU 时间（无时区）',...ar(8,i=>['探测器 '+(i+1)+' 温度原值','探测器 '+(i+1)+' 烟雾原值']).flat(),'BMS 温度原值'];

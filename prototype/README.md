@@ -16,7 +16,7 @@
 - 测试需要 Python Playwright 与 Chromium，可用 `CHROMIUM_EXECUTABLE` 指定浏览器路径。网页自身无第三方运行时依赖。
 
 ## 回归
-- `python3 tests/browser.py`：实际点击、USB CAN 网关开关/通道/收发联动、共享会话设备配置、文件载入/另存、CSV 导出与设置持久化。
+- `python3 tests/browser.py`：实际点击、USB CAN 网关开关/通道/收发联动、共享会话设备配置、配置 JSON 导入和导出与设置持久化。
 - `python3 tests/scenarios.py` 覆盖模拟连接、断线重连、配置权限重置，以及两种主题下八种窗口宽度的长单位、读数极值和卡片布局。
 - `python3 tests/log_layout.py`：传输日志区、上传进度与深浅色窗口缩放。
 - `python3 tests/menu_settings_layout.py`：设备维护/CAN 菜单和设置宽度、深浅色以及缩窄窗口后的滚动和返回焦点。

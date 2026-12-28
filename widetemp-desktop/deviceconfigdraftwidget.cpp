@@ -344,7 +344,8 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
                 const auto stale = [=] {
                     if (m_connected && epoch == m_epoch)
                         return false;
-                    finish(tr("连接已变更，请重新读取设备。"), false);
+                    finish(writing ? tr("原目标已写入并读回确认。连接已变更，请读取当前设备。")
+                                   : tr("连接已变更，请重新读取设备。"));
                     return true;
                 };
                 if (stale())
@@ -409,11 +410,13 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         QStringList changes;
         if (lastDeviceValues->has_value()) {
             const Batch &oldValues = **lastDeviceValues;
-            if (values[7] != oldValues[7]) {
+            if (installed_detectors(values[7]) != installed_detectors(oldValues[7])) {
                 changes.append(tr("安装探测器数量：%1 → %2（仅轮询地址 1 至 %2，保留手动屏蔽）")
                                    .arg(installed_detectors(oldValues[7])).arg(installed_detectors(values[7])));
                 if (installed_detectors(values[7]) < installed_detectors(oldValues[7]))
                     changes.append(tr("请确认范围外未安装探测器，这些地址将停止监测。"));
+            } else if (values[7] != oldValues[7]) {
+                changes.append(tr("将当前安装数量显式保存为 %1 路。").arg(installed_detectors(values[7])));
             }
             for (size_t i = 0; i < fields.size(); ++i) {
                 const quint16 oldVal = oldValues[offsets[i]];

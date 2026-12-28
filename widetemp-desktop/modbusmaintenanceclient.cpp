@@ -240,7 +240,7 @@ void ModbusMaintenanceClient::startConnection()
     m_hadConnection = false;
     // One budget per click, including retry waits and the first valid read.
     m_startupDeadline.start(StartupWindowMs);
-    m_probeSupported = true;
+    m_restartProbeRejected = false;
     m_factoryProbeRejected = false;
     m_factoryCapable = false;
     m_retryIndex = 0;
@@ -250,6 +250,7 @@ void ModbusMaintenanceClient::startConnection()
 
 void ModbusMaintenanceClient::connectSocket()
 {
+    m_probeSupported = !m_restartProbeRejected;
     m_factoryProbeSupported = !m_factoryProbeRejected;
     m_connectionState = ConnectionState::Connecting;
     refreshMaintenanceTarget();
@@ -274,7 +275,7 @@ void ModbusMaintenanceClient::handleConnectionLoss(const QString &reason)
     // Legacy firmware can close or ignore the optional capability request.
     // Do not repeat it on automatic reconnects; keep the button unavailable.
     if (m_pending == Read::Capability)
-        m_probeSupported = false;
+        m_restartProbeRejected = true;
     if (m_pending == Read::FactoryCapability)
         m_factoryProbeRejected = true;
     if (m_startupDeadline.isActive())
@@ -478,6 +479,7 @@ void ModbusMaintenanceClient::receiveRead()
         return;
     }
     if (m_probeSupported) {
+        m_probeSupported = false;
         sendRead(Read::Capability);
         return;
     }
@@ -607,6 +609,7 @@ void ModbusMaintenanceClient::receiveRestartOperation()
             finishRestart();
             refreshMaintenanceTarget();
             setConnectionStatus(tr("重启被拒绝"));
+            sendRead(Read::Capability);
         } else if (factoryRestore) {
             finishFactoryRestore();
             refreshMaintenanceTarget();
@@ -616,7 +619,7 @@ void ModbusMaintenanceClient::receiveRestartOperation()
                 : tr("恢复被拒绝（%1）").arg(code));
             sendRead(Read::FactoryCapability);
         } else if (capability) {
-            m_probeSupported = false;
+            m_restartProbeRejected = true;
             if (m_config)
                 return;
             if (m_factoryProbeSupported) {
@@ -646,8 +649,7 @@ void ModbusMaintenanceClient::receiveRestartOperation()
         m_deadline.stop();
         const auto availability = word(m_response, 9);
         m_capable = availability == 1;
-        if (availability > 1)
-            m_probeSupported = false;
+        m_restartProbeRejected = availability > 1;
         if (!m_capable)
             finishRestart();
         refreshMaintenanceTarget();

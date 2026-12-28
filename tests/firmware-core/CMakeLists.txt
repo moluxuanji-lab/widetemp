@@ -4,6 +4,19 @@ enable_testing()
 
 set(app "${CMAKE_CURRENT_LIST_DIR}/../../lince_FireExitingGuisherController/applications")
 
+# A reduced storage array cannot hold the eight slots accepted on the wire.
+include(CheckCSourceCompiles)
+set(CMAKE_REQUIRED_INCLUDES "${app}")
+set(CMAKE_REQUIRED_DEFINITIONS -DDETECTOR_DEF_NUM=4)
+check_c_source_compiles("#include <stdint.h>
+#include \"config.h\"
+int main(void) { return 0; }" DETECTOR_SHORT_STORAGE_ACCEPTED)
+if(DETECTOR_SHORT_STORAGE_ACCEPTED)
+    message(FATAL_ERROR "Firmware accepted four storage slots for an eight-slot configuration")
+endif()
+unset(CMAKE_REQUIRED_DEFINITIONS)
+unset(CMAKE_REQUIRED_INCLUDES)
+
 add_executable(widetemp_firmware_core_test
     "${app}/fire_alarm_eval.c"
     "${app}/fire_logic.c"

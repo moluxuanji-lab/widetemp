@@ -9,6 +9,8 @@
 #include "fire_logic.h"
 #include "status_logic.h"
 #include "bms_codec.h"
+#include "bms_detector_cache.h"
+#include "installed_detectors.h"
 
 /* Always evaluated even in Release (-DNDEBUG) builds. */
 #define CHECK(expr) do {                                                \
@@ -586,8 +588,28 @@ static void test_bms_codec_and_versions(void)
     in.det_fire    = 1U; bms_codec_pack_upload(&in, frame); CHECK(frame[7] == (1U << 5)); in.det_fire    = 0U;
 }
 
+static void test_bms_installation_change(void)
+{
+    BMS_DetCache slot = {0};
+    bms_detector_status(&slot, 0, 1, 0, 0x0e);
+    bms_detector_sample(&slot, 22, 80, 30);
+    CHECK(slot.temperature == 62 && slot.hasFltCo && slot.coVal == 8);
+    bms_detector_status(&slot, detector_excluded(0x82, 0, 2), 0, 0, 0x0e);
+    bms_detector_sample(&slot, 30, 90, 60);
+    CHECK(slot.masked && !slot.temperature && !slot.coVal && !slot.smokeVal);
+    CHECK(!slot.hasFltComm && !slot.hasFltTemp && !slot.hasFltCo && !slot.hasFltSmoke);
+    bms_detector_status(&slot, detector_excluded(0x88, 0, 2), 0, 0, 0);
+    CHECK(!slot.masked && slot.hasFltComm && !slot.temperature);
+    bms_detector_status(&slot, 0, 1, 1, 0);
+    bms_detector_sample(&slot, 31, 90, 60);
+    CHECK(!slot.hasFltComm && slot.temperature == 71 && slot.coVal == 9 && slot.smokeVal == 20);
+    bms_detector_status(&slot, 1, 0, 0, 0);
+    CHECK(slot.isFire);
+}
+
 int main(void)
 {
+    test_bms_installation_change();
     test_fire_alarm_eval();
     test_fire_logic();
     test_status_logic();

@@ -30,25 +30,14 @@ Q_DEFINE_THIS_FILE
 #define DBG_LVL     DBG_INFO
 #include <rtdbg.h>
 #include "can_rx_diag.h"
+#include "bms_detector_cache.h"
 
 #define BMS_MASK_BIT                    (1U << 0)
 
 /*==========================================================================*/
-/* 探测器缓存结构 */
+/* CAN 接收统计 */
 /*==========================================================================*/
 static CanRxDrops bms_drops[CAN_PORT_NUM + 1];
-
-typedef struct {
-    uint8_t isFire          : 1;
-    uint8_t hasFltTemp      : 1;
-    uint8_t hasFltCo        : 1;
-    uint8_t hasFltSmoke     : 1;
-    uint8_t hasFltComm      : 1;
-    uint8_t reserved        : 3;
-    uint8_t temperature;
-    uint8_t smokeVal;
-    uint8_t coVal;
-} BMS_DetCache;
 
 /*==========================================================================*/
 /* Active Object 结构 */
@@ -335,12 +324,8 @@ static QState BMS_active(BMS * const me, QEvt const * const e) {
             
             if (evt->id >= 1U && evt->id <= DETECTOR_DEF_NUM) {
                 uint8_t idx = evt->id - 1U;
-                /* 按消防与轨交规范，单探测器火警标志锁存至人工手动复位（SYS_RESET_SIG） */
-                if(evt->alarmLevel != 0U) me->detCache[idx].isFire = 1U;
-                me->detCache[idx].hasFltTemp    = (evt->fault & 0x08U) ? 1U : 0U;
-                me->detCache[idx].hasFltCo      = (evt->fault & 0x04U) ? 1U : 0U;
-                me->detCache[idx].hasFltSmoke   = (evt->fault & 0x02U) ? 1U : 0U;
-                me->detCache[idx].hasFltComm    = evt->online ? 0U : 1U;
+                bms_detector_status(&me->detCache[idx], evt->masked, evt->online,
+                                    evt->alarmLevel, evt->fault);
                 BMS_updateDetectorSummary(me);
             }
             return Q_HANDLED();
@@ -351,10 +336,7 @@ static QState BMS_active(BMS * const me, QEvt const * const e) {
             
             if (evt->id >= 1U && evt->id <= DETECTOR_DEF_NUM) {
                 uint8_t idx = evt->id - 1U;
-                me->detCache[idx].temperature = (uint8_t)(evt->temperature + 40);
-                me->detCache[idx].coVal       = (uint8_t)(evt->co / 10);
-                me->detCache[idx].smokeVal    = (uint8_t)(evt->smoke / 3);
-                
+                bms_detector_sample(&me->detCache[idx], evt->temperature, evt->co, evt->smoke);
                 BMS_updateDetectorSummary(me);
             }
             return Q_HANDLED();

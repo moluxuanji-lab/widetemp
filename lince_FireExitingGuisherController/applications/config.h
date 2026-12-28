@@ -92,9 +92,12 @@ typedef uint8_t ml_enum;            /* 枚举类型 */
 #endif
 
 /* ======================== DETECTOR 探测器模块配置 ======================== */
+#include "installed_detectors.h"
 #ifndef DETECTOR_DEF_NUM
-#define DETECTOR_DEF_NUM                8U          /* 探测器数量 */
+#define DETECTOR_DEF_NUM                8U          /* 物理槽位数 */
 #endif
+typedef char DetectorStorageMustMatchCapacity[
+    DETECTOR_DEF_NUM == DETECTOR_CAPACITY ? 1 : -1];
 
 #ifndef DETECTOR_DEF_STACK_SIZE
 #define DETECTOR_DEF_STACK_SIZE         1024U       /* 线程栈大小（字节）*/
