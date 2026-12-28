@@ -61,6 +61,16 @@ struct JLinkFlashTask {
     QString crc32Hex;
 };
 
+enum class JLinkFlashRegion {
+    Bootloader,
+    Application,
+    FullChip,
+};
+
+QString jlinkFlashRegionKey(JLinkFlashRegion region);
+QString discoverJLinkDllInSeggerRoots(const QStringList &seggerRoots);
+
+Q_DECLARE_METATYPE(JLinkFlashRegion)
 Q_DECLARE_METATYPE(JLinkProbeInfo)
 Q_DECLARE_METATYPE(QVector<JLinkProbeInfo>)
 Q_DECLARE_METATYPE(JLinkTargetInfo)
@@ -109,6 +119,7 @@ public:
                             const std::atomic_bool &cancel,
                             std::function<void(int percent)> progress,
                             QString *error) = 0;
+    virtual void refreshTargetState(JLinkTargetInfo *info) = 0;
 };
 
 std::unique_ptr<JLinkDriver> createRealJLinkDriver();
@@ -144,11 +155,11 @@ public:
     void runErase(const QString &customDllPath,
                   quint32 serialNumber,
                   int speedKhz,
-                  const QString &eraseMode);
+                  JLinkFlashRegion region);
     void runReadback(const QString &customDllPath,
                      quint32 serialNumber,
                      int speedKhz,
-                     const QString &readbackMode);
+                     JLinkFlashRegion region);
 
 signals:
     void logEmitted(const QString &level, const QString &message);

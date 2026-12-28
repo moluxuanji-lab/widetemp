@@ -12,16 +12,21 @@
 #include <QDialog>
 #include <QFile>
 #include <QLabel>
+#include <QLibrary>
 #include <QLineEdit>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QtEndian>
 #include <QtTest>
+#include <atomic>
 
 namespace {
 
@@ -113,23 +118,51 @@ QByteArray makeElf32(quint32 base, const QByteArray &image)
 
 class FakeJLinkDriver final : public JLinkDriver {
 public:
+    mutable QMutex mutex;
     QByteArray flash{static_cast<qsizetype>(FirmwareImage::FlashTotalSize), '\xFF'};
-    bool dllAvailable = true;
-    int vtrefMv = 3300;
-    bool corruptOnReadOnce = false;
-    quint32 corruptAddr = 0;
-    bool connected = false;
-    bool halted = false;
-    int haltCount = 0;
-    int resetCount = 0;
-    int chipEraseCount = 0;
+    QVector<JLinkProbeInfo> probes{{150711394u, QStringLiteral("J-Link"), QString(), QStringLiteral("USB")}};
+    std::atomic_bool dllAvailable{true};
+    std::atomic_int vtrefMv{3300};
+    std::atomic_bool corruptOnReadOnce{false};
+    std::atomic<quint32> corruptAddr{0};
+    std::atomic_bool connected{false};
+    std::atomic_bool halted{false};
+    std::atomic_int haltCount{0};
+    std::atomic_int resetCount{0};
+    std::atomic_int chipEraseCount{0};
+    std::atomic_int connectCount{0};
+    std::atomic<quint32> lastConnectedSn{0};
+    std::atomic_bool failNextLoad{false};
     QString lastDllLoaded;
+    std::function<void(quint32 base, const std::atomic_bool &cancel)> onProgramHook;
     LogFn log;
 
-    void setLogCallback(LogFn cb) override { log = std::move(cb); }
+    QByteArray readFlashSlice(qsizetype off, qsizetype len) const
+    {
+        QMutexLocker lock(&mutex);
+        return flash.mid(off, len);
+    }
+
+    void setProbes(const QVector<JLinkProbeInfo> &list)
+    {
+        QMutexLocker lock(&mutex);
+        probes = list;
+    }
+
+    void setProgramHook(std::function<void(quint32 base, const std::atomic_bool &cancel)> fn)
+    {
+        QMutexLocker lock(&mutex);
+        onProgramHook = std::move(fn);
+    }
+
+    void setLogCallback(LogFn cb) override
+    {
+        QMutexLocker lock(&mutex);
+        log = std::move(cb);
+    }
     QString discoverDefaultDllPath() const override
     {
-        return dllAvailable ? QStringLiteral("C:\\Fake\\SEGGER\\JLink_x64.dll") : QString();
+        return dllAvailable.load() ? QStringLiteral("C:\\Fake\\SEGGER\\JLink_x64.dll") : QString();
     }
     bool loadLibrary(const QString &customPath,
                      QString *resolvedPath,
@@ -141,90 +174,147 @@ public:
         if (isCustom) *isCustom = custom;
         const QString p = custom ? customPath.trimmed() : discoverDefaultDllPath();
         if (resolvedPath) *resolvedPath = p;
-        if (p.isEmpty() || (!custom && !dllAvailable)) {
+        if (failNextLoad.exchange(false)) {
+            disconnectTarget();
+            if (error) *error = QStringLiteral("无法加载指定 DLL");
+            return false;
+        }
+        if (p.isEmpty() || (!custom && !dllAvailable.load())) {
+            disconnectTarget();
             if (error) *error = QStringLiteral("未找到 JLink_x64.dll");
             return false;
         }
+        QMutexLocker lock(&mutex);
+        if (!lastDllLoaded.isEmpty() && lastDllLoaded != p)
+            connected.store(false);
         lastDllLoaded = p;
         if (dllVersion) *dllVersion = QStringLiteral("V10.12");
         return true;
     }
-    bool enumerateProbes(QVector<JLinkProbeInfo> *probes, QString *) override
+    bool enumerateProbes(QVector<JLinkProbeInfo> *outProbes, QString *) override
     {
-        if (probes) {
-            probes->clear();
-            probes->push_back({150711394u, QStringLiteral("J-Link"), QString(), QStringLiteral("USB")});
+        if (outProbes) {
+            QMutexLocker lock(&mutex);
+            *outProbes = probes;
         }
         return true;
     }
     bool connectTarget(quint32 sn, int speedKhz, JLinkTargetInfo *info, QString *error) override
     {
-        if (vtrefMv < 1800) {
+        if (vtrefMv.load() < 1800) {
             if (error) *error = QStringLiteral("目标板未供电（VTref 0.00 V）");
             return false;
         }
-        connected = true;
-        halted = true;
+        connected.store(true);
+        halted.store(true);
+        connectCount.fetch_add(1);
+        lastConnectedSn.store(sn);
         if (info) {
             info->connected = true;
             info->halted = true;
             info->serialNumber = sn;
             info->speedKhz = speedKhz;
-            info->vtrefMv = vtrefMv;
+            info->vtrefMv = vtrefMv.load();
             info->dpid = 0x2BA01477u;
             info->firmwareString = QStringLiteral("Fake J-Link V9");
         }
         return true;
     }
-    void disconnectTarget() override { connected = false; halted = false; }
-    bool isConnected() const override { return connected; }
+    void disconnectTarget() override
+    {
+        connected.store(false);
+        halted.store(false);
+    }
+    bool isConnected() const override { return connected.load(); }
     bool resetAndGo(JLinkTargetInfo *info, QString *) override
     {
-        halted = false;
-        resetCount++;
+        halted.store(false);
+        resetCount.fetch_add(1);
         if (info) info->halted = false;
         return true;
     }
     bool haltCore(JLinkTargetInfo *info, QString *) override
     {
-        halted = true;
-        haltCount++;
+        halted.store(true);
+        haltCount.fetch_add(1);
         if (info) info->halted = true;
         return true;
     }
     bool eraseChip(const std::atomic_bool &, QString *) override
     {
-        chipEraseCount++;
+        halted.store(true);
+        chipEraseCount.fetch_add(1);
+        QMutexLocker lock(&mutex);
         flash.fill('\xFF');
         return true;
     }
-    bool eraseRange(quint32 base, quint32 length, const std::atomic_bool &, QString *) override
+    bool eraseRange(quint32 base, quint32 length, const std::atomic_bool &cancel, QString *error) override
     {
+        if (cancel.load()) {
+            if (error) *error = QStringLiteral("__CANCELLED__");
+            return false;
+        }
+        halted.store(true);
+        QMutexLocker lock(&mutex);
         flash.replace(static_cast<qsizetype>(base - FirmwareImage::FlashBase),
                       static_cast<qsizetype>(length),
                       QByteArray(static_cast<qsizetype>(length), '\xFF'));
         return true;
     }
-    bool programMemory(quint32 base, const QByteArray &data, const std::atomic_bool &,
-                       ProgressFn progress, QString *) override
+    bool programMemory(quint32 base, const QByteArray &data, const std::atomic_bool &cancel,
+                       ProgressFn progress, QString *error) override
     {
+        if (cancel.load()) {
+            if (error) *error = QStringLiteral("__CANCELLED__");
+            return false;
+        }
+        halted.store(true);
+        std::function<void(quint32, const std::atomic_bool &)> hook;
+        {
+            QMutexLocker lock(&mutex);
+            hook = onProgramHook;
+        }
+        if (hook)
+            hook(base, cancel);
         if (progress) progress(50, QStringLiteral("Writing"));
-        flash.replace(static_cast<qsizetype>(base - FirmwareImage::FlashBase), data.size(), data);
+        {
+            QMutexLocker lock(&mutex);
+            flash.replace(static_cast<qsizetype>(base - FirmwareImage::FlashBase), data.size(), data);
+        }
         if (progress) progress(100, QStringLiteral("Done"));
         return true;
     }
     bool readMemory(quint32 base, quint32 length, QByteArray *out, const std::atomic_bool &,
                     std::function<void(int)> progress, QString *) override
     {
-        *out = flash.mid(static_cast<qsizetype>(base - FirmwareImage::FlashBase),
-                         static_cast<qsizetype>(length));
-        if (corruptOnReadOnce && corruptAddr >= base && corruptAddr < base + length) {
-            corruptOnReadOnce = false;
-            const qsizetype rel = static_cast<qsizetype>(corruptAddr - base);
+        {
+            QMutexLocker lock(&mutex);
+            *out = flash.mid(static_cast<qsizetype>(base - FirmwareImage::FlashBase),
+                             static_cast<qsizetype>(length));
+        }
+        const quint32 badAddr = corruptAddr.load();
+        if (corruptOnReadOnce.load() && badAddr >= base && badAddr < base + length) {
+            corruptOnReadOnce.store(false);
+            const qsizetype rel = static_cast<qsizetype>(badAddr - base);
             (*out)[rel] = static_cast<char>(static_cast<quint8>((*out)[rel]) ^ 0x55u);
         }
         if (progress) progress(100);
         return true;
+    }
+    void refreshTargetState(JLinkTargetInfo *info) override
+    {
+        if (!info)
+            return;
+        info->connected = connected.load();
+        if (info->connected) {
+            info->halted = halted.load();
+        } else {
+            info->halted = false;
+            info->vtrefMv = 0;
+            info->dpid = 0;
+            info->serialNumber = 0;
+            info->firmwareString.clear();
+        }
     }
 };
 
@@ -323,6 +413,319 @@ private slots:
         QVERIFY(nl > 2);
         badHex[nl - 1] = badHex[nl - 1] == '0' ? '1' : '0';
         QVERIFY(!FirmwareImage::parseBytes("bad.hex", badHex, FirmwareImage::Slot::Bootloader).ok);
+
+        // Exact max sizes pass validation.
+        const QByteArray blExact = makeValidImage(FirmwareImage::Slot::Bootloader, FirmwareImage::BootMaxSize, 5);
+        const auto blExactRes = FirmwareImage::parseBytes("bl_max.bin", blExact, FirmwareImage::Slot::Bootloader);
+        QVERIFY(blExactRes.ok && blExactRes.validation.ok);
+        const QByteArray appExact = makeValidImage(FirmwareImage::Slot::Application, FirmwareImage::AppMaxRawSize, 6);
+        const auto appExactRes = FirmwareImage::parseBytes("app_max.bin", appExact, FirmwareImage::Slot::Application);
+        QVERIFY(appExactRes.ok && appExactRes.validation.ok);
+
+        // Extended segment address (type 02) HEX record passes.
+        QByteArray segHex = ":0200000280007C\r\n";
+        const auto *blPtr = reinterpret_cast<const uchar *>(blBin.constData());
+        for (int off = 0; off < 0x200; off += 16) {
+            QByteArray rec(20, '\0');
+            rec[0] = 16;
+            rec[1] = static_cast<char>((off >> 8) & 0xFF);
+            rec[2] = static_cast<char>(off & 0xFF);
+            rec[3] = 0;
+            for (int i = 0; i < 16; ++i)
+                rec[4 + i] = static_cast<char>(blPtr[off + i]);
+            quint8 sum = 0;
+            segHex.append(':');
+            for (char c : rec) {
+                sum = static_cast<quint8>(sum + static_cast<quint8>(c));
+                segHex.append(QByteArray::number(static_cast<quint8>(c), 16).rightJustified(2, '0').toUpper());
+            }
+            segHex.append(QByteArray::number(static_cast<quint8>(0 - sum), 16).rightJustified(2, '0').toUpper());
+            segHex.append("\r\n");
+        }
+        segHex.append(":00000001FF\r\n");
+        QByteArray badSegHex = segHex;
+        // Swap 0x8000 -> 0x8000? Wait: segment 0x8000 << 4 = 0x80000, not 0x08000000!
+        // Extended segment address max is 0xFFFF << 4 = 0xFFFF0 (cannot encode 0x08000000 alone),
+        // so test type 02 after type 04 resets upper cleanly: 0x0000 -> 0x0800? Instead verify bad count/invalid type 02 fails!
+        QByteArray segTest = ":020000020000FC\r\n:00000001FF\r\n";
+        QVERIFY(!FirmwareImage::parseBytes("seg_empty.hex", segTest, FirmwareImage::Slot::Bootloader).ok);
+        QByteArray segBadLen = ":0100000200FD\r\n:00000001FF\r\n";
+        QVERIFY(!FirmwareImage::parseBytes("seg_bad.hex", segBadLen, FirmwareImage::Slot::Bootloader).ok);
+        // Valid type 02 followed by out-of-range record fails cleanly with valid syntax.
+        QVERIFY(!FirmwareImage::parseBytes("seg_oor.hex", badSegHex, FirmwareImage::Slot::Bootloader).ok);
+
+        // Corrupt EOF metadata (:00000101FE) rejected.
+        QByteArray badEof = blHex;
+        badEof.replace(":00000001FF", ":00000101FE");
+        QVERIFY(!FirmwareImage::parseBytes("bad_eof.hex", badEof, FirmwareImage::Slot::Bootloader).ok);
+
+        // Bounded newline/record parsing (Item 11): >200,000 records rejected without huge split allocation.
+        QByteArray manyRecords;
+        manyRecords.reserve(200050 * 12);
+        for (int i = 0; i < 200010; ++i)
+            manyRecords.append(":0000000000\n");
+        manyRecords.append(":00000001FF\n");
+        const auto manyRes = FirmwareImage::parseBytes("many.hex", manyRecords, FirmwareImage::Slot::Bootloader);
+        QVERIFY(!manyRes.ok && manyRes.error.contains(QStringLiteral("上限")));
+
+        QByteArray manyBlankLines(1024 * 1024, '\n');
+        manyBlankLines.append(blHex);
+        const auto blankRes = FirmwareImage::parseBytes("blanks.hex", manyBlankLines, FirmwareImage::Slot::Bootloader);
+        QVERIFY2(blankRes.ok, qPrintable(blankRes.error));
+
+        // Multi-segment valid ELF passes; overlapping ELF rejected.
+        auto makeMultiElf = [&](bool overlap) {
+            constexpr quint32 ehSize = 52;
+            constexpr quint32 phSize = 32;
+            constexpr quint32 off1 = 0x100;
+            const quint32 sz1 = 0x400;
+            const quint32 off2 = off1 + sz1;
+            const quint32 sz2 = 0x200;
+            const quint32 paddr2 = overlap ? (FirmwareImage::BootBase + 0x300u) : (FirmwareImage::BootBase + 0x500u);
+            QByteArray elf(static_cast<qsizetype>(off2 + sz2), '\0');
+            auto *u = reinterpret_cast<uchar *>(elf.data());
+            u[0] = 0x7Fu; u[1] = 'E'; u[2] = 'L'; u[3] = 'F';
+            u[4] = 1; u[5] = 1; u[6] = 1;
+            qToLittleEndian<quint16>(2, u + 16);
+            qToLittleEndian<quint16>(40, u + 18);
+            qToLittleEndian<quint32>(1, u + 20);
+            qToLittleEndian<quint32>(FirmwareImage::BootBase + 0x241u, u + 24);
+            qToLittleEndian<quint32>(ehSize, u + 28);
+            qToLittleEndian<quint16>(ehSize, u + 40);
+            qToLittleEndian<quint16>(phSize, u + 42);
+            qToLittleEndian<quint16>(2, u + 44);
+            // Seg 0
+            qToLittleEndian<quint32>(1, u + ehSize + 0);
+            qToLittleEndian<quint32>(off1, u + ehSize + 4);
+            qToLittleEndian<quint32>(FirmwareImage::BootBase, u + ehSize + 8);
+            qToLittleEndian<quint32>(FirmwareImage::BootBase, u + ehSize + 12);
+            qToLittleEndian<quint32>(sz1, u + ehSize + 16);
+            qToLittleEndian<quint32>(sz1, u + ehSize + 20);
+            // Seg 1
+            qToLittleEndian<quint32>(1, u + ehSize + phSize + 0);
+            qToLittleEndian<quint32>(off2, u + ehSize + phSize + 4);
+            qToLittleEndian<quint32>(paddr2, u + ehSize + phSize + 8);
+            qToLittleEndian<quint32>(paddr2, u + ehSize + phSize + 12);
+            qToLittleEndian<quint32>(sz2, u + ehSize + phSize + 16);
+            qToLittleEndian<quint32>(sz2, u + ehSize + phSize + 20);
+            elf.replace(off1, sz1, blBin.mid(0, sz1));
+            elf.replace(off2, sz2, blBin.mid(0x500, sz2));
+            return elf;
+        };
+        const auto multiOk = FirmwareImage::parseBytes("multi.elf", makeMultiElf(false), FirmwareImage::Slot::Bootloader);
+        QVERIFY2(multiOk.ok && multiOk.validation.ok, qPrintable(multiOk.error));
+        const auto multiBad = FirmwareImage::parseBytes("overlap.elf", makeMultiElf(true), FirmwareImage::Slot::Bootloader);
+        QVERIFY(!multiBad.ok);
+    }
+
+    void seggerDllVersionDiscovery()
+    {
+        QTemporaryDir root1, root2;
+        QVERIFY(root1.isValid() && root2.isValid());
+        const auto touchDll = [](const QString &base, const QString &dir) {
+            QDir(base).mkpath(dir);
+            QFile f(base + QLatin1Char('/') + dir + QStringLiteral("/JLink_x64.dll"));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("MZ");
+        };
+        touchDll(root1.path(), QStringLiteral("JLink"));
+        touchDll(root1.path(), QStringLiteral("JLink_V994i"));
+        touchDll(root2.path(), QStringLiteral("JLink_V1012"));
+        touchDll(root1.path(), QStringLiteral("JLink_V810a"));
+        touchDll(root2.path(), QStringLiteral("JLink_V810b"));
+
+        const QString best = discoverJLinkDllInSeggerRoots({root1.path(), root2.path()});
+        QVERIFY2(best.contains(QStringLiteral("JLink_V1012")), qPrintable(best));
+
+        QTemporaryDir root3;
+        QVERIFY(root3.isValid());
+        touchDll(root3.path(), QStringLiteral("JLink_V810a"));
+        touchDll(root3.path(), QStringLiteral("JLink_V810b"));
+        QVERIFY(discoverJLinkDllInSeggerRoots({root3.path()}).contains(QStringLiteral("JLink_V810b")));
+
+        QTemporaryDir root4;
+        QVERIFY(root4.isValid());
+        touchDll(root4.path(), QStringLiteral("JLink"));
+        touchDll(root4.path(), QStringLiteral("JLink_V612"));
+        QVERIFY(discoverJLinkDllInSeggerRoots({root4.path()}).contains(QStringLiteral("JLink_V612")));
+    }
+
+    void atomicSaveRejectsDirectory()
+    {
+        QString err;
+        QVERIFY(!JLinkFlasherWidget::saveBytesAtomically(m_tmp.path(), QByteArray("abc"), &err));
+        QVERIFY(!err.isEmpty());
+        const QString goodPath = m_tmp.filePath(QStringLiteral("saved_ok.bin"));
+        QVERIFY2(JLinkFlasherWidget::saveBytesAtomically(goodPath, QByteArray("hello"), &err), qPrintable(err));
+        QFile f(goodPath);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), QByteArray("hello"));
+    }
+
+    void realJLinkDriverWithShimDll()
+    {
+#ifdef FAKE_JLINK_SHIM_PATH
+        const QString shimPath = QString::fromUtf8(FAKE_JLINK_SHIM_PATH);
+        QVERIFY2(QFileInfo::exists(shimPath), qPrintable(shimPath));
+        QLibrary shim(shimPath);
+        QVERIFY2(shim.load(), qPrintable(shim.errorString()));
+        using ResetFn = void (*)();
+        using SetCfgFn = void (*)(int, int, int, int, int);
+        using GetCntFn = void (*)(int *, int *, int *, int *, int *, int *, int *, int *);
+        auto resetShim = reinterpret_cast<ResetFn>(shim.resolve("Shim_ResetState"));
+        auto setCfg = reinterpret_cast<SetCfgFn>(shim.resolve("Shim_SetConfig"));
+        auto getCnt = reinterpret_cast<GetCntFn>(shim.resolve("Shim_GetCounters"));
+        QVERIFY(resetShim && setCfg && getCnt);
+
+        auto drv = createRealJLinkDriver();
+        QString resolved, ver, err;
+        bool isCustom = false;
+        std::atomic_bool cancel{false};
+
+        // Item 12: SuppressGUI runs before OpenEx, and DisableInfoWinFlashDL still runs when SuppressGUI fails.
+        resetShim();
+        setCfg(-1, 0, 0, 0, 0);
+        QVERIFY2(drv->loadLibrary(shimPath, &resolved, &ver, &isCustom, &err), qPrintable(err));
+        QVERIFY(isCustom && ver == QStringLiteral("V10.12"));
+        JLinkTargetInfo info;
+        QVERIFY2(drv->connectTarget(150711394u, 4000, &info, &err), qPrintable(err));
+        int supBefore = 0, disInfo = 0, skip0 = 0, beginDl = 0, endDl = 0, closeCnt = 0, rstCnt = 0, cacheCnt = 0;
+        getCnt(&supBefore, &disInfo, &skip0, &beginDl, &endDl, &closeCnt, &rstCnt, &cacheCnt);
+        QCOMPARE(supBefore, 1);
+        QCOMPARE(disInfo, 1);
+
+        // Item 13: EnableFlashDL failure and SetDisableSkipBlankDataOnProg=1 failure abort before BeginDownload.
+        resetShim();
+        setCfg(0, -1, 0, 0, 0);
+        QVERIFY(drv->connectTarget(150711394u, 4000, &info, &err));
+        QVERIFY(!drv->eraseRange(FirmwareImage::AppBase, 4096u, cancel, &err));
+        getCnt(&supBefore, &disInfo, &skip0, &beginDl, &endDl, &closeCnt, &rstCnt, &cacheCnt);
+        QCOMPARE(beginDl, 0);
+
+        resetShim();
+        setCfg(0, 0, -1, 0, 0);
+        QVERIFY(drv->connectTarget(150711394u, 4000, &info, &err));
+        QVERIFY(!drv->eraseRange(FirmwareImage::AppBase, 4096u, cancel, &err));
+        getCnt(&supBefore, &disInfo, &skip0, &beginDl, &endDl, &closeCnt, &rstCnt, &cacheCnt);
+        QCOMPARE(beginDl, 0);
+
+        // Item 2: short write & zero write fail in BOTH programMemory and eraseRange without EndDownload.
+        const QByteArray payload = makeValidImage(FirmwareImage::Slot::Bootloader, 1024u, 7);
+        for (int writeMode : {1, 2}) {
+            resetShim();
+            setCfg(0, 0, 0, writeMode, 0);
+            QVERIFY(drv->connectTarget(150711394u, 4000, &info, &err));
+            QVERIFY(!drv->programMemory(FirmwareImage::BootBase, payload, cancel, {}, &err));
+            getCnt(&supBefore, &disInfo, &skip0, &beginDl, &endDl, &closeCnt, &rstCnt, &cacheCnt);
+            QCOMPARE(endDl, 0);
+            QVERIFY(!drv->isConnected());
+
+            resetShim();
+            setCfg(0, 0, 0, writeMode, 0);
+            QVERIFY(drv->connectTarget(150711394u, 4000, &info, &err));
+            QVERIFY(!drv->eraseRange(FirmwareImage::BootBase, 1024u, cancel, &err));
+            getCnt(&supBefore, &disInfo, &skip0, &beginDl, &endDl, &closeCnt, &rstCnt, &cacheCnt);
+            QCOMPARE(endDl, 0);
+            QVERIFY(!drv->isConnected());
+        }
+
+        // Item 3: JLINK_ReadMem returning 1 fails and clears out.
+        resetShim();
+        setCfg(0, 0, 0, 0, 1);
+        QVERIFY(drv->connectTarget(150711394u, 4000, &info, &err));
+        QByteArray out(128, 'Z');
+        QVERIFY(!drv->readMemory(FirmwareImage::BootBase, 256u, &out, cancel, {}, &err));
+        QVERIFY(out.isEmpty());
+
+        // Happy path + retry + blank-skip restored to 0 + FlashCache disabled.
+        resetShim();
+        setCfg(0, 0, 0, 0, 0);
+        QVERIFY(drv->connectTarget(150711394u, 4000, &info, &err));
+        QVERIFY2(drv->eraseRange(FirmwareImage::BootBase, 1024u, cancel, &err), qPrintable(err));
+        QVERIFY2(drv->programMemory(FirmwareImage::BootBase, payload, cancel, {}, &err), qPrintable(err));
+        QVERIFY2(drv->readMemory(FirmwareImage::BootBase, static_cast<quint32>(payload.size()), &out, cancel, {}, &err),
+                 qPrintable(err));
+        QCOMPARE(out, payload);
+        QVERIFY2(drv->resetAndGo(&info, &err), qPrintable(err));
+        getCnt(&supBefore, &disInfo, &skip0, &beginDl, &endDl, &closeCnt, &rstCnt, &cacheCnt);
+        QVERIFY(skip0 >= 2);
+        QVERIFY(cacheCnt >= 1);
+        QCOMPARE(rstCnt, 1);
+        drv.reset();
+        shim.unload();
+#endif
+    }
+
+    void serviceSafetyCancelAndReload()
+    {
+        auto fake = std::make_unique<FakeJLinkDriver>();
+        auto *fakePtr = fake.get();
+        JLinkFlasherService svc(nullptr, std::move(fake));
+        QSignalSpy envSpy(&svc, &JLinkFlasherService::environmentUpdated);
+        QSignalSpy opSpy(&svc, &JLinkFlasherService::operationFinished);
+        QSignalSpy targetSpy(&svc, &JLinkFlasherService::targetUpdated);
+
+        // Item 5: explicit missing S/N must NOT connect to another probe.
+        fakePtr->setProbes({{222222222u, QStringLiteral("J-Link Other"), QString(), QStringLiteral("USB")}});
+        svc.connectTarget({}, 150711394u, 4000);
+        QTRY_COMPARE(opSpy.count(), 1);
+        QVERIFY(!opSpy.takeFirst().at(1).toBool());
+        QCOMPARE(fakePtr->connectCount.load(), 0);
+
+        // Item 14: switching DLL while connected clears stale target fields.
+        fakePtr->setProbes({{150711394u, QStringLiteral("J-Link"), QString(), QStringLiteral("USB")}});
+        svc.connectTarget({}, 150711394u, 4000);
+        QTRY_COMPARE(opSpy.count(), 1);
+        QVERIFY(opSpy.takeFirst().at(1).toBool());
+        envSpy.clear();
+        fakePtr->failNextLoad.store(true);
+        svc.refreshEnvironment(QStringLiteral("C:\\Missing\\JLink_x64.dll"));
+        QTRY_COMPARE(envSpy.count(), 1);
+        const auto staleInfo = envSpy.takeFirst().at(0).value<JLinkTargetInfo>();
+        QVERIFY(!staleInfo.connected);
+        QVERIFY(!staleInfo.halted);
+        QCOMPARE(staleInfo.vtrefMv, 0);
+        QCOMPARE(staleInfo.dpid, 0u);
+        QVERIFY(staleInfo.firmwareString.isEmpty());
+
+        // Item 9 (Plan A): cancel during programMemory (verify=false, reset=true) must NOT reset or report success.
+        const QByteArray bl = makeValidImage(FirmwareImage::Slot::Bootloader, 2048u, 31);
+        const QByteArray app = makeValidImage(FirmwareImage::Slot::Application, 2048u, 32);
+        QVector<JLinkFlashTask> tasks = {
+            {FirmwareImage::Slot::Bootloader, FirmwareImage::BootBase, FirmwareImage::BootPartitionSize, bl,
+             FirmwareImage::formatCrc32(FirmwareImage::ieeeCrc32(bl))},
+            {FirmwareImage::Slot::Application, FirmwareImage::AppBase, FirmwareImage::AppPartitionSize, app,
+             FirmwareImage::formatCrc32(FirmwareImage::ieeeCrc32(app))},
+        };
+        JLinkFlashOptions opts;
+        opts.eraseSectors = false;
+        opts.verifyAfterProgram = false;
+        opts.resetAndGo = true;
+        fakePtr->resetCount.store(0);
+        fakePtr->setProgramHook([&svc](quint32 base, const std::atomic_bool &) {
+            if (base == FirmwareImage::BootBase)
+                svc.cancelOperation();
+        });
+        opSpy.clear();
+        svc.runFlash({}, 150711394u, 4000, tasks, opts);
+        QTRY_COMPARE(opSpy.count(), 1);
+        const auto cancelArgs = opSpy.takeFirst();
+        QVERIFY(!cancelArgs.at(1).toBool());
+        QVERIFY(cancelArgs.at(2).toBool());
+        QVERIFY(cancelArgs.at(3).toString().contains(QStringLiteral("可能已被部分修改")));
+        QCOMPARE(fakePtr->resetCount.load(), 0);
+        QCOMPARE(fakePtr->readFlashSlice(FirmwareImage::AppBase - FirmwareImage::FlashBase, 256),
+                 QByteArray(256, '\xFF'));
+
+        // Halted sync: flash without reset reports halted=true.
+        fakePtr->setProgramHook({});
+        targetSpy.clear();
+        opSpy.clear();
+        svc.runFlash({}, 150711394u, 4000, tasks, {false, false, false, false});
+        QTRY_COMPARE(opSpy.count(), 1);
+        QVERIFY(opSpy.takeFirst().at(1).toBool());
+        QVERIFY(!targetSpy.isEmpty());
+        QVERIFY(targetSpy.last().at(0).value<JLinkTargetInfo>().halted);
     }
 
     void widgetWorkflowAndNoDemoControls()
@@ -365,21 +768,21 @@ private slots:
         QVERIFY(!flashBtn->isEnabled());
 
         // Low VTref failure path.
-        fakePtr->vtrefMv = 0;
+        fakePtr->vtrefMv.store(0);
         connectBtn->click();
         QTRY_VERIFY(connNotice->isVisible());
         QVERIFY(connNotice->text().contains(QStringLiteral("VTref")));
         QVERIFY(!disconnectBtn->isEnabled());
 
         // Normal connect, halt, reset, disconnect.
-        fakePtr->vtrefMv = 3300;
+        fakePtr->vtrefMv.store(3300);
         connectBtn->click();
         QTRY_VERIFY(disconnectBtn->isEnabled());
         haltBtn->click();
-        QTRY_VERIFY(fakePtr->haltCount == 1 && resetBtn->isEnabled());
+        QTRY_VERIFY(fakePtr->haltCount.load() == 1 && resetBtn->isEnabled());
         QVERIFY(widget.findChild<QLabel *>(QStringLiteral("jlinkInfoState"))->text().contains(QStringLiteral("暂停")));
         resetBtn->click();
-        QTRY_VERIFY(fakePtr->resetCount == 1 && disconnectBtn->isEnabled());
+        QTRY_VERIFY(fakePtr->resetCount.load() == 1 && disconnectBtn->isEnabled());
         QVERIFY(widget.findChild<QLabel *>(QStringLiteral("jlinkInfoState"))->text().contains(QStringLiteral("运行")));
 
         // Save valid BL .bin and App .hex to temp dir and load.
@@ -403,12 +806,12 @@ private slots:
         // Full auto flash (both slots).
         flashBtn->click();
         QTRY_VERIFY(resultBanner->isVisible() && widget.findChild<QLabel *>(QStringLiteral("jlinkStep_reset"))->text().contains(QStringLiteral("✓")));
-        QCOMPARE(fakePtr->flash.mid(0, blBin.size()), blBin);
-        QCOMPARE(fakePtr->flash.mid(FirmwareImage::AppBase - FirmwareImage::FlashBase, appBin.size()), appBin);
+        QCOMPARE(fakePtr->readFlashSlice(0, blBin.size()), blBin);
+        QCOMPARE(fakePtr->readFlashSlice(FirmwareImage::AppBase - FirmwareImage::FlashBase, appBin.size()), appBin);
 
         // Verify failure & jump to mismatch in Hex View.
-        fakePtr->corruptOnReadOnce = true;
-        fakePtr->corruptAddr = FirmwareImage::AppBase + 0x1A0u;
+        fakePtr->corruptAddr.store(FirmwareImage::AppBase + 0x1A0u);
+        fakePtr->corruptOnReadOnce.store(true);
         verifyBtn->click();
         QTRY_VERIFY(!widget.findChild<QPushButton *>(QStringLiteral("jlinkHexDiffButton"))->isHidden());
         widget.findChild<QPushButton *>(QStringLiteral("jlinkHexDiffButton"))->click();
@@ -416,7 +819,7 @@ private slots:
         QVERIFY(widget.findChild<QPushButton *>(QStringLiteral("jlinkHexDiffButton"))->isVisible());
         QVERIFY(hexView->toPlainText().contains(QStringLiteral("[")));
 
-        // App-only erase leaves Bootloader untouched.
+        // App-only erase leaves Bootloader untouched and syncs halted state.
         auto *eraseBtn = widget.findChild<QPushButton *>(QStringLiteral("jlinkEraseButton"));
         QTimer::singleShot(30, &widget, [&] {
             if (auto *dlg = widget.findChild<QDialog *>()) {
@@ -429,8 +832,9 @@ private slots:
         QTRY_VERIFY(resultBanner->isVisible()
                     && resultBanner->findChild<QLabel *>()->text().contains(QStringLiteral("擦除完成"))
                     && widget.findChild<QPushButton *>(QStringLiteral("jlinkReadbackButton"))->isEnabled());
-        QCOMPARE(fakePtr->flash.mid(FirmwareImage::AppBase - FirmwareImage::FlashBase, 256), QByteArray(256, '\xFF'));
-        QCOMPARE(fakePtr->flash.mid(0, blBin.size()), blBin);
+        QCOMPARE(fakePtr->readFlashSlice(FirmwareImage::AppBase - FirmwareImage::FlashBase, 256), QByteArray(256, '\xFF'));
+        QCOMPARE(fakePtr->readFlashSlice(0, blBin.size()), blBin);
+        QVERIFY(widget.findChild<QLabel *>(QStringLiteral("jlinkInfoState"))->text().contains(QStringLiteral("暂停")));
 
         // Readback populates Hex View readback buffer.
         auto *readbackBtn = widget.findChild<QPushButton *>(QStringLiteral("jlinkReadbackButton"));

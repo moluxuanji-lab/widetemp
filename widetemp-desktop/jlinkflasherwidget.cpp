@@ -35,6 +35,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QResizeEvent>
+#include <QSaveFile>
 #include <QSignalBlocker>
 #include <QTabWidget>
 #include <QTextCursor>
@@ -322,6 +323,10 @@ void JLinkFlasherWidget::buildUi()
     subtitle->setProperty("tone", "muted");
     subtitle->setWordWrap(true);
     titleBox->addWidget(subtitle);
+    auto *otaNote = new QLabel(tr("注：新 Bootloader 在开机检测到片内应用固件被直刷后会同步清理外部 NOR 旧 OTA 状态；旧版 Bootloader 设备请先升级 Bootloader。"), wrap);
+    otaNote->setProperty("tone", "muted");
+    otaNote->setWordWrap(true);
+    titleBox->addWidget(otaNote);
     header->addLayout(titleBox, 1);
 
     auto *chipTag = new QLabel(QStringLiteral("STM32F407ZE · 512 KiB Flash · SWD"), wrap);
@@ -805,6 +810,12 @@ void JLinkFlasherWidget::buildActionsCard(QWidget *parent)
     connect(m_eraseBtn, &QPushButton::clicked, this, &JLinkFlasherWidget::openEraseDialog);
     connect(m_readbackBtn, &QPushButton::clicked, this, &JLinkFlasherWidget::openReadbackDialog);
     connect(m_cancelBtn, &QPushButton::clicked, this, [this] {
+        if (!m_service->isBusy() || m_cancelPending)
+            return;
+        m_cancelPending = true;
+        m_cancelBtn->setEnabled(false);
+        m_cancelBtn->setText(tr("正在取消…"));
+        appendLog(QStringLiteral("WARN"), tr("已请求取消当前操作，将在当前原子步骤完成后立即停止。"));
         m_service->cancelOperation();
     });
     connect(m_resultAction1, &QPushButton::clicked, this, [this] {
@@ -935,15 +946,20 @@ void JLinkFlasherWidget::buildConsoleCard(QWidget *parent)
             tr("文本文件 (*.txt)"), nullptr, dialogOptions(m_useNativeDialogs));
         if (path.isEmpty())
             return;
-        QFile file(path);
-        if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-            QMessageBox::warning(this, tr("导出失败"), tr("无法写入日志文件：%1").arg(file.errorString()));
+        QStringList lines;
+        lines.reserve(m_logs.size());
+        for (const auto &entry : m_logs)
+            lines.append(QStringLiteral("%1 [%2] %3").arg(entry.timestamp, entry.level, entry.message));
+        QByteArray payload = lines.join(QLatin1Char('\n')).toUtf8();
+        if (!payload.isEmpty())
+            payload.append('\n');
+        QString err;
+        if (!saveBytesAtomically(path, payload, &err)) {
+            appendLog(QStringLiteral("ERR"), tr("导出日志失败：%1").arg(err));
+            QMessageBox::warning(this, tr("导出失败"), tr("无法写入日志文件：%1").arg(err));
             return;
         }
-        for (const auto &entry : m_logs) {
-            const QString line = QStringLiteral("%1 [%2] %3\n").arg(entry.timestamp, entry.level, entry.message);
-            file.write(line.toUtf8());
-        }
+        appendLog(QStringLiteral("OK"), tr("已导出烧录日志：%1").arg(QDir::toNativeSeparators(path)));
     });
 
     connect(m_hexSourceCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this] {
@@ -1419,7 +1435,14 @@ void JLinkFlasherWidget::refreshActionButtons()
     m_blankBtn->setEnabled(!busy && enabledCount > 0);
     m_eraseBtn->setEnabled(!busy);
     m_readbackBtn->setEnabled(!busy);
-    m_cancelBtn->setEnabled(busy);
+    if (!busy) {
+        m_cancelPending = false;
+        m_cancelBtn->setText(tr("取消操作"));
+        m_cancelBtn->setEnabled(false);
+    } else {
+        m_cancelBtn->setEnabled(!m_cancelPending);
+        m_cancelBtn->setText(m_cancelPending ? tr("正在取消…") : tr("取消操作"));
+    }
 
     const bool chipErase = m_optChipErase->isChecked();
     m_chipEraseWarn->setVisible(chipErase);
@@ -1612,6 +1635,43 @@ void JLinkFlasherWidget::jumpToVerifyMismatch()
     renderHex();
 }
 
+bool JLinkFlasherWidget::saveBytesAtomically(const QString &path, const QByteArray &data, QString *error)
+{
+    if (path.trimmed().isEmpty()) {
+        if (error)
+            *error = tr("保存路径为空。");
+        return false;
+    }
+    const QFileInfo info(path);
+    if (info.exists() && info.isDir()) {
+        if (error)
+            *error = tr("目标路径是目录：%1").arg(QDir::toNativeSeparators(path));
+        return false;
+    }
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) {
+        if (error)
+            *error = file.errorString();
+        return false;
+    }
+    const qint64 written = file.write(data);
+    if (written != data.size()) {
+        const QString msg = file.errorString().isEmpty()
+            ? tr("写入不完整（请求 %1 B，实际写入 %2 B）。").arg(data.size()).arg(written)
+            : file.errorString();
+        file.cancelWriting();
+        if (error)
+            *error = msg;
+        return false;
+    }
+    if (!file.commit()) {
+        if (error)
+            *error = file.errorString();
+        return false;
+    }
+    return true;
+}
+
 void JLinkFlasherWidget::saveReadbackBin()
 {
     if (m_readbackData.isEmpty())
@@ -1623,12 +1683,12 @@ void JLinkFlasherWidget::saveReadbackBin()
         tr("二进制文件 (*.bin)"), nullptr, dialogOptions(m_useNativeDialogs));
     if (path.isEmpty())
         return;
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly)) {
-        QMessageBox::warning(this, tr("保存失败"), tr("无法写入文件：%1").arg(file.errorString()));
+    QString err;
+    if (!saveBytesAtomically(path, m_readbackData, &err)) {
+        appendLog(QStringLiteral("ERR"), tr("保存回读文件失败：%1").arg(err));
+        QMessageBox::warning(this, tr("保存失败"), tr("无法写入文件：%1").arg(err));
         return;
     }
-    file.write(m_readbackData);
     appendLog(QStringLiteral("OK"), tr("已保存回读文件：%1").arg(QDir::toNativeSeparators(path)));
 }
 
@@ -1715,11 +1775,11 @@ void JLinkFlasherWidget::openEraseDialog()
     connect(okBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
 
     if (dlg.exec() == QDialog::Accepted) {
-        const QString mode = rbChip->isChecked() ? QStringLiteral("chip")
-            : rbBl->isChecked() ? QStringLiteral("bl")
-            : QStringLiteral("app");
+        const JLinkFlashRegion region = rbChip->isChecked() ? JLinkFlashRegion::FullChip
+            : rbBl->isChecked() ? JLinkFlashRegion::Bootloader
+            : JLinkFlashRegion::Application;
         m_resultBanner->hide();
-        m_service->runErase(m_customDllPath, m_selectedSn, selectedSpeedKhz(), mode);
+        m_service->runErase(m_customDllPath, m_selectedSn, selectedSpeedKhz(), region);
     }
 }
 
@@ -1756,11 +1816,11 @@ void JLinkFlasherWidget::openReadbackDialog()
     connect(okBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
 
     if (dlg.exec() == QDialog::Accepted) {
-        const QString mode = rbChip->isChecked() ? QStringLiteral("chip")
-            : rbBl->isChecked() ? QStringLiteral("bl")
-            : QStringLiteral("app");
+        const JLinkFlashRegion region = rbChip->isChecked() ? JLinkFlashRegion::FullChip
+            : rbBl->isChecked() ? JLinkFlashRegion::Bootloader
+            : JLinkFlashRegion::Application;
         m_resultBanner->hide();
-        m_service->runReadback(m_customDllPath, m_selectedSn, selectedSpeedKhz(), mode);
+        m_service->runReadback(m_customDllPath, m_selectedSn, selectedSpeedKhz(), region);
     }
 }
 

@@ -57,8 +57,23 @@ bool parseHexByte(QByteArrayView view, int offset, quint8 *out)
     return true;
 }
 
+QByteArrayView trimAsciiWhitespace(QByteArrayView view)
+{
+    auto isSpace = [](char ch) {
+        return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\v' || ch == '\f';
+    };
+    qsizetype begin = 0;
+    qsizetype end = view.size();
+    while (begin < end && isSpace(view[begin]))
+        ++begin;
+    while (end > begin && isSpace(view[end - 1]))
+        --end;
+    return view.sliced(begin, end - begin);
+}
+
 bool parseIntelHex(QByteArrayView bytes, const SlotSpec &spec, QByteArray *out, QString *error)
 {
+    constexpr int kMaxHexRecords = 200000;
     struct Chunk {
         quint32 addr = 0;
         QByteArray data;
@@ -69,28 +84,40 @@ bool parseIntelHex(QByteArrayView bytes, const SlotSpec &spec, QByteArray *out, 
     quint32 minAddr = std::numeric_limits<quint32>::max();
     quint32 maxEnd = 0;
 
-    const QByteArray raw(bytes.data(), bytes.size());
-    const QList<QByteArray> lines = raw.split('\n');
-    for (int idx = 0; idx < lines.size(); ++idx) {
-        const QByteArray line = lines[idx].trimmed();
+    qsizetype pos = 0;
+    int lineNo = 0;
+    int recordCount = 0;
+    while (pos <= bytes.size()) {
+        const qsizetype nl = bytes.indexOf('\n', pos);
+        const QByteArrayView rawLine = (nl < 0)
+            ? bytes.sliced(pos)
+            : bytes.sliced(pos, nl - pos);
+        pos = (nl < 0) ? (bytes.size() + 1) : (nl + 1);
+        ++lineNo;
+
+        const QByteArrayView line = trimAsciiWhitespace(rawLine);
         if (line.isEmpty())
             continue;
+        if (++recordCount > kMaxHexRecords) {
+            *error = QObject::tr("Intel HEX 记录数超出上限（%1 条）。").arg(kMaxHexRecords);
+            return false;
+        }
         if (seenEof) {
-            *error = QObject::tr("Intel HEX 第 %1 行位于 EOF 记录之后。").arg(idx + 1);
+            *error = QObject::tr("Intel HEX 第 %1 行位于 EOF 记录之后。").arg(lineNo);
             return false;
         }
         if (!line.startsWith(':')) {
-            *error = QObject::tr("Intel HEX 第 %1 行格式无效（缺少 ':' 前缀）。").arg(idx + 1);
+            *error = QObject::tr("Intel HEX 第 %1 行格式无效（缺少 ':' 前缀）。").arg(lineNo);
             return false;
         }
-        const QByteArrayView hex(line.constData() + 1, line.size() - 1);
+        const QByteArrayView hex = line.sliced(1);
         if (hex.size() < 10 || (hex.size() % 2) != 0) {
-            *error = QObject::tr("Intel HEX 第 %1 行长度无效。").arg(idx + 1);
+            *error = QObject::tr("Intel HEX 第 %1 行长度无效。").arg(lineNo);
             return false;
         }
         quint8 count = 0;
         if (!parseHexByte(hex, 0, &count) || hex.size() != (5 + count) * 2) {
-            *error = QObject::tr("Intel HEX 第 %1 行字节计数不匹配或含非法字符。").arg(idx + 1);
+            *error = QObject::tr("Intel HEX 第 %1 行字节计数不匹配或含非法字符。").arg(lineNo);
             return false;
         }
         QByteArray rec(5 + count, '\0');
@@ -98,14 +125,14 @@ bool parseIntelHex(QByteArrayView bytes, const SlotSpec &spec, QByteArray *out, 
         for (int i = 0; i < rec.size(); ++i) {
             quint8 b = 0;
             if (!parseHexByte(hex, i * 2, &b)) {
-                *error = QObject::tr("Intel HEX 第 %1 行包含非法十六进制字符。").arg(idx + 1);
+                *error = QObject::tr("Intel HEX 第 %1 行包含非法十六进制字符。").arg(lineNo);
                 return false;
             }
             rec[i] = static_cast<char>(b);
             sum = static_cast<quint8>(sum + b);
         }
         if (sum != 0) {
-            *error = QObject::tr("Intel HEX 第 %1 行校验和错误。").arg(idx + 1);
+            *error = QObject::tr("Intel HEX 第 %1 行校验和错误。").arg(lineNo);
             return false;
         }
         const quint32 addr16 = (static_cast<quint8>(rec[1]) << 8) | static_cast<quint8>(rec[2]);
@@ -135,17 +162,21 @@ bool parseIntelHex(QByteArrayView bytes, const SlotSpec &spec, QByteArray *out, 
             minAddr = qMin(minAddr, absAddr);
             maxEnd = qMax(maxEnd, absEnd);
         } else if (type == 0x01) {
+            if (count != 0 || addr16 != 0) {
+                *error = QObject::tr("Intel HEX 第 %1 行 EOF 记录元数据无效。").arg(lineNo);
+                return false;
+            }
             seenEof = true;
         } else if (type == 0x02) {
             if (count != 2) {
-                *error = QObject::tr("Intel HEX 第 %1 行扩展段地址长度错误。").arg(idx + 1);
+                *error = QObject::tr("Intel HEX 第 %1 行扩展段地址长度错误。").arg(lineNo);
                 return false;
             }
             const quint32 seg = (static_cast<quint8>(rec[4]) << 8) | static_cast<quint8>(rec[5]);
             upper = seg << 4;
         } else if (type == 0x04) {
             if (count != 2) {
-                *error = QObject::tr("Intel HEX 第 %1 行扩展线性地址长度错误。").arg(idx + 1);
+                *error = QObject::tr("Intel HEX 第 %1 行扩展线性地址长度错误。").arg(lineNo);
                 return false;
             }
             const quint32 hi = (static_cast<quint8>(rec[4]) << 8) | static_cast<quint8>(rec[5]);
@@ -154,7 +185,7 @@ bool parseIntelHex(QByteArrayView bytes, const SlotSpec &spec, QByteArray *out, 
             // Start segment/linear address metadata; ignored for Flash payload.
         } else {
             *error = QObject::tr("Intel HEX 第 %1 行包含不支持的记录类型 0x%2。")
-                         .arg(idx + 1)
+                         .arg(lineNo)
                          .arg(type, 2, 16, QLatin1Char('0'));
             return false;
         }

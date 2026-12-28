@@ -9,6 +9,7 @@
 #include <QMetaObject>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QRegularExpression>
 #include <QStringList>
 #include <algorithm>
 #include <cstddef>
@@ -173,29 +174,18 @@ public:
                 return QDir::toNativeSeparators(QFileInfo(sibling).canonicalFilePath());
         }
 
-        const QStringList roots = {
-            qEnvironmentVariable("ProgramFiles"),
-            qEnvironmentVariable("ProgramFiles(x86)"),
-        };
-        for (const QString &root : roots) {
-            if (root.isEmpty())
-                continue;
-            QDir segger(root + QStringLiteral("/SEGGER"));
-            if (!segger.exists())
-                continue;
-            QStringList dirs = segger.entryList(QStringList{QStringLiteral("JLink*")},
-                                                QDir::Dirs | QDir::NoDotAndDotDot);
-            std::sort(dirs.begin(), dirs.end(), [](const QString &a, const QString &b) {
-                return a.compare(b, Qt::CaseInsensitive) > 0;
-            });
-            for (const QString &dirName : dirs) {
-                const QString candidate = segger.filePath(dirName + QStringLiteral("/JLink_x64.dll"));
-                if (QFileInfo::exists(candidate))
-                    return QDir::toNativeSeparators(QFileInfo(candidate).canonicalFilePath());
-            }
+        QStringList seggerRoots;
+        for (const QString &root : {
+                 qEnvironmentVariable("ProgramFiles"),
+                 qEnvironmentVariable("ProgramFiles(x86)"),
+             }) {
+            if (!root.isEmpty())
+                seggerRoots.append(root + QStringLiteral("/SEGGER"));
         }
-#endif
+        return discoverJLinkDllInSeggerRoots(seggerRoots);
+#else
         return {};
+#endif
     }
 
     bool loadLibrary(const QString &customPath,
@@ -329,6 +319,16 @@ public:
             }
         }
 
+        // SEGGER requires SuppressGUI to be issued BEFORE JLINK_Open/OpenEx.
+        char errBuf[256]{};
+        const int suppressRc = execCmd("SuppressGUI = 1", errBuf, sizeof(errBuf));
+        emitLog(QStringLiteral("DLL"),
+                QStringLiteral("JLINK_ExecCommand(\"SuppressGUI = 1\") -> %1").arg(suppressRc));
+        if (suppressRc < 0 || errBuf[0] != '\0') {
+            emitLog(QStringLiteral("WARN"),
+                    QStringLiteral("打开前设置 SuppressGUI 返回警告：%1").arg(QString::fromUtf8(errBuf).trimmed()));
+        }
+
         const char *openErr = m_openEx(jlinkLogTrampoline, jlinkErrTrampoline);
         if (openErr && *openErr) {
             const QString msg = QString::fromUtf8(openErr).trimmed();
@@ -343,11 +343,11 @@ public:
         if (m_setErrorOutHandler)
             m_setErrorOutHandler(jlinkErrTrampoline);
 
-        char errBuf[256]{};
-        if (execCmd("SuppressGUI = 1", errBuf, sizeof(errBuf)) < 0
-            || execCmd("DisableInfoWinFlashDL", errBuf, sizeof(errBuf)) < 0) {
+        errBuf[0] = '\0';
+        const int disableInfoRc = execCmd("DisableInfoWinFlashDL", errBuf, sizeof(errBuf));
+        if (disableInfoRc < 0 || errBuf[0] != '\0') {
             emitLog(QStringLiteral("WARN"),
-                    QStringLiteral("设置静默模式返回警告：%1").arg(QString::fromUtf8(errBuf).trimmed()));
+                    QStringLiteral("设置 DisableInfoWinFlashDL 返回警告：%1").arg(QString::fromUtf8(errBuf).trimmed()));
         }
 
         errBuf[0] = '\0';
@@ -518,14 +518,31 @@ public:
                 *error = QStringLiteral("__CANCELLED__");
             return false;
         }
-        m_halt();
-        char errBuf[256]{};
-        execCmd("EnableFlashDL", errBuf, sizeof(errBuf));
-        execCmd("SetDisableSkipBlankDataOnProg = 1", errBuf, sizeof(errBuf));
+        const char hrc = m_halt();
+        emitLog(QStringLiteral("DLL"), QStringLiteral("JLINK_Halt() -> %1").arg(static_cast<int>(hrc)));
+        if (hrc != 0) {
+            if (error)
+                *error = QObject::tr("擦除前暂停内核失败（错误码 %1）。").arg(static_cast<int>(hrc));
+            return false;
+        }
+
+        QString cmdErr;
+        if (!execCheckedCmd("EnableFlashDL", &cmdErr)) {
+            if (error)
+                *error = QObject::tr("启用 Flash 下载模式失败（EnableFlashDL）：%1").arg(cmdErr);
+            return false;
+        }
+        if (!execCheckedCmd("SetDisableSkipBlankDataOnProg = 1", &cmdErr)) {
+            if (error)
+                *error = QObject::tr("禁用跳过空白数据设置失败（SetDisableSkipBlankDataOnProg = 1）：%1").arg(cmdErr);
+            return false;
+        }
         struct RestoreBlankSkip {
             RealJLinkDriver *self;
             ~RestoreBlankSkip()
             {
+                if (!self->isConnected())
+                    return;
                 char buf[128]{};
                 self->execCmd("SetDisableSkipBlankDataOnProg = 0", buf, sizeof(buf));
             }
@@ -539,11 +556,29 @@ public:
         QByteArray ff(static_cast<qsizetype>(length), '\xFF');
         m_beginDownload(0);
         const int wrc = m_writeMem(base, length, ff.constData());
-        const int erc = m_endDownload();
-        if (wrc < 0 || erc < 0) {
+        if (wrc != static_cast<int>(length)) {
+            emitLog(QStringLiteral("ERR"),
+                    QStringLiteral("擦除写入字节数不匹配：请求 %1 B，实际返回 %2").arg(length).arg(wrc));
+            disconnectTarget();
             if (error) {
-                *error = QObject::tr("擦除区间 %1 失败（write=%2, end=%3）。")
-                             .arg(FirmwareImage::formatHexAddress(base)).arg(wrc).arg(erc);
+                *error = QObject::tr("擦除区间 %1 写入不完整（请求 %2 B，实际返回 %3）。")
+                             .arg(FirmwareImage::formatHexAddress(base)).arg(length).arg(wrc);
+            }
+            return false;
+        }
+        if (cancel.load()) {
+            emitLog(QStringLiteral("WARN"),
+                    QStringLiteral("已取消擦除提交，断开会话以丢弃未提交的下载缓冲。"));
+            disconnectTarget();
+            if (error)
+                *error = QStringLiteral("__CANCELLED__");
+            return false;
+        }
+        const int erc = m_endDownload();
+        if (erc < 0) {
+            if (error) {
+                *error = QObject::tr("擦除区间 %1 提交失败（end=%2）。")
+                             .arg(FirmwareImage::formatHexAddress(base)).arg(erc);
             }
             return false;
         }
@@ -575,10 +610,25 @@ public:
             return false;
         }
 
-        m_halt();
-        char errBuf[256]{};
-        execCmd("EnableFlashDL", errBuf, sizeof(errBuf));
-        execCmd("SetDisableSkipBlankDataOnProg = 0", errBuf, sizeof(errBuf));
+        const char hrc = m_halt();
+        emitLog(QStringLiteral("DLL"), QStringLiteral("JLINK_Halt() -> %1").arg(static_cast<int>(hrc)));
+        if (hrc != 0) {
+            if (error)
+                *error = QObject::tr("烧录前暂停内核失败（错误码 %1）。").arg(static_cast<int>(hrc));
+            return false;
+        }
+
+        QString cmdErr;
+        if (!execCheckedCmd("EnableFlashDL", &cmdErr)) {
+            if (error)
+                *error = QObject::tr("启用 Flash 下载模式失败（EnableFlashDL）：%1").arg(cmdErr);
+            return false;
+        }
+        if (!execCheckedCmd("SetDisableSkipBlankDataOnProg = 0", &cmdErr)) {
+            if (error)
+                *error = QObject::tr("恢复空白跳过设置失败（SetDisableSkipBlankDataOnProg = 0）：%1").arg(cmdErr);
+            return false;
+        }
 
         {
             QMutexLocker lock(&gCallbackMutex);
@@ -601,14 +651,33 @@ public:
                 QStringLiteral("JLINK_BeginDownload(0) -> %1 (%2 B)")
                     .arg(FirmwareImage::formatHexAddress(base)).arg(data.size()));
         m_beginDownload(0);
+        const int expected = static_cast<int>(data.size());
         const int wrc = m_writeMem(base, static_cast<quint32>(data.size()), data.constData());
+        if (wrc != expected) {
+            emitLog(QStringLiteral("ERR"),
+                    QStringLiteral("JLINK_WriteMem 短写/失败：请求 %1 B，实际返回 %2").arg(expected).arg(wrc));
+            disconnectTarget();
+            if (error) {
+                *error = QObject::tr("烧录写入不完整（%1，请求 %2 B，实际返回 %3）。")
+                             .arg(FirmwareImage::formatHexAddress(base)).arg(expected).arg(wrc);
+            }
+            return false;
+        }
+        if (cancel.load()) {
+            emitLog(QStringLiteral("WARN"),
+                    QStringLiteral("已取消烧录提交，断开会话以丢弃未提交的下载缓冲。"));
+            disconnectTarget();
+            if (error)
+                *error = QStringLiteral("__CANCELLED__");
+            return false;
+        }
         const int erc = m_endDownload();
         emitLog(QStringLiteral("DLL"),
                 QStringLiteral("JLINK_WriteMem=%1, JLINK_EndDownload=%2").arg(wrc).arg(erc));
-        if (wrc < 0 || erc < 0) {
+        if (erc < 0) {
             if (error) {
-                *error = QObject::tr("烧录写入失败（%1, write=%2, end=%3）。")
-                             .arg(FirmwareImage::formatHexAddress(base)).arg(wrc).arg(erc);
+                *error = QObject::tr("烧录提交失败（%1, end=%2）。")
+                             .arg(FirmwareImage::formatHexAddress(base)).arg(erc);
             }
             return false;
         }
@@ -645,10 +714,10 @@ public:
             }
             const quint32 chunk = qMin(kReadChunkBytes, length - offset);
             const int rc = m_readMem(base + offset, chunk, out->data() + offset);
-            if (rc < 0) {
+            if (rc != 0) {
                 out->clear();
                 if (error) {
-                    *error = QObject::tr("读取 Flash 地址 %1 失败（错误码 %2）。")
+                    *error = QObject::tr("读取 Flash 地址 %1 失败（状态码 %2）。")
                                  .arg(FirmwareImage::formatHexAddress(base + offset)).arg(rc);
                 }
                 return false;
@@ -658,6 +727,12 @@ public:
                 progress(static_cast<int>((quint64(offset) * 100u) / length));
         }
         return true;
+    }
+
+    void refreshTargetState(JLinkTargetInfo *info) override
+    {
+        if (info)
+            fillTargetInfo(info);
     }
 
 private:
@@ -789,7 +864,30 @@ private:
 
     int execCmd(const char *cmd, char *errBuf, int errBufSize)
     {
+        if (errBuf && errBufSize > 0)
+            errBuf[0] = '\0';
         return m_execCommand ? m_execCommand(cmd, errBuf, errBufSize) : -1;
+    }
+
+    bool execCheckedCmd(const char *cmd, QString *errOut)
+    {
+        char errBuf[256]{};
+        const int rc = execCmd(cmd, errBuf, sizeof(errBuf));
+        const QString msg = QString::fromUtf8(errBuf).trimmed();
+        emitLog(rc < 0 || !msg.isEmpty() ? QStringLiteral("WARN") : QStringLiteral("DLL"),
+                QStringLiteral("JLINK_ExecCommand(\"%1\") -> %2%3")
+                    .arg(QLatin1String(cmd))
+                    .arg(rc)
+                    .arg(msg.isEmpty() ? QString() : (QStringLiteral(" · ") + msg)));
+        if (rc < 0 || !msg.isEmpty()) {
+            if (errOut) {
+                *errOut = msg.isEmpty()
+                    ? QObject::tr("错误码 %1").arg(rc)
+                    : QObject::tr("错误码 %1：%2").arg(rc).arg(msg);
+            }
+            return false;
+        }
+        return true;
     }
 
     void fillTargetInfo(JLinkTargetInfo *info)
@@ -810,8 +908,10 @@ private:
             info->firmwareString = QString::fromUtf8(fw).trimmed();
             info->halted = (m_isHalted() != 0);
         } else {
+            info->serialNumber = 0;
             info->vtrefMv = 0;
             info->dpid = 0;
+            info->firmwareString.clear();
             info->halted = false;
         }
     }
@@ -857,6 +957,80 @@ QString formatStats(quint64 bytes, qint64 elapsedMs)
 
 } // namespace
 
+QString jlinkFlashRegionKey(JLinkFlashRegion region)
+{
+    switch (region) {
+    case JLinkFlashRegion::Bootloader: return QStringLiteral("bl");
+    case JLinkFlashRegion::Application: return QStringLiteral("app");
+    case JLinkFlashRegion::FullChip: return QStringLiteral("chip");
+    }
+    return QStringLiteral("app");
+}
+
+QString discoverJLinkDllInSeggerRoots(const QStringList &seggerRoots)
+{
+    struct Candidate {
+        bool hasVersion = false;
+        int major = 0;
+        int minor = 0;
+        QString suffix;
+        QString dirName;
+        int rootIndex = 0;
+        QString dllPath;
+    };
+    static const QRegularExpression re(
+        QStringLiteral("^JLink(?:[_-]?V(\\d+)(?:\\.(\\d+))?([a-zA-Z]*))?$"),
+        QRegularExpression::CaseInsensitiveOption);
+
+    QVector<Candidate> found;
+    for (int rootIdx = 0; rootIdx < seggerRoots.size(); ++rootIdx) {
+        const QString &root = seggerRoots[rootIdx];
+        if (root.isEmpty())
+            continue;
+        QDir segger(root);
+        if (!segger.exists())
+            continue;
+        const QStringList dirs = segger.entryList(QStringList{QStringLiteral("JLink*")},
+                                                  QDir::Dirs | QDir::NoDotAndDotDot);
+        for (const QString &dirName : dirs) {
+            const QString candidate = segger.filePath(dirName + QStringLiteral("/JLink_x64.dll"));
+            if (!QFileInfo::exists(candidate))
+                continue;
+            Candidate c;
+            c.dirName = dirName;
+            c.rootIndex = rootIdx;
+            c.dllPath = QDir::toNativeSeparators(QFileInfo(candidate).canonicalFilePath());
+            if (c.dllPath.isEmpty())
+                c.dllPath = QDir::toNativeSeparators(QFileInfo(candidate).absoluteFilePath());
+            const auto m = re.match(dirName);
+            if (m.hasMatch() && !m.captured(1).isEmpty()) {
+                c.hasVersion = true;
+                if (!m.captured(2).isEmpty()) {
+                    c.major = m.captured(1).toInt();
+                    c.minor = m.captured(2).toInt();
+                } else {
+                    const int packed = m.captured(1).toInt();
+                    c.major = packed / 100;
+                    c.minor = packed % 100;
+                }
+                c.suffix = m.captured(3).toLower();
+            }
+            found.append(std::move(c));
+        }
+    }
+    if (found.isEmpty())
+        return {};
+    std::sort(found.begin(), found.end(), [](const Candidate &a, const Candidate &b) {
+        if (a.hasVersion != b.hasVersion) return a.hasVersion;
+        if (a.major != b.major) return a.major > b.major;
+        if (a.minor != b.minor) return a.minor > b.minor;
+        if (a.suffix != b.suffix) return a.suffix > b.suffix;
+        if (a.rootIndex != b.rootIndex) return a.rootIndex < b.rootIndex;
+        return a.dirName.compare(b.dirName, Qt::CaseInsensitive) > 0;
+    });
+    return found.first().dllPath;
+}
+
 QString JLinkProbeInfo::displayText() const
 {
     QString text = product.isEmpty() ? QStringLiteral("J-Link") : product;
@@ -895,6 +1069,22 @@ public:
         driver.reset();
     }
 
+    void clearTargetConnectionState()
+    {
+        target.connected = false;
+        target.halted = false;
+        target.vtrefMv = 0;
+        target.dpid = 0;
+        target.serialNumber = 0;
+        target.firmwareString.clear();
+    }
+
+    void syncTargetState()
+    {
+        driver->refreshTargetState(&target);
+        emit owner->targetUpdated(target);
+    }
+
     bool ensureEnv(const QString &customDllPath, QVector<JLinkProbeInfo> *probes, QString *error)
     {
         QString resolved, ver;
@@ -904,11 +1094,10 @@ public:
         target.dllVersion = ver;
         target.dllCustom = isCustom;
         target.dllLoaded = ok;
-        if (!ok) {
-            target.connected = false;
-            target.halted = false;
+        if (!ok || !driver->isConnected())
+            clearTargetConnectionState();
+        if (!ok)
             return false;
-        }
         return driver->enumerateProbes(probes, error);
     }
 
@@ -927,13 +1116,22 @@ public:
             return false;
         }
         quint32 sn = serialNumber;
-        if (sn == 0 || std::none_of(probes.cbegin(), probes.cend(),
-                                    [sn](const JLinkProbeInfo &p) { return p.serialNumber == sn; })) {
+        if (sn == 0) {
             sn = probes.first().serialNumber;
+        } else if (std::none_of(probes.cbegin(), probes.cend(),
+                                [sn](const JLinkProbeInfo &p) { return p.serialNumber == sn; })) {
+            driver->disconnectTarget();
+            clearTargetConnectionState();
+            emit owner->targetUpdated(target);
+            *error = QObject::tr("未找到指定的 J-Link 探头（S/N %1），已拒绝切换到其他探头。")
+                         .arg(sn);
+            return false;
         }
         JLinkTargetInfo connectedInfo = target;
         const bool ok = driver->connectTarget(sn, speedKhz, &connectedInfo, error);
         target = connectedInfo;
+        if (!ok)
+            clearTargetConnectionState();
         emit owner->targetUpdated(target);
         return ok;
     }
@@ -967,10 +1165,7 @@ public:
     void doDisconnect()
     {
         driver->disconnectTarget();
-        target.connected = false;
-        target.halted = false;
-        target.vtrefMv = 0;
-        target.dpid = 0;
+        clearTargetConnectionState();
         owner->endBusy();
         emit owner->targetUpdated(target);
     }
@@ -1094,6 +1289,19 @@ public:
         timer.start();
         QString error;
         bool cancelled = false;
+        bool targetModified = false;
+        const auto finishCancelled = [&](int fromStepIdx) {
+            static const char *const kSteps[5] = {"connect", "erase", "program", "verify", "reset"};
+            for (int s = fromStepIdx; s < 5; ++s)
+                emit owner->stepChanged(QLatin1String(kSteps[s]), QStringLiteral("skipped"));
+            emit owner->progressChanged(0, QObject::tr("已取消"), formatStats(0, timer.elapsed()));
+            syncTargetState();
+            const QString msg = targetModified
+                ? QObject::tr("操作已取消。目标片内 Flash 可能已被部分修改，请重新烧录或执行校验。")
+                : QObject::tr("操作已取消，目标片内 Flash 未被修改。");
+            owner->endBusy();
+            emit owner->operationFinished(QStringLiteral("flash"), false, true, msg, QStringLiteral("warn"));
+        };
 
         emit owner->stepChanged(QStringLiteral("connect"), QStringLiteral("active"));
         emit owner->progressChanged(5, QObject::tr("正在连接目标…"), QStringLiteral("0.0 KiB/s · 0.00 s"));
@@ -1105,6 +1313,10 @@ public:
             return;
         }
         emit owner->stepChanged(QStringLiteral("connect"), QStringLiteral("done"));
+        if (owner->m_cancel.load()) {
+            finishCancelled(1);
+            return;
+        }
 
         // Step 2: Erase
         const bool doErase = options.chipErase || options.eraseSectors;
@@ -1114,16 +1326,27 @@ public:
                 emit owner->progressChanged(15, QObject::tr("整片擦除中（512 KiB）…"), formatStats(0, timer.elapsed()));
                 if (!driver->eraseChip(owner->m_cancel, &error)) {
                     cancelled = (error == QLatin1String("__CANCELLED__"));
-                    emit owner->stepChanged(QStringLiteral("erase"), cancelled ? QStringLiteral("skipped") : QStringLiteral("error"));
+                    if (cancelled) {
+                        finishCancelled(1);
+                        return;
+                    }
+                    emit owner->stepChanged(QStringLiteral("erase"), QStringLiteral("error"));
+                    syncTargetState();
                     owner->endBusy();
-                    emit owner->operationFinished(
-                        QStringLiteral("flash"), false, cancelled,
-                        cancelled ? QObject::tr("操作已取消。") : error,
-                        cancelled ? QStringLiteral("warn") : QStringLiteral("err"));
+                    emit owner->operationFinished(QStringLiteral("flash"), false, false, error, QStringLiteral("err"));
+                    return;
+                }
+                targetModified = true;
+                if (owner->m_cancel.load()) {
+                    finishCancelled(2);
                     return;
                 }
             } else {
                 for (int i = 0; i < tasks.size(); ++i) {
+                    if (owner->m_cancel.load()) {
+                        finishCancelled(1);
+                        return;
+                    }
                     const auto &t = tasks[i];
                     const auto spec = FirmwareImage::slotSpec(t.slot);
                     emit owner->progressChanged(
@@ -1132,12 +1355,19 @@ public:
                         formatStats(0, timer.elapsed()));
                     if (!driver->eraseRange(t.base, t.partitionSize, owner->m_cancel, &error)) {
                         cancelled = (error == QLatin1String("__CANCELLED__"));
-                        emit owner->stepChanged(QStringLiteral("erase"), cancelled ? QStringLiteral("skipped") : QStringLiteral("error"));
+                        if (cancelled) {
+                            finishCancelled(1);
+                            return;
+                        }
+                        emit owner->stepChanged(QStringLiteral("erase"), QStringLiteral("error"));
+                        syncTargetState();
                         owner->endBusy();
-                        emit owner->operationFinished(
-                            QStringLiteral("flash"), false, cancelled,
-                            cancelled ? QObject::tr("操作已取消。") : error,
-                            cancelled ? QStringLiteral("warn") : QStringLiteral("err"));
+                        emit owner->operationFinished(QStringLiteral("flash"), false, false, error, QStringLiteral("err"));
+                        return;
+                    }
+                    targetModified = true;
+                    if (owner->m_cancel.load()) {
+                        finishCancelled(2);
                         return;
                     }
                 }
@@ -1155,6 +1385,10 @@ public:
         quint64 doneBytes = 0;
         emit owner->stepChanged(QStringLiteral("program"), QStringLiteral("active"));
         for (const auto &t : tasks) {
+            if (owner->m_cancel.load()) {
+                finishCancelled(2);
+                return;
+            }
             const auto spec = FirmwareImage::slotSpec(t.slot);
             emit owner->slotStatusChanged(t.slot, QStringLiteral("flashing"));
             emit owner->progressChanged(
@@ -1176,14 +1410,17 @@ public:
             if (!ok) {
                 cancelled = (error == QLatin1String("__CANCELLED__"));
                 emit owner->slotStatusChanged(t.slot, QStringLiteral("error"));
-                emit owner->stepChanged(QStringLiteral("program"), cancelled ? QStringLiteral("skipped") : QStringLiteral("error"));
+                if (cancelled) {
+                    finishCancelled(2);
+                    return;
+                }
+                emit owner->stepChanged(QStringLiteral("program"), QStringLiteral("error"));
+                syncTargetState();
                 owner->endBusy();
-                emit owner->operationFinished(
-                    QStringLiteral("flash"), false, cancelled,
-                    cancelled ? QObject::tr("操作已取消。如已执行擦除，请重新烧录目标分区。") : error,
-                    cancelled ? QStringLiteral("warn") : QStringLiteral("err"));
+                emit owner->operationFinished(QStringLiteral("flash"), false, false, error, QStringLiteral("err"));
                 return;
             }
+            targetModified = true;
             doneBytes += static_cast<quint64>(t.data.size());
             emit owner->slotStatusChanged(t.slot, QStringLiteral("ready"));
             emit owner->logEmitted(QStringLiteral("OK"),
@@ -1191,6 +1428,11 @@ public:
                                        .arg(spec.label,
                                             FirmwareImage::formatByteSize(static_cast<quint64>(t.data.size())),
                                             t.crc32Hex));
+            if (owner->m_cancel.load()) {
+                emit owner->stepChanged(QStringLiteral("program"), QStringLiteral("done"));
+                finishCancelled(3);
+                return;
+            }
         }
         emit owner->stepChanged(QStringLiteral("program"), QStringLiteral("done"));
 
@@ -1198,15 +1440,17 @@ public:
         if (options.verifyAfterProgram) {
             emit owner->stepChanged(QStringLiteral("verify"), QStringLiteral("active"));
             if (!verifyTasks(tasks, timer, 72, 20, &error, &cancelled)) {
-                emit owner->stepChanged(QStringLiteral("verify"), cancelled ? QStringLiteral("skipped") : QStringLiteral("error"));
+                if (cancelled) {
+                    finishCancelled(3);
+                    return;
+                }
+                emit owner->stepChanged(QStringLiteral("verify"), QStringLiteral("error"));
                 emit owner->stepChanged(QStringLiteral("reset"), QStringLiteral("skipped"));
-                emit owner->progressChanged(100, cancelled ? QObject::tr("已取消") : QObject::tr("校验失败"),
+                emit owner->progressChanged(100, QObject::tr("校验失败"),
                                             formatStats(totalBytes, timer.elapsed()));
+                syncTargetState();
                 owner->endBusy();
-                emit owner->operationFinished(
-                    QStringLiteral("flash"), false, cancelled,
-                    cancelled ? QObject::tr("操作已取消。") : error,
-                    cancelled ? QStringLiteral("warn") : QStringLiteral("err"));
+                emit owner->operationFinished(QStringLiteral("flash"), false, false, error, QStringLiteral("err"));
                 return;
             }
             emit owner->stepChanged(QStringLiteral("verify"), QStringLiteral("done"));
@@ -1215,20 +1459,26 @@ public:
             emit owner->logEmitted(QStringLiteral("WARN"), QObject::tr("已跳过回读校验步骤"));
         }
 
+        if (owner->m_cancel.load()) {
+            finishCancelled(4);
+            return;
+        }
+
         // Step 5: Reset & Go
         if (options.resetAndGo) {
             emit owner->stepChanged(QStringLiteral("reset"), QStringLiteral("active"));
             emit owner->progressChanged(96, QObject::tr("复位并运行目标…"), formatStats(totalBytes, timer.elapsed()));
             if (!driver->resetAndGo(&target, &error)) {
                 emit owner->stepChanged(QStringLiteral("reset"), QStringLiteral("error"));
+                syncTargetState();
                 owner->endBusy();
-                emit owner->targetUpdated(target);
                 emit owner->operationFinished(QStringLiteral("flash"), false, false, error, QStringLiteral("err"));
                 return;
             }
             emit owner->targetUpdated(target);
             emit owner->stepChanged(QStringLiteral("reset"), QStringLiteral("done"));
         } else {
+            syncTargetState();
             emit owner->stepChanged(QStringLiteral("reset"), QStringLiteral("skipped"));
         }
 
@@ -1275,6 +1525,7 @@ public:
             emit owner->stepChanged(QStringLiteral("verify"), cancelled ? QStringLiteral("skipped") : QStringLiteral("error"));
             emit owner->progressChanged(100, cancelled ? QObject::tr("已取消") : QObject::tr("校验失败"),
                                         formatStats(0, timer.elapsed()));
+            syncTargetState();
             owner->endBusy();
             emit owner->operationFinished(
                 QStringLiteral("verify"), false, cancelled,
@@ -1290,6 +1541,7 @@ public:
         }
         emit owner->stepChanged(QStringLiteral("verify"), QStringLiteral("done"));
         emit owner->progressChanged(100, QObject::tr("校验一致"), formatStats(totalBytes, timer.elapsed()));
+        syncTargetState();
         owner->endBusy();
         emit owner->operationFinished(
             QStringLiteral("verify"), true, false,
@@ -1327,6 +1579,7 @@ public:
                 &error);
             if (!ok) {
                 const bool cancelled = (error == QLatin1String("__CANCELLED__"));
+                syncTargetState();
                 owner->endBusy();
                 emit owner->operationFinished(
                     QStringLiteral("blank"), false, cancelled,
@@ -1347,6 +1600,7 @@ public:
         }
         emit owner->progressChanged(100, allBlank ? QObject::tr("目标为空") : QObject::tr("存在数据"),
                                     formatStats(totalBytes, timer.elapsed()));
+        syncTargetState();
         owner->endBusy();
         emit owner->operationFinished(
             QStringLiteral("blank"), true, false,
@@ -1357,7 +1611,7 @@ public:
     void doErase(const QString &customDllPath,
                  quint32 serialNumber,
                  int speedKhz,
-                 const QString &eraseMode)
+                 JLinkFlashRegion region)
     {
         QElapsedTimer timer;
         timer.start();
@@ -1367,10 +1621,19 @@ public:
             emit owner->operationFinished(QStringLiteral("erase"), false, false, error, QStringLiteral("err"));
             return;
         }
+        if (owner->m_cancel.load()) {
+            syncTargetState();
+            owner->endBusy();
+            emit owner->operationFinished(
+                QStringLiteral("erase"), false, true,
+                QObject::tr("操作已取消，目标片内 Flash 未被修改。"),
+                QStringLiteral("warn"));
+            return;
+        }
         emit owner->progressChanged(35, QObject::tr("正在擦除片内 Flash…"), formatStats(0, timer.elapsed()));
         bool ok = false;
         QString summary;
-        if (eraseMode == QLatin1String("chip")) {
+        if (region == JLinkFlashRegion::FullChip) {
             ok = driver->eraseChip(owner->m_cancel, &error);
             if (ok) {
                 emit owner->slotStatusChanged(FirmwareImage::Slot::Bootloader, QStringLiteral("reset"));
@@ -1378,7 +1641,7 @@ public:
                 summary = QObject::tr("✓ 整片擦除完成：S0–S7 共 512 KiB 已恢复为 0xFF。");
             }
         } else {
-            const auto slot = eraseMode == QLatin1String("bl")
+            const auto slot = region == JLinkFlashRegion::Bootloader
                 ? FirmwareImage::Slot::Bootloader
                 : FirmwareImage::Slot::Application;
             const auto spec = FirmwareImage::slotSpec(slot);
@@ -1388,20 +1651,25 @@ public:
                 summary = QObject::tr("✓ 擦除完成：%1（%2）已恢复为 0xFF。").arg(spec.label, spec.sectors);
             }
         }
-        const bool cancelled = !ok && (error == QLatin1String("__CANCELLED__"));
+        const bool cancelled = (!ok && error == QLatin1String("__CANCELLED__")) || (ok && owner->m_cancel.load());
+        if (cancelled && ok) {
+            summary = QObject::tr("操作已取消。当前分区擦除提交已完成，请检查或重新烧录目标分区。");
+            ok = false;
+        }
         emit owner->progressChanged(ok ? 100 : 0, ok ? QObject::tr("擦除完成") : (cancelled ? QObject::tr("已取消") : QObject::tr("擦除失败")),
                                     formatStats(0, timer.elapsed()));
+        syncTargetState();
         owner->endBusy();
         emit owner->operationFinished(
             QStringLiteral("erase"), ok, cancelled,
-            ok ? summary : (cancelled ? QObject::tr("操作已取消。") : error),
+            ok ? summary : (cancelled ? (summary.isEmpty() ? QObject::tr("操作已取消，目标片内 Flash 未被修改。") : summary) : error),
             ok ? QStringLiteral("ok") : (cancelled ? QStringLiteral("warn") : QStringLiteral("err")));
     }
 
     void doReadback(const QString &customDllPath,
                     quint32 serialNumber,
                     int speedKhz,
-                    const QString &readbackMode)
+                    JLinkFlashRegion region)
     {
         QElapsedTimer timer;
         timer.start();
@@ -1414,11 +1682,11 @@ public:
         quint32 base = FirmwareImage::FlashBase;
         quint32 length = FirmwareImage::FlashTotalSize;
         QString label = QObject::tr("整片 Flash (512 KiB)");
-        if (readbackMode == QLatin1String("bl")) {
+        if (region == JLinkFlashRegion::Bootloader) {
             base = FirmwareImage::BootBase;
             length = FirmwareImage::BootPartitionSize;
             label = QObject::tr("Bootloader (128 KiB)");
-        } else if (readbackMode == QLatin1String("app")) {
+        } else if (region == JLinkFlashRegion::Application) {
             base = FirmwareImage::AppBase;
             length = FirmwareImage::AppPartitionSize;
             label = QObject::tr("应用固件 (384 KiB)");
@@ -1434,6 +1702,7 @@ public:
             &error);
         if (!ok) {
             const bool cancelled = (error == QLatin1String("__CANCELLED__"));
+            syncTargetState();
             owner->endBusy();
             emit owner->operationFinished(
                 QStringLiteral("readback"), false, cancelled,
@@ -1441,13 +1710,23 @@ public:
                 cancelled ? QStringLiteral("warn") : QStringLiteral("err"));
             return;
         }
+        if (owner->m_cancel.load()) {
+            syncTargetState();
+            owner->endBusy();
+            emit owner->operationFinished(
+                QStringLiteral("readback"), false, true,
+                QObject::tr("操作已取消。"),
+                QStringLiteral("warn"));
+            return;
+        }
         const QString crc = FirmwareImage::formatCrc32(FirmwareImage::ieeeCrc32(data));
         emit owner->logEmitted(
             QStringLiteral("OK"),
             QStringLiteral("回读 %1 完成（%2，CRC-32 %3）")
                 .arg(label, FirmwareImage::formatHexAddress(base), crc));
-        emit owner->readbackReady(readbackMode, label, base, data, crc);
+        emit owner->readbackReady(jlinkFlashRegionKey(region), label, base, data, crc);
         emit owner->progressChanged(100, QObject::tr("回读完成"), formatStats(length, timer.elapsed()));
+        syncTargetState();
         owner->endBusy();
         emit owner->operationFinished(
             QStringLiteral("readback"), true, false,
@@ -1459,6 +1738,7 @@ public:
 JLinkFlasherService::JLinkFlasherService(QObject *parent, std::unique_ptr<JLinkDriver> driver)
     : QObject(parent), m_worker(new Worker)
 {
+    qRegisterMetaType<JLinkFlashRegion>();
     qRegisterMetaType<JLinkProbeInfo>();
     qRegisterMetaType<QVector<JLinkProbeInfo>>();
     qRegisterMetaType<JLinkTargetInfo>();
@@ -1597,25 +1877,25 @@ void JLinkFlasherService::runBlankCheck(const QString &customDllPath,
 void JLinkFlasherService::runErase(const QString &customDllPath,
                                    quint32 serialNumber,
                                    int speedKhz,
-                                   const QString &eraseMode)
+                                   JLinkFlashRegion region)
 {
     if (m_busy.load())
         return;
     beginBusy();
-    QMetaObject::invokeMethod(m_worker, [w = m_worker, customDllPath, serialNumber, speedKhz, eraseMode] {
-        w->doErase(customDllPath, serialNumber, speedKhz, eraseMode);
+    QMetaObject::invokeMethod(m_worker, [w = m_worker, customDllPath, serialNumber, speedKhz, region] {
+        w->doErase(customDllPath, serialNumber, speedKhz, region);
     }, Qt::QueuedConnection);
 }
 
 void JLinkFlasherService::runReadback(const QString &customDllPath,
                                       quint32 serialNumber,
                                       int speedKhz,
-                                      const QString &readbackMode)
+                                      JLinkFlashRegion region)
 {
     if (m_busy.load())
         return;
     beginBusy();
-    QMetaObject::invokeMethod(m_worker, [w = m_worker, customDllPath, serialNumber, speedKhz, readbackMode] {
-        w->doReadback(customDllPath, serialNumber, speedKhz, readbackMode);
+    QMetaObject::invokeMethod(m_worker, [w = m_worker, customDllPath, serialNumber, speedKhz, region] {
+        w->doReadback(customDllPath, serialNumber, speedKhz, region);
     }, Qt::QueuedConnection);
 }

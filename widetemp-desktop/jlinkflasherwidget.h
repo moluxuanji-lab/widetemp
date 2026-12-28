@@ -30,6 +30,7 @@ public:
     void setUseNativeFileDialogs(bool enabled) { m_useNativeDialogs = enabled; }
     void refreshEnvironment();
     bool loadFirmwareFile(FirmwareImage::Slot slot, const QString &filePath);
+    static bool saveBytesAtomically(const QString &path, const QByteArray &data, QString *error);
 
 protected:
     bool event(QEvent *event) override;
@@ -153,6 +154,7 @@ private:
     QString m_resultTone;
     QString m_connNoticeTone;
     QString m_connPillState;
+    bool m_cancelPending = false;
 
     SlotUi &slotUi(FirmwareImage::Slot slot);
     const SlotUi &slotUi(FirmwareImage::Slot slot) const;
