@@ -88,5 +88,36 @@ inline bool saveThemeChoice(int choice)
     return saveValues({{QStringLiteral("appearance/theme"),choice}});
 }
 
+inline QString jlinkDllPath()
+{
+    return readValue(QStringLiteral("jlink/dllPath")).toString().trimmed();
+}
+
+inline bool saveJlinkDllPath(const QString &path)
+{
+    return saveValues({{QStringLiteral("jlink/dllPath"),path.trimmed()}});
+}
+
+inline int jlinkSpeedKhz()
+{
+    bool valid=false;
+    const int speed=readValue(QStringLiteral("jlink/speedKhz"),4000).toInt(&valid);
+    if (!valid)
+        return 4000;
+    for (int allowed : {100,500,1000,2000,4000,8000,12000}) {
+        if (speed==allowed)
+            return allowed;
+    }
+    return 4000;
+}
+
+inline bool saveJlinkSpeedKhz(int speedKhz)
+{
+    for (int allowed : {100,500,1000,2000,4000,8000,12000}) {
+        if (speedKhz==allowed)
+            return saveValues({{QStringLiteral("jlink/speedKhz"),allowed}});
+    }
+    return saveValues({{QStringLiteral("jlink/speedKhz"),4000}});
+}
 }
 #endif

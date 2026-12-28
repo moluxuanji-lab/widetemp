@@ -53,6 +53,9 @@ qt_add_executable(Widetemp
     canreceiverwidget.h canreceiverwidget.cpp canreceiverwidget.ui
     tftpclientworker.h tftpclientworker.cpp
     tftpclientwidget.h tftpclientwidget.cpp tftpclientwidget.ui
+    firmwareimage.h firmwareimage.cpp
+    jlinkdriver.h jlinkdriver.cpp
+    jlinkflasherwidget.h jlinkflasherwidget.cpp
 )
 
 target_compile_definitions(Widetemp PRIVATE WIDETEMP_DESKTOP_VERSION="${PROJECT_VERSION}")

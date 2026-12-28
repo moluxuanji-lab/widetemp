@@ -1,0 +1,2713 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>程序烧录 · 设备维护 · 宽温灭火上位机</title>
+<style>
+:root{
+  color-scheme:light;
+  --bg:#f3f3f3;
+  --rail:#ebedef;
+  --card:#fcfcfc;
+  --text:#202020;
+  --quiet:#565d66;
+  --edge:#d9dde1;
+  --rule:#81858b;
+  --accent:#005fb8;
+  --onaccent:#ffffff;
+  --sel:#e0edfa;
+  --hover:#e8ecf0;
+  --press:#dde3e9;
+  --off:#e8e9eb;
+  --fault:#785500;
+  --success:#126319;
+  --danger:#a4262c;
+  --focus:#7cc4ff;
+  --disabled:#626971;
+  --ok-fill:#e5f4e7;
+  --warn-fill:#fff4ce;
+  --danger-fill:#fdebed;
+  --info-fill:#e6f0fb;
+  --flash-empty:#eceff2;
+  --flash-bl:#2e77c7;
+  --flash-app:#1b8a6b;
+  --flash-warn:#d08c00;
+  --flash-err:#c4314b;
+  --flash-qboot:#8b5cf6;
+  --mono:Consolas,"Cascadia Mono","SFMono-Regular",ui-monospace,monospace;
+  --sans:"Segoe UI","Microsoft YaHei UI","Noto Sans CJK SC",sans-serif;
+}
+html.dark{
+  color-scheme:dark;
+  --bg:#202020;
+  --rail:#262626;
+  --card:#2d2d2d;
+  --text:#ffffff;
+  --quiet:#c5c9ce;
+  --edge:#484848;
+  --rule:#888b90;
+  --accent:#60cdff;
+  --onaccent:#141414;
+  --sel:#183f52;
+  --hover:#393939;
+  --press:#424242;
+  --off:#252525;
+  --fault:#ffdb75;
+  --success:#6ccb5f;
+  --danger:#ff99a4;
+  --focus:#e0f6ff;
+  --disabled:#adb1b7;
+  --ok-fill:#193b24;
+  --warn-fill:#40351d;
+  --danger-fill:#46282f;
+  --info-fill:#183349;
+  --flash-empty:#35393e;
+  --flash-bl:#4ba3f5;
+  --flash-app:#34c49a;
+  --flash-warn:#e6b83f;
+  --flash-err:#f06c82;
+  --flash-qboot:#a78bfa;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden}
+body{background:var(--bg);color:var(--text);font:12px/18px var(--sans);font-variant-numeric:tabular-nums}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+#work{display:flex;height:calc(100% - 30px)}
+
+/* Sidebar */
+aside{
+  width:204px;
+  flex:none;
+  padding:12px 10px;
+  background:var(--rail);
+  border-right:1px solid var(--edge);
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+  overflow:auto;
+  transition:width .14s ease;
+}
+aside.compact{width:58px}
+.brand,aside nav button{display:flex;align-items:center;gap:8px}
+.brand b{white-space:nowrap;font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis}
+aside.compact .brand b,aside.compact nav span{display:none}
+.brand button{width:34px;min-width:34px;height:32px;justify-content:center;padding:0;background:transparent;border-color:transparent}
+aside nav{display:grid;gap:2px}
+#foot{margin-top:auto}
+aside nav button{
+  position:relative;
+  text-align:left;
+  padding:4px 9px;
+  min-height:36px;
+  background:transparent;
+  border:1px solid transparent;
+  border-radius:5px;
+  justify-content:flex-start;
+}
+aside.compact nav button{justify-content:center;padding:4px}
+aside nav button[aria-current=page]{background:var(--card);font-weight:600}
+aside nav button[aria-current=page]:before{
+  content:"";
+  position:absolute;
+  left:3px;
+  top:50%;
+  transform:translateY(-50%);
+  background:var(--accent);
+  height:18px;
+  width:3px;
+  border-radius:2px;
+}
+#foot button{border:1px solid var(--rule);background:var(--card)}
+#foot button[aria-current=page]{border-color:var(--accent)}
+.ico{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.ico-lg{width:24px;height:24px;color:var(--accent)}
+
+/* Controls */
+button,input:not([type=checkbox]),select,textarea{
+  min-height:32px;
+  border:1px solid var(--rule);
+  border-radius:4px;
+  background:var(--card);
+  color:var(--text);
+  font:12px/18px var(--sans);
+  padding:4px 10px;
+}
+button{cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+button:hover:not(:disabled){background:var(--hover)}
+button:active:not(:disabled){background:var(--press)}
+button:disabled,input:disabled,select:disabled{
+  color:var(--disabled);
+  background-color:var(--rail);
+  border-color:var(--edge);
+  cursor:default;
+}
+button.primary:not(:disabled){background:var(--accent);color:var(--onaccent);border-color:var(--accent);font-weight:600}
+button.primary:hover:not(:disabled){filter:brightness(1.06);background:var(--accent)}
+button.danger-btn:not(:disabled){color:var(--danger);border-color:var(--danger)}
+button.danger-btn:hover:not(:disabled){background:var(--danger-fill)}
+button.ghost{border-color:transparent;background:transparent}
+button.ghost:hover:not(:disabled){background:var(--hover)}
+button.sm{min-height:26px;padding:2px 8px;font-size:12px}
+button:focus-visible{border:2px solid var(--accent);padding:3px 9px;outline:none}
+button.sm:focus-visible{padding:1px 7px}
+button.primary:focus-visible{border:2px solid var(--focus);padding:3px 9px;outline:none}
+input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:0}
+input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px;margin:0;cursor:pointer;flex:none}
+select{min-height:32px;padding:4px 26px 4px 8px;border-radius:5px;cursor:pointer}
+.btn-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+
+/* Main scroll area */
+main{
+  min-width:0;
+  flex:1;
+  overflow:auto;
+  padding:14px 22px 20px;
+  scrollbar-gutter:stable;
+}
+.page-wrap{max-width:1180px;display:flex;flex-direction:column;gap:10px}
+.page-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.back-btn{
+  align-self:flex-start;
+  border-color:var(--edge);
+  background:var(--card);
+  margin-bottom:2px;
+}
+h1{font-size:24px;line-height:32px;margin:0;font-weight:600}
+h2{font-size:15px;line-height:21px;margin:0;font-weight:600}
+h3{font-size:13px;line-height:19px;margin:0;font-weight:600}
+p{margin:0}
+.quiet{color:var(--quiet)}
+.good{color:var(--success);font-weight:600}
+.danger{color:var(--danger);font-weight:600}
+.warn{color:var(--fault);font-weight:600}
+.active-txt{color:var(--accent);font-weight:600}
+
+/* Maintenance Menu View */
+.menu-list{max-width:760px;display:flex;flex-direction:column;gap:8px;margin-top:8px}
+button.menu-item{
+  width:100%;
+  min-height:68px;
+  padding:12px 16px;
+  border-radius:8px;
+  border:1px solid var(--edge);
+  background:var(--card);
+  display:flex;
+  align-items:center;
+  gap:14px;
+  text-align:left;
+  white-space:normal;
+  justify-content:flex-start;
+}
+button.menu-item:hover:not(:disabled){background:var(--hover);border-color:var(--rule)}
+.menu-text{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
+.menu-text b{font-size:14px;font-weight:600}
+.menu-text small{font-size:12px;color:var(--quiet)}
+.menu-chevron{font-size:18px;color:var(--quiet);flex:none}
+
+/* Card & Badges */
+.card{
+  min-width:0;
+  padding:13px 16px;
+  border:1px solid var(--edge);
+  border-radius:8px;
+  background:var(--card);
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.pill{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  padding:2px 9px;
+  border-radius:999px;
+  font-size:12px;
+  font-weight:600;
+  border:1px solid var(--edge);
+  background:var(--rail);
+  color:var(--quiet);
+  white-space:nowrap;
+}
+.pill .dot{width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.pill.ok{background:var(--ok-fill);color:var(--success);border-color:color-mix(in srgb,var(--success) 35%,transparent)}
+.pill.warn{background:var(--warn-fill);color:var(--fault);border-color:color-mix(in srgb,var(--fault) 35%,transparent)}
+.pill.err{background:var(--danger-fill);color:var(--danger);border-color:color-mix(in srgb,var(--danger) 35%,transparent)}
+.pill.busy{background:var(--info-fill);color:var(--accent);border-color:color-mix(in srgb,var(--accent) 35%,transparent)}
+.tag{
+  display:inline-flex;
+  align-items:center;
+  padding:1px 6px;
+  border-radius:4px;
+  font-size:11px;
+  font-weight:600;
+  border:1px solid var(--edge);
+  background:var(--rail);
+  color:var(--text);
+  white-space:nowrap;
+}
+.tag.accent{background:var(--info-fill);color:var(--accent);border-color:color-mix(in srgb,var(--accent) 35%,transparent)}
+.tag.ok{background:var(--ok-fill);color:var(--success);border-color:color-mix(in srgb,var(--success) 35%,transparent)}
+.tag.warn{background:var(--warn-fill);color:var(--fault);border-color:color-mix(in srgb,var(--fault) 35%,transparent)}
+.tag.err{background:var(--danger-fill);color:var(--danger);border-color:color-mix(in srgb,var(--danger) 35%,transparent)}
+
+/* Banner notices */
+.notice{
+  padding:8px 10px;
+  border-radius:5px;
+  border:1px solid var(--edge);
+  background:var(--rail);
+  font-size:12px;
+  line-height:18px;
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:10px;
+  flex-wrap:wrap;
+}
+.notice.ok{background:var(--ok-fill);color:var(--success);border-color:color-mix(in srgb,var(--success) 35%,transparent)}
+.notice.warn{background:var(--warn-fill);color:var(--fault);border-color:color-mix(in srgb,var(--fault) 35%,transparent)}
+.notice.err{background:var(--danger-fill);color:var(--danger);border-color:color-mix(in srgb,var(--danger) 35%,transparent)}
+.notice.info{background:var(--info-fill);color:var(--accent);border-color:color-mix(in srgb,var(--accent) 35%,transparent)}
+
+/* Card 1: Connection grid */
+.conn-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:14px;align-items:start}
+.conn-left{display:flex;flex-direction:column;gap:8px;min-width:0}
+.form-row{display:grid;grid-template-columns:92px minmax(0,1fr);gap:8px;align-items:center}
+.form-label{color:var(--quiet);font-weight:500}
+.inline-field{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}
+.inline-field input.path-box{
+  flex:1;
+  min-width:140px;
+  font-family:var(--mono);
+  font-size:11px;
+  background:var(--rail);
+  border-color:var(--edge);
+}
+.inline-field select{flex:1;min-width:160px}
+.conn-right{
+  border:1px solid var(--edge);
+  border-radius:6px;
+  background:var(--bg);
+  padding:10px 12px;
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:8px 12px;
+}
+.kv-item{display:flex;flex-direction:column;gap:1px;min-width:0}
+.kv-item span{font-size:11px;color:var(--quiet)}
+.kv-item b{font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Card 2: Flash Map + Slots */
+.flash-map-box{
+  border:1px solid var(--edge);
+  border-radius:6px;
+  background:var(--bg);
+  padding:10px 12px 12px;
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+}
+.flash-map-meta{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px}
+.flash-legend{display:flex;gap:12px;flex-wrap:wrap;font-size:11px;color:var(--quiet)}
+.flash-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.flash-bar{
+  position:relative;
+  display:flex;
+  height:32px;
+  border-radius:5px;
+  overflow:hidden;
+  border:1px solid var(--rule);
+  background:var(--flash-empty);
+}
+.flash-seg{position:relative;height:100%;display:flex;align-items:center;overflow:hidden}
+.flash-seg-bl{width:25%;border-right:2px solid var(--card)}
+.flash-seg-app{width:75%}
+.flash-fill{position:absolute;left:0;top:0;bottom:0;transition:width .2s ease,background-color .2s ease}
+.flash-fill.bl{background:color-mix(in srgb,var(--flash-bl) 78%,transparent)}
+.flash-fill.app{background:color-mix(in srgb,var(--flash-app) 76%,transparent)}
+.flash-fill.disabled{background:color-mix(in srgb,var(--disabled) 35%,transparent)}
+.flash-fill.invalid{background:color-mix(in srgb,var(--flash-err) 72%,transparent)}
+.flash-fill.flashing{background:color-mix(in srgb,var(--flash-warn) 82%,transparent)}
+.flash-fill.verified{background:color-mix(in srgb,var(--success) 72%,transparent)}
+.flash-qboot-tail{
+  position:absolute;
+  right:0;
+  top:0;
+  bottom:0;
+  width:5px;
+  background:var(--flash-qboot);
+  z-index:2;
+}
+.flash-seg-label{
+  position:relative;
+  z-index:3;
+  margin:0 6px;
+  padding:1px 7px;
+  border-radius:4px;
+  font-size:11px;
+  font-weight:600;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  background:color-mix(in srgb,var(--card) 86%,transparent);
+  color:var(--text);
+  border:1px solid color-mix(in srgb,var(--edge) 80%,transparent);
+}
+.sector-ticks{display:flex;font-size:10.5px;color:var(--quiet);font-family:var(--mono)}
+.sector-tick{text-align:center;border-left:1px solid var(--edge);padding:2px 2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sector-tick:last-child{border-right:1px solid var(--edge)}
+
+.slots-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.slot-card{
+  border:1px solid var(--edge);
+  border-radius:7px;
+  background:var(--bg);
+  padding:12px;
+  display:flex;
+  flex-direction:column;
+  gap:9px;
+  min-width:0;
+  transition:border-color .15s ease,background-color .15s ease;
+}
+.slot-card.disabled-slot{opacity:.76}
+.slot-card.invalid-slot{border-color:var(--danger)}
+.slot-card.dragover{border:2px dashed var(--accent);background:var(--sel)}
+.slot-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.slot-check{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13.5px;cursor:pointer}
+.slot-range{font-family:var(--mono);font-size:11px;color:var(--quiet)}
+.dropzone{
+  border:1px dashed var(--rule);
+  border-radius:6px;
+  background:var(--card);
+  padding:8px 10px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  flex-wrap:wrap;
+}
+.dropzone-hint{font-size:12px;color:var(--quiet);display:flex;align-items:center;gap:6px;min-width:0;flex:1}
+.slot-meta{
+  display:grid;
+  grid-template-columns:86px minmax(0,1fr);
+  gap:4px 8px;
+  font-size:11.5px;
+  align-items:baseline;
+  padding:8px 10px;
+  border-radius:5px;
+  background:var(--card);
+  border:1px solid var(--edge);
+}
+.slot-meta dt{color:var(--quiet)}
+.slot-meta dd{margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Card 3: Actions & Progress */
+.options-row{display:flex;flex-wrap:wrap;gap:14px 20px;align-items:center}
+.opt-check{display:inline-flex;align-items:center;gap:7px;cursor:pointer;font-size:12.5px}
+.opt-check.danger-opt{color:var(--fault)}
+.stepper{
+  display:grid;
+  grid-template-columns:repeat(5,minmax(0,1fr));
+  gap:6px;
+}
+.step{
+  border:1px solid var(--edge);
+  border-radius:5px;
+  background:var(--bg);
+  padding:6px 8px;
+  display:flex;
+  align-items:center;
+  gap:7px;
+  font-size:12px;
+  color:var(--quiet);
+  min-width:0;
+}
+.step-num{
+  width:20px;
+  height:20px;
+  border-radius:50%;
+  border:1px solid var(--rule);
+  display:grid;
+  place-items:center;
+  font-size:11px;
+  font-weight:600;
+  flex:none;
+}
+.step-lbl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.step.active{border-color:var(--accent);background:var(--info-fill);color:var(--accent);font-weight:600}
+.step.active .step-num{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
+.step.done{border-color:color-mix(in srgb,var(--success) 40%,transparent);background:var(--ok-fill);color:var(--success);font-weight:600}
+.step.done .step-num{background:var(--success);color:#fff;border-color:var(--success)}
+.step.error{border-color:color-mix(in srgb,var(--danger) 45%,transparent);background:var(--danger-fill);color:var(--danger);font-weight:600}
+.step.error .step-num{background:var(--danger);color:#fff;border-color:var(--danger)}
+.step.skipped{opacity:.65}
+.progress-wrap{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.qt-progress{position:relative;flex:1;min-width:160px;height:22px;isolation:isolate}
+.qt-progress progress{
+  width:100%;
+  height:100%;
+  appearance:none;
+  border:1px solid #aeaeae;
+  border-radius:4px;
+  background:var(--card);
+  overflow:hidden;
+}
+html.dark .qt-progress progress{border-color:#555}
+.qt-progress progress::-webkit-progress-bar{background:var(--bg)}
+.qt-progress progress::-webkit-progress-value{background:var(--accent);transition:width .12s linear}
+.qt-progress progress.is-ok::-webkit-progress-value{background:var(--success)}
+.qt-progress progress.is-err::-webkit-progress-value{background:var(--danger)}
+.qt-progress progress::-moz-progress-bar{background:var(--accent)}
+.qt-progress>span{
+  position:absolute;
+  inset:0;
+  display:grid;
+  place-items:center;
+  font-size:11.5px;
+  font-weight:600;
+  pointer-events:none;
+  text-shadow:0 0 3px var(--card);
+}
+.progress-stats{font-family:var(--mono);font-size:11.5px;color:var(--quiet);white-space:nowrap}
+
+/* Card 4: Tabs, Console Log, Hex View */
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--edge);align-items:center;justify-content:space-between;flex-wrap:wrap}
+.tab-group{display:flex;gap:4px}
+.tab-btn{
+  border:0;
+  border-bottom:2px solid transparent;
+  border-radius:4px 4px 0 0;
+  background:transparent;
+  padding:6px 12px;
+  min-height:34px;
+  color:var(--quiet);
+  font-weight:500;
+}
+.tab-btn[aria-selected=true]{color:var(--accent);border-bottom-color:var(--accent);font-weight:600}
+.tab-btn:hover:not(:disabled){background:var(--hover);color:var(--text)}
+.log-box{
+  height:184px;
+  overflow:auto;
+  border:1px solid var(--edge);
+  border-radius:5px;
+  background:var(--bg);
+  padding:8px 10px;
+  font-family:var(--mono);
+  font-size:11.5px;
+  line-height:19px;
+}
+.log-line{display:flex;gap:8px;white-space:pre-wrap;word-break:break-word}
+.log-ts{color:var(--quiet);flex:none}
+.log-lvl{flex:none;width:46px;font-weight:700}
+.log-lvl.DLL{color:var(--accent)}
+.log-lvl.SWD{color:var(--quiet)}
+.log-lvl.OK{color:var(--success)}
+.log-lvl.WARN{color:var(--fault)}
+.log-lvl.ERR{color:var(--danger)}
+.hex-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.hex-wrap{overflow:auto;border:1px solid var(--edge);border-radius:5px;background:var(--bg)}
+table.hex-table{
+  width:100%;
+  border-collapse:collapse;
+  font-family:var(--mono);
+  font-size:11.5px;
+  line-height:20px;
+}
+table.hex-table th{
+  background:var(--rail);
+  color:var(--quiet);
+  font-weight:600;
+  text-align:left;
+  padding:4px 8px;
+  border-bottom:1px solid var(--edge);
+  white-space:nowrap;
+}
+table.hex-table td{padding:2px 8px;border-bottom:1px solid color-mix(in srgb,var(--edge) 55%,transparent);white-space:nowrap}
+table.hex-table tbody tr:last-child td{border-bottom:0}
+.hx-addr{color:var(--quiet);font-weight:600}
+.hx-b{display:inline-block;width:18px;text-align:center;border-radius:2px}
+.hx-gap{display:inline-block;width:8px}
+.hx-sp{background:var(--info-fill);color:var(--accent);font-weight:600}
+.hx-rst{background:var(--ok-fill);color:var(--success);font-weight:600}
+.hx-err{background:var(--danger-fill);color:var(--danger);font-weight:700;outline:1px solid var(--danger)}
+.hx-asc{color:var(--quiet);letter-spacing:.3px}
+.hex-pager{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11.5px}
+
+/* Bottom prototype bar */
+#proto-bar{
+  height:30px;
+  background:var(--rail);
+  border-top:1px solid var(--edge);
+  padding:0 14px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  font-size:11.5px;
+  color:var(--quiet);
+}
+#proto-bar .right-tools{display:flex;align-items:center;gap:8px}
+#proto-bar select,#proto-bar button{min-height:22px;padding:1px 8px;font-size:11.5px;border-color:var(--edge)}
+#proto-bar select{padding-right:22px}
+
+/* Dialog */
+dialog{
+  background:var(--card);
+  color:var(--text);
+  border:1px solid var(--edge);
+  border-radius:10px;
+  padding:20px;
+  width:min(480px,calc(100vw - 32px));
+  box-shadow:0 16px 48px rgba(0,0,0,.22);
+}
+dialog::backdrop{background:rgba(0,0,0,.35)}
+dialog h2{margin-bottom:10px}
+.dlg-body{display:flex;flex-direction:column;gap:10px;font-size:12.5px}
+.dlg-body label.radio-opt{
+  display:flex;
+  align-items:flex-start;
+  gap:8px;
+  padding:8px 10px;
+  border:1px solid var(--edge);
+  border-radius:6px;
+  background:var(--bg);
+  cursor:pointer;
+}
+.dlg-body label.radio-opt:has(input:checked){border-color:var(--accent);background:var(--sel)}
+.dlg-body label.radio-opt b{display:block;font-size:12.5px}
+.dlg-body label.radio-opt small{color:var(--quiet);font-size:11.5px}
+.dlg-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+
+/* Toast */
+#toast{
+  position:fixed;
+  bottom:42px;
+  left:50%;
+  transform:translateX(-50%);
+  background:var(--text);
+  color:var(--card);
+  padding:7px 14px;
+  border-radius:6px;
+  font-size:12px;
+  box-shadow:0 6px 20px rgba(0,0,0,.2);
+  z-index:50;
+  max-width:90vw;
+}
+[hidden]{display:none!important}
+
+/* Responsive */
+@media(max-width:1060px){
+  .conn-grid{grid-template-columns:1fr}
+  .slots-grid{grid-template-columns:1fr}
+}
+@media(max-width:860px){
+  main{padding:12px 14px 20px}
+  .form-row{grid-template-columns:1fr;gap:4px}
+  .stepper{grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+  .step{padding:5px 4px;justify-content:center;flex-direction:column;gap:3px;font-size:11px}
+  .sector-ticks{display:none}
+  #proto-bar .hide-sm{display:none}
+}
+@media(max-width:600px){
+  .conn-right{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<div id="work">
+  <aside id="sidebar">
+    <div class="brand">
+      <button type="button" id="btn-fold" title="折叠或展开导航" aria-label="折叠或展开导航" aria-expanded="true">
+        <svg class="ico" viewBox="0 0 18 18"><path d="M3 5h12M3 9h12M3 13h12"/></svg>
+      </button>
+      <b>宽温灭火上位机</b>
+    </div>
+    <nav id="nav-top" aria-label="主导航">
+      <button type="button" id="nav-maintenance" aria-current="page" title="设备维护">
+        <svg class="ico" viewBox="0 0 18 18"><rect x="2.5" y="3" width="13" height="12" rx="2"/><path d="M4.5 9h2.5l1-2.5 2 4.5 1-2h2.5"/></svg>
+        <span>设备维护</span>
+      </button>
+      <button type="button" id="nav-can" title="CAN 通信">
+        <svg class="ico" viewBox="0 0 18 18"><path d="M9 3v9M5 8l4 4 4-4M3 15h12"/></svg>
+        <span>CAN 通信</span>
+      </button>
+    </nav>
+    <nav id="foot" aria-label="系统设置">
+      <button type="button" id="nav-settings" title="设置">
+        <svg class="ico" viewBox="0 0 18 18"><circle cx="9" cy="9" r="2.5"/><path d="M9 2.2v1.6M9 14.2v1.6M2.2 9h1.6M14.2 9h1.6M4.2 4.2l1.1 1.1M12.7 12.7l1.1 1.1M13.8 4.2l-1.1 1.1M5.3 12.7l-1.1 1.1"/></svg>
+        <span>设置</span>
+      </button>
+    </nav>
+  </aside>
+
+  <main id="content" aria-live="polite">
+    <!-- View 1: Maintenance Menu -->
+    <div id="view-menu" class="page-wrap" hidden>
+      <h1>设备维护</h1>
+      <p class="quiet">选择维护工具。本原型重点展示新增的「程序烧录」（基于 J-Link 库）。</p>
+      <div class="menu-list">
+        <button type="button" class="menu-item" id="enter-modbus">
+          <svg class="ico ico-lg" viewBox="0 0 18 18"><rect x="2.5" y="3" width="13" height="12" rx="2"/><path d="M4.5 9h2.5l1-2.5 2 4.5 1-2h2.5"/></svg>
+          <span class="menu-text"><b>设备连接</b><small>运行状态、版本信息、设备配置</small></span>
+          <span class="menu-chevron" aria-hidden="true">›</span>
+        </button>
+        <button type="button" class="menu-item" id="enter-files">
+          <svg class="ico ico-lg" viewBox="0 0 18 18"><path d="M2.5 4H7l2 2h6.5v8h-13z"/></svg>
+          <span class="menu-text"><b>文件传输</b><small>固件上传、日志下载</small></span>
+          <span class="menu-chevron" aria-hidden="true">›</span>
+        </button>
+        <button type="button" class="menu-item" id="enter-flasher">
+          <svg class="ico ico-lg" viewBox="0 0 18 18"><rect x="4.5" y="4.5" width="9" height="9" rx="1.4"/><path d="M7 2v2.5M11 2v2.5M7 13.5V16M11 13.5V16M2 7h2.5M2 11h2.5M13.5 7H16M13.5 11H16"/><path d="M9.6 6.7 7.6 9.6h1.6L8.4 11.4l2.1-2.8H8.9z"/></svg>
+          <span class="menu-text"><b>程序烧录</b><small>J-Link 烧录 Bootloader 与应用固件、校验、擦除与回读</small></span>
+          <span class="menu-chevron" aria-hidden="true">›</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- View 2: Program Flasher -->
+    <div id="view-flasher" class="page-wrap">
+      <div>
+        <button type="button" class="back-btn" id="btn-back-menu">‹ 返回设备维护</button>
+      </div>
+      <div class="page-header">
+        <div>
+          <h1>程序烧录</h1>
+          <p class="quiet">通过 SEGGER J-Link 库烧录 STM32F407ZE 片内 Bootloader 与应用固件，支持 .bin / .hex / .elf。</p>
+        </div>
+        <span class="tag accent mono">STM32F407ZE · 512 KiB Flash · SWD</span>
+      </div>
+
+      <!-- Card 1: J-Link Connection -->
+      <section class="card" id="card-connection">
+        <div class="card-head">
+          <h2>J-Link 调试器与目标</h2>
+          <span class="pill" id="conn-pill"><span class="dot"></span><span id="conn-pill-text">未连接</span></span>
+        </div>
+        <div id="conn-notice" class="notice" hidden></div>
+        <div class="conn-grid">
+          <div class="conn-left">
+            <div class="form-row">
+              <span class="form-label">J-Link 动态库</span>
+              <div class="inline-field">
+                <span class="tag ok" id="dll-badge">自动发现</span>
+                <input type="text" class="path-box" id="dll-path" readonly value="" aria-label="JLink_x64.dll 路径">
+                <button type="button" class="sm" id="btn-dll-cfg">配置路径…</button>
+              </div>
+            </div>
+            <div class="form-row">
+              <label class="form-label" for="sel-probe">J-Link 探头</label>
+              <div class="inline-field">
+                <select id="sel-probe"></select>
+                <button type="button" class="sm" id="btn-refresh-probes">刷新探头</button>
+              </div>
+            </div>
+            <div class="form-row">
+              <label class="form-label" for="sel-speed">目标连接参数</label>
+              <div class="inline-field">
+                <span class="tag mono">MCU: STM32F407ZE</span>
+                <span class="tag mono">接口: SWD</span>
+                <select id="sel-speed" style="flex:0 1 160px;min-width:130px" aria-label="SWD 速率">
+                  <option value="1000">1000 kHz</option>
+                  <option value="2000">2000 kHz</option>
+                  <option value="4000" selected>4000 kHz（默认）</option>
+                  <option value="8000">8000 kHz</option>
+                </select>
+              </div>
+            </div>
+            <div class="btn-row" style="margin-top:4px">
+              <button type="button" class="primary" id="btn-connect">连接目标</button>
+              <button type="button" id="btn-disconnect" disabled>断开</button>
+              <button type="button" id="btn-reset-run" disabled>复位并运行</button>
+              <button type="button" id="btn-halt" disabled>暂停内核</button>
+            </div>
+          </div>
+          <div class="conn-right" aria-label="目标与调试器信息">
+            <div class="kv-item"><span>J-Link DLL 版本</span><b class="mono" id="info-dll-ver">—</b></div>
+            <div class="kv-item"><span>目标电压 (VTref)</span><b class="mono" id="info-vtref">—</b></div>
+            <div class="kv-item"><span>芯片与 Flash</span><b class="mono" id="info-mcu" title="STM32F407ZE · 512 KiB Flash / 128 KiB SRAM">STM32F407ZE · 512K / 128K</b></div>
+            <div class="kv-item"><span>内核 ID / DPID</span><b class="mono" id="info-dpid">—</b></div>
+            <div class="kv-item"><span>探头固件</span><b class="mono" id="info-fw">—</b></div>
+            <div class="kv-item"><span>目标状态</span><b id="info-target-state">未连接</b></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Card 2: Flash Map & Firmware Slots -->
+      <section class="card" id="card-firmware">
+        <div class="card-head">
+          <h2>STM32F407ZE 片内 Flash 分区与固件镜像</h2>
+          <div class="btn-row">
+            <button type="button" class="sm" id="btn-load-both-demo">载入双示例镜像</button>
+            <button type="button" class="sm" id="btn-test-invalid">测试异常镜像…</button>
+          </div>
+        </div>
+
+        <div class="flash-map-box">
+          <div class="flash-map-meta">
+            <span class="mono"><b>片内 Flash 布局</b> 0x08000000 – 0x0807FFFF（共 512 KiB）</span>
+            <div class="flash-legend">
+              <span><i style="background:var(--flash-bl)"></i>Bootloader (128 KiB)</span>
+              <span><i style="background:var(--flash-app)"></i>应用固件 (384 KiB - 96 B)</span>
+              <span><i style="background:var(--flash-qboot)"></i>QBoot fw_info (96 B 保留)</span>
+              <span><i style="background:var(--flash-err)"></i>校验异常</span>
+            </div>
+          </div>
+          <div class="flash-bar" id="flash-bar" aria-label="片内 Flash 分区占用图">
+            <div class="flash-seg flash-seg-bl">
+              <div class="flash-fill bl" id="map-fill-bl" style="width:0%"></div>
+              <span class="flash-seg-label" id="map-label-bl">bl · 0x08000000 (空)</span>
+            </div>
+            <div class="flash-seg flash-seg-app">
+              <div class="flash-fill app" id="map-fill-app" style="width:0%"></div>
+              <span class="flash-seg-label" id="map-label-app">app · 0x08020000 (空)</span>
+              <div class="flash-qboot-tail" title="尾部 96 B 保留给 QBoot fw_info (0x0807FFA0–0x0807FFFF)"></div>
+            </div>
+          </div>
+          <div class="sector-ticks" aria-hidden="true">
+            <div class="sector-tick" style="width:12.5%">S0–S3 4×16K</div>
+            <div class="sector-tick" style="width:12.5%">S4 64K</div>
+            <div class="sector-tick" style="width:25%">S5 128K (0x08020000)</div>
+            <div class="sector-tick" style="width:25%">S6 128K (0x08040000)</div>
+            <div class="sector-tick" style="width:25%">S7 128K (0x08060000–0x0807FFFF)</div>
+          </div>
+        </div>
+
+        <div class="slots-grid">
+          <!-- Bootloader slot -->
+          <div class="slot-card" id="slot-bl" data-slot="bl">
+            <div class="slot-head">
+              <label class="slot-check"><input type="checkbox" id="chk-bl" checked>烧录 Bootloader</label>
+              <span class="slot-range">0x08000000 – 0x0801FFFF · 上限 128 KiB (131,072 B)</span>
+            </div>
+            <div class="dropzone" id="drop-bl">
+              <span class="dropzone-hint">拖入 <span class="mono">.bin / .hex / .elf</span> 或点击右侧选择</span>
+              <div class="btn-row">
+                <button type="button" class="sm" id="btn-pick-bl">选择文件</button>
+                <button type="button" class="sm" id="btn-demo-bl">示例镜像</button>
+                <button type="button" class="sm ghost" id="btn-clear-bl" disabled>移除</button>
+              </div>
+            </div>
+            <div id="err-bl" class="notice err" hidden></div>
+            <dl class="slot-meta" id="meta-bl">
+              <dt>文件 / 格式</dt><dd class="quiet">未选择镜像</dd>
+              <dt>大小 / 占用</dt><dd class="mono quiet">—</dd>
+              <dt>加载范围</dt><dd class="mono quiet">—</dd>
+              <dt>向量表校验</dt><dd class="quiet">—</dd>
+              <dt>CRC-32</dt><dd class="mono quiet">—</dd>
+              <dt>SHA-256</dt><dd class="mono quiet">—</dd>
+            </dl>
+          </div>
+
+          <!-- Application slot -->
+          <div class="slot-card" id="slot-app" data-slot="app">
+            <div class="slot-head">
+              <label class="slot-check"><input type="checkbox" id="chk-app" checked>烧录应用固件</label>
+              <span class="slot-range">0x08020000 – 0x0807FF9F · 上限 393,120 B（尾留 96 B）</span>
+            </div>
+            <div class="dropzone" id="drop-app">
+              <span class="dropzone-hint">拖入 <span class="mono">.bin / .hex / .elf</span> 或点击右侧选择</span>
+              <div class="btn-row">
+                <button type="button" class="sm" id="btn-pick-app">选择文件</button>
+                <button type="button" class="sm" id="btn-demo-app">示例镜像</button>
+                <button type="button" class="sm ghost" id="btn-clear-app" disabled>移除</button>
+              </div>
+            </div>
+            <div id="err-app" class="notice err" hidden></div>
+            <dl class="slot-meta" id="meta-app">
+              <dt>文件 / 格式</dt><dd class="quiet">未选择镜像</dd>
+              <dt>大小 / 占用</dt><dd class="mono quiet">—</dd>
+              <dt>加载范围</dt><dd class="mono quiet">—</dd>
+              <dt>向量表校验</dt><dd class="quiet">—</dd>
+              <dt>CRC-32</dt><dd class="mono quiet">—</dd>
+              <dt>SHA-256</dt><dd class="mono quiet">—</dd>
+            </dl>
+          </div>
+        </div>
+      </section>
+
+      <!-- Card 3: Actions & Progress -->
+      <section class="card" id="card-actions">
+        <div class="card-head">
+          <h2>烧录流程与目标操作</h2>
+          <span class="quiet" id="chip-summary">模拟芯片 Flash 状态：预置旧版 Bootloader + 应用固件</span>
+        </div>
+        <div class="options-row">
+          <label class="opt-check"><input type="checkbox" id="opt-erase" checked>烧录前擦除目标扇区</label>
+          <label class="opt-check"><input type="checkbox" id="opt-verify" checked>烧录后回读校验</label>
+          <label class="opt-check"><input type="checkbox" id="opt-reset" checked>完成后复位运行</label>
+          <label class="opt-check danger-opt"><input type="checkbox" id="opt-chip-erase">烧录前整片擦除（Chip Erase）</label>
+        </div>
+        <div id="chip-erase-warn" class="notice warn" hidden>
+          <span><b>注意：</b>已勾选整片擦除，烧录开始时将同时清空 Bootloader（S0–S4）与应用固件（S5–S7）全部 512 KiB。</span>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="primary" id="btn-flash" disabled>一键烧录</button>
+          <button type="button" id="btn-verify" disabled>校验（Verify）</button>
+          <button type="button" id="btn-blank">查空（Blank Check）</button>
+          <button type="button" class="danger-btn" id="btn-erase">擦除…</button>
+          <button type="button" id="btn-readback">回读 Flash…</button>
+          <button type="button" id="btn-cancel-op" disabled>取消操作</button>
+        </div>
+        <div class="stepper" id="stepper" aria-label="烧录步骤">
+          <div class="step" data-step="connect"><span class="step-num">1</span><span class="step-lbl">连接</span></div>
+          <div class="step" data-step="erase"><span class="step-num">2</span><span class="step-lbl">擦除</span></div>
+          <div class="step" data-step="program"><span class="step-num">3</span><span class="step-lbl">编程</span></div>
+          <div class="step" data-step="verify"><span class="step-num">4</span><span class="step-lbl">校验</span></div>
+          <div class="step" data-step="reset"><span class="step-num">5</span><span class="step-lbl">复位</span></div>
+        </div>
+        <div class="progress-wrap">
+          <div class="qt-progress">
+            <progress id="op-progress" max="100" value="0"></progress>
+            <span id="op-progress-text">就绪</span>
+          </div>
+          <span class="progress-stats" id="op-stats">0.0 KiB/s · 0.00 s</span>
+        </div>
+        <div id="result-banner" class="notice" hidden></div>
+      </section>
+
+      <!-- Card 4: Log & Hex View -->
+      <section class="card" id="card-console">
+        <div class="tabs">
+          <div class="tab-group" role="tablist" aria-label="日志与内存视图">
+            <button type="button" class="tab-btn" role="tab" id="tab-log" aria-selected="true" aria-controls="pane-log">烧录日志</button>
+            <button type="button" class="tab-btn" role="tab" id="tab-hex" aria-selected="false" aria-controls="pane-hex">十六进制查看（Hex View）</button>
+          </div>
+          <div class="btn-row" id="log-tools">
+            <select id="log-filter" style="min-height:26px;padding:1px 22px 1px 6px;font-size:11.5px" aria-label="日志筛选">
+              <option value="all">全部日志</option>
+              <option value="warn">仅警告与错误</option>
+            </select>
+            <button type="button" class="sm" id="btn-copy-log">复制日志</button>
+            <button type="button" class="sm" id="btn-export-log">导出日志 (.txt)</button>
+            <button type="button" class="sm" id="btn-clear-log">清空日志</button>
+          </div>
+        </div>
+
+        <div id="pane-log" role="tabpanel" aria-labelledby="tab-log">
+          <div class="log-box" id="log-box" aria-live="off"></div>
+        </div>
+
+        <div id="pane-hex" role="tabpanel" aria-labelledby="tab-hex" hidden>
+          <div class="hex-toolbar" style="margin-bottom:8px">
+            <div class="btn-row">
+              <select id="hex-source" style="min-height:28px" aria-label="查看数据源">
+                <option value="bl">Bootloader 镜像</option>
+                <option value="app">应用固件镜像</option>
+                <option value="readback">最近回读缓冲</option>
+              </select>
+              <input type="text" id="hex-addr-input" class="mono" style="width:124px;min-height:28px" value="0x08000000" aria-label="跳转地址">
+              <button type="button" class="sm" id="btn-hex-jump">跳转</button>
+              <button type="button" class="sm" id="btn-hex-vec">向量表起点</button>
+              <button type="button" class="sm" id="btn-hex-tail">尾部 256 B</button>
+              <button type="button" class="sm danger-btn" id="btn-hex-diff" hidden>校验差异处</button>
+            </div>
+            <div class="btn-row">
+              <button type="button" class="sm" id="btn-hex-save-bin" hidden>下载回读 .bin</button>
+            </div>
+          </div>
+          <div class="hex-wrap">
+            <table class="hex-table" id="hex-table">
+              <thead>
+                <tr>
+                  <th>地址</th>
+                  <th>+0 +1 +2 +3 +4 +5 +6 +7 &nbsp; +8 +9 +A +B +C +D +E +F</th>
+                  <th>ASCII</th>
+                </tr>
+              </thead>
+              <tbody id="hex-tbody"></tbody>
+            </table>
+          </div>
+          <div class="hex-pager" style="margin-top:8px">
+            <span class="quiet mono" id="hex-info">—</span>
+            <div class="btn-row">
+              <span class="quiet" style="font-size:11px">图例：<span class="hx-b hx-sp" style="width:auto;padding:0 4px">SP</span> <span class="hx-b hx-rst" style="width:auto;padding:0 4px">Reset</span> <span class="hx-b hx-err" style="width:auto;padding:0 4px">差异</span></span>
+              <button type="button" class="sm" id="btn-hex-prev">‹ 上一页</button>
+              <button type="button" class="sm" id="btn-hex-next">下一页 ›</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<footer id="proto-bar">
+  <span>离线交互原型 · 模拟 <span class="mono">JLink_x64.dll</span>（不访问真实硬件）</span>
+  <div class="right-tools">
+    <label for="sel-scenario" class="hide-sm">模拟场景:</label>
+    <select id="sel-scenario" aria-label="模拟场景">
+      <option value="normal">正常连接（单探头）</option>
+      <option value="multi">多探头（2 台 J-Link）</option>
+      <option value="no-dll">未找到 JLink_x64.dll</option>
+      <option value="no-probe">未检测到探头</option>
+      <option value="no-power">目标未供电（VTref 0.0V）</option>
+      <option value="verify-fail">烧录校验失败</option>
+      <option value="rdp-locked">芯片读保护 RDP 锁定</option>
+    </select>
+    <button type="button" id="btn-theme">深色</button>
+  </div>
+</footer>
+
+<dialog id="modal" aria-labelledby="modal-title">
+  <h2 id="modal-title"></h2>
+  <div class="dlg-body" id="modal-body"></div>
+  <div class="dlg-actions" id="modal-actions"></div>
+</dialog>
+
+<div id="io-hidden" hidden>
+  <input type="file" id="file-input-fw" accept=".bin,.hex,.ihex,.elf,.axf,.rbl">
+  <input type="file" id="file-input-dll" accept=".dll">
+</div>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+
+<script>
+"use strict";
+
+/* ==========================================================================
+ * Constants matching .github/scripts/ota_image.py & tools/attach.py
+ * ========================================================================== */
+const FLASH_BASE = 0x08000000;
+const FLASH_TOTAL_SIZE = 512 * 1024;
+const RBL_HEADER_SIZE = 96;
+const STM32_SRAM_START = 0x20000000;
+const STM32_SRAM_END = 0x20020000;
+const VECTOR_TABLE_MIN = 0x188;
+
+const SLOTS = {
+  bl: {
+    id: "bl",
+    label: "Bootloader",
+    base: 0x08000000,
+    partitionSize: 128 * 1024,
+    maxSize: 128 * 1024,
+    sectors: "S0–S4",
+  },
+  app: {
+    id: "app",
+    label: "应用固件",
+    base: 0x08020000,
+    partitionSize: 384 * 1024,
+    maxSize: 384 * 1024 - RBL_HEADER_SIZE,
+    sectors: "S5–S7",
+  },
+};
+
+const DEFAULT_DLL_PATH = "C:\\Program Files\\SEGGER\\JLink_V1012\\JLink_x64.dll";
+
+/* ==========================================================================
+ * Pure Utilities: Formatting, IEEE CRC-32, Pure-JS SHA-256
+ * ========================================================================== */
+const CRC32_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    t[i] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32Hex(bytes) {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    c = CRC32_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  }
+  return ((c ^ 0xffffffff) >>> 0).toString(16).toUpperCase().padStart(8, "0");
+}
+
+const SHA256_K = new Uint32Array([
+  0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+  0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+  0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+  0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+  0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+  0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+  0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+  0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2,
+]);
+
+function sha256Hex(bytes) {
+  const len = bytes.length;
+  const bitLenHi = Math.floor((len * 8) / 0x100000000);
+  const bitLenLo = (len * 8) >>> 0;
+  const padLen = ((56 - ((len + 1) % 64)) + 64) % 64;
+  const total = len + 1 + padLen + 8;
+  const buf = new Uint8Array(total);
+  buf.set(bytes, 0);
+  buf[len] = 0x80;
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(total - 8, bitLenHi, false);
+  dv.setUint32(total - 4, bitLenLo, false);
+
+  let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
+  let h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+  const w = new Uint32Array(64);
+  const rrot = (x, n) => (x >>> n) | (x << (32 - n));
+
+  for (let off = 0; off < total; off += 64) {
+    for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4, false);
+    for (let i = 16; i < 64; i++) {
+      const s0 = rrot(w[i - 15], 7) ^ rrot(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rrot(w[i - 2], 17) ^ rrot(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+    for (let i = 0; i < 64; i++) {
+      const S1 = rrot(e, 6) ^ rrot(e, 11) ^ rrot(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const S0 = rrot(a, 2) ^ rrot(a, 13) ^ rrot(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + maj) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0;
+      d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+  }
+  return [h0,h1,h2,h3,h4,h5,h6,h7].map(x => x.toString(16).padStart(8, "0")).join("");
+}
+
+function fmtHex(n, w = 8) {
+  return "0x" + (n >>> 0).toString(16).toUpperCase().padStart(w, "0");
+}
+
+function fmtBytes(n) {
+  return n.toLocaleString("en-US") + " B (" + (n / 1024).toFixed(2) + " KiB)";
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, ch => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;",
+  }[ch]));
+}
+
+function isRblPackage(name, bytes) {
+  if (/\.rbl$/i.test(name)) return true;
+  return bytes.length >= 4 && bytes[0] === 0x52 && bytes[1] === 0x42 && bytes[2] === 0x4c && bytes[3] === 0x00;
+}
+
+/* ==========================================================================
+ * Pure Parsers & STM32F407 Vector Table Validator
+ * ========================================================================== */
+function parseBin(bytes, slot) {
+  return { format: "BIN", base: slot.base, image: new Uint8Array(bytes) };
+}
+
+function parseIntelHex(text, slot) {
+  const lines = text.split(/\r?\n/);
+  let upper = 0;
+  let seenEof = false;
+  const chunks = [];
+  let minAddr = Infinity;
+  let maxEnd = -1;
+
+  for (let idx = 0; idx < lines.length; idx++) {
+    const raw = lines[idx].trim();
+    if (!raw) continue;
+    if (seenEof) throw new Error("Intel HEX 第 " + (idx + 1) + " 行位于 EOF 记录之后");
+    if (!raw.startsWith(":")) throw new Error("Intel HEX 第 " + (idx + 1) + " 行格式无效（缺少 ':' 前缀）");
+    const hex = raw.slice(1);
+    if (hex.length < 10 || hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) {
+      throw new Error("Intel HEX 第 " + (idx + 1) + " 行包含非法十六进制字符或长度错误");
+    }
+    const count = parseInt(hex.slice(0, 2), 16);
+    if (hex.length !== (5 + count) * 2) {
+      throw new Error("Intel HEX 第 " + (idx + 1) + " 行字节计数不匹配");
+    }
+    let sum = 0;
+    const rec = new Uint8Array(5 + count);
+    for (let i = 0; i < rec.length; i++) {
+      const b = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+      rec[i] = b;
+      sum = (sum + b) & 0xff;
+    }
+    if (sum !== 0) {
+      throw new Error("Intel HEX 第 " + (idx + 1) + " 行校验和错误");
+    }
+    const addr16 = (rec[1] << 8) | rec[2];
+    const type = rec[3];
+    if (type === 0x00) {
+      if (count === 0) continue;
+      const absAddr = (upper + addr16) >>> 0;
+      const absEnd = absAddr + count;
+      if (absAddr < slot.base || absEnd > slot.base + slot.maxSize) {
+        const hint = (absAddr >= SLOTS.bl.base && absAddr < SLOTS.bl.base + SLOTS.bl.partitionSize)
+          ? "（地址属于 Bootloader 分区 0x08000000）"
+          : (absAddr >= SLOTS.app.base && absAddr < SLOTS.app.base + SLOTS.app.partitionSize)
+            ? "（地址属于应用固件分区 0x08020000）"
+            : "";
+        throw new Error(
+          "HEX 地址越界：" + fmtHex(absAddr) + "–" + fmtHex(absEnd - 1) +
+          " 不在 " + slot.label + " 分区范围 " + fmtHex(slot.base) + "–" +
+          fmtHex(slot.base + slot.maxSize - 1) + " 内" + hint
+        );
+      }
+      chunks.push({ addr: absAddr, data: rec.slice(4, 4 + count) });
+      if (absAddr < minAddr) minAddr = absAddr;
+      if (absEnd > maxEnd) maxEnd = absEnd;
+    } else if (type === 0x01) {
+      seenEof = true;
+    } else if (type === 0x02) {
+      if (count !== 2) throw new Error("Intel HEX 第 " + (idx + 1) + " 行扩展段地址长度错误");
+      upper = (((rec[4] << 8) | rec[5]) << 4) >>> 0;
+    } else if (type === 0x04) {
+      if (count !== 2) throw new Error("Intel HEX 第 " + (idx + 1) + " 行扩展线性地址长度错误");
+      upper = (((rec[4] << 8) | rec[5]) << 16) >>> 0;
+    } else if (type === 0x03 || type === 0x05) {
+      // Start segment/linear address metadata; ignored for flash payload.
+    } else {
+      throw new Error("Intel HEX 第 " + (idx + 1) + " 行包含不支持的记录类型 0x" + type.toString(16).padStart(2, "0"));
+    }
+  }
+  if (!chunks.length) throw new Error("Intel HEX 文件不包含任何 Flash 数据记录");
+  if (!seenEof) throw new Error("Intel HEX 缺少 EOF (:00000001FF) 结束记录");
+  if (minAddr !== slot.base) {
+    throw new Error("HEX 起始地址为 " + fmtHex(minAddr) + "，与 " + slot.label + " 槽起点 " + fmtHex(slot.base) + " 不一致");
+  }
+  const size = maxEnd - slot.base;
+  const image = new Uint8Array(size);
+  image.fill(0xff);
+  for (const c of chunks) {
+    image.set(c.data, c.addr - slot.base);
+  }
+  return { format: "HEX", base: slot.base, image };
+}
+
+function parseElf32(bytes, slot) {
+  if (bytes.length < 52) throw new Error("ELF 文件过短，不是有效的 ELF32 可执行文件");
+  if (bytes[0] !== 0x7f || bytes[1] !== 0x45 || bytes[2] !== 0x4c || bytes[3] !== 0x46) {
+    throw new Error("缺少 ELF 魔数 (\\x7FELF)");
+  }
+  if (bytes[4] !== 1 || bytes[5] !== 1 || bytes[6] !== 1) {
+    throw new Error("仅支持 32 位小端 ELF32 格式");
+  }
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const eType = dv.getUint16(16, true);
+  const eMachine = dv.getUint16(18, true);
+  const eVersion = dv.getUint32(20, true);
+  const ePhoff = dv.getUint32(28, true);
+  const eEhsize = dv.getUint16(40, true);
+  const ePhentsize = dv.getUint16(42, true);
+  const ePhnum = dv.getUint16(44, true);
+  if (eType !== 2 || eMachine !== 40 || eVersion !== 1 || eEhsize !== 52 || ePhentsize !== 32) {
+    throw new Error("期望 ARM ELF32 可执行文件（ET_EXEC / EM_ARM）");
+  }
+  if (ePhoff + ePhnum * ePhentsize > bytes.length) {
+    throw new Error("ELF 程序头表越界或文件不完整");
+  }
+  const segments = [];
+  for (let i = 0; i < ePhnum; i++) {
+    const off = ePhoff + i * ePhentsize;
+    const pType = dv.getUint32(off, true);
+    const pOffset = dv.getUint32(off + 4, true);
+    const pPaddr = dv.getUint32(off + 12, true);
+    const pFilesz = dv.getUint32(off + 16, true);
+    const pMemsz = dv.getUint32(off + 20, true);
+    if (pType !== 1 || pFilesz === 0) continue;
+    if (pFilesz > pMemsz || pOffset + pFilesz > bytes.length) {
+      throw new Error("ELF PT_LOAD 段 #" + i + " 文件偏移或长度非法");
+    }
+    if (pPaddr < slot.base || pPaddr + pFilesz > slot.base + slot.maxSize) {
+      const hint = (pPaddr >= SLOTS.bl.base && pPaddr < SLOTS.bl.base + SLOTS.bl.partitionSize)
+        ? "（属于 Bootloader 分区 0x08000000）"
+        : (pPaddr >= SLOTS.app.base && pPaddr < SLOTS.app.base + SLOTS.app.partitionSize)
+          ? "（属于应用固件分区 0x08020000）"
+          : "";
+      throw new Error(
+        "ELF 加载段 " + fmtHex(pPaddr) + "–" + fmtHex(pPaddr + pFilesz - 1) +
+        " 不在 " + slot.label + " 分区范围 " + fmtHex(slot.base) + "–" +
+        fmtHex(slot.base + slot.maxSize - 1) + " 内" + hint
+      );
+    }
+    segments.push({ addr: pPaddr, offset: pOffset, size: pFilesz });
+  }
+  if (!segments.length) throw new Error("ELF 文件不包含可加载的 Flash 段（PT_LOAD）");
+  segments.sort((a, b) => a.addr - b.addr);
+  if (segments[0].addr !== slot.base || segments[0].size < 8) {
+    throw new Error("ELF 首段地址为 " + fmtHex(segments[0].addr) + "，与 " + slot.label + " 槽起点 " + fmtHex(slot.base) + " 不一致");
+  }
+  const endAddr = segments[segments.length - 1].addr + segments[segments.length - 1].size;
+  const image = new Uint8Array(endAddr - slot.base);
+  image.fill(0xff);
+  let cursor = slot.base;
+  for (const seg of segments) {
+    if (seg.addr < cursor) throw new Error("ELF PT_LOAD 加载段存在地址重叠");
+    image.set(bytes.subarray(seg.offset, seg.offset + seg.size), seg.addr - slot.base);
+    cursor = seg.addr + seg.size;
+  }
+  return { format: "ELF", base: slot.base, image };
+}
+
+function validateStm32Image(image, slot) {
+  const issues = [];
+  if (image.length === 0) {
+    issues.push("镜像内容为空（0 B）");
+    return { ok: false, issues, sp: null, reset: null };
+  }
+  if (image.length > slot.maxSize) {
+    issues.push(
+      "镜像大小 " + fmtBytes(image.length) + " 超出 " + slot.label +
+      " 分区上限 " + fmtBytes(slot.maxSize) +
+      (slot.id === "app" ? "（尾 96 B 保留给 QBoot fw_info）" : "")
+    );
+  }
+  if (image.length < VECTOR_TABLE_MIN) {
+    issues.push("镜像长度 " + image.length + " B 短于 STM32F407 向量表最小要求（0x188 / 392 B）");
+    return { ok: false, issues, sp: null, reset: null };
+  }
+  const dv = new DataView(image.buffer, image.byteOffset, image.byteLength);
+  const sp = dv.getUint32(0, true);
+  const reset = dv.getUint32(4, true);
+  if (!(sp > STM32_SRAM_START && sp <= STM32_SRAM_END && (sp & 0x3) === 0)) {
+    issues.push("初始栈指针 SP 无效：" + fmtHex(sp) + "（需在 0x20000004–0x20020000 且 4 字节对齐）");
+  }
+  const resetAddr = (reset & ~1) >>> 0;
+  if ((reset & 1) === 0 || resetAddr < slot.base + VECTOR_TABLE_MIN || resetAddr >= slot.base + image.length) {
+    issues.push(
+      "复位向量 Reset_Handler 无效：" + fmtHex(reset) +
+      "（Thumb 最低位需为 1，且位于 " + fmtHex(slot.base + VECTOR_TABLE_MIN) + "–" +
+      fmtHex(slot.base + image.length - 1) + "）"
+    );
+  }
+  return { ok: issues.length === 0, issues, sp, reset };
+}
+
+function parseFirmwareFile(name, bytes, slot) {
+  if (isRblPackage(name, bytes)) {
+    throw new Error("检测到 RBL 压缩升级包（用于 TFTP / U 盘 OTA）；J-Link 烧录请使用原始 .bin / .hex / .elf 文件。");
+  }
+  const lower = name.toLowerCase();
+  let parsed;
+  if (lower.endsWith(".hex") || lower.endsWith(".ihex")) {
+    const text = new TextDecoder("ascii", { fatal: false }).decode(bytes);
+    parsed = parseIntelHex(text, slot);
+  } else if (lower.endsWith(".elf") || lower.endsWith(".axf") ||
+             (bytes.length >= 4 && bytes[0] === 0x7f && bytes[1] === 0x45 && bytes[2] === 0x4c && bytes[3] === 0x46)) {
+    parsed = parseElf32(bytes, slot);
+  } else {
+    parsed = parseBin(bytes, slot);
+  }
+  const check = validateStm32Image(parsed.image, slot);
+  return {
+    name,
+    format: parsed.format,
+    base: parsed.base,
+    image: parsed.image,
+    size: parsed.image.length,
+    crc32: crc32Hex(parsed.image),
+    sha256: sha256Hex(parsed.image),
+    check,
+  };
+}
+
+function makeDemoImage(slotId, versionTag, seed = 0) {
+  const slot = SLOTS[slotId];
+  const size = slotId === "bl" ? 44 * 1024 + 512 : 216 * 1024 + 1024;
+  const img = new Uint8Array(size);
+  const dv = new DataView(img.buffer);
+  const sp = slotId === "bl" ? 0x2001c000 : 0x20020000;
+  const resetHandler = (slot.base + 0x240) | 1;
+  dv.setUint32(0, sp, true);
+  dv.setUint32(4, resetHandler, true);
+  for (let i = 8; i < VECTOR_TABLE_MIN; i += 4) {
+    dv.setUint32(i, (slot.base + 0x280) | 1, true);
+  }
+  const banner = (slotId === "bl"
+    ? "Lince FireExiting System | QBoot Bootloader " + versionTag + " | stm32f407zet6 | 0x08000000"
+    : "Lince FireExiting System | RT-Thread Application " + versionTag + " | stm32f407zet6 | 0x08020000");
+  const enc = new TextEncoder().encode(banner);
+  img.set(enc, 0x190);
+  // Deterministic Thumb-like payload bytes
+  let x = (slotId === "bl" ? 0x13579bdf : 0x2468ace0) ^ (seed * 0x9e3779b1);
+  for (let i = 0x240; i < size; i++) {
+    x = (Math.imul(x ^ (x >>> 15), 0x85ebca6b) + 0xc2b2ae35) >>> 0;
+    img[i] = (x >>> (i & 15)) & 0xff;
+  }
+  // Keep readable ASCII marker near tail for Hex View inspection
+  const tailMsg = new TextEncoder().encode("END_" + slotId.toUpperCase() + "_" + versionTag + "_OK");
+  img.set(tailMsg, size - tailMsg.length - 16);
+  return img;
+}
+
+function makeIntelHexFromBinary(base, image) {
+  const lines = [];
+  let lastUpper = -1;
+  const line = (bytes) => {
+    let sum = 0;
+    let hex = ":";
+    for (let i = 0; i < bytes.length; i++) {
+      sum = (sum + bytes[i]) & 0xff;
+      hex += bytes[i].toString(16).toUpperCase().padStart(2, "0");
+    }
+    hex += ((-sum) & 0xff).toString(16).toUpperCase().padStart(2, "0");
+    lines.push(hex);
+  };
+  for (let off = 0; off < image.length; off += 16) {
+    const abs = (base + off) >>> 0;
+    const upper = abs >>> 16;
+    if (upper !== lastUpper) {
+      lastUpper = upper;
+      line([2, 0, 0, 4, (upper >>> 8) & 0xff, upper & 0xff]);
+    }
+    const len = Math.min(16, image.length - off);
+    const rec = [len, (abs >>> 8) & 0xff, abs & 0xff, 0];
+    for (let i = 0; i < len; i++) rec.push(image[off + i]);
+    line(rec);
+  }
+  lines.push(":00000001FF");
+  return lines.join("\r\n") + "\r\n";
+}
+
+function makeElf32FromBinary(base, image) {
+  const ehSize = 52;
+  const phSize = 32;
+  const payloadOff = 0x100;
+  const out = new Uint8Array(payloadOff + image.length);
+  const dv = new DataView(out.buffer);
+  out[0] = 0x7f; out[1] = 0x45; out[2] = 0x4c; out[3] = 0x46;
+  out[4] = 1; out[5] = 1; out[6] = 1;
+  dv.setUint16(16, 2, true); // ET_EXEC
+  dv.setUint16(18, 40, true); // EM_ARM
+  dv.setUint32(20, 1, true);
+  const imgDv = new DataView(image.buffer, image.byteOffset, image.byteLength);
+  if (image.length >= 8) dv.setUint32(24, imgDv.getUint32(4, true), true);
+  dv.setUint32(28, ehSize, true);
+  dv.setUint16(40, ehSize, true);
+  dv.setUint16(42, phSize, true);
+  dv.setUint16(44, 1, true);
+  // PT_LOAD
+  dv.setUint32(ehSize + 0, 1, true);
+  dv.setUint32(ehSize + 4, payloadOff, true);
+  dv.setUint32(ehSize + 8, base, true);
+  dv.setUint32(ehSize + 12, base, true);
+  dv.setUint32(ehSize + 16, image.length, true);
+  dv.setUint32(ehSize + 20, image.length, true);
+  dv.setUint32(ehSize + 24, 5, true); // R | X
+  dv.setUint32(ehSize + 28, 4, true);
+  out.set(image, payloadOff);
+  return out;
+}
+
+/* ==========================================================================
+ * Application UI & J-Link Simulator (guarded for headless Node unit tests)
+ * ========================================================================== */
+if (typeof window !== "undefined" && typeof document !== "undefined") {
+  const $ = id => document.getElementById(id);
+
+  function safeGet(key, fallback) {
+    try { const v = localStorage.getItem(key); return v === null ? fallback : v; } catch { return fallback; }
+  }
+  function safeSet(key, val) {
+    try { localStorage.setItem(key, val); } catch { /* ignore on restricted file:// */ }
+  }
+
+  const SCENARIOS = {
+    normal: {
+      name: "正常连接（单探头）",
+      dllFound: true,
+      dllVersion: "V10.12a",
+      probes: [{ sn: "601012345", model: "J-Link V11", iface: "USB", fw: "J-Link V11 compiled Oct 15 2026 11:20:00" }],
+      vtref: 3.30,
+      dpid: "0x2BA01477 · Cortex-M4",
+      verifyFail: false,
+      rdpLocked: false,
+    },
+    multi: {
+      name: "多探头（2 台 J-Link）",
+      dllFound: true,
+      dllVersion: "V10.12a",
+      probes: [
+        { sn: "601012345", model: "J-Link V11", iface: "USB", fw: "J-Link V11 compiled Oct 15 2026 11:20:00" },
+        { sn: "594188021", model: "J-Link BASE V10", iface: "USB", fw: "J-Link V10 compiled Sep 02 2026 16:40:12" },
+      ],
+      vtref: 3.29,
+      dpid: "0x2BA01477 · Cortex-M4",
+      verifyFail: false,
+      rdpLocked: false,
+    },
+    "no-dll": {
+      name: "未找到 JLink_x64.dll",
+      dllFound: false,
+      dllVersion: "—",
+      probes: [],
+      vtref: 0,
+      dpid: "—",
+      verifyFail: false,
+      rdpLocked: false,
+    },
+    "no-probe": {
+      name: "未检测到探头",
+      dllFound: true,
+      dllVersion: "V10.12a",
+      probes: [],
+      vtref: 0,
+      dpid: "—",
+      verifyFail: false,
+      rdpLocked: false,
+    },
+    "no-power": {
+      name: "目标未供电（VTref 0.0V）",
+      dllFound: true,
+      dllVersion: "V10.12a",
+      probes: [{ sn: "601012345", model: "J-Link V11", iface: "USB", fw: "J-Link V11 compiled Oct 15 2026 11:20:00" }],
+      vtref: 0.0,
+      dpid: "—",
+      verifyFail: false,
+      rdpLocked: false,
+    },
+    "verify-fail": {
+      name: "烧录校验失败",
+      dllFound: true,
+      dllVersion: "V10.12a",
+      probes: [{ sn: "601012345", model: "J-Link V11", iface: "USB", fw: "J-Link V11 compiled Oct 15 2026 11:20:00" }],
+      vtref: 3.31,
+      dpid: "0x2BA01477 · Cortex-M4",
+      verifyFail: true,
+      rdpLocked: false,
+    },
+    "rdp-locked": {
+      name: "芯片读保护 RDP 锁定",
+      dllFound: true,
+      dllVersion: "V10.12a",
+      probes: [{ sn: "601012345", model: "J-Link V11", iface: "USB", fw: "J-Link V11 compiled Oct 15 2026 11:20:00" }],
+      vtref: 3.28,
+      dpid: "0x2BA01477 · Cortex-M4",
+      verifyFail: false,
+      rdpLocked: true,
+    },
+  };
+
+  // Simulated 512 KiB STM32F407ZE Flash buffer
+  const chipFlash = new Uint8Array(FLASH_TOTAL_SIZE);
+  chipFlash.fill(0xff);
+  chipFlash.set(makeDemoImage("bl", "v0.90", 1), 0);
+  chipFlash.set(makeDemoImage("app", "v0.9.5", 2), SLOTS.app.base - FLASH_BASE);
+
+  const state = {
+    view: "flasher",
+    theme: "light",
+    scenario: "normal",
+    customDllPath: "",
+    dllAutoPath: DEFAULT_DLL_PATH,
+    connected: false,
+    halted: false,
+    selectedSn: "601012345",
+    speedKhz: 4000,
+    busy: false,
+    opToken: 0,
+    slots: {
+      bl: { enabled: true, fw: null, error: "", status: "empty" },
+      app: { enabled: true, fw: null, error: "", status: "empty" },
+    },
+    logs: [],
+    readback: null, // { label, base, data }
+    hexSource: "bl",
+    hexOffset: 0,
+    verifyMismatch: null, // { addr, expected, actual, slotId }
+    pickerSlot: null,
+  };
+
+  let toastTimer = null;
+  function toast(msg) {
+    const el = $("toast");
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.hidden = true; }, 3000);
+  }
+
+  function nowTs() {
+    const d = new Date();
+    const p = (n, w = 2) => String(n).padStart(w, "0");
+    return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
+  }
+
+  function log(lvl, msg) {
+    state.logs.push({ ts: nowTs(), lvl, msg });
+    if (state.logs.length > 600) state.logs.shift();
+    renderLogs();
+  }
+
+  function renderLogs() {
+    const box = $("log-box");
+    const filter = $("log-filter").value;
+    const rows = state.logs.filter(r => filter === "all" || r.lvl === "WARN" || r.lvl === "ERR");
+    if (!rows.length) {
+      box.innerHTML = `<div class="quiet">${filter === "all" ? "暂无日志。" : "当前没有警告或错误日志。"}</div>`;
+      return;
+    }
+    box.innerHTML = rows.map(r =>
+      `<div class="log-line"><span class="log-ts">${r.ts}</span><span class="log-lvl ${r.lvl}">[${r.lvl}]</span><span>${escapeHtml(r.msg)}</span></div>`
+    ).join("");
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function setStepper(map) {
+    document.querySelectorAll("#stepper .step").forEach(el => {
+      const s = map[el.dataset.step] || "";
+      el.className = "step" + (s ? " " + s : "");
+    });
+  }
+
+  function setProgress(pct, text, statsText = "", cls = "") {
+    const prog = $("op-progress");
+    prog.value = Math.max(0, Math.min(100, pct));
+    prog.className = cls;
+    $("op-progress-text").textContent = text;
+    if (statsText !== null) $("op-stats").textContent = statsText;
+  }
+
+  function setResult(kind, html) {
+    const el = $("result-banner");
+    if (!html) { el.hidden = true; el.innerHTML = ""; return; }
+    el.className = "notice " + kind;
+    el.innerHTML = html;
+    el.hidden = false;
+  }
+
+  function setConnNotice(kind, text) {
+    const el = $("conn-notice");
+    if (!text) { el.hidden = true; el.textContent = ""; return; }
+    el.className = "notice " + kind;
+    el.textContent = text;
+    el.hidden = false;
+  }
+
+  function curScenario() { return SCENARIOS[state.scenario] || SCENARIOS.normal; }
+
+  function effectiveDllFound() {
+    if (state.customDllPath) return true;
+    return curScenario().dllFound;
+  }
+
+  function effectiveDllPath() {
+    if (state.customDllPath) return state.customDllPath;
+    return curScenario().dllFound ? state.dllAutoPath : "（未在默认 SEGGER 目录找到 JLink_x64.dll）";
+  }
+
+  function sleep(ms, token) {
+    return new Promise((resolve, reject) => {
+      let checkId = null;
+      const id = setTimeout(() => {
+        if (checkId !== null) clearTimeout(checkId);
+        if (token !== undefined && token !== state.opToken) reject(new Error("__CANCELLED__"));
+        else resolve();
+      }, ms);
+      if (token !== undefined) {
+        checkId = setTimeout(() => {
+          if (token !== state.opToken) { clearTimeout(id); reject(new Error("__CANCELLED__")); }
+        }, Math.min(ms, 40));
+      }
+    });
+  }
+
+  function refreshConnectionUI() {
+    const sc = curScenario();
+    const dllOk = effectiveDllFound();
+    $("dll-path").value = effectiveDllPath();
+    $("dll-path").title = effectiveDllPath();
+    const badge = $("dll-badge");
+    if (state.customDllPath) {
+      badge.className = "tag accent"; badge.textContent = "自定义";
+    } else if (dllOk) {
+      badge.className = "tag ok"; badge.textContent = "自动发现";
+    } else {
+      badge.className = "tag err"; badge.textContent = "未找到";
+    }
+
+    const sel = $("sel-probe");
+    if (!dllOk) {
+      sel.innerHTML = `<option value="">（需先配置 JLink_x64.dll）</option>`;
+      sel.disabled = true;
+    } else if (!sc.probes.length) {
+      sel.innerHTML = `<option value="">（未检测到探头）</option>`;
+      sel.disabled = true;
+    } else {
+      sel.innerHTML = sc.probes.map(p =>
+        `<option value="${escapeHtml(p.sn)}">${escapeHtml(p.model)} · S/N ${escapeHtml(p.sn)} (${escapeHtml(p.iface)})</option>`
+      ).join("");
+      if (!sc.probes.some(p => p.sn === state.selectedSn)) state.selectedSn = sc.probes[0].sn;
+      sel.value = state.selectedSn;
+      sel.disabled = state.busy || state.connected;
+    }
+    $("sel-speed").disabled = state.busy || state.connected;
+    $("btn-refresh-probes").disabled = state.busy;
+    $("btn-dll-cfg").disabled = state.busy;
+
+    const pill = $("conn-pill");
+    const pillTxt = $("conn-pill-text");
+    if (state.busy) {
+      pill.className = "pill busy";
+      pillTxt.textContent = "执行中…";
+    } else if (state.connected) {
+      pill.className = sc.rdpLocked ? "pill warn" : "pill ok";
+      pillTxt.textContent = sc.rdpLocked ? "已连接 · RDP 锁定" : `已连接 · SWD ${state.speedKhz} kHz`;
+    } else if (!dllOk) {
+      pill.className = "pill err";
+      pillTxt.textContent = "连接失败 · 缺少 DLL";
+    } else {
+      pill.className = "pill";
+      pillTxt.textContent = "未连接";
+    }
+
+    $("info-dll-ver").textContent = dllOk ? sc.dllVersion : "未加载";
+    const probe = sc.probes.find(p => p.sn === state.selectedSn);
+    const vtEl = $("info-vtref");
+    if (state.connected) {
+      vtEl.textContent = sc.vtref.toFixed(2) + " V";
+      vtEl.className = sc.vtref < 1.8 ? "mono danger" : "mono good";
+      $("info-dpid").textContent = sc.dpid;
+      $("info-fw").textContent = probe ? probe.fw : "—";
+      $("info-fw").title = probe ? probe.fw : "";
+      const stEl = $("info-target-state");
+      if (sc.rdpLocked) {
+        stEl.textContent = "读保护 RDP L1";
+        stEl.className = "warn";
+      } else {
+        stEl.textContent = state.halted ? "已暂停 (Halted)" : "运行中 (Running)";
+        stEl.className = state.halted ? "warn" : "good";
+      }
+    } else {
+      vtEl.textContent = "—";
+      vtEl.className = "mono";
+      $("info-dpid").textContent = "—";
+      $("info-fw").textContent = "—";
+      $("info-target-state").textContent = "未连接";
+      $("info-target-state").className = "";
+    }
+
+    $("btn-connect").disabled = state.busy || state.connected;
+    $("btn-disconnect").disabled = state.busy || !state.connected;
+    $("btn-reset-run").disabled = state.busy || !state.connected || sc.rdpLocked;
+    $("btn-halt").disabled = state.busy || !state.connected || sc.rdpLocked;
+    refreshActionButtons();
+  }
+
+  function renderSlot(id) {
+    const def = SLOTS[id];
+    const st = state.slots[id];
+    const card = $("slot-" + id);
+    const fill = $("map-fill-" + id);
+    const mapLbl = $("map-label-" + id);
+    const chk = $("chk-" + id);
+    const errEl = $("err-" + id);
+    const metaEl = $("meta-" + id);
+    const clearBtn = $("btn-clear-" + id);
+
+    chk.checked = st.enabled;
+    chk.disabled = state.busy;
+    $("btn-pick-" + id).disabled = state.busy;
+    $("btn-demo-" + id).disabled = state.busy;
+    clearBtn.disabled = state.busy || (!st.fw && !st.error);
+
+    card.classList.toggle("disabled-slot", !st.enabled);
+    card.classList.toggle("invalid-slot", !!st.error || (st.fw && !st.fw.check.ok));
+
+    if (st.error) {
+      errEl.hidden = false;
+      errEl.textContent = st.error;
+    } else if (st.fw && !st.fw.check.ok) {
+      errEl.hidden = false;
+      errEl.textContent = st.fw.check.issues.join("；");
+    } else {
+      errEl.hidden = true;
+      errEl.textContent = "";
+    }
+
+    if (!st.fw) {
+      fill.style.width = "0%";
+      fill.className = "flash-fill " + id;
+      mapLbl.textContent = `${id} · ${fmtHex(def.base)} (空)`;
+      metaEl.innerHTML = `
+        <dt>文件 / 格式</dt><dd class="quiet">未选择镜像</dd>
+        <dt>大小 / 占用</dt><dd class="mono quiet">—</dd>
+        <dt>加载范围</dt><dd class="mono quiet">—</dd>
+        <dt>向量表校验</dt><dd class="quiet">—</dd>
+        <dt>CRC-32</dt><dd class="mono quiet">—</dd>
+        <dt>SHA-256</dt><dd class="mono quiet">—</dd>
+      `;
+    } else {
+      const fw = st.fw;
+      const pct = Math.min(100, (fw.size / def.partitionSize) * 100);
+      const maxPct = Math.min(100, (fw.size / def.maxSize) * 100);
+      const endAddr = def.base + fw.size - 1;
+      fill.style.width = pct.toFixed(2) + "%";
+      let fillCls = id;
+      if (!st.enabled) fillCls = "disabled";
+      else if (!fw.check.ok || st.status === "error") fillCls = "invalid";
+      else if (st.status === "flashing") fillCls = "flashing";
+      else if (st.status === "verified") fillCls = "verified";
+      fill.className = "flash-fill " + fillCls;
+      mapLbl.textContent = `${id} · ${fmtHex(def.base)} (${(fw.size / 1024).toFixed(1)} KiB · ${maxPct.toFixed(0)}%)`;
+
+      const vecOk = fw.check.ok;
+      const vecText = fw.check.sp !== null
+        ? `${vecOk ? "✓ 有效" : "✗ 异常"} · SP ${fmtHex(fw.check.sp)} · Reset ${fw.check.reset !== null ? fmtHex(fw.check.reset) : "—"}`
+        : "✗ 无有效向量表";
+      metaEl.innerHTML = `
+        <dt>文件 / 格式</dt><dd title="${escapeHtml(fw.name)}"><b>${escapeHtml(fw.name)}</b> <span class="tag accent">${escapeHtml(fw.format)}</span></dd>
+        <dt>大小 / 占用</dt><dd class="mono">${fmtBytes(fw.size)} · ${maxPct.toFixed(1)}%</dd>
+        <dt>加载范围</dt><dd class="mono">${fmtHex(fw.base)} – ${fmtHex(endAddr)}</dd>
+        <dt>向量表校验</dt><dd class="mono ${vecOk ? "good" : "danger"}" title="${escapeHtml(vecText)}">${escapeHtml(vecText)}</dd>
+        <dt>CRC-32</dt><dd class="mono">${fw.crc32}</dd>
+        <dt>SHA-256</dt><dd class="mono" title="${fw.sha256}">${fw.sha256.slice(0, 24)}…${fw.sha256.slice(-8)}</dd>
+      `;
+    }
+    refreshActionButtons();
+  }
+
+  function selectedValidSlots() {
+    return ["bl", "app"].filter(id => state.slots[id].enabled && state.slots[id].fw && state.slots[id].fw.check.ok);
+  }
+
+  function refreshActionButtons() {
+    const valid = selectedValidSlots();
+    const enabledCount = ["bl", "app"].filter(id => state.slots[id].enabled).length;
+    const hasInvalidEnabled = ["bl", "app"].some(id => state.slots[id].enabled && (state.slots[id].error || (state.slots[id].fw && !state.slots[id].fw.check.ok)));
+
+    const flashBtn = $("btn-flash");
+    if (valid.length === 2) flashBtn.textContent = "一键烧录（Bootloader + 应用固件）";
+    else if (valid.length === 1) flashBtn.textContent = valid[0] === "bl" ? "一键烧录（仅 Bootloader）" : "一键烧录（仅应用固件）";
+    else flashBtn.textContent = "一键烧录";
+
+    flashBtn.disabled = state.busy || valid.length === 0 || hasInvalidEnabled || enabledCount === 0;
+    $("btn-verify").disabled = state.busy || valid.length === 0 || hasInvalidEnabled;
+    $("btn-blank").disabled = state.busy || enabledCount === 0;
+    $("btn-erase").disabled = state.busy;
+    $("btn-readback").disabled = state.busy;
+    $("btn-cancel-op").disabled = !state.busy;
+    $("chip-erase-warn").hidden = !$("opt-chip-erase").checked;
+
+    const blBlank = isRangeBlank(0, SLOTS.bl.partitionSize);
+    const appBlank = isRangeBlank(SLOTS.app.base - FLASH_BASE, SLOTS.app.partitionSize);
+    $("chip-summary").textContent =
+      `模拟芯片 Flash 状态：Bootloader ${blBlank ? "已擦除 (FF)" : "有数据"} · 应用固件 ${appBlank ? "已擦除 (FF)" : "有数据"}`;
+  }
+
+  function isRangeBlank(offset, length) {
+    for (let i = offset; i < offset + length; i++) {
+      if (chipFlash[i] !== 0xff) return false;
+    }
+    return true;
+  }
+
+  /* ------------------------------------------------------------------------
+   * Simulated J-Link Operations
+   * ------------------------------------------------------------------------ */
+  async function connectTarget(token) {
+    const sc = curScenario();
+    if (!effectiveDllFound()) {
+      log("ERR", `LoadLibrary("${state.dllAutoPath}") failed: 未找到 JLink_x64.dll`);
+      setConnNotice("err", "未找到 JLink_x64.dll。请安装 SEGGER J-Link 驱动，或点击「配置路径…」指定自定义路径。");
+      refreshConnectionUI();
+      return false;
+    }
+    if (!sc.probes.length) {
+      log("DLL", "JLINK_EMU_GetList() -> 0 probes found");
+      setConnNotice("warn", "未检测到 J-Link USB 探头，请检查连接线与驱动。");
+      refreshConnectionUI();
+      return false;
+    }
+    const probe = sc.probes.find(p => p.sn === state.selectedSn) || sc.probes[0];
+    state.selectedSn = probe.sn;
+    state.speedKhz = Number($("sel-speed").value) || 4000;
+    setConnNotice("", "");
+    log("DLL", `JLINK_OpenEx() via ${effectiveDllPath()}`);
+    await sleep(120, token);
+    log("DLL", `JLINK_EMU_SelectByUSBSN(${probe.sn}) -> 0 (OK)`);
+    log("DLL", `JLINK_ExecCommand("Device = STM32F407ZE") -> 0 (OK)`);
+    log("SWD", `JLINK_TIF_Select(JLINKARM_TIF_SWD = 1) -> 0`);
+    log("SWD", `JLINK_SetSpeed(${state.speedKhz}) -> ${state.speedKhz} kHz`);
+    await sleep(140, token);
+    if (sc.vtref < 1.8) {
+      log("ERR", `JLINK_GetHWStatus() -> VTref=${sc.vtref.toFixed(2)}V (< 1.80V), abort connect`);
+      setConnNotice("err", `目标板未供电（VTref = ${sc.vtref.toFixed(2)} V）。请给 STM32F407ZE 目标板上电后重试。`);
+      return false;
+    }
+    log("SWD", `JLINK_Connect() -> Core found: ${sc.dpid}`);
+    log("SWD", `JLINK_GetHWStatus() -> VTref=${sc.vtref.toFixed(2)}V`);
+    state.connected = true;
+    state.halted = !sc.rdpLocked;
+    if (sc.rdpLocked) {
+      log("WARN", "STM32F407 Option Bytes: RDP Level 1 active — Flash read/program blocked");
+      setConnNotice("warn", "检测到芯片处于读保护（RDP Level 1）状态，常规擦除与回读已被锁定。");
+      showRdpDialog();
+    } else {
+      log("OK", `已连接目标 STM32F407ZE（S/N ${probe.sn}, VTref ${sc.vtref.toFixed(2)}V）`);
+    }
+    refreshConnectionUI();
+    return true;
+  }
+
+  function disconnectTarget() {
+    if (!state.connected) return;
+    log("DLL", "JLINK_Close() -> session closed");
+    state.connected = false;
+    state.halted = false;
+    setConnNotice("", "");
+    refreshConnectionUI();
+  }
+
+  async function runWithBusy(fn) {
+    if (state.busy) return;
+    const token = ++state.opToken;
+    state.busy = true;
+    refreshConnectionUI();
+    renderSlot("bl");
+    renderSlot("app");
+    try {
+      await fn(token);
+    } catch (err) {
+      if (err && err.message === "__CANCELLED__") {
+        log("WARN", "操作已由用户取消");
+        setResult("warn", "<span>操作已取消。如已执行擦除，请重新烧录目标分区。</span>");
+        setProgress(0, "已取消", null, "");
+      } else {
+        log("ERR", String(err && err.message ? err.message : err));
+        setResult("err", `<span>${escapeHtml(err && err.message ? err.message : String(err))}</span>`);
+      }
+    } finally {
+      state.busy = false;
+      if (state.slots.bl.status === "flashing") state.slots.bl.status = "ready";
+      if (state.slots.app.status === "flashing") state.slots.app.status = "ready";
+      refreshConnectionUI();
+      renderSlot("bl");
+      renderSlot("app");
+    }
+  }
+
+  async function executeFlash(token) {
+    const targets = selectedValidSlots();
+    if (!targets.length) return;
+    const sc = curScenario();
+    const doErase = $("opt-erase").checked;
+    const doChipErase = $("opt-chip-erase").checked;
+    const doVerify = $("opt-verify").checked;
+    const doReset = $("opt-reset").checked;
+    const t0 = performance.now();
+    state.verifyMismatch = null;
+    $("btn-hex-diff").hidden = true;
+    setResult("", "");
+    setStepper({ connect: "active" });
+    setProgress(5, "正在连接目标…", "0.0 KiB/s · 0.00 s", "");
+
+    if (!state.connected) {
+      const ok = await connectTarget(token);
+      if (!ok) {
+        setStepper({ connect: "error" });
+        setProgress(0, "连接失败", "0.0 KiB/s · 0.00 s", "is-err");
+        setResult("err", "<span>无法连接 J-Link 或目标芯片，请查看上方提示及烧录日志。</span>");
+        return;
+      }
+    }
+    if (sc.rdpLocked) {
+      setStepper({ connect: "error" });
+      setProgress(0, "RDP 锁定", "0.0 KiB/s · 0.00 s", "is-err");
+      setResult("err", "<span>目标芯片处于 RDP Level 1 读保护状态，无法执行烧录。</span>");
+      return;
+    }
+    setStepper({ connect: "done", erase: (doErase || doChipErase) ? "active" : "skipped" });
+
+    // Step 2: Erase
+    if (doChipErase) {
+      setProgress(18, "整片擦除中（512 KiB）…", "— · " + ((performance.now() - t0) / 1000).toFixed(2) + " s", "");
+      log("DLL", "JLINK_EraseChip() -> erasing sectors S0–S7 (512 KiB)");
+      await sleep(360, token);
+      chipFlash.fill(0xff);
+      log("OK", "JLINK_EraseChip() -> 0 (OK)");
+    } else if (doErase) {
+      for (const id of targets) {
+        const def = SLOTS[id];
+        setProgress(id === "bl" ? 16 : 24, `擦除 ${def.label} 扇区 (${def.sectors})…`, "— · " + ((performance.now() - t0) / 1000).toFixed(2) + " s", "");
+        log("SWD", `Erase sectors ${def.sectors} (${fmtHex(def.base)}, ${def.partitionSize / 1024} KiB)`);
+        await sleep(220, token);
+        chipFlash.fill(0xff, def.base - FLASH_BASE, def.base - FLASH_BASE + def.partitionSize);
+      }
+      log("OK", "目标扇区擦除完成");
+    } else {
+      log("WARN", "已跳过擦除步骤");
+    }
+
+    // Step 3: Program
+    const totalBytes = targets.reduce((acc, id) => acc + state.slots[id].fw.size, 0);
+    let doneBytes = 0;
+    setStepper({ connect: "done", erase: (doErase || doChipErase) ? "done" : "skipped", program: "active" });
+    log("DLL", `JLINKARM_BeginDownload(0) — total ${totalBytes.toLocaleString("en-US")} B`);
+    for (const id of targets) {
+      const def = SLOTS[id];
+      const fw = state.slots[id].fw;
+      state.slots[id].status = "flashing";
+      renderSlot(id);
+      const chunk = Math.max(8192, Math.ceil(fw.size / 6));
+      for (let off = 0; off < fw.size; off += chunk) {
+        const n = Math.min(chunk, fw.size - off);
+        chipFlash.set(fw.image.subarray(off, off + n), def.base - FLASH_BASE + off);
+        doneBytes += n;
+        const elapsed = Math.max(0.05, (performance.now() - t0) / 1000);
+        const speed = (doneBytes / 1024) / elapsed;
+        const pct = 28 + Math.round((doneBytes / totalBytes) * 44);
+        setProgress(pct, `编程 ${def.label} (${Math.round(((off + n) / fw.size) * 100)}%)…`, `${speed.toFixed(1)} KiB/s · ${elapsed.toFixed(2)} s`, "");
+        await sleep(95, token);
+      }
+      log("DLL", `JLINK_WriteMem(${fmtHex(def.base)}, ${fw.size}) -> ${fw.size} B written (CRC32 ${fw.crc32})`);
+      state.slots[id].status = "ready";
+      renderSlot(id);
+    }
+    log("DLL", "JLINKARM_EndDownload() -> 0 (OK)");
+
+    // Step 4: Verify
+    if (doVerify) {
+      setStepper({ connect: "done", erase: (doErase || doChipErase) ? "done" : "skipped", program: "done", verify: "active" });
+      const ok = await executeVerifyInternal(targets, token, t0, 72, 20);
+      if (!ok) {
+        setStepper({ connect: "done", erase: (doErase || doChipErase) ? "done" : "skipped", program: "done", verify: "error", reset: "skipped" });
+        setProgress(100, "校验失败", null, "is-err");
+        return;
+      }
+    } else {
+      log("WARN", "已跳过回读校验步骤");
+    }
+
+    // Step 5: Reset & Go
+    if (doReset) {
+      setStepper({ connect: "done", erase: (doErase || doChipErase) ? "done" : "skipped", program: "done", verify: doVerify ? "done" : "skipped", reset: "active" });
+      setProgress(96, "复位并运行目标…", null, "");
+      await sleep(160, token);
+      log("DLL", "JLINK_Reset() -> 0; JLINK_Go() -> running from 0x08000000");
+      state.halted = false;
+    }
+
+    const totalSec = (performance.now() - t0) / 1000;
+    const avgSpeed = (totalBytes / 1024) / Math.max(0.05, totalSec);
+    setStepper({
+      connect: "done",
+      erase: (doErase || doChipErase) ? "done" : "skipped",
+      program: "done",
+      verify: doVerify ? "done" : "skipped",
+      reset: doReset ? "done" : "skipped",
+    });
+    setProgress(100, "烧录完成", `${avgSpeed.toFixed(1)} KiB/s · ${totalSec.toFixed(2)} s`, "is-ok");
+    const names = targets.map(id => SLOTS[id].label).join(" + ");
+    setResult("ok", `<span><b>✓ 烧录成功：</b>${escapeHtml(names)}（共 ${fmtBytes(totalBytes)}，耗时 ${totalSec.toFixed(2)} s）${doVerify ? "，回读校验一致" : ""}${doReset ? "，芯片已复位运行" : ""}。</span>`);
+  }
+
+  async function executeVerifyInternal(targets, token, t0, basePct, spanPct) {
+    const sc = curScenario();
+    const totalBytes = targets.reduce((acc, id) => acc + state.slots[id].fw.size, 0);
+    let done = 0;
+    for (const id of targets) {
+      const def = SLOTS[id];
+      const fw = state.slots[id].fw;
+      setProgress(basePct + Math.round((done / totalBytes) * spanPct), `回读校验 ${def.label}…`, null, "");
+      log("SWD", `JLINK_ReadMem(${fmtHex(def.base)}, ${fw.size}) -> verifying CRC32 ${fw.crc32}`);
+      await sleep(220, token);
+      const startOff = def.base - FLASH_BASE;
+      if (sc.verifyFail) {
+        const failRel = Math.min(0x1a0, fw.size - 1);
+        const failAddr = def.base + failRel;
+        const expected = fw.image[failRel];
+        const actual = expected ^ 0x55;
+        chipFlash[startOff + failRel] = actual;
+        state.verifyMismatch = { addr: failAddr, expected, actual, slotId: id };
+        state.slots[id].status = "error";
+        renderSlot(id);
+        $("btn-hex-diff").hidden = false;
+        log("ERR", `校验失败：${fmtHex(failAddr)} 期望 0x${expected.toString(16).toUpperCase().padStart(2, "0")}，实际 0x${actual.toString(16).toUpperCase().padStart(2, "0")}`);
+        setResult("err",
+          `<span><b>✗ 回读校验失败：</b>地址 <b class="mono">${fmtHex(failAddr)}</b>（期望 <b class="mono">0x${expected.toString(16).toUpperCase().padStart(2, "0")}</b>，实际 <b class="mono">0x${actual.toString(16).toUpperCase().padStart(2, "0")}</b>）。</span>` +
+          `<button type="button" class="sm" id="btn-jump-mismatch-banner">定位到差异处</button>`
+        );
+        const jb = $("btn-jump-mismatch-banner");
+        if (jb) jb.addEventListener("click", jumpToVerifyMismatch);
+        return false;
+      }
+      for (let i = 0; i < fw.size; i++) {
+        if (chipFlash[startOff + i] !== fw.image[i]) {
+          const failAddr = def.base + i;
+          const expected = fw.image[i];
+          const actual = chipFlash[startOff + i];
+          state.verifyMismatch = { addr: failAddr, expected, actual, slotId: id };
+          state.slots[id].status = "error";
+          renderSlot(id);
+          $("btn-hex-diff").hidden = false;
+          log("ERR", `校验失败：${fmtHex(failAddr)} 期望 0x${expected.toString(16).toUpperCase().padStart(2, "0")}，实际 0x${actual.toString(16).toUpperCase().padStart(2, "0")}`);
+          setResult("err",
+            `<span><b>✗ 校验不一致：</b>地址 <b class="mono">${fmtHex(failAddr)}</b>（期望 <b class="mono">0x${expected.toString(16).toUpperCase().padStart(2, "0")}</b>，实际 <b class="mono">0x${actual.toString(16).toUpperCase().padStart(2, "0")}</b>）。</span>` +
+            `<button type="button" class="sm" id="btn-jump-mismatch-banner">定位到差异处</button>`
+          );
+          const jb = $("btn-jump-mismatch-banner");
+          if (jb) jb.addEventListener("click", jumpToVerifyMismatch);
+          return false;
+        }
+      }
+      state.slots[id].status = "verified";
+      renderSlot(id);
+      done += fw.size;
+      const elapsed = Math.max(0.05, (performance.now() - t0) / 1000);
+      setProgress(basePct + Math.round((done / totalBytes) * spanPct), `校验 ${def.label} 通过`, `${((done / 1024) / elapsed).toFixed(1)} KiB/s · ${elapsed.toFixed(2)} s`, "");
+      log("OK", `${def.label} 校验通过（CRC-32 ${fw.crc32}）`);
+    }
+    return true;
+  }
+
+  async function executeStandaloneVerify(token) {
+    const targets = selectedValidSlots();
+    if (!targets.length) return;
+    const t0 = performance.now();
+    state.verifyMismatch = null;
+    $("btn-hex-diff").hidden = true;
+    setResult("", "");
+    setStepper({ connect: "active" });
+    if (!state.connected) {
+      const ok = await connectTarget(token);
+      if (!ok) { setStepper({ connect: "error" }); setProgress(0, "连接失败", null, "is-err"); return; }
+    }
+    if (curScenario().rdpLocked) {
+      setStepper({ connect: "error" });
+      setResult("err", "<span>芯片处于 RDP Level 1 读保护状态，无法回读校验。</span>");
+      return;
+    }
+    setStepper({ connect: "done", erase: "skipped", program: "skipped", verify: "active" });
+    const ok = await executeVerifyInternal(targets, token, t0, 10, 88);
+    if (ok) {
+      setStepper({ connect: "done", erase: "skipped", program: "skipped", verify: "done", reset: "skipped" });
+      setProgress(100, "校验一致", null, "is-ok");
+      setResult("ok", `<span><b>✓ 校验通过：</b>${escapeHtml(targets.map(i => SLOTS[i].label).join(" + "))} 与片内 Flash 完全一致。</span>`);
+    } else {
+      setStepper({ connect: "done", erase: "skipped", program: "skipped", verify: "error", reset: "skipped" });
+      setProgress(100, "校验失败", null, "is-err");
+    }
+  }
+
+  async function executeBlankCheck(token) {
+    const targets = ["bl", "app"].filter(id => state.slots[id].enabled);
+    if (!targets.length) return;
+    setResult("", "");
+    if (!state.connected) {
+      const ok = await connectTarget(token);
+      if (!ok) { setProgress(0, "连接失败", null, "is-err"); return; }
+    }
+    if (curScenario().rdpLocked) {
+      setResult("err", "<span>芯片处于 RDP Level 1 读保护状态，无法执行查空。</span>");
+      return;
+    }
+    setProgress(40, "正在查空目标扇区…", null, "");
+    await sleep(220, token);
+    const reports = targets.map(id => {
+      const def = SLOTS[id];
+      const blank = isRangeBlank(def.base - FLASH_BASE, def.partitionSize);
+      log(blank ? "OK" : "WARN", `Blank check ${def.label} (${fmtHex(def.base)}, ${def.partitionSize / 1024} KiB): ${blank ? "BLANK (全 0xFF)" : "NOT BLANK"}`);
+      return `${def.label}：${blank ? "已擦空 (0xFF)" : "存在非 FF 数据"}`;
+    });
+    const allBlank = targets.every(id => isRangeBlank(SLOTS[id].base - FLASH_BASE, SLOTS[id].partitionSize));
+    setProgress(100, allBlank ? "目标为空" : "存在数据", null, allBlank ? "is-ok" : "");
+    setResult(allBlank ? "ok" : "info", `<span><b>查空结果：</b>${escapeHtml(reports.join(" · "))}</span>`);
+  }
+
+  async function executeErase(mode, token) {
+    setResult("", "");
+    if (!state.connected) {
+      const ok = await connectTarget(token);
+      if (!ok) { setProgress(0, "连接失败", null, "is-err"); return; }
+    }
+    if (curScenario().rdpLocked) {
+      setResult("err", "<span>芯片处于 RDP Level 1 读保护状态，需先解除读保护（Mass Erase）。</span>");
+      return;
+    }
+    setProgress(35, "正在擦除 Flash…", null, "");
+    await sleep(320, token);
+    if (mode === "chip") {
+      chipFlash.fill(0xff);
+      log("OK", "JLINK_EraseChip() -> 整片擦除完成 (512 KiB = 0xFF)");
+      state.slots.bl.status = state.slots.bl.fw ? "ready" : "empty";
+      state.slots.app.status = state.slots.app.fw ? "ready" : "empty";
+      setResult("ok", "<span><b>✓ 整片擦除完成：</b>S0–S7 共 512 KiB 已恢复为 0xFF。</span>");
+    } else {
+      const def = SLOTS[mode];
+      chipFlash.fill(0xff, def.base - FLASH_BASE, def.base - FLASH_BASE + def.partitionSize);
+      log("OK", `已擦除 ${def.label}（${def.sectors}, ${fmtHex(def.base)}, ${def.partitionSize / 1024} KiB）`);
+      state.slots[mode].status = state.slots[mode].fw ? "ready" : "empty";
+      setResult("ok", `<span><b>✓ 擦除完成：</b>${escapeHtml(def.label)}（${def.sectors}）已恢复为 0xFF。</span>`);
+    }
+    setProgress(100, "擦除完成", null, "is-ok");
+  }
+
+  async function executeReadback(mode, token) {
+    setResult("", "");
+    if (!state.connected) {
+      const ok = await connectTarget(token);
+      if (!ok) { setProgress(0, "连接失败", null, "is-err"); return; }
+    }
+    if (curScenario().rdpLocked) {
+      setResult("err", "<span>芯片处于 RDP Level 1 读保护状态，禁止回读 Flash 内容。</span>");
+      return;
+    }
+    const base = mode === "app" ? SLOTS.app.base : FLASH_BASE;
+    const len = mode === "bl" ? SLOTS.bl.partitionSize : mode === "app" ? SLOTS.app.partitionSize : FLASH_TOTAL_SIZE;
+    const label = mode === "bl" ? "Bootloader (128 KiB)" : mode === "app" ? "应用固件 (384 KiB)" : "整片 Flash (512 KiB)";
+    setProgress(45, `正在回读 ${label}…`, null, "");
+    await sleep(300, token);
+    const data = chipFlash.slice(base - FLASH_BASE, base - FLASH_BASE + len);
+    const crc = crc32Hex(data);
+    state.readback = { mode, label, base, data, crc };
+    log("DLL", `JLINK_ReadMem(${fmtHex(base)}, ${len}) -> OK (CRC-32 ${crc})`);
+    setProgress(100, "回读完成", null, "is-ok");
+    setResult("ok",
+      `<span><b>✓ 回读完成：</b>${escapeHtml(label)}，CRC-32 <b class="mono">${crc}</b>。</span>` +
+      `<span class="btn-row"><button type="button" class="sm" id="btn-view-rb">在 Hex View 中查看</button><button type="button" class="sm" id="btn-dl-rb">保存 .bin</button></span>`
+    );
+    const vb = $("btn-view-rb");
+    if (vb) vb.addEventListener("click", () => {
+      switchTab("hex");
+      $("hex-source").value = "readback";
+      state.hexSource = "readback";
+      state.hexOffset = 0;
+      renderHex();
+    });
+    const db = $("btn-dl-rb");
+    if (db) db.addEventListener("click", downloadReadback);
+  }
+
+  function downloadBlob(name, body, type) {
+    const url = URL.createObjectURL(new Blob([body], { type }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 3000);
+  }
+
+  function downloadReadback() {
+    if (!state.readback) return;
+    const name = `stm32f407ze_readback_${state.readback.mode}_${fmtHex(state.readback.base)}.bin`;
+    downloadBlob(name, state.readback.data, "application/octet-stream");
+    toast("已触发下载：" + name);
+  }
+
+  /* ------------------------------------------------------------------------
+   * Hex View
+   * ------------------------------------------------------------------------ */
+  function getHexData() {
+    if (state.hexSource === "readback") {
+      if (!state.readback) return null;
+      return { base: state.readback.base, data: state.readback.data, label: state.readback.label };
+    }
+    const st = state.slots[state.hexSource];
+    if (!st || !st.fw) return null;
+    return { base: st.fw.base, data: st.fw.image, label: SLOTS[state.hexSource].label + " · " + st.fw.name };
+  }
+
+  function renderHex() {
+    const src = getHexData();
+    const tbody = $("hex-tbody");
+    $("btn-hex-save-bin").hidden = !(state.hexSource === "readback" && state.readback);
+    if (!src) {
+      tbody.innerHTML = `<tr><td colspan="3" class="quiet" style="padding:14px;text-align:center">${state.hexSource === "readback" ? "尚未执行 Flash 回读。" : "该槽位未加载固件镜像。"}</td></tr>`;
+      $("hex-info").textContent = "—";
+      $("btn-hex-prev").disabled = true;
+      $("btn-hex-next").disabled = true;
+      return;
+    }
+    const pageSize = 256;
+    const maxOffset = Math.max(0, Math.floor((src.data.length - 1) / pageSize) * pageSize);
+    state.hexOffset = Math.max(0, Math.min(maxOffset, Math.floor(state.hexOffset / 16) * 16));
+    const end = Math.min(src.data.length, state.hexOffset + pageSize);
+    const mismatchAddr = state.verifyMismatch ? state.verifyMismatch.addr : -1;
+    let html = "";
+    for (let row = state.hexOffset; row < end; row += 16) {
+      const addr = src.base + row;
+      let bytesHtml = "";
+      let asc = "";
+      for (let i = 0; i < 16; i++) {
+        if (i === 8) bytesHtml += `<span class="hx-gap"></span>`;
+        const idx = row + i;
+        if (idx >= src.data.length) {
+          bytesHtml += `<span class="hx-b quiet">  </span> `;
+          asc += " ";
+        } else {
+          const b = src.data[idx];
+          const bAddr = src.base + idx;
+          let cls = "hx-b";
+          if (bAddr === mismatchAddr) cls += " hx-err";
+          else if (idx < 4) cls += " hx-sp";
+          else if (idx < 8) cls += " hx-rst";
+          bytesHtml += `<span class="${cls}">${b.toString(16).toUpperCase().padStart(2, "0")}</span> `;
+          asc += (b >= 0x20 && b <= 0x7e) ? escapeHtml(String.fromCharCode(b)) : ".";
+        }
+      }
+      html += `<tr><td class="hx-addr">${fmtHex(addr)}</td><td>${bytesHtml}</td><td class="hx-asc">${asc}</td></tr>`;
+    }
+    tbody.innerHTML = html;
+    $("hex-addr-input").value = fmtHex(src.base + state.hexOffset);
+    $("hex-info").textContent = `${src.label} · 显示 ${fmtHex(src.base + state.hexOffset)}–${fmtHex(src.base + end - 1)} / 共 ${fmtBytes(src.data.length)}`;
+    $("btn-hex-prev").disabled = state.hexOffset <= 0;
+    $("btn-hex-next").disabled = end >= src.data.length;
+  }
+
+  function jumpToVerifyMismatch() {
+    if (!state.verifyMismatch) return;
+    switchTab("hex");
+    state.hexSource = state.verifyMismatch.slotId;
+    $("hex-source").value = state.hexSource;
+    const base = SLOTS[state.hexSource].base;
+    state.hexOffset = Math.max(0, Math.floor((state.verifyMismatch.addr - base) / 256) * 256);
+    renderHex();
+  }
+
+  function switchTab(tab) {
+    const isLog = tab === "log";
+    $("tab-log").setAttribute("aria-selected", String(isLog));
+    $("tab-hex").setAttribute("aria-selected", String(!isLog));
+    $("pane-log").hidden = !isLog;
+    $("pane-hex").hidden = isLog;
+    $("log-tools").hidden = !isLog;
+    if (!isLog) renderHex();
+  }
+
+  /* ------------------------------------------------------------------------
+   * Firmware Loading
+   * ------------------------------------------------------------------------ */
+  function loadFirmwareBytes(slotId, name, bytes) {
+    const def = SLOTS[slotId];
+    const st = state.slots[slotId];
+    st.error = "";
+    st.status = "empty";
+    try {
+      const fw = parseFirmwareFile(name, bytes, def);
+      st.fw = fw;
+      st.status = fw.check.ok ? "ready" : "error";
+      if (fw.check.ok) {
+        log("OK", `载入 ${def.label} 镜像：${name} (${fw.format}, ${fmtBytes(fw.size)}, CRC-32 ${fw.crc32})`);
+      } else {
+        log("ERR", `${def.label} 镜像校验未通过（${name}）：${fw.check.issues.join("；")}`);
+      }
+    } catch (err) {
+      st.fw = null;
+      st.error = err && err.message ? err.message : String(err);
+      st.status = "error";
+      log("ERR", `载入 ${def.label} 失败（${name}）：${st.error}`);
+    }
+    renderSlot(slotId);
+    if (!$("pane-hex").hidden && state.hexSource === slotId) renderHex();
+  }
+
+  function loadDemoSlot(slotId) {
+    const ver = slotId === "bl" ? "v1.0.0" : "v1.2.3";
+    const img = makeDemoImage(slotId, ver, 0);
+    const ext = slotId === "bl" ? ".bin" : ".hex";
+    const name = slotId === "bl" ? `bootloader_${ver}_demo${ext}` : `application_${ver}_demo${ext}`;
+    const bytes = ext === ".hex" ? new TextEncoder().encode(makeIntelHexFromBinary(SLOTS[slotId].base, img)) : img;
+    loadFirmwareBytes(slotId, name, bytes);
+  }
+
+  /* ------------------------------------------------------------------------
+   * Modal Dialog Helpers
+   * ------------------------------------------------------------------------ */
+  function openModal(title, bodyHtml, buttons) {
+    const dlg = $("modal");
+    if (dlg.open) dlg.close();
+    $("modal-title").textContent = title;
+    $("modal-body").innerHTML = bodyHtml;
+    const act = $("modal-actions");
+    act.innerHTML = "";
+    let firstFocus = null;
+    for (const b of buttons) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = b.label;
+      if (b.cls) btn.className = b.cls;
+      btn.addEventListener("click", () => {
+        if (b.keepOpen) { b.onClick?.(dlg); return; }
+        dlg.close();
+        b.onClick?.(dlg);
+      });
+      act.appendChild(btn);
+      if (b.focus) firstFocus = btn;
+    }
+    dlg.showModal();
+    if (firstFocus) firstFocus.focus();
+  }
+
+  function showEraseDialog() {
+    openModal(
+      "擦除片内 Flash",
+      `<p class="quiet">请选择要擦除的 STM32F407ZE Flash 区域。擦除不可撤销。</p>
+       <label class="radio-opt"><input type="radio" name="eraseMode" value="app" checked><span><b>仅擦除应用固件（S5–S7, 384 KiB）</b><small>0x08020000 – 0x0807FFFF，保留 Bootloader</small></span></label>
+       <label class="radio-opt"><input type="radio" name="eraseMode" value="bl"><span><b>仅擦除 Bootloader（S0–S4, 128 KiB）</b><small>0x08000000 – 0x0801FFFF，警告：无 Bootloader 将无法启动</small></span></label>
+       <label class="radio-opt"><input type="radio" name="eraseMode" value="chip"><span><b>整片擦除（S0–S7, 512 KiB）</b><small>JLINK_EraseChip() 清空全部片内 Flash</small></span></label>`,
+      [
+        { label: "取消", focus: true },
+        {
+          label: "确认擦除",
+          cls: "danger-btn",
+          onClick: () => {
+            const val = document.querySelector('input[name="eraseMode"]:checked')?.value || "app";
+            runWithBusy(tok => executeErase(val, tok));
+          },
+        },
+      ]
+    );
+  }
+
+  function showReadbackDialog() {
+    openModal(
+      "回读片内 Flash",
+      `<p class="quiet">模拟调用 <span class="mono">JLINK_ReadMem()</span> 读取芯片内容并加载至十六进制查看器，可导出为 <span class="mono">.bin</span>。</p>
+       <label class="radio-opt"><input type="radio" name="rbMode" value="bl"><span><b>Bootloader (128 KiB)</b><small>0x08000000 – 0x0801FFFF</small></span></label>
+       <label class="radio-opt"><input type="radio" name="rbMode" value="app" checked><span><b>应用固件 (384 KiB)</b><small>0x08020000 – 0x0807FFFF</small></span></label>
+       <label class="radio-opt"><input type="radio" name="rbMode" value="chip"><span><b>整片 Flash (512 KiB)</b><small>0x08000000 – 0x0807FFFF</small></span></label>`,
+      [
+        { label: "取消", focus: true },
+        {
+          label: "开始回读",
+          cls: "primary",
+          onClick: () => {
+            const val = document.querySelector('input[name="rbMode"]:checked')?.value || "app";
+            runWithBusy(tok => executeReadback(val, tok));
+          },
+        },
+      ]
+    );
+  }
+
+  function showDllConfigDialog() {
+    openModal(
+      "配置 J-Link 动态库路径",
+      `<p class="quiet">默认自动扫描 <span class="mono">C:\\Program Files\\SEGGER\\JLink*\\JLink_x64.dll</span>。</p>
+       <label for="dlg-dll-input" style="font-weight:600">自定义 JLink_x64.dll 路径</label>
+       <div class="inline-field">
+         <input type="text" id="dlg-dll-input" class="mono" style="flex:1" value="${escapeHtml(state.customDllPath)}" placeholder="例如 D:\\Tools\\SEGGER\\JLink_V1012\\JLink_x64.dll">
+         <button type="button" class="sm" id="dlg-dll-pick">浏览…</button>
+       </div>`,
+      [
+        {
+          label: "恢复自动发现",
+          onClick: () => {
+            state.customDllPath = "";
+            log("DLL", "已恢复自动发现 JLink_x64.dll");
+            refreshConnectionUI();
+          },
+        },
+        { label: "取消" },
+        {
+          label: "保存",
+          cls: "primary",
+          focus: true,
+          onClick: () => {
+            const val = ($("dlg-dll-input").value || "").trim();
+            state.customDllPath = val;
+            log("DLL", val ? `已指定自定义库路径：${val}` : "已恢复自动发现 JLink_x64.dll");
+            refreshConnectionUI();
+          },
+        },
+      ]
+    );
+    $("dlg-dll-pick").addEventListener("click", () => $("file-input-dll").click());
+  }
+
+  function showInvalidTestDialog() {
+    openModal(
+      "测试异常镜像校验",
+      `<p class="quiet">选择一个构造好的异常样本，验证客户端解析器与 STM32F407ZE 向量表校验拦截：</p>
+       <label class="radio-opt"><input type="radio" name="badKind" value="oversize" checked><span><b>应用固件超限（393,121 B）</b><small>比 384 KiB - 96 B 多 1 字节，应被拒绝</small></span></label>
+       <label class="radio-opt"><input type="radio" name="badKind" value="wrong-slot"><span><b>错槽 HEX（Bootloader .hex 拖入应用槽）</b><small>地址 0x08000000 不在 0x08020000 区间内</small></span></label>
+       <label class="radio-opt"><input type="radio" name="badKind" value="rbl"><span><b>RBL 压缩升级包（application.rbl）</b><small>提示用户改用原始 .bin / .hex / .elf</small></span></label>
+       <label class="radio-opt"><input type="radio" name="badKind" value="bad-sp"><span><b>向量表 SP 非法（0x00000000）</b><small>初始栈指针不在 STM32F407 SRAM 范围</small></span></label>`,
+      [
+        { label: "取消", focus: true },
+        {
+          label: "载入测试",
+          cls: "primary",
+          onClick: () => {
+            const kind = document.querySelector('input[name="badKind"]:checked')?.value;
+            if (kind === "oversize") {
+              const bad = makeDemoImage("app", "oversize", 9);
+              const oversized = new Uint8Array(SLOTS.app.maxSize + 1);
+              oversized.set(bad);
+              loadFirmwareBytes("app", "app_oversize_393121B.bin", oversized);
+            } else if (kind === "wrong-slot") {
+              const blImg = makeDemoImage("bl", "v1.0.0", 0);
+              const hex = makeIntelHexFromBinary(SLOTS.bl.base, blImg);
+              loadFirmwareBytes("app", "bootloader_wrong_slot.hex", new TextEncoder().encode(hex));
+            } else if (kind === "rbl") {
+              const rbl = new Uint8Array(128);
+              rbl[0] = 0x52; rbl[1] = 0x42; rbl[2] = 0x4c; rbl[3] = 0x00;
+              loadFirmwareBytes("app", "application.rbl", rbl);
+            } else if (kind === "bad-sp") {
+              const bad = makeDemoImage("bl", "badsp", 3);
+              bad[0] = bad[1] = bad[2] = bad[3] = 0;
+              loadFirmwareBytes("bl", "bootloader_bad_sp.bin", bad);
+            }
+          },
+        },
+      ]
+    );
+  }
+
+  function showRdpDialog() {
+    openModal(
+      "检测到芯片读保护（RDP Level 1）",
+      `<div class="notice warn"><span>STM32F407ZE 当前启用了读保护，J-Link 无法读取或常规写入片内 Flash。</span></div>
+       <p>解除读保护（RDP 降级到 Level 0）会触发芯片硬件 <b>Mass Erase</b>，自动清空全部 512 KiB Flash 数据。</p>
+       <p class="quiet">本原型仅作流程演示：在底部「模拟场景」切换回「正常连接」即可继续测试烧录。</p>`,
+      [
+        { label: "知道了", cls: "primary", focus: true },
+      ]
+    );
+  }
+
+  function showSettingsDialog() {
+    openModal(
+      "上位机设置（原型快捷项）",
+      `<label for="dlg-theme-sel" style="font-weight:600">界面主题</label>
+       <select id="dlg-theme-sel">
+         <option value="light" ${state.theme === "light" ? "selected" : ""}>浅色</option>
+         <option value="dark" ${state.theme === "dark" ? "selected" : ""}>深色</option>
+       </select>
+       <p class="quiet">正式 Qt 版中，程序烧录页将自动跟随「设置 → 应用主题」（浅色 / 深色 / 跟随系统）与高对比度模式。</p>`,
+      [
+        { label: "关闭" },
+        {
+          label: "应用",
+          cls: "primary",
+          focus: true,
+          onClick: () => applyTheme($("dlg-theme-sel").value),
+        },
+      ]
+    );
+  }
+
+  /* ------------------------------------------------------------------------
+   * Theme, View, Sidebar & Scenario Wiring
+   * ------------------------------------------------------------------------ */
+  function applyTheme(t) {
+    state.theme = t === "dark" ? "dark" : "light";
+    document.documentElement.classList.toggle("dark", state.theme === "dark");
+    $("btn-theme").textContent = state.theme === "dark" ? "浅色" : "深色";
+    safeSet("wt_flasher_theme", state.theme);
+  }
+
+  function applyView(v) {
+    state.view = v === "menu" ? "menu" : "flasher";
+    $("view-menu").hidden = state.view !== "menu";
+    $("view-flasher").hidden = state.view !== "flasher";
+    $("content").scrollTop = 0;
+  }
+
+  function applySidebarResponsive() {
+    const compact = window.innerWidth < 1008;
+    $("sidebar").classList.toggle("compact", compact);
+    $("btn-fold").setAttribute("aria-expanded", String(!compact));
+  }
+
+  function applyScenario(name, initial = false) {
+    if (!SCENARIOS[name]) name = "normal";
+    state.scenario = name;
+    $("sel-scenario").value = name;
+    if (!initial) {
+      if (state.connected) disconnectTarget();
+      setConnNotice("", "");
+      setResult("", "");
+      setStepper({});
+      setProgress(0, "就绪", "0.0 KiB/s · 0.00 s", "");
+      state.verifyMismatch = null;
+      $("btn-hex-diff").hidden = true;
+      if (state.slots.bl.fw) state.slots.bl.status = state.slots.bl.fw.check.ok ? "ready" : "error";
+      if (state.slots.app.fw) state.slots.app.status = state.slots.app.fw.check.ok ? "ready" : "error";
+      log("DLL", `切换模拟场景：${SCENARIOS[name].name}`);
+    }
+    refreshConnectionUI();
+    renderSlot("bl");
+    renderSlot("app");
+  }
+
+  function bindEvents() {
+    $("btn-fold").addEventListener("click", () => {
+      const sb = $("sidebar");
+      const compact = sb.classList.toggle("compact");
+      $("btn-fold").setAttribute("aria-expanded", String(!compact));
+    });
+    window.addEventListener("resize", applySidebarResponsive);
+
+    $("nav-maintenance").addEventListener("click", () => applyView("menu"));
+    $("nav-can").addEventListener("click", () => toast("本原型仅展示「设备维护 → 程序烧录」，CAN 通信页面保持 PR #93 现有设计。"));
+    $("nav-settings").addEventListener("click", showSettingsDialog);
+    $("enter-modbus").addEventListener("click", () => toast("「设备连接」保持 PR #93 现有设计。"));
+    $("enter-files").addEventListener("click", () => toast("「文件传输」保持 PR #93 现有设计。"));
+    $("enter-flasher").addEventListener("click", () => applyView("flasher"));
+    $("btn-back-menu").addEventListener("click", () => applyView("menu"));
+
+    $("btn-theme").addEventListener("click", () => applyTheme(state.theme === "dark" ? "light" : "dark"));
+    $("sel-scenario").addEventListener("change", e => applyScenario(e.target.value));
+    $("sel-probe").addEventListener("change", e => { state.selectedSn = e.target.value; });
+    $("sel-speed").addEventListener("change", e => { state.speedKhz = Number(e.target.value) || 4000; });
+    $("btn-dll-cfg").addEventListener("click", showDllConfigDialog);
+    $("btn-refresh-probes").addEventListener("click", () => {
+      const sc = curScenario();
+      log("DLL", `JLINK_EMU_GetList() -> ${effectiveDllFound() ? sc.probes.length : 0} probe(s)`);
+      refreshConnectionUI();
+      toast(effectiveDllFound() ? `已刷新，检测到 ${sc.probes.length} 台 J-Link` : "未找到 JLink_x64.dll");
+    });
+
+    $("btn-connect").addEventListener("click", () => runWithBusy(connectTarget));
+    $("btn-disconnect").addEventListener("click", disconnectTarget);
+    $("btn-reset-run").addEventListener("click", () => {
+      state.halted = false;
+      log("DLL", "JLINK_Reset() -> 0; JLINK_Go() -> running");
+      refreshConnectionUI();
+    });
+    $("btn-halt").addEventListener("click", () => {
+      state.halted = true;
+      log("DLL", "JLINK_Halt() -> core halted");
+      refreshConnectionUI();
+    });
+
+    $("btn-load-both-demo").addEventListener("click", () => { loadDemoSlot("bl"); loadDemoSlot("app"); });
+    $("btn-test-invalid").addEventListener("click", showInvalidTestDialog);
+
+    ["bl", "app"].forEach(id => {
+      $("chk-" + id).addEventListener("change", e => {
+        state.slots[id].enabled = e.target.checked;
+        renderSlot(id);
+      });
+      $("btn-pick-" + id).addEventListener("click", () => {
+        state.pickerSlot = id;
+        $("file-input-fw").value = "";
+        $("file-input-fw").click();
+      });
+      $("btn-demo-" + id).addEventListener("click", () => loadDemoSlot(id));
+      $("btn-clear-" + id).addEventListener("click", () => {
+        state.slots[id].fw = null;
+        state.slots[id].error = "";
+        state.slots[id].status = "empty";
+        if (state.verifyMismatch && state.verifyMismatch.slotId === id) {
+          state.verifyMismatch = null;
+          $("btn-hex-diff").hidden = true;
+        }
+        renderSlot(id);
+        if (!$("pane-hex").hidden && state.hexSource === id) renderHex();
+      });
+      const card = $("slot-" + id);
+      card.addEventListener("dragover", e => { e.preventDefault(); card.classList.add("dragover"); });
+      card.addEventListener("dragleave", () => card.classList.remove("dragover"));
+      card.addEventListener("drop", async e => {
+        e.preventDefault();
+        card.classList.remove("dragover");
+        const f = e.dataTransfer?.files?.[0];
+        if (!f) return;
+        const buf = new Uint8Array(await f.arrayBuffer());
+        loadFirmwareBytes(id, f.name, buf);
+      });
+    });
+
+    $("file-input-fw").addEventListener("change", async e => {
+      const f = e.target.files?.[0];
+      if (!f || !state.pickerSlot) return;
+      const buf = new Uint8Array(await f.arrayBuffer());
+      loadFirmwareBytes(state.pickerSlot, f.name, buf);
+    });
+    $("file-input-dll").addEventListener("change", e => {
+      const f = e.target.files?.[0];
+      if (!f || !$("dlg-dll-input")) return;
+      $("dlg-dll-input").value = f.name;
+    });
+
+    $("opt-chip-erase").addEventListener("change", refreshActionButtons);
+    $("btn-flash").addEventListener("click", () => {
+      const targets = selectedValidSlots();
+      if ($("opt-chip-erase").checked && targets.length < 2) {
+        openModal(
+          "确认整片擦除后烧录",
+          `<div class="notice warn"><span>你当前仅勾选了 <b>${escapeHtml(targets.map(i => SLOTS[i].label).join("、"))}</b>，但勾选了「烧录前整片擦除」。</span></div>
+           <p>整片擦除会清空另一槽位内容，是否继续？</p>`,
+          [
+            { label: "取消", focus: true },
+            { label: "继续烧录", cls: "danger-btn", onClick: () => runWithBusy(executeFlash) },
+          ]
+        );
+        return;
+      }
+      runWithBusy(executeFlash);
+    });
+    $("btn-verify").addEventListener("click", () => runWithBusy(executeStandaloneVerify));
+    $("btn-blank").addEventListener("click", () => runWithBusy(executeBlankCheck));
+    $("btn-erase").addEventListener("click", showEraseDialog);
+    $("btn-readback").addEventListener("click", showReadbackDialog);
+    $("btn-cancel-op").addEventListener("click", () => { if (state.busy) state.opToken++; });
+
+    $("tab-log").addEventListener("click", () => switchTab("log"));
+    $("tab-hex").addEventListener("click", () => switchTab("hex"));
+    $("log-filter").addEventListener("change", renderLogs);
+    $("btn-clear-log").addEventListener("click", () => { state.logs = []; renderLogs(); });
+    $("btn-copy-log").addEventListener("click", async () => {
+      const txt = state.logs.map(r => `${r.ts} [${r.lvl}] ${r.msg}`).join("\n");
+      try {
+        await navigator.clipboard.writeText(txt);
+        toast("已复制日志到剪贴板");
+      } catch {
+        toast("当前环境不支持自动复制，请使用「导出日志 (.txt)」");
+      }
+    });
+    $("btn-export-log").addEventListener("click", () => {
+      const txt = state.logs.map(r => `${r.ts} [${r.lvl}] ${r.msg}`).join("\r\n");
+      downloadBlob("jlink_flash_log.txt", txt, "text/plain;charset=utf-8");
+      toast("已导出 jlink_flash_log.txt");
+    });
+
+    $("hex-source").addEventListener("change", e => { state.hexSource = e.target.value; state.hexOffset = 0; renderHex(); });
+    $("btn-hex-prev").addEventListener("click", () => { state.hexOffset -= 256; renderHex(); });
+    $("btn-hex-next").addEventListener("click", () => { state.hexOffset += 256; renderHex(); });
+    $("btn-hex-vec").addEventListener("click", () => { state.hexOffset = 0; renderHex(); });
+    $("btn-hex-tail").addEventListener("click", () => {
+      const src = getHexData();
+      if (!src) return;
+      state.hexOffset = Math.max(0, src.data.length - 256);
+      renderHex();
+    });
+    $("btn-hex-diff").addEventListener("click", jumpToVerifyMismatch);
+    $("btn-hex-save-bin").addEventListener("click", downloadReadback);
+    $("btn-hex-jump").addEventListener("click", () => {
+      const src = getHexData();
+      if (!src) return;
+      const raw = $("hex-addr-input").value.trim().replace(/^0x/i, "");
+      const addr = parseInt(raw, 16);
+      if (Number.isNaN(addr)) { toast("请输入有效的十六进制地址，例如 0x08020000"); return; }
+      const rel = addr - src.base;
+      if (rel < 0 || rel >= src.data.length) {
+        toast(`地址超出当前镜像范围 ${fmtHex(src.base)}–${fmtHex(src.base + src.data.length - 1)}`);
+        return;
+      }
+      state.hexOffset = Math.floor(rel / 256) * 256;
+      renderHex();
+    });
+  }
+
+  function init() {
+    const params = new URLSearchParams(window.location.search);
+    const paramTheme = params.get("theme");
+    const savedTheme = safeGet("wt_flasher_theme", "light");
+    applyTheme(paramTheme === "dark" || paramTheme === "light" ? paramTheme : savedTheme);
+    applyView(params.get("view") === "menu" ? "menu" : "flasher");
+    applySidebarResponsive();
+    bindEvents();
+
+    const scenario = params.get("scenario") || "normal";
+    applyScenario(scenario, true);
+
+    log("DLL", "离线原型已就绪（模拟 SEGGER JLink_x64.dll V10.12a）");
+    log("SWD", "目标固定配置：STM32F407ZE · SWD · 512 KiB Flash (bl 128 KiB + app 384 KiB)");
+    loadDemoSlot("bl");
+    loadDemoSlot("app");
+  }
+
+  init();
+}
+</script>
+</body>
+</html>
