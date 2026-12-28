@@ -534,7 +534,6 @@ JLinkFlasherWidget::JLinkFlasherWidget(QWidget *parent, std::unique_ptr<JLinkDri
     refreshSlotUi(FirmwareImage::Slot::Application);
     refreshActionButtons();
     refreshStepper();
-    refreshEnvironment();
 }
 
 JLinkFlasherWidget::~JLinkFlasherWidget() = default;
@@ -772,6 +771,7 @@ void JLinkFlasherWidget::buildConnectionCard(QWidget *parent)
         const QString picked = m_dllCombo->itemData(idx).toString().trimmed();
         if (picked.compare(m_customDllPath.trimmed(), Qt::CaseInsensitive) == 0 && (picked.isEmpty() == m_customDllPath.trimmed().isEmpty()))
             return;
+        m_envInitialized = true;
         m_customDllPath = picked;
         LocalPreferences::saveJlinkDllPath(m_customDllPath);
         refreshEnvironment();
@@ -790,6 +790,7 @@ void JLinkFlasherWidget::buildConnectionCard(QWidget *parent)
         }
     });
     connect(m_connectBtn, &QPushButton::clicked, this, [this] {
+        m_envInitialized = true;
         m_service->connectTarget(m_customDllPath, m_selectedSn, selectedSpeedKhz());
     });
     connect(m_disconnectBtn, &QPushButton::clicked, this, [this] {
@@ -1031,7 +1032,7 @@ void JLinkFlasherWidget::buildFirmwareCard(QWidget *parent)
     connect(m_optChipErase, &QCheckBox::toggled, this, &JLinkFlasherWidget::refreshActionButtons);
     connect(m_flashBtn, &QPushButton::clicked, this, [this] {
         if (m_service->isBusy()) {
-            if (m_cancelPending)
+            if (!m_service->isFlashRunning() || m_cancelPending)
                 return;
             m_cancelPending = true;
             m_flashBtn->setEnabled(false);
@@ -1219,6 +1220,7 @@ void JLinkFlasherWidget::wireService()
 
 void JLinkFlasherWidget::refreshEnvironment()
 {
+    m_envInitialized = true;
     m_service->refreshEnvironment(m_customDllPath);
 }
 
@@ -1378,6 +1380,9 @@ void JLinkFlasherWidget::refreshConnectionUi()
     } else if (m_target.connected) {
         m_connPillState = QStringLiteral("ok");
         pillText = tr("已连接 · %1 kHz").arg(m_target.speedKhz);
+    } else if (!m_envInitialized) {
+        m_connPillState = QStringLiteral("idle");
+        pillText = tr("未连接");
     } else if (!m_target.dllLoaded) {
         m_connPillState = QStringLiteral("err");
         pillText = tr("未加载 DLL");
@@ -1585,11 +1590,12 @@ void JLinkFlasherWidget::refreshFlashMap()
 void JLinkFlasherWidget::refreshActionButtons()
 {
     const bool busy = m_service->isBusy();
+    const bool flashRunning = m_service->isFlashRunning();
     const auto tasks = selectedValidTasks();
     const bool invalidEnabled = hasInvalidEnabledSlot();
     const int enabledCount = (m_slots[0].enabled ? 1 : 0) + (m_slots[1].enabled ? 1 : 0);
 
-    if (busy) {
+    if (flashRunning) {
         m_flashBtn->setProperty("primary", false);
         m_flashBtn->setText(m_cancelPending ? tr("停止中…") : tr("停止烧录"));
         m_flashBtn->setEnabled(!m_cancelPending);
@@ -1597,7 +1603,7 @@ void JLinkFlasherWidget::refreshActionButtons()
         m_cancelPending = false;
         m_flashBtn->setProperty("primary", true);
         m_flashBtn->setText(tr("开始烧录"));
-        m_flashBtn->setEnabled(!tasks.isEmpty() && !invalidEnabled && enabledCount > 0);
+        m_flashBtn->setEnabled(!busy && !tasks.isEmpty() && !invalidEnabled && enabledCount > 0);
     }
     m_flashBtn->style()->unpolish(m_flashBtn);
     m_flashBtn->style()->polish(m_flashBtn);
@@ -1747,6 +1753,7 @@ void JLinkFlasherWidget::pickCustomDllFile()
         tr("动态链接库 (*.dll);;所有文件 (*.*)"), nullptr, dialogOptions(m_useNativeDialogs));
     if (path.isEmpty())
         return;
+    m_envInitialized = true;
     m_customDllPath = QDir::toNativeSeparators(path.trimmed());
     LocalPreferences::saveJlinkDllPath(m_customDllPath);
     refreshEnvironment();
@@ -1868,6 +1875,13 @@ void JLinkFlasherWidget::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
     applyResponsiveLayout(false);
+}
+
+void JLinkFlasherWidget::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    if (!m_envInitialized)
+        refreshEnvironment();
 }
 
 bool JLinkFlasherWidget::event(QEvent *event)

@@ -113,15 +113,19 @@ public:
     virtual bool resetTarget(JLinkTargetInfo *info, QString *error) = 0;
     virtual bool goTarget(JLinkTargetInfo *info, QString *error) = 0;
     virtual bool haltCore(JLinkTargetInfo *info, QString *error) = 0;
-    virtual bool eraseChip(const std::atomic_bool &cancel, QString *error) = 0;
+    virtual bool eraseChip(const std::atomic_bool &cancel,
+                           bool *targetModified,
+                           QString *error) = 0;
     virtual bool eraseRange(quint32 base,
                             quint32 length,
                             const std::atomic_bool &cancel,
+                            bool *targetModified,
                             QString *error) = 0;
     virtual bool programMemory(quint32 base,
                                const QByteArray &data,
                                const std::atomic_bool &cancel,
                                ProgressFn progress,
+                               bool *targetModified,
                                QString *error) = 0;
     virtual bool readMemory(quint32 base,
                             quint32 length,
@@ -137,11 +141,27 @@ std::unique_ptr<JLinkDriver> createRealJLinkDriver();
 class JLinkFlasherService final : public QObject {
     Q_OBJECT
 public:
+    enum class Operation {
+        None = 0,
+        Refresh,
+        Connect,
+        Disconnect,
+        Reset,
+        Go,
+        Halt,
+        Flash,
+        Verify,
+        BlankCheck,
+        Erase,
+        Readback,
+    };
+
     explicit JLinkFlasherService(QObject *parent = nullptr,
                                  std::unique_ptr<JLinkDriver> driver = {});
     ~JLinkFlasherService() override;
 
     bool isBusy() const { return m_busy.load(); }
+    bool isFlashRunning() const { return m_activeOp.load() == static_cast<int>(Operation::Flash); }
     void cancelOperation();
 
     void refreshEnvironment(const QString &customDllPath);
@@ -201,7 +221,8 @@ private:
     QThread m_thread;
     std::atomic_bool m_cancel{false};
     std::atomic_bool m_busy{false};
+    std::atomic_int m_activeOp{0};
 
-    void beginBusy();
+    void beginBusy(Operation op);
     void endBusy();
 };

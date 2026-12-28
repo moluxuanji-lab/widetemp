@@ -38,6 +38,7 @@ protected:
     bool event(QEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
+    void showEvent(QShowEvent *event) override;
 
 private:
     struct SlotUi {
@@ -68,6 +69,7 @@ private:
     std::unique_ptr<JLinkFlasherService> m_service;
     bool m_useNativeDialogs = true;
     bool m_narrowLayout = false;
+    bool m_envInitialized = false;
 
     QString m_customDllPath;
     JLinkTargetInfo m_target;

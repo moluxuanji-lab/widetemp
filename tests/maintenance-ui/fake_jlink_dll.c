@@ -51,11 +51,16 @@ static int g_disable_skip_1_rc = 0;
 static int g_disable_skip_0_calls = 0;
 static int g_write_mode = 0; /* 0=full, 1=short, 2=zero, 3=neg */
 static int g_read_rc = 0;
+static int g_halt_rc = 0;
+static int g_end_dl_rc = 0;
 static int g_begin_dl_calls = 0;
 static int g_end_dl_calls = 0;
 static int g_close_calls = 0;
 static int g_reset_calls = 0;
 static int g_flash_cache_calls = 0;
+static int g_erase_chip_calls = 0;
+static void (*g_on_halt)(void) = NULL;
+static void (*g_on_write_mem)(void) = NULL;
 static uint8_t g_mem[512 * 1024];
 
 SHIM_EXPORT void Shim_ResetState(void)
@@ -71,12 +76,33 @@ SHIM_EXPORT void Shim_ResetState(void)
     g_disable_skip_0_calls = 0;
     g_write_mode = 0;
     g_read_rc = 0;
+    g_halt_rc = 0;
+    g_end_dl_rc = 0;
     g_begin_dl_calls = 0;
     g_end_dl_calls = 0;
     g_close_calls = 0;
     g_reset_calls = 0;
     g_flash_cache_calls = 0;
+    g_erase_chip_calls = 0;
+    g_on_halt = NULL;
+    g_on_write_mem = NULL;
     memset(g_mem, 0xFF, sizeof(g_mem));
+}
+
+SHIM_EXPORT void Shim_SetExtraConfig(int halt_rc,
+                                     int end_dl_rc,
+                                     void (*on_halt)(void),
+                                     void (*on_write_mem)(void))
+{
+    g_halt_rc = halt_rc;
+    g_end_dl_rc = end_dl_rc;
+    g_on_halt = on_halt;
+    g_on_write_mem = on_write_mem;
+}
+
+SHIM_EXPORT int Shim_GetEraseChipCalls(void)
+{
+    return g_erase_chip_calls;
 }
 
 SHIM_EXPORT void Shim_SetConfig(int suppress_rc,
@@ -208,8 +234,11 @@ SHIM_EXPORT char JLINK_IsHalted(void) { return (char)g_is_halted; }
 
 SHIM_EXPORT char JLINK_Halt(void)
 {
-    g_is_halted = 1;
-    return 0;
+    if (g_on_halt)
+        g_on_halt();
+    if (g_halt_rc == 0)
+        g_is_halted = 1;
+    return (char)g_halt_rc;
 }
 
 SHIM_EXPORT int JLINK_Reset(void)
@@ -248,17 +277,20 @@ SHIM_EXPORT int JLINK_WriteMem(uint32_t addr, uint32_t count, const void *data)
     if (addr < 0x08000000u || (uint64_t)(addr - 0x08000000u) + count > sizeof(g_mem))
         return -1;
     memcpy(g_mem + (addr - 0x08000000u), data, count);
+    if (g_on_write_mem)
+        g_on_write_mem();
     return (int)count;
 }
 
 SHIM_EXPORT int JLINK_EndDownload(void)
 {
     g_end_dl_calls++;
-    return 0;
+    return g_end_dl_rc;
 }
 
 SHIM_EXPORT int JLINK_EraseChip(void)
 {
+    g_erase_chip_calls++;
     memset(g_mem, 0xFF, sizeof(g_mem));
     return 0;
 }

@@ -382,13 +382,35 @@ static slot_result_t read_digest_slot(const struct fal_partition *part, unsigned
     return SLOT_EMPTY;
 }
 
-static slot_result_t load_digest(const struct fal_partition *part, BootAppDigest *out, int *slot)
+typedef enum {
+    DIGEST_IO = -2,
+    DIGEST_BOTH_DAMAGED = -1,
+    DIGEST_EMPTY = 0,
+    DIGEST_RECOVERABLE = 1, /* one damaged WTAD slot + one empty slot */
+    DIGEST_VALID = 2,
+    DIGEST_FALLBACK = 3     /* one valid slot + one damaged WTAD slot */
+} digest_result_t;
+
+typedef enum {
+    APP_INSPECT_IO = -1,
+    APP_INSPECT_INVALID = 0,
+    APP_INSPECT_VALID = 1
+} app_inspect_t;
+
+typedef enum {
+    MID_RELEASE_NO = 0,
+    MID_RELEASE_YES,
+    MID_RELEASE_IO
+} mid_release_t;
+
+static digest_result_t load_digest(const struct fal_partition *part, BootAppDigest *out,
+                                   int *slot, int *empty_slot)
 {
     BootAppDigest first, second;
     const slot_result_t r0 = read_digest_slot(part, 0U, &first);
     const slot_result_t r1 = read_digest_slot(part, 1U, &second);
     if (r0 == SLOT_IO || r1 == SLOT_IO)
-        return SLOT_IO;
+        return DIGEST_IO;
     if (r0 == SLOT_VALID && r1 == SLOT_VALID) {
         if (boot_state_generation_newer(second.generation, first.generation)) {
             *out = second;
@@ -397,22 +419,34 @@ static slot_result_t load_digest(const struct fal_partition *part, BootAppDigest
             *out = first;
             if (slot) *slot = 0;
         }
-        return SLOT_VALID;
+        if (empty_slot) *empty_slot = -1;
+        return DIGEST_VALID;
     }
     if (r0 == SLOT_VALID) {
         *out = first;
         if (slot) *slot = 0;
-        return r1 == SLOT_DAMAGED ? SLOT_FALLBACK : SLOT_VALID;
+        if (empty_slot) *empty_slot = r1 == SLOT_EMPTY ? 1 : -1;
+        return r1 == SLOT_DAMAGED ? DIGEST_FALLBACK : DIGEST_VALID;
     }
     if (r1 == SLOT_VALID) {
         *out = second;
         if (slot) *slot = 1;
-        return r0 == SLOT_DAMAGED ? SLOT_FALLBACK : SLOT_VALID;
+        if (empty_slot) *empty_slot = r0 == SLOT_EMPTY ? 0 : -1;
+        return r0 == SLOT_DAMAGED ? DIGEST_FALLBACK : DIGEST_VALID;
     }
     out->generation = 0U;
     out->app_crc = 0U;
     if (slot) *slot = -1;
-    return r0 == SLOT_EMPTY && r1 == SLOT_EMPTY ? SLOT_EMPTY : SLOT_DAMAGED;
+    if (r0 == SLOT_EMPTY && r1 == SLOT_EMPTY) {
+        if (empty_slot) *empty_slot = 0;
+        return DIGEST_EMPTY;
+    }
+    if (r0 == SLOT_DAMAGED && r1 == SLOT_DAMAGED) {
+        if (empty_slot) *empty_slot = -1;
+        return DIGEST_BOTH_DAMAGED;
+    }
+    if (empty_slot) *empty_slot = r0 == SLOT_EMPTY ? 0 : 1;
+    return DIGEST_RECOVERABLE;
 }
 
 static bool write_digest_slot(const struct fal_partition *part, unsigned slot,
@@ -430,12 +464,15 @@ static bool write_digest_slot(const struct fal_partition *part, unsigned slot,
 static bool store_digest(const struct fal_partition *part, BootAppDigest *d)
 {
     int latest_slot = -1;
+    int empty_slot = -1;
     BootAppDigest current;
-    const slot_result_t loaded = load_digest(part, &current, &latest_slot);
-    if (loaded < SLOT_EMPTY)
+    const digest_result_t loaded = load_digest(part, &current, &latest_slot, &empty_slot);
+    if (loaded < DIGEST_EMPTY)
         return false;
-    const bool has_current = loaded >= SLOT_VALID;
-    const unsigned primary_slot = has_current ? (unsigned)(1 - latest_slot) : 0U;
+    const bool has_current = loaded >= DIGEST_VALID;
+    const unsigned primary_slot = has_current
+        ? (unsigned)(1 - latest_slot)
+        : (loaded == DIGEST_RECOVERABLE ? (unsigned)empty_slot : 0U);
     uint8_t record[BOOT_DIGEST_RECORD_SIZE];
     d->generation =
         has_current ? (current.generation == UINT32_MAX ? 1U : current.generation + 1U) : 1U;
@@ -444,7 +481,7 @@ static bool store_digest(const struct fal_partition *part, BootAppDigest *d)
         if (write_digest_slot(part, primary_slot, record))
             return true;
     }
-    if (has_current)
+    if (has_current || loaded == DIGEST_RECOVERABLE)
         return false;
     for (unsigned attempt = 0U; attempt < BOOT_STATE_WRITE_ATTEMPTS; ++attempt) {
         if (write_digest_slot(part, 1U, record))
@@ -453,9 +490,9 @@ static bool store_digest(const struct fal_partition *part, BootAppDigest *d)
     return false;
 }
 
-static bool inspect_internal_app(const struct fal_partition *app,
-                                 const struct fal_partition *dl,
-                                 app_flash_info_t *info)
+static app_inspect_t inspect_internal_app(const struct fal_partition *app,
+                                          const struct fal_partition *dl,
+                                          app_flash_info_t *info)
 {
     uint8_t tail_bytes[BOOT_RBL_HEADER_SIZE];
     uint32_t full_crc = boot_ota_crc32_init();
@@ -465,10 +502,10 @@ static bool inspect_internal_app(const struct fal_partition *app,
 
     memset(info, 0, sizeof(*info));
     if (app == NULL || app->len <= BOOT_RBL_HEADER_SIZE + BOOT_APP_VEC_MIN_SIZE)
-        return false;
+        return APP_INSPECT_INVALID;
     if (fal_partition_read(app, (uint32_t)(app->len - BOOT_RBL_HEADER_SIZE),
                            tail_bytes, sizeof(tail_bytes)) != (int)sizeof(tail_bytes))
-        return false;
+        return APP_INSPECT_IO;
     tail_hdr_valid =
         boot_ota_validate_rbl_header(tail_bytes, 0U, app->len,
                                      dl ? dl->len : (1024U * 1024U),
@@ -481,7 +518,7 @@ static bool inspect_internal_app(const struct fal_partition *app,
         if (chunk > BOOT_STATE_COPY_CHUNK)
             chunk = BOOT_STATE_COPY_CHUNK;
         if (fal_partition_read(app, (uint32_t)pos, boot_state_copy_buf, chunk) != (int)chunk)
-            return false;
+            return APP_INSPECT_IO;
         if (pos == 0U && chunk >= 8U) {
             const uint32_t sp = boot_state_get32(boot_state_copy_buf);
             const uint32_t rst = boot_state_get32(boot_state_copy_buf + 4U);
@@ -504,26 +541,26 @@ static bool inspect_internal_app(const struct fal_partition *app,
     info->full_crc = boot_ota_crc32_final(full_crc);
     info->has_qboot_tail =
         tail_hdr_valid && (boot_ota_crc32_final(raw_crc) == info->tail_hdr.raw_crc);
-    return true;
+    return info->valid_vectors ? APP_INSPECT_VALID : APP_INSPECT_INVALID;
 }
 
-static bool download_matches_unreleased_state(const struct fal_partition *dl,
-                                              const struct fal_partition *app,
-                                              const BootState *state)
+static mid_release_t download_matches_unreleased_state(const struct fal_partition *dl,
+                                                       const struct fal_partition *app,
+                                                       const BootState *state)
 {
-    uint8_t hdr_bytes[BOOT_RBL_HEADER_SIZE];
-    boot_rbl_header_t hdr;
+    boot_image_info_t info;
+    boot_image_status_t status;
     bool sign_present = false;
-    if (!checked_read(dl, 0U, hdr_bytes, sizeof(hdr_bytes)))
-        return true;
-    if (boot_ota_validate_rbl_header(hdr_bytes, 0U, app->len, dl->len,
-                                     BOOT_STATE_PROD_CODE, &hdr, NULL) != BOOT_RBL_OK)
-        return false;
-    if (!boot_state_same_image(state, hdr.pkg_crc, hdr.time_stamp))
-        return false;
-    if (!read_release_sign(dl, &hdr, &sign_present))
-        return true;
-    return !sign_present;
+    status = boot_image_validate_partition(dl, app->len, BOOT_STATE_PROD_CODE, &info);
+    if (status == BOOT_IMAGE_ERR_IO)
+        return MID_RELEASE_IO;
+    if (status != BOOT_IMAGE_OK)
+        return MID_RELEASE_NO;
+    if (!boot_state_same_image(state, info.hdr.pkg_crc, info.hdr.time_stamp))
+        return MID_RELEASE_NO;
+    if (!read_release_sign(dl, &info.hdr, &sign_present))
+        return MID_RELEASE_IO;
+    return sign_present ? MID_RELEASE_NO : MID_RELEASE_YES;
 }
 
 static bool clear_download_header(const struct fal_partition *dl)
@@ -573,52 +610,74 @@ boot_prepare_result_t boot_state_prepare_boot(void)
     factory = fal_partition_find(BOOT_STATE_FACTORY_PART);
     app = fal_partition_find(BOOT_STATE_APP_PART);
 
-    if (app != NULL && sys->len >= BOOT_DIGEST_MIN_PART_LEN &&
-        inspect_internal_app(app, dl, &app_info) && app_info.valid_vectors) {
-        BootAppDigest digest;
-        const slot_result_t digest_res = load_digest(sys, &digest, NULL);
-        const bool matches_state_qboot =
-            loaded >= SLOT_VALID && app_info.has_qboot_tail &&
-            boot_state_same_image(&state, app_info.tail_hdr.pkg_crc, app_info.tail_hdr.time_stamp);
-        const bool mid_release =
-            loaded >= SLOT_VALID && state.mode == BOOT_STATE_TRIAL && dl != NULL &&
-            download_matches_unreleased_state(dl, app, &state);
+    if (app != NULL && sys->len >= BOOT_DIGEST_MIN_PART_LEN) {
+        const app_inspect_t app_res = inspect_internal_app(app, dl, &app_info);
+        if (app_res == APP_INSPECT_IO) {
+            LOG_E("app read failed; failing closed");
+            return BOOT_PREPARE_FAIL_CLOSED;
+        }
+        if (app_res == APP_INSPECT_VALID) {
+            BootAppDigest digest;
+            const digest_result_t digest_res = load_digest(sys, &digest, NULL, NULL);
+            if (digest_res < DIGEST_EMPTY) {
+                LOG_E("app digest unavailable (%d); failing closed", (int)digest_res);
+                return BOOT_PREPARE_FAIL_CLOSED;
+            }
+            const bool no_valid_digest =
+                digest_res == DIGEST_EMPTY || digest_res == DIGEST_RECOVERABLE;
+            const bool matches_state_qboot =
+                loaded >= SLOT_VALID && app_info.has_qboot_tail &&
+                boot_state_same_image(&state, app_info.tail_hdr.pkg_crc,
+                                      app_info.tail_hdr.time_stamp);
 
-        if (matches_state_qboot) {
-            if (digest_res != SLOT_IO &&
-                (digest_res < SLOT_VALID || digest.app_crc != app_info.full_crc)) {
-                digest.app_crc = app_info.full_crc;
-                if (!store_digest(sys, &digest))
-                    LOG_W("app digest update failed");
+            if (matches_state_qboot) {
+                if (no_valid_digest || digest.app_crc != app_info.full_crc) {
+                    digest.app_crc = app_info.full_crc;
+                    if (!store_digest(sys, &digest))
+                        LOG_W("app digest update failed");
+                }
+            } else {
+                mid_release_t mid_release = MID_RELEASE_NO;
+                if (loaded >= SLOT_VALID && state.mode == BOOT_STATE_TRIAL && dl != NULL) {
+                    mid_release = download_matches_unreleased_state(dl, app, &state);
+                    if (mid_release == MID_RELEASE_IO) {
+                        LOG_E("download read failed; failing closed");
+                        return BOOT_PREPARE_FAIL_CLOSED;
+                    }
+                }
+                /* Without an existing digest (first boot), only non-zero OTA metadata
+                   flags FACTORY_RESTORE as stale so a zero-metadata restore still runs.
+                   Once booted once, WTAD is persisted and detects every direct flash. */
+                if (mid_release == MID_RELEASE_NO && !app_info.has_qboot_tail &&
+                    ((!no_valid_digest && digest.app_crc != app_info.full_crc) ||
+                     (no_valid_digest && loaded >= SLOT_VALID &&
+                      (state.mode == BOOT_STATE_TRIAL ||
+                       (state.mode == BOOT_STATE_FACTORY_RESTORE &&
+                        (state.image_crc != 0U || state.image_timestamp != 0U)))))) {
+                    if (!clear_download_header(dl)) {
+                        LOG_E("direct flash: download clear failed");
+                        return BOOT_PREPARE_FAIL_CLOSED;
+                    }
+                    boot_state_default(&state);
+                    if (!store_to(sys, &state)) {
+                        LOG_E("direct flash: state reset failed");
+                        return BOOT_PREPARE_FAIL_CLOSED;
+                    }
+                    digest.app_crc = app_info.full_crc;
+                    if (!store_digest(sys, &digest)) {
+                        LOG_E("direct flash: digest write failed");
+                        return BOOT_PREPARE_FAIL_CLOSED;
+                    }
+                    block_current_app = false;
+                    LOG_W("direct app flash (crc=0x%08X); state reset",
+                          (unsigned)app_info.full_crc);
+                    return BOOT_PREPARE_NORMAL;
+                } else if (no_valid_digest) {
+                    digest.app_crc = app_info.full_crc;
+                    if (!store_digest(sys, &digest))
+                        LOG_W("app digest init failed");
+                }
             }
-        } else if (!mid_release && !app_info.has_qboot_tail &&
-                   ((digest_res >= SLOT_VALID && digest.app_crc != app_info.full_crc) ||
-                    (digest_res == SLOT_EMPTY && loaded >= SLOT_VALID &&
-                     (state.mode == BOOT_STATE_TRIAL ||
-                      (state.mode == BOOT_STATE_FACTORY_RESTORE &&
-                       (state.image_crc != 0U || state.image_timestamp != 0U)))))) {
-            if (!clear_download_header(dl)) {
-                LOG_E("direct app flash: cannot clear pending download; failing closed");
-                return BOOT_PREPARE_FAIL_CLOSED;
-            }
-            boot_state_default(&state);
-            if (!store_to(sys, &state)) {
-                LOG_E("direct app flash: cannot reset boot state; failing closed");
-                return BOOT_PREPARE_FAIL_CLOSED;
-            }
-            digest.app_crc = app_info.full_crc;
-            if (!store_digest(sys, &digest)) {
-                LOG_E("direct app flash: cannot persist app digest; failing closed");
-                return BOOT_PREPARE_FAIL_CLOSED;
-            }
-            block_current_app = false;
-            LOG_W("direct internal app flash detected (crc=0x%08X); cleared stale boot state and pending download",
-                  (unsigned)app_info.full_crc);
-            return BOOT_PREPARE_NORMAL;
-        } else if (digest_res == SLOT_EMPTY) {
-            digest.app_crc = app_info.full_crc;
-            if (!store_digest(sys, &digest))
-                LOG_W("initial app digest persist failed");
         }
     }
 

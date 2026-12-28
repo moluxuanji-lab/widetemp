@@ -30,6 +30,23 @@
 
 namespace {
 
+std::atomic_bool *gShimCancelTarget = nullptr;
+JLinkFlasherService *gShimServiceTarget = nullptr;
+
+void shimCancelOnHalt()
+{
+    if (gShimCancelTarget)
+        gShimCancelTarget->store(true);
+}
+
+void shimCancelOnWriteMem()
+{
+    if (gShimCancelTarget)
+        gShimCancelTarget->store(true);
+    if (gShimServiceTarget)
+        gShimServiceTarget->cancelOperation();
+}
+
 QByteArray makeValidImage(FirmwareImage::Slot slot, quint32 size, quint8 seed)
 {
     const auto spec = FirmwareImage::slotSpec(slot);
@@ -132,10 +149,13 @@ public:
     std::atomic_int goCount{0};
     std::atomic_int chipEraseCount{0};
     std::atomic_int connectCount{0};
+    std::atomic_int loadCount{0};
+    std::atomic_int enumerateCount{0};
     std::atomic<quint32> lastConnectedSn{0};
     std::atomic_bool failNextLoad{false};
     QString lastDllLoaded;
     std::function<void(quint32 base, const std::atomic_bool &cancel)> onProgramHook;
+    std::function<void()> onConnectHook;
     LogFn log;
 
     QByteArray readFlashSlice(qsizetype off, qsizetype len) const
@@ -156,6 +176,12 @@ public:
         onProgramHook = std::move(fn);
     }
 
+    void setConnectHook(std::function<void()> fn)
+    {
+        QMutexLocker lock(&mutex);
+        onConnectHook = std::move(fn);
+    }
+
     void setLogCallback(LogFn cb) override
     {
         QMutexLocker lock(&mutex);
@@ -171,6 +197,7 @@ public:
                      bool *isCustom,
                      QString *error) override
     {
+        loadCount.fetch_add(1);
         const bool custom = !customPath.trimmed().isEmpty();
         if (isCustom) *isCustom = custom;
         const QString p = custom ? customPath.trimmed() : discoverDefaultDllPath();
@@ -194,6 +221,7 @@ public:
     }
     bool enumerateProbes(QVector<JLinkProbeInfo> *outProbes, QString *) override
     {
+        enumerateCount.fetch_add(1);
         if (outProbes) {
             QMutexLocker lock(&mutex);
             *outProbes = probes;
@@ -202,6 +230,13 @@ public:
     }
     bool connectTarget(quint32 sn, int speedKhz, JLinkTargetInfo *info, QString *error) override
     {
+        std::function<void()> hook;
+        {
+            QMutexLocker lock(&mutex);
+            hook = onConnectHook;
+        }
+        if (hook)
+            hook();
         if (vtrefMv.load() < 1800) {
             if (error) *error = QStringLiteral("目标板未供电（VTref 0.00 V）");
             return false;
@@ -256,20 +291,24 @@ public:
         if (info) info->halted = true;
         return true;
     }
-    bool eraseChip(const std::atomic_bool &, QString *) override
+    bool eraseChip(const std::atomic_bool &, bool *targetModified, QString *) override
     {
+        if (targetModified) *targetModified = true;
         halted.store(true);
         chipEraseCount.fetch_add(1);
         QMutexLocker lock(&mutex);
         flash.fill('\xFF');
         return true;
     }
-    bool eraseRange(quint32 base, quint32 length, const std::atomic_bool &cancel, QString *error) override
+    bool eraseRange(quint32 base, quint32 length, const std::atomic_bool &cancel,
+                    bool *targetModified, QString *error) override
     {
+        if (targetModified) *targetModified = false;
         if (cancel.load()) {
             if (error) *error = QStringLiteral("__CANCELLED__");
             return false;
         }
+        if (targetModified) *targetModified = true;
         halted.store(true);
         QMutexLocker lock(&mutex);
         flash.replace(static_cast<qsizetype>(base - FirmwareImage::FlashBase),
@@ -278,12 +317,14 @@ public:
         return true;
     }
     bool programMemory(quint32 base, const QByteArray &data, const std::atomic_bool &cancel,
-                       ProgressFn progress, QString *error) override
+                       ProgressFn progress, bool *targetModified, QString *error) override
     {
+        if (targetModified) *targetModified = false;
         if (cancel.load()) {
             if (error) *error = QStringLiteral("__CANCELLED__");
             return false;
         }
+        if (targetModified) *targetModified = true;
         halted.store(true);
         std::function<void(quint32, const std::atomic_bool &)> hook;
         {
@@ -612,15 +653,20 @@ private slots:
         QVERIFY2(shim.load(), qPrintable(shim.errorString()));
         using ResetFn = void (*)();
         using SetCfgFn = void (*)(int, int, int, int, int);
+        using SetExtraCfgFn = void (*)(int, int, void (*)(), void (*)());
+        using GetEraseCallsFn = int (*)();
         using GetCntFn = void (*)(int *, int *, int *, int *, int *, int *, int *, int *);
         auto resetShim = reinterpret_cast<ResetFn>(shim.resolve("Shim_ResetState"));
         auto setCfg = reinterpret_cast<SetCfgFn>(shim.resolve("Shim_SetConfig"));
+        auto setExtraCfg = reinterpret_cast<SetExtraCfgFn>(shim.resolve("Shim_SetExtraConfig"));
+        auto getEraseCalls = reinterpret_cast<GetEraseCallsFn>(shim.resolve("Shim_GetEraseChipCalls"));
         auto getCnt = reinterpret_cast<GetCntFn>(shim.resolve("Shim_GetCounters"));
-        QVERIFY(resetShim && setCfg && getCnt);
+        QVERIFY(resetShim && setCfg && setExtraCfg && getEraseCalls && getCnt);
 
         auto drv = createRealJLinkDriver();
         QString resolved, ver, err;
         bool isCustom = false;
+        bool modified = false;
         std::atomic_bool cancel{false};
 
         // Item 12: SuppressGUI runs before OpenEx, and DisableInfoWinFlashDL still runs when SuppressGUI fails.
@@ -639,14 +685,16 @@ private slots:
         resetShim();
         setCfg(0, -1, 0, 0, 0);
         QVERIFY(drv->connectTarget(150711394u, 4000, &info, &err));
-        QVERIFY(!drv->eraseRange(FirmwareImage::AppBase, 4096u, cancel, &err));
+        QVERIFY(!drv->eraseRange(FirmwareImage::AppBase, 4096u, cancel, &modified, &err));
+        QVERIFY(!modified);
         getCnt(&supBefore, &disInfo, &skip0, &beginDl, &endDl, &closeCnt, &rstCnt, &cacheCnt);
         QCOMPARE(beginDl, 0);
 
         resetShim();
         setCfg(0, 0, -1, 0, 0);
         QVERIFY(drv->connectTarget(150711394u, 4000, &info, &err));
-        QVERIFY(!drv->eraseRange(FirmwareImage::AppBase, 4096u, cancel, &err));
+        QVERIFY(!drv->eraseRange(FirmwareImage::AppBase, 4096u, cancel, &modified, &err));
+        QVERIFY(!modified);
         getCnt(&supBefore, &disInfo, &skip0, &beginDl, &endDl, &closeCnt, &rstCnt, &cacheCnt);
         QCOMPARE(beginDl, 0);
 
@@ -656,7 +704,9 @@ private slots:
             resetShim();
             setCfg(0, 0, 0, writeMode, 0);
             QVERIFY(drv->connectTarget(150711394u, 4000, &info, &err));
-            QVERIFY(!drv->programMemory(FirmwareImage::BootBase, payload, cancel, {}, &err));
+            QVERIFY(!drv->programMemory(FirmwareImage::BootBase, payload, cancel, {}, &modified, &err));
+            QVERIFY(modified);
+            QVERIFY(err.contains(QStringLiteral("可能已被部分修改")));
             getCnt(&supBefore, &disInfo, &skip0, &beginDl, &endDl, &closeCnt, &rstCnt, &cacheCnt);
             QCOMPARE(endDl, 0);
             QVERIFY(!drv->isConnected());
@@ -664,11 +714,66 @@ private slots:
             resetShim();
             setCfg(0, 0, 0, writeMode, 0);
             QVERIFY(drv->connectTarget(150711394u, 4000, &info, &err));
-            QVERIFY(!drv->eraseRange(FirmwareImage::BootBase, 1024u, cancel, &err));
+            QVERIFY(!drv->eraseRange(FirmwareImage::BootBase, 1024u, cancel, &modified, &err));
+            QVERIFY(modified);
+            QVERIFY(err.contains(QStringLiteral("可能已被部分修改")));
             getCnt(&supBefore, &disInfo, &skip0, &beginDl, &endDl, &closeCnt, &rstCnt, &cacheCnt);
             QCOMPARE(endDl, 0);
             QVERIFY(!drv->isConnected());
         }
+
+        // Re-review P2-5: eraseChip fails strictly on Halt error and aborts when cancelled during Halt.
+        resetShim();
+        setExtraCfg(-1, 0, nullptr, nullptr);
+        QVERIFY(drv->connectTarget(150711394u, 4000, &info, &err));
+        QVERIFY(!drv->eraseChip(cancel, &modified, &err));
+        QVERIFY(!modified);
+        QCOMPARE(getEraseCalls(), 0);
+
+        resetShim();
+        cancel.store(false);
+        gShimCancelTarget = &cancel;
+        gShimServiceTarget = nullptr;
+        setExtraCfg(0, 0, shimCancelOnHalt, nullptr);
+        QVERIFY(drv->connectTarget(150711394u, 4000, &info, &err));
+        QVERIFY(!drv->eraseChip(cancel, &modified, &err));
+        QCOMPARE(err, QStringLiteral("__CANCELLED__"));
+        QVERIFY(!modified);
+        QCOMPARE(getEraseCalls(), 0);
+        gShimCancelTarget = nullptr;
+
+        // Re-review P1-3: cancel inside WriteMem marks targetModified=true and EndDownload failure warns.
+        resetShim();
+        cancel.store(false);
+        gShimCancelTarget = &cancel;
+        setExtraCfg(0, 0, nullptr, shimCancelOnWriteMem);
+        QVERIFY(drv->connectTarget(150711394u, 4000, &info, &err));
+        QVERIFY(!drv->programMemory(FirmwareImage::BootBase, payload, cancel, {}, &modified, &err));
+        QCOMPARE(err, QStringLiteral("__CANCELLED__"));
+        QVERIFY(modified);
+        getCnt(&supBefore, &disInfo, &skip0, &beginDl, &endDl, &closeCnt, &rstCnt, &cacheCnt);
+        QCOMPARE(endDl, 0);
+        QVERIFY(!drv->isConnected());
+
+        resetShim();
+        cancel.store(false);
+        setExtraCfg(0, 0, nullptr, shimCancelOnWriteMem);
+        QVERIFY(drv->connectTarget(150711394u, 4000, &info, &err));
+        QVERIFY(!drv->eraseRange(FirmwareImage::BootBase, 1024u, cancel, &modified, &err));
+        QCOMPARE(err, QStringLiteral("__CANCELLED__"));
+        QVERIFY(modified);
+        getCnt(&supBefore, &disInfo, &skip0, &beginDl, &endDl, &closeCnt, &rstCnt, &cacheCnt);
+        QCOMPARE(endDl, 0);
+        QVERIFY(!drv->isConnected());
+        gShimCancelTarget = nullptr;
+
+        resetShim();
+        cancel.store(false);
+        setExtraCfg(0, -1, nullptr, nullptr);
+        QVERIFY(drv->connectTarget(150711394u, 4000, &info, &err));
+        QVERIFY(!drv->programMemory(FirmwareImage::BootBase, payload, cancel, {}, &modified, &err));
+        QVERIFY(modified);
+        QVERIFY(err.contains(QStringLiteral("可能已被部分修改")));
 
         // Item 3: JLINK_ReadMem returning 1 fails and clears out.
         resetShim();
@@ -682,8 +787,10 @@ private slots:
         resetShim();
         setCfg(0, 0, 0, 0, 0);
         QVERIFY(drv->connectTarget(150711394u, 4000, &info, &err));
-        QVERIFY2(drv->eraseRange(FirmwareImage::BootBase, 1024u, cancel, &err), qPrintable(err));
-        QVERIFY2(drv->programMemory(FirmwareImage::BootBase, payload, cancel, {}, &err), qPrintable(err));
+        QVERIFY2(drv->eraseRange(FirmwareImage::BootBase, 1024u, cancel, &modified, &err), qPrintable(err));
+        QVERIFY(modified);
+        QVERIFY2(drv->programMemory(FirmwareImage::BootBase, payload, cancel, {}, &modified, &err), qPrintable(err));
+        QVERIFY(modified);
         QVERIFY2(drv->readMemory(FirmwareImage::BootBase, static_cast<quint32>(payload.size()), &out, cancel, {}, &err),
                  qPrintable(err));
         QCOMPARE(out, payload);
@@ -697,6 +804,42 @@ private slots:
         QVERIFY(cacheCnt >= 1);
         QCOMPARE(rstCnt, 2);
         drv.reset();
+
+        // Re-review P1-3 end-to-end: JLinkFlasherService + real driver cancelled inside WriteMem
+        // must report "可能已被部分修改" (never "未被修改") for both runFlash and runErase.
+        {
+            JLinkFlasherService svc(nullptr, createRealJLinkDriver());
+            QSignalSpy opSpy(&svc, &JLinkFlasherService::operationFinished);
+            gShimCancelTarget = nullptr;
+            gShimServiceTarget = &svc;
+
+            resetShim();
+            setExtraCfg(0, 0, nullptr, shimCancelOnWriteMem);
+            QVector<JLinkFlashTask> tasks = {
+                {FirmwareImage::Slot::Bootloader, FirmwareImage::BootBase, FirmwareImage::BootPartitionSize, payload,
+                 FirmwareImage::formatCrc32(FirmwareImage::ieeeCrc32(payload))},
+            };
+            svc.runFlash(shimPath, 150711394u, 4000, tasks, {false, false, false, false});
+            QTRY_COMPARE(opSpy.count(), 1);
+            const auto flashArgs = opSpy.takeFirst();
+            QVERIFY(!flashArgs.at(1).toBool());
+            QVERIFY(flashArgs.at(2).toBool());
+            QVERIFY2(flashArgs.at(3).toString().contains(QStringLiteral("可能已被部分修改")),
+                     qPrintable(flashArgs.at(3).toString()));
+            QVERIFY(!flashArgs.at(3).toString().contains(QStringLiteral("未被修改")));
+
+            resetShim();
+            setExtraCfg(0, 0, nullptr, shimCancelOnWriteMem);
+            svc.runErase(shimPath, 150711394u, 4000, JLinkFlashRegion::Application);
+            QTRY_COMPARE(opSpy.count(), 1);
+            const auto eraseArgs = opSpy.takeFirst();
+            QVERIFY(!eraseArgs.at(1).toBool());
+            QVERIFY(eraseArgs.at(2).toBool());
+            QVERIFY2(eraseArgs.at(3).toString().contains(QStringLiteral("可能已被部分修改")),
+                     qPrintable(eraseArgs.at(3).toString()));
+            QVERIFY(!eraseArgs.at(3).toString().contains(QStringLiteral("未被修改")));
+            gShimServiceTarget = nullptr;
+        }
         shim.unload();
 #endif
     }
@@ -780,8 +923,15 @@ private slots:
         JLinkFlasherWidget widget(nullptr, std::move(fake));
         widget.setUseNativeFileDialogs(false);
         widget.resize(1180, 820);
+
+        // Re-review P2-7: constructing the widget must NOT load DLL or enumerate USB until shown.
+        QTest::qWait(50);
+        QCOMPARE(fakePtr->loadCount.load(), 0);
+        QCOMPARE(fakePtr->enumerateCount.load(), 0);
+
         widget.show();
         QVERIFY(QTest::qWaitForWindowExposed(&widget));
+        QTRY_VERIFY(fakePtr->loadCount.load() >= 1 && fakePtr->enumerateCount.load() >= 1);
 
         // Verify ZERO demo/example/test buttons exist in production Qt widget.
         for (const auto *btn : widget.findChildren<QPushButton *>()) {
@@ -925,10 +1075,24 @@ private slots:
         QVERIFY(connNotice->text().contains(QStringLiteral("VTref")));
         QVERIFY(!disconnectBtn->isEnabled());
 
-        // Normal connect and 启动 (resetAndGo).
+        // Re-review P2-6: during non-flash busy ops (connect), flash button stays disabled "开始烧录".
         fakePtr->vtrefMv.store(3300);
+        std::atomic_bool releaseConnect{false};
+        fakePtr->setConnectHook([&releaseConnect] {
+            QElapsedTimer t;
+            t.start();
+            while (t.elapsed() < 2000 && !releaseConnect.load())
+                QThread::msleep(10);
+        });
         connectBtn->click();
+        QTRY_VERIFY(!connectBtn->isEnabled());
+        QCOMPARE(flashBtn->text(), QStringLiteral("开始烧录"));
+        QVERIFY(!flashBtn->isEnabled());
+        releaseConnect.store(true);
         QTRY_VERIFY(disconnectBtn->isEnabled());
+        fakePtr->setConnectHook({});
+
+        // Normal connect already done; test 启动 (resetAndGo).
         goBtn->click();
         QTRY_VERIFY(fakePtr->resetCount.load() == 1 && fakePtr->goCount.load() == 1 && disconnectBtn->isEnabled());
         QVERIFY(widget.findChild<QLabel *>(QStringLiteral("jlinkInfoState"))->text().contains(QStringLiteral("运行")));

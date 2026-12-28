@@ -1063,7 +1063,7 @@ static void test_direct_flash_variant_1a(void)
     assert(boot_state_get32(download_mem) == UINT32_MAX);
     assert(read_digest_test(&d2) && d2 != d1);
 
-    /* 12. A corrupt WTAD-tagged digest record stays SLOT_DAMAGED (not silently overwritten). */
+    /* 12. Corrupt WTAD in slot 0 + empty slot 1 recovers via slot 1 without overwriting slot 0. */
     reset_all();
     write_valid_app_image(18U, NULL);
     memset(system_mem + 2U * BOOT_STATE_SLOT_SIZE, 0xFF, BOOT_STATE_SLOT_SIZE);
@@ -1072,8 +1072,103 @@ static void test_direct_flash_variant_1a(void)
     boot_state_put16(system_mem + 2U * BOOT_STATE_SLOT_SIZE + 4U, UINT16_C(1));
     boot_state_put32(system_mem + 2U * BOOT_STATE_SLOT_SIZE + 16U, 0xDEADBEEFU);
     assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
-    assert(!read_digest_test(&d1));
+    assert(read_digest_test(&d1));
     assert(boot_state_get32(system_mem + 2U * BOOT_STATE_SLOT_SIZE + 16U) == 0xDEADBEEFU);
+    /* Subsequent direct flash while FACTORY_RESTORE is active is rescued via recovered digest. */
+    boot_state_default(&state);
+    boot_state_mark_restore(&state);
+    assert(boot_state_store(&state));
+    write_valid_app_image(19U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(!boot_state_blocks_app());
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_CONFIRMED);
+    assert(read_digest_test(&d2) && d2 != d1);
+    /* A/B ping-pong now rotates gen=2 into slot 0 while preserving valid gen=1 (d1) in slot 1. */
+    assert(boot_state_get32(system_mem + 2U * BOOT_STATE_SLOT_SIZE + 8U) == 2U);
+    assert(boot_state_get32(system_mem + 3U * BOOT_STATE_SLOT_SIZE + 8U) == 1U);
+    assert(boot_state_get32(system_mem + 3U * BOOT_STATE_SLOT_SIZE + 12U) == d1);
+
+    /* 12b. Corrupt WTAD slot 0 + empty slot 1 under stale TRIAL rescues immediately into slot 1. */
+    reset_all();
+    dl_meta = put_download(77U, 1810U, 0U);
+    write_release_sign(&download_part, &dl_meta);
+    boot_state_default(&state);
+    boot_state_mark_trial(&state, dl_meta.pkg_crc, dl_meta.timestamp, BOOT_STATE_MAX_TRIALS);
+    assert(boot_state_store(&state));
+    boot_state_put32(system_mem + 2U * BOOT_STATE_SLOT_SIZE, UINT32_C(0x57544144));
+    boot_state_put16(system_mem + 2U * BOOT_STATE_SLOT_SIZE + 4U, UINT16_C(1));
+    boot_state_put32(system_mem + 2U * BOOT_STATE_SLOT_SIZE + 16U, 0xCAFEBABEU);
+    write_valid_app_image(20U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(!boot_state_blocks_app());
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_CONFIRMED);
+    assert(boot_state_get32(download_mem) == UINT32_MAX);
+    assert(read_digest_test(&d1));
+    assert(boot_state_get32(system_mem + 2U * BOOT_STATE_SLOT_SIZE + 16U) == 0xCAFEBABEU);
+
+    /* 13. BOTH WTAD digest slots damaged fails closed and leaves both slots untouched. */
+    reset_all();
+    write_valid_app_image(21U, NULL);
+    for (unsigned s = 2U; s < 4U; ++s) {
+        boot_state_put32(system_mem + (size_t)s * BOOT_STATE_SLOT_SIZE, UINT32_C(0x57544144));
+        boot_state_put16(system_mem + (size_t)s * BOOT_STATE_SLOT_SIZE + 4U, UINT16_C(1));
+        boot_state_put32(system_mem + (size_t)s * BOOT_STATE_SLOT_SIZE + 16U, 0xBAD00000U + s);
+    }
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_FAIL_CLOSED);
+    assert(boot_state_get32(system_mem + 2U * BOOT_STATE_SLOT_SIZE + 16U) == 0xBAD00002U);
+    assert(boot_state_get32(system_mem + 3U * BOOT_STATE_SLOT_SIZE + 16U) == 0xBAD00003U);
+
+    /* 14. TRIAL + unreleased download with valid header but corrupt payload does NOT block rescue. */
+    reset_all();
+    write_valid_app_image(22U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    dl_meta = put_download(78U, 1820U, RBL_FLAG_CORRUPT_PKG_CRC);
+    boot_state_default(&state);
+    boot_state_mark_trial(&state, dl_meta.pkg_crc, dl_meta.timestamp, BOOT_STATE_MAX_TRIALS);
+    assert(boot_state_store(&state));
+    write_valid_app_image(23U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(!boot_state_blocks_app());
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_CONFIRMED);
+    assert(boot_state_get32(download_mem) == UINT32_MAX);
+
+    /* 15. App read I/O failure fails closed and retains FACTORY_RESTORE state. */
+    reset_all();
+    write_valid_app_image(24U, NULL);
+    boot_state_default(&state);
+    boot_state_mark_restore(&state);
+    assert(boot_state_store(&state));
+    arm_fault(FAL_FAULT_READ, &app_part, -1);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_FAIL_CLOSED);
+    reset_faults();
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_FACTORY_RESTORE);
+
+    /* 16. Digest read I/O failure fails closed and retains TRIAL state. */
+    reset_all();
+    dl_meta = put_download(79U, 1830U, 0U);
+    write_release_sign(&download_part, &dl_meta);
+    write_valid_app_image(25U, NULL);
+    boot_state_default(&state);
+    boot_state_mark_trial(&state, dl_meta.pkg_crc, dl_meta.timestamp, 1U);
+    assert(boot_state_store(&state));
+    arm_fault(FAL_FAULT_READ, &system_part, 2);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_FAIL_CLOSED);
+    reset_faults();
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_TRIAL && state.trial_count == 1U);
+
+    /* 17. Download read I/O failure during mid_release check fails closed and retains TRIAL state. */
+    reset_all();
+    write_valid_app_image(26U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    dl_meta = put_download(80U, 1840U, 0U);
+    boot_state_default(&state);
+    boot_state_mark_trial(&state, dl_meta.pkg_crc, dl_meta.timestamp, 1U);
+    assert(boot_state_store(&state));
+    write_valid_app_image(27U, NULL);
+    arm_fault(FAL_FAULT_READ, &download_part, -1);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_FAIL_CLOSED);
+    reset_faults();
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_TRIAL && state.trial_count == 1U);
 }
 
 int main(void)
