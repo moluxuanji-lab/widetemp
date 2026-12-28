@@ -10,23 +10,99 @@
 namespace DeviceConfigDraft {
 namespace {
 constexpr qint64 MaxFileBytes = 4096;
+constexpr int DraftVersion = 4;
 QString tr(const char *source) { return QObject::tr(source); }
+
+const auto FullSchema = QStringLiteral("widetemp-device-configuration");
+constexpr std::array<size_t, 7> NumericIndices{
+    Smoke, TempWarn, TempAlarm, DetectorCount, DetectorMask, BmsMask, Brightness};
+const std::array<QString, 7> NumericKeys{
+    QStringLiteral("smokeThreshold"), QStringLiteral("temperatureWarning"),
+    QStringLiteral("temperatureAlarm"), QStringLiteral("detectorCount"),
+    QStringLiteral("detectorMask"), QStringLiteral("bmsMask"),
+    QStringLiteral("brightness")};
+const auto ProjectNameKey = QStringLiteral("projectName");
+
+bool projectNameBytesValid(const FullConfig &v)
+{
+    bool ended = false;
+    bool any = false;
+    for (size_t i = 0; i < ProjectNameWords * 2; ++i) {
+        const quint16 w = v[ProjectNameStart + i / 2];
+        const quint8 ch = static_cast<quint8>((i & 1) == 0 ? (w >> 8) : (w & 0xFF));
+        if (!ended) {
+            if (ch == 0) {
+                ended = true;
+            } else if (ch < 0x21 || ch > 0x7E) {
+                return false;
+            } else {
+                any = true;
+            }
+        } else if (ch != 0) {
+            return false;
+        }
+    }
+    return any && ended;
+}
 }
 
-namespace {
-const auto FullSchema = QStringLiteral("widetemp-device-configuration");
-constexpr std::array<size_t, 6> indices{1, 2, 3, 5, 6, 8};
-const std::array<QString, 6> FullKeys{
-    QStringLiteral("smokeThreshold"), QStringLiteral("temperatureWarning"),
-    QStringLiteral("temperatureAlarm"), QStringLiteral("detectorMask"),
-    QStringLiteral("bmsMask"), QStringLiteral("brightness")};
+bool validProjectName(const QString &name)
+{
+    if (name.isEmpty() || name.size() > ProjectNameMaxLen)
+        return false;
+    for (const QChar c : name) {
+        const ushort u = c.unicode();
+        if (u < 0x21 || u > 0x7E)
+            return false;
+    }
+    return true;
+}
+
+QString projectName(const FullConfig &values)
+{
+    QByteArray raw;
+    raw.reserve(ProjectNameWords * 2);
+    for (size_t i = 0; i < ProjectNameWords; ++i) {
+        const quint16 w = values[ProjectNameStart + i];
+        const char hi = static_cast<char>(w >> 8);
+        const char lo = static_cast<char>(w & 0xFF);
+        if (hi == '\0')
+            break;
+        raw.append(hi);
+        if (lo == '\0')
+            break;
+        raw.append(lo);
+    }
+    return QString::fromLatin1(raw);
+}
+
+bool setProjectName(FullConfig &values, const QString &name)
+{
+    if (!validProjectName(name))
+        return false;
+    const QByteArray ascii = name.toLatin1();
+    for (size_t i = 0; i < ProjectNameWords; ++i) {
+        const size_t idx0 = i * 2;
+        const size_t idx1 = idx0 + 1;
+        const quint8 hi = idx0 < static_cast<size_t>(ascii.size())
+                              ? static_cast<quint8>(ascii.at(static_cast<int>(idx0))) : 0;
+        const quint8 lo = idx1 < static_cast<size_t>(ascii.size())
+                              ? static_cast<quint8>(ascii.at(static_cast<int>(idx1))) : 0;
+        values[ProjectNameStart + i] = static_cast<quint16>((hi << 8) | lo);
+    }
+    return true;
 }
 
 bool validFull(const FullConfig &v)
 {
-    return (v[0] == 'A' || v[0] == 'B') && v[1] >= 1 && v[1] <= 520 &&
-        v[2] >= 1 && v[3] > v[2] && v[3] <= 200 && v[4] == 0 && v[5] <= 255 &&
-        v[6] <= 1 && ((v[7] >= 1 && v[7] <= 3) || detector_count_tagged(v[7])) && v[8] <= 100;
+    return v[Smoke] >= 1 && v[Smoke] <= 520 &&
+        v[TempWarn] >= 1 && v[TempWarn] <= 200 &&
+        v[TempAlarm] > v[TempWarn] && v[TempAlarm] <= 200 &&
+        detector_count_valid(v[DetectorCount]) &&
+        v[DetectorMask] <= 255 &&
+        v[BmsMask] <= 1 &&
+        v[Brightness] <= 100 &&
+        projectNameBytesValid(v);
 }
 
 bool loadFull(const QString &path, FullConfig &values, QString &error)
@@ -46,31 +122,25 @@ bool loadFull(const QString &path, FullConfig &values, QString &error)
         return false;
     }
     const auto obj = doc.object();
-    const double version = obj.value(QStringLiteral("version")).toDouble(-1);
-    const bool legacy = version == 1 && obj.size() == 10 &&
-        obj.contains(QStringLiteral("businessEthernetPosition")) && obj.contains(QStringLiteral("cabinet"));
     if (obj.value(QStringLiteral("schema")).toString() != FullSchema ||
-        (!legacy && !(version == 2 && obj.size() == 8) && !(version == 3 && obj.size() == 9))) {
+        obj.value(QStringLiteral("version")).toDouble(-1) != DraftVersion ||
+        obj.size() != 10) {
         error = tr("不支持此整组配置文件格式或版本。");
         return false;
     }
-    // Old draft identifiers are never applied to the connected device.
     FullConfig parsed = Defaults;
-    for (size_t i = 0; i < indices.size(); ++i) {
-        const double value = obj.value(FullKeys[i]).toDouble(-1);
+    for (size_t i = 0; i < NumericIndices.size(); ++i) {
+        const double value = obj.value(NumericKeys[i]).toDouble(-1);
         if (!(value >= 0 && value <= 65535) || static_cast<quint16>(value) != value) {
             error = tr("整组配置含缺失或无效的整数参数。");
             return false;
         }
-        parsed[indices[i]] = static_cast<quint16>(value);
+        parsed[NumericIndices[i]] = static_cast<quint16>(value);
     }
-    if (version == 3) {
-        const int count = obj.value(QStringLiteral("detectorCount")).toInt(-1);
-        if (count < 1 || count > DETECTOR_CAPACITY) {
-            error = tr("安装探测器数量必须为 1 至 8 的整数。");
-            return false;
-        }
-        parsed[7] = DETECTOR_COUNT_TAG + count;
+    const auto projVal = obj.value(ProjectNameKey);
+    if (!projVal.isString() || !setProjectName(parsed, projVal.toString())) {
+        error = tr("项目名称必须为 1 至 15 个可见 ASCII 字符（不含空格）。");
+        return false;
     }
     if (!validFull(parsed)) {
         error = tr("整组配置含越界的参数。");
@@ -87,13 +157,13 @@ bool saveFull(const QString &path, const FullConfig &values, QString &error)
         error = tr("整组配置含越界的参数。");
         return false;
     }
-    QJsonObject obj{{QStringLiteral("schema"), FullSchema}, {QStringLiteral("version"), 2}};
-    for (size_t i = 0; i < indices.size(); ++i)
-        obj.insert(FullKeys[i], static_cast<int>(values[indices[i]]));
-    if (detector_count_tagged(values[7])) {
-        obj.insert(QStringLiteral("version"), 3);
-        obj.insert(QStringLiteral("detectorCount"), int(installed_detectors(values[7])));
-    }
+    QJsonObject obj{
+        {QStringLiteral("schema"), FullSchema},
+        {QStringLiteral("version"), DraftVersion}
+    };
+    for (size_t i = 0; i < NumericIndices.size(); ++i)
+        obj.insert(NumericKeys[i], static_cast<int>(values[NumericIndices[i]]));
+    obj.insert(ProjectNameKey, projectName(values));
     const auto data = QJsonDocument(obj).toJson(QJsonDocument::Indented);
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {

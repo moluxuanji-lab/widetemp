@@ -10,8 +10,11 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QRegularExpression>
+#include <QRegularExpressionValidator>
 #include <QVBoxLayout>
 #include "modbussession.h"
 #include <QTcpSocket>
@@ -23,8 +26,9 @@
 
 namespace {
 constexpr quint16 ConfigStartRegister = 0x0110;
-constexpr quint16 ConfigRegisterCount = 9;
+constexpr quint16 ConfigRegisterCount = DeviceConfigDraft::FieldCount;
 constexpr int ConfigPayloadBytes = 2 * ConfigRegisterCount;
+constexpr int ConfigReplyMaxBytes = 9 + ConfigPayloadBytes;
 
 void appendWord(QByteArray &bytes, quint16 value)
 {
@@ -74,7 +78,10 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
     const std::array<QString, 6> names{tr("烟雾阈值"), tr("一级温度阈值"), tr("二级温度阈值"),
         tr("探测器屏蔽位图"), tr("BMS 屏蔽"), tr("亮度")};
     const std::array<int, 6> lo{1, 1, 1, 0, 0, 0}, hi{520, 200, 200, 255, 1, 100};
-    const std::array<int, 6> offsets{1, 2, 3, 5, 6, 8};
+    const std::array<size_t, 6> offsets{
+        DeviceConfigDraft::Smoke, DeviceConfigDraft::TempWarn,
+        DeviceConfigDraft::TempAlarm, DeviceConfigDraft::DetectorMask,
+        DeviceConfigDraft::BmsMask, DeviceConfigDraft::Brightness};
     const std::array<QString, 6> prefixes{
         QStringLiteral("configSmoke"), QStringLiteral("configTempWarn"),
         QStringLiteral("configTempAlarm"), QStringLiteral("configDetectorMask"),
@@ -99,8 +106,20 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
                                          QStringLiteral("configInstalled"));
     countBox->focusProxy()->setAccessibleName(countLabel);
     countBox->setMaximumWidth(160);
-    countBox->setToolTip(tr("按地址 1 至 N 轮询，保留手动屏蔽位。需要支持数量配置的固件。"));
+    countBox->setToolTip(tr("按地址 1 至 N 轮询，保留手动屏蔽位。"));
     FluentUI::addFormRow(forms[1], countLabel, countBox)->setBuddy(countBox->focusProxy());
+
+    auto *projectNameEdit = new QLineEdit(full);
+    projectNameEdit->setObjectName(QStringLiteral("configProjectName"));
+    projectNameEdit->setMaxLength(DeviceConfigDraft::ProjectNameMaxLen);
+    projectNameEdit->setMaximumWidth(160);
+    projectNameEdit->setPlaceholderText(QStringLiteral("WideTemp"));
+    projectNameEdit->setAccessibleName(tr("项目名称"));
+    projectNameEdit->setValidator(new QRegularExpressionValidator(
+        QRegularExpression(QStringLiteral("^[\\x21-\\x7E]{1,15}$")), projectNameEdit));
+    projectNameEdit->setToolTip(tr("1 至 15 个可见 ASCII 字符（不含空格），默认 WideTemp。"));
+    projectNameEdit->setText(DeviceConfigDraft::projectName(DeviceConfigDraft::Defaults));
+    FluentUI::addFormRow(forms[0], tr("项目名称"), projectNameEdit)->setBuddy(projectNameEdit);
     full->hide();
 
     auto *buttons = new QHBoxLayout;
@@ -155,9 +174,6 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
     auto *monitor = &connection;
     auto loadingValues = std::make_shared<bool>(false);
     auto lastDeviceValues = std::make_shared<std::optional<Batch>>();
-    // V1/V2 drafts do not specify an installation size. Preserve the
-    // device word unless the user edits it or imports a V3 count.
-    auto countEdited = std::make_shared<bool>(false);
     auto draftDirty = std::make_shared<bool>(false);
     syncControls = [=] {
         read->setEnabled(m_connected && !m_busy);
@@ -167,12 +183,14 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         save->setEnabled(!m_busy && !full->isHidden());
     };
     syncControls();
-    const auto currentValues = [=] {
-        Batch values = lastDeviceValues->value_or(DeviceConfigDraft::Defaults);
+    const auto currentValues = [=](bool *ok = nullptr) {
+        Batch values = DeviceConfigDraft::Defaults;
         for (size_t i = 0; i < fields.size(); ++i)
             values[offsets[i]] = static_cast<quint16>(fields[i]->value());
-        if (*countEdited)
-            values[7] = DETECTOR_COUNT_TAG + count->value();
+        values[DeviceConfigDraft::DetectorCount] = static_cast<quint16>(count->value());
+        const bool nameOk = DeviceConfigDraft::setProjectName(values, projectNameEdit->text());
+        if (ok)
+            *ok = nameOk;
         return values;
     };
     const auto showBusy = [snapshot] {
@@ -218,18 +236,15 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
                 return;
             txn->finished = true;
             detachNetwork();
-            // Delete only after any modal overwrite prompt has closed: the
-            // socket signal handler that owns this transaction is still on the
-            // stack, and a nested modal loop must never delete it underneath.
             timer->deleteLater();
             m_busy = false;
             m_verified = supported && m_connected && epoch == m_epoch;
             if (!m_verified)
                 lastDeviceValues->reset();
-            // Use the verified device reply even if the user kept a local draft.
             const auto &actual = m_verified && *lastDeviceValues
                 ? **lastDeviceValues : DeviceConfigDraft::Defaults;
-            emit alarmThresholdsChanged(actual[2], actual[3]);
+            emit alarmThresholdsChanged(actual[DeviceConfigDraft::TempWarn],
+                                        actual[DeviceConfigDraft::TempAlarm]);
             full->setVisible(supported);
             full->setEnabled(supported);
             syncControls();
@@ -287,7 +302,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         const auto receive = [=] {
             if (txn->networkClosed || txn->finished)
                 return;
-            frame->received += sock->read(32 - frame->received.size());
+            frame->received += sock->read(ConfigReplyMaxBytes - frame->received.size());
             const QByteArray &bytes = frame->received, &request = frame->request;
             if (bytes.size() < 7 || request.size() < 12)
                 return;
@@ -335,11 +350,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
             for (size_t i = 0; i < info.size(); ++i)
                 info[i] = word(bytes, 9 + 2 * static_cast<int>(i));
             if (!valid(info) || (writing && info != values)) { fail(); return; }
-            // The network exchange is complete. Stop the read deadline and detach
-            // socket callbacks before any modal confirmation can run a nested loop.
             detachNetwork();
-            // Leave readyRead before showing a modal dialog so polling replies
-            // can be delivered while the user reviews the draft.
             QTimer::singleShot(0, this, [=] {
                 const auto stale = [=] {
                     if (m_connected && epoch == m_epoch)
@@ -350,13 +361,9 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
                 if (stale())
                     return;
                 bool overwriteFields = true;
-                // A failed exchange clears the snapshot. Opaque legacy words
-                // are not user edits and must not cause a spurious prompt.
-                const Batch draft = currentValues();
-                bool differs = *countEdited &&
-                    installed_detectors(info[7]) != installed_detectors(draft[7]);
-                for (const auto offset : offsets)
-                    differs |= info[offset] != draft[offset];
+                bool draftNameOk = false;
+                const Batch draft = currentValues(&draftNameOk);
+                bool differs = !draftNameOk || draft != info;
                 if (!writing && *draftDirty && differs) {
                     overwriteFields = UiDialogs::confirm(
                         this,
@@ -366,22 +373,15 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
                         tr("保留草稿"),
                         QMessageBox::Question);
                 }
-                // The confirmation runs a nested event loop. The target may
-                // have changed even if it is online again when the dialog closes.
                 if (stale())
                     return;
                 *lastDeviceValues = info;
-                if (!overwriteFields && !*countEdited) {
-                    *loadingValues = true;
-                    count->setValue(installed_detectors(info[7]));
-                    *loadingValues = false;
-                }
                 if (overwriteFields) {
                     *loadingValues = true;
                     for (size_t i = 0; i < fields.size(); ++i)
                         fields[i]->setValue(info[offsets[i]]);
-                    count->setValue(installed_detectors(info[7]));
-                    *countEdited = false;
+                    count->setValue(info[DeviceConfigDraft::DetectorCount]);
+                    projectNameEdit->setText(DeviceConfigDraft::projectName(info));
                     *loadingValues = false;
                     *draftDirty = false;
                 }
@@ -397,7 +397,13 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
     connect(read, &QPushButton::clicked, this, [=] { transact(false, {}); });
     connect(write, &QPushButton::clicked, this, [=] {
         if (!m_verified) return;
-        const auto values = currentValues();
+        bool nameOk = false;
+        const auto values = currentValues(&nameOk);
+        if (!nameOk) {
+            UiDialogs::warning(this, tr("配置无效"),
+                               tr("项目名称必须为 1 至 15 个可见 ASCII 字符（不含空格）。"));
+            return;
+        }
         if (!valid(values)) {
             UiDialogs::warning(this, tr("配置无效"), tr("二级温度阈值必须高于一级。"));
             return;
@@ -409,10 +415,15 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         QStringList changes;
         if (lastDeviceValues->has_value()) {
             const Batch &oldValues = **lastDeviceValues;
-            if (values[7] != oldValues[7]) {
+            const QString oldProj = DeviceConfigDraft::projectName(oldValues);
+            const QString newProj = DeviceConfigDraft::projectName(values);
+            if (oldProj != newProj)
+                changes.append(tr("项目名称：%1 → %2").arg(oldProj, newProj));
+            if (values[DeviceConfigDraft::DetectorCount] != oldValues[DeviceConfigDraft::DetectorCount]) {
                 changes.append(tr("安装探测器数量：%1 → %2（仅轮询地址 1 至 %2，保留手动屏蔽）")
-                                   .arg(installed_detectors(oldValues[7])).arg(installed_detectors(values[7])));
-                if (installed_detectors(values[7]) < installed_detectors(oldValues[7]))
+                                   .arg(oldValues[DeviceConfigDraft::DetectorCount])
+                                   .arg(values[DeviceConfigDraft::DetectorCount]));
+                if (values[DeviceConfigDraft::DetectorCount] < oldValues[DeviceConfigDraft::DetectorCount])
                     changes.append(tr("请确认范围外未安装探测器，这些地址将停止监测。"));
             }
             for (size_t i = 0; i < fields.size(); ++i) {
@@ -439,23 +450,28 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         }
         if (UiDialogs::confirm(
                 this, tr("恢复默认"),
-                tr("恢复设备配置默认值？保留安装探测器数量。\n\n"
+                tr("恢复设备配置默认值（含项目名称 WideTemp）？保留安装探测器数量。\n\n"
                    "立即生效，重启后保留。阈值和屏蔽参与火警判定，亮度立即应用。"),
                 tr("恢复默认"), tr("取消"), QMessageBox::Question)) {
             auto defaults = DeviceConfigDraft::Defaults;
-            // Restoring thresholds must not change the physical installation.
-            if (*lastDeviceValues) {
-                defaults[0] = (**lastDeviceValues)[0];
-                defaults[7] = (**lastDeviceValues)[7];
-            }
+            if (*lastDeviceValues)
+                defaults[DeviceConfigDraft::DetectorCount] =
+                    (**lastDeviceValues)[DeviceConfigDraft::DetectorCount];
             transact(true, defaults);
         }
     });
 
     connect(count, qOverload<int>(&QSpinBox::valueChanged), this, [=](int) {
         if (!*loadingValues) {
-            *countEdited = *draftDirty = true;
+            *draftDirty = true;
             status->setText(tr("安装数量已修改，尚未写入。请核对实际接线和屏蔽位。"));
+            status->show();
+        }
+    });
+    connect(projectNameEdit, &QLineEdit::textChanged, this, [loadingValues, draftDirty, status](const QString &) {
+        if (!*loadingValues) {
+            *draftDirty = true;
+            status->setText(tr("配置已修改，未导出。"));
             status->show();
         }
     });
@@ -490,9 +506,8 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         *loadingValues = true;
         for (size_t i = 0; i < fields.size(); ++i)
             fields[i]->setValue(values[offsets[i]]);
-        *countEdited = detector_count_tagged(values[7]);
-        count->setValue(installed_detectors(*countEdited ? values[7] :
-                            lastDeviceValues->value_or(DeviceConfigDraft::Defaults)[7]));
+        count->setValue(values[DeviceConfigDraft::DetectorCount]);
+        projectNameEdit->setText(DeviceConfigDraft::projectName(values));
         *loadingValues = false;
         *draftDirty = true;
         syncControls();
@@ -502,6 +517,13 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
     connect(save, &QPushButton::clicked, this, [=] {
         if (m_busy || full->isHidden())
             return;
+        bool nameOk = false;
+        const auto values = currentValues(&nameOk);
+        if (!nameOk) {
+            UiDialogs::warning(this, tr("导出失败"),
+                               tr("项目名称必须为 1 至 15 个可见 ASCII 字符（不含空格）。"));
+            return;
+        }
         QFileDialog dialog(this, tr("导出配置"), {}, tr("Widetemp 配置 (*.wdcfg.json)"));
         if (QCoreApplication::instance() &&
             QCoreApplication::instance()->testAttribute(Qt::AA_DontUseNativeDialogs)) {
@@ -513,7 +535,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         if (dialog.exec() != QDialog::Accepted)
             return;
         QString error;
-        if (!DeviceConfigDraft::saveFull(dialog.selectedFiles().constFirst(), currentValues(), error)) {
+        if (!DeviceConfigDraft::saveFull(dialog.selectedFiles().constFirst(), values, error)) {
             UiDialogs::warning(this, tr("导出失败"), error);
             return;
         }
@@ -530,7 +552,8 @@ void DeviceConfigDraftWidget::setConnected(bool online)
         findChild<QLabel *>("configDeviceSnapshot")->setText(tr("请重新读取设备。"));
     m_connected = online;
     if (!online)
-        emit alarmThresholdsChanged(DeviceConfigDraft::Defaults[2], DeviceConfigDraft::Defaults[3]);
+        emit alarmThresholdsChanged(DeviceConfigDraft::Defaults[DeviceConfigDraft::TempWarn],
+                                    DeviceConfigDraft::Defaults[DeviceConfigDraft::TempAlarm]);
     ++m_epoch;
     m_verified = false;
     syncControls();

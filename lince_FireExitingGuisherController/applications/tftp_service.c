@@ -23,6 +23,7 @@
 #include <dirent.h>
 #include <fal.h>
 #include <dfs.h>
+#include "app.h"
 #include "config.h"
 #include "tftp.h"
 #include "tftp_policy.h"
@@ -524,6 +525,10 @@ _exit:
     }
 
     /* Always remove the staged temporary file (both on success and on invalid/failed image). */
+    if (ret != 0)
+    {
+        LOG_E("Firmware upgrade failed: %s", file_path);
+    }
     unlink(file_path);
     rt_free(upgrade);
 
@@ -535,6 +540,7 @@ _exit:
             LOG_I("APP firmware ready! Requesting storage sync and reboot in %u seconds...",
                   (unsigned int)(TFTP_AUTO_REBOOT_DELAY_MS / 1000U));
             LOG_I("========================================");
+            App_setRebootReason(APP_REBOOT_OTA);
 
             rt_enter_critical();
             g_upgrade_in_progress = RT_FALSE;
@@ -630,6 +636,7 @@ void *tftp_file_open(const char *fname, const char *mode, int is_write)
     norm_path = dfs_normalize_path(RT_NULL, fname);
     if (norm_path == RT_NULL)
     {
+        LOG_W("Normalize path failed: %s", fname);
         return RT_NULL;
     }
 
@@ -722,6 +729,10 @@ void *tftp_file_open(const char *fname, const char *mode, int is_write)
     else
     {
         struct stat st;
+        if (rt_strncmp(session->path, "/log/sys", 8) == 0)
+        {
+            App_ulogFlush(1000);
+        }
         if (stat(session->path, &st) < 0 || !S_ISREG(st.st_mode))
         {
             LOG_W("Read file not found or not regular: %s", session->path);
@@ -857,10 +868,16 @@ int tftp_file_read(void *handle, int pos, void *buff, int len)
 
     if (lseek(session->fd, (off_t)pos, SEEK_SET) != (off_t)pos)
     {
+        LOG_W("Read err %s pos=%d (seek)", session->path, pos);
         return -1;
     }
 
-    return read(session->fd, buff, (size_t)len);
+    int rlen = read(session->fd, buff, (size_t)len);
+    if (rlen < 0)
+    {
+        LOG_W("Read err %s pos=%d (io)", session->path, pos);
+    }
+    return rlen;
 }
 
 void tftp_file_close(void *handle)
@@ -929,7 +946,13 @@ void tftp_file_close(void *handle)
 
 static void tftp_server_thread(void *param)
 {
+    for (int wait_i = 0; wait_i < 250 && !App_isLogReady(); ++wait_i)
+    {
+        rt_thread_mdelay(20);
+    }
+    LOG_I("TFTP server started (UDP 69)");
     tftp_server_run((struct tftp_server *)param);
+    LOG_E("TFTP server thread exited unexpectedly");
     g_tftp_server = RT_NULL;
     g_tftp_server_thread = RT_NULL;
 }

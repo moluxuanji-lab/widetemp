@@ -20,8 +20,16 @@ extern uint32_t status_modbus_diagnostic_state(void);
 
 #include <lwip/netif.h>
 #include <lwip/tcpip.h>
+#include "app.h"
 #include "config_store.h"
 #include "paras_internal.h"
+
+#define DBG_TAG     "modbus"
+#define DBG_LVL     DBG_INFO
+#include <rtdbg.h>
+
+typedef char modbus_reply_cap_guard[
+    (MODBUS_DETECTOR_REPLY_CAPACITY >= CONFIG_STORE_REPLY_CAPACITY) ? 1 : -1];
 extern ConfigStoreResult paras_production_config_read(ConfigStore *);
 extern ConfigStoreResult paras_production_config_write(const ConfigStore *);
 #if IP_FORWARD || LWIP_NETIF_LOOPBACK || LWIP_HAVE_LOOPIF || !LWIP_TCPIP_CORE_LOCKING
@@ -110,6 +118,42 @@ static bool is_maintenance_socket(int fd)
     return isolated;
 }
 
+static char s_peer_ip[16] = "unknown";
+
+static void format_peer_ip(char buf[16], const struct sockaddr_in *peer)
+{
+    const uint8_t *b = (const uint8_t *)&peer->sin_addr.s_addr;
+    rt_snprintf(buf, 16, "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
+}
+
+#ifdef RT_USING_ULOG
+static void modbus_log_cfg_denied(const char *peer_ip)
+{
+    static rt_tick_t last_deny_log_tick = 0U;
+    static uint8_t deny_logged_once = 0U;
+    const rt_tick_t cooldown = rt_tick_from_millisecond(30000U);
+    rt_tick_t now = rt_tick_get();
+    if (!deny_logged_once || (now - last_deny_log_tick) >= cooldown) {
+        deny_logged_once = 1U;
+        last_deny_log_tick = now;
+        LOG_W("cfg access denied: non-isolated socket (%s)", peer_ip);
+    }
+}
+
+static void modbus_log_exc(const char *peer_ip, uint8_t fc, uint8_t code)
+{
+    static rt_tick_t last_exc_log_tick = 0U;
+    static uint8_t exc_logged_once = 0U;
+    const rt_tick_t cooldown = rt_tick_from_millisecond(30000U);
+    rt_tick_t now = rt_tick_get();
+    if (!exc_logged_once || (now - last_exc_log_tick) >= cooldown) {
+        exc_logged_once = 1U;
+        last_exc_log_tick = now;
+        LOG_W("exc %s fc=0x%02X code=0x%02X", peer_ip, (unsigned)fc, (unsigned)code);
+    }
+}
+#endif
+
 static void serve_client(int fd, struct modbus_uptime_counters *counters)
 {
     const struct timeval timeout = { MODBUS_IO_TIMEOUT_SECONDS, 0 };
@@ -147,7 +191,12 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
                 }
                 modbus_uptime_response_sent(counters, response, reply_length);
                 if (restart) {
+#ifdef RT_USING_ULOG
+                    LOG_W("System reset by Modbus (%s)", s_peer_ip);
+                    App_setRebootReason(APP_REBOOT_MODBUS);
+#else
                     rt_kprintf("System reset by Modbus request\n");
+#endif
                     paras_start_reserved_reboot(100);
                     return;
                 }
@@ -173,7 +222,12 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
                 if (factory_restore) {
                     /* The request is already persisted; reset even if the
                      * response could not be delivered, never leave a stale flag. */
+#ifdef RT_USING_ULOG
+                    LOG_W("Factory restore by Modbus (%s)", s_peer_ip);
+                    App_setRebootReason(APP_REBOOT_FACTORY);
+#else
                     rt_kprintf("Factory firmware restore requested by Modbus\n");
+#endif
                     paras_start_reserved_reboot(100);
                     return;
                 }
@@ -194,6 +248,13 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
                 .faults = (uint16_t)diag,
                 .uptime = uptime_seconds()
             };
+#ifdef RT_USING_ULOG
+            if (!maintenance && length >= 10 &&
+                (request[7] == 3 || request[7] == 16) &&
+                (((uint16_t)request[8] << 8) | request[9]) == CONFIG_STORE_FC16_FIRST) {
+                modbus_log_cfg_denied(s_peer_ip);
+            }
+#endif
             reply_length = maintenance ? config_store_reply(request, length,
                 paras_production_config_read, paras_production_config_write, response) : 0;
             if (reply_length != 0)
@@ -205,6 +266,11 @@ static void serve_client(int fd, struct modbus_uptime_counters *counters)
         if (reply_length == 0 || !send_exact(fd, response, reply_length))
             return;
         modbus_uptime_response_sent(counters, response, reply_length);
+#ifdef RT_USING_ULOG
+        if (reply_length == 9 && (response[7] & 0x80U) != 0U) {
+            modbus_log_exc(s_peer_ip, (uint8_t)(response[7] & 0x7FU), response[8]);
+        }
+#endif
     }
 }
 
@@ -213,24 +279,77 @@ static void modbus_run(void *parameter)
     struct sockaddr_in address = {0};
     /* One worker serializes requests and their responses, even across reconnects. */
     struct modbus_uptime_counters counters = {0};
+    rt_bool_t listen_ok = RT_FALSE;
+    rt_bool_t fail_logged = RT_FALSE;
+    char last_peer_ip[16];
+    rt_tick_t last_sess_log_tick = 0U;
+    uint8_t sess_logged_once = 0U;
+    const rt_tick_t cooldown = rt_tick_from_millisecond(30000U);
     (void)parameter;
+    last_peer_ip[0] = '\0';
     address.sin_family = AF_INET;
     address.sin_port = htons(MODBUS_PORT);
     address.sin_addr.s_addr = inet_addr(RT_LWIP_IPADDR);
+    for (int wait_i = 0; wait_i < 250 && !App_isLogReady(); ++wait_i) {
+        rt_thread_mdelay(20);
+    }
+    LOG_I("Modbus server start %s:%d (boot_ver=%s)",
+          RT_LWIP_IPADDR, MODBUS_PORT, boot_version_valid ? "ok" : "none");
 
     for (;;) {
         int listener = lwip_socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         if (listener >= 0) {
             if (lwip_bind(listener, (struct sockaddr *)&address, sizeof(address)) == 0 &&
                 lwip_listen(listener, 1) == 0) {
+                if (!listen_ok) {
+                    listen_ok = RT_TRUE;
+                    fail_logged = RT_FALSE;
+                    LOG_I("listen %s:%d ready", RT_LWIP_IPADDR, MODBUS_PORT);
+                }
+                struct sockaddr_in peer;
+                socklen_t peer_len;
                 int client;
-                while ((client = lwip_accept(listener, RT_NULL, RT_NULL)) >= 0) {
+                for (;;) {
+                    rt_memset(&peer, 0, sizeof(peer));
+                    peer_len = sizeof(peer);
+                    client = lwip_accept(listener, (struct sockaddr *)&peer, &peer_len);
+                    if (client < 0)
+                        break;
+                    format_peer_ip(s_peer_ip, &peer);
+                    rt_tick_t start_tick = rt_tick_get();
+                    uint32_t req_before = counters.accepted_requests;
+                    uint32_t exc_before = counters.exception_responses;
+                    rt_bool_t log_session = RT_FALSE;
+                    if (!sess_logged_once ||
+                        rt_strcmp(last_peer_ip, s_peer_ip) != 0 ||
+                        (start_tick - last_sess_log_tick) >= cooldown) {
+                        log_session = RT_TRUE;
+                        sess_logged_once = 1U;
+                        last_sess_log_tick = start_tick;
+                        rt_strncpy(last_peer_ip, s_peer_ip, sizeof(last_peer_ip) - 1U);
+                        last_peer_ip[sizeof(last_peer_ip) - 1U] = '\0';
+                        LOG_I("client %s connected", s_peer_ip);
+                    }
                     /* One bounded diagnostic socket; existing service sockets are untouched. */
                     serve_client(client, &counters);
                     lwip_close(client);
+                    {
+                        uint32_t sess_req = counters.accepted_requests - req_before;
+                        uint32_t sess_exc = counters.exception_responses - exc_before;
+                        if (log_session || sess_exc > 0U) {
+                            LOG_I("client %s closed (req=%lu exc=%lu)",
+                                  s_peer_ip, (unsigned long)sess_req, (unsigned long)sess_exc);
+                        }
+                    }
                 }
+                listen_ok = RT_FALSE;
             }
             lwip_close(listener);
+        }
+        if (!fail_logged) {
+            fail_logged = RT_TRUE;
+            listen_ok = RT_FALSE;
+            LOG_E("listen %s:%d failed", RT_LWIP_IPADDR, MODBUS_PORT);
         }
         rt_thread_mdelay(1000);
     }
@@ -249,6 +368,7 @@ static int modbus_uptime_start(void)
     worker = rt_thread_create("mbuptime", modbus_run, RT_NULL, 3072,
                               FLASH_MODBUS_THREAD_PRIORITY, 10);
     if (worker == RT_NULL) {
+        LOG_E("create mbuptime thread failed");
         rt_timer_detach(&uptime_timer);
         return -RT_ENOMEM;
     }

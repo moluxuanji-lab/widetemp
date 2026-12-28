@@ -90,7 +90,7 @@ typedef struct {
    uint8_t pendingL2           : 1;     /* L2 条件满足，等待确认 */
    
    uint8_t nextTxPort          : 1;     /* 下次发送端口 (0=Port1, 1=Port2) */
-   uint8_t reserved            : 1;     /* 保留 */
+   uint8_t smokeHigh           : 1;     /* 烟雾是否已超过预警阈值 */
 } Detector_Data;
 
 /**
@@ -112,7 +112,8 @@ typedef struct {
    
    /* 配置 */
    uint8_t isSettingValid   : 1;       /* 配置是否有效 */
-   uint8_t  reservedBits    : 5;
+   uint8_t allMaskedLogged  : 1;       /* 是否已记录全部屏蔽告警 */
+   uint8_t  reservedBits    : 4;
    struct setting currentSetting;      /* 当前配置 */
 } Detector;
 
@@ -212,6 +213,7 @@ static QState Detector_initial(Detector * const me, QEvt const * const e){
    me->isAwaitingAck  = RT_FALSE;
    me->hasRetried     = RT_FALSE;
    me->isSettingValid = RT_FALSE;
+   me->allMaskedLogged = 0U;
    
    /* 探测器数据初始化 */
    for(uint8_t i = 0U; i < DETECTOR_DEF_NUM; ++i){
@@ -232,6 +234,7 @@ static QState Detector_initial(Detector * const me, QEvt const * const e){
        d->pendingL1        = 0U;
        d->pendingL2        = 0U;
        d->nextTxPort       = 0U;
+       d->smokeHigh        = 0U;
        d->isBusBroken      = 1U;
    }
    
@@ -268,7 +271,7 @@ static QState Detector_active(Detector * const me, QEvt const * const e){
                    Detector_processMask(me, i);
                }
                rt_base_t level = rt_hw_interrupt_disable();
-               installed_count = (uint8_t)installed_detectors(me->currentSetting.reserved9);
+               installed_count = (uint8_t)installed_detectors(me->currentSetting.detector_count);
                rt_hw_interrupt_enable(level);
            }
            
@@ -282,7 +285,8 @@ static QState Detector_active(Detector * const me, QEvt const * const e){
        }
        
        case SYS_RESET_SIG:
-           Detector_processReset(me, 0); // 0:复位所有探测器
+           LOG_W("MSH det reset id=all");
+       Detector_processReset(me, 0); // 0:复位所有探测器
            return Q_HANDLED();
        
        case DETECTOR_REQ_SIG:
@@ -311,7 +315,10 @@ static QState Detector_active(Detector * const me, QEvt const * const e){
                d->pendingL1  = alarm.pending_l1;
                d->pendingL2  = alarm.pending_l2;
                if (confirmed) {
-                   LOG_W("[%d]L1 FIRE(temp:%d)!", (int)(idx + 1), d->temperature);
+                   LOG_W("[%d]L1 FIRE(t=%d s=%u co=%u f=0x%02X)!",
+                         (int)(idx + 1), (int)d->temperature,
+                         (unsigned)d->smoke, (unsigned)d->co,
+                         (unsigned)d->sensorFault);
                    Detector_publishStatusIfChanged(me, idx);
                }
                return Q_HANDLED();
@@ -329,7 +336,10 @@ static QState Detector_active(Detector * const me, QEvt const * const e){
                d->pendingL1  = alarm.pending_l1;
                d->pendingL2  = alarm.pending_l2;
                if (confirmed) {
-                   LOG_W("[%d]L2 FIRE(temp:%d)!", (int)(idx + 1), d->temperature);
+                   LOG_W("[%d]L2 FIRE(t=%d s=%u co=%u f=0x%02X)!",
+                         (int)(idx + 1), (int)d->temperature,
+                         (unsigned)d->smoke, (unsigned)d->co,
+                         (unsigned)d->sensorFault);
                    Detector_publishStatusIfChanged(me, idx);
                }
                return Q_HANDLED();
@@ -388,8 +398,15 @@ static void Detector_processPollTx(Detector * const me){
    
    /* 全部屏蔽 */
    if(me->detectors[idx].isMasked){
-       LOG_D("all masked");
+       if(!me->allMaskedLogged){
+           me->allMaskedLogged = 1U;
+           LOG_W("all detectors masked");
+       }
        return;
+   }
+   if(me->allMaskedLogged){
+       me->allMaskedLogged = 0U;
+       LOG_I("detector poll resumed");
    }
    
    me->pollIndex = idx;
@@ -578,6 +595,7 @@ static void Detector_resetOne(Detector * const me, uint8_t idx){
    d->smoke        = 0U;
    d->co           = 0U;
    d->sensorFault  = 0U;
+   d->smokeHigh    = 0U;
 
    {
        rt_base_t level = rt_hw_interrupt_disable();
@@ -634,12 +652,13 @@ static uint8_t Detector_shouldBeMasked(Detector * const me, uint8_t idx){
        return d->isMasked;
    }
    
-   const int newMasked = detector_excluded(me->currentSetting.reserved9,
+   const int newMasked = detector_excluded(me->currentSetting.detector_count,
                                            me->currentSetting.detector_mask, idx);
    
    if(newMasked){
        /* 火警确认时保持原状态，否则允许屏蔽 */
        if(d->alarmLevel >= ALARM_L1){
+           LOG_W("[%d]mask ignored: alm=%u active", (int)(idx + 1), (unsigned)d->alarmLevel);
            return d->isMasked;
        }
        return RT_TRUE;
@@ -665,6 +684,7 @@ static void Detector_processMask(Detector * const me, uint8_t idx){
            QTimeEvt_disarm(&d->tmrL2);
            d->pendingL1 = 0U;
            d->pendingL2 = 0U;
+           d->smokeHigh = 0U;
        } else {
            LOG_I("[%d] unmasked", (int)(idx + 1));
        }
@@ -738,12 +758,19 @@ static void Detector_publishStatusIfChanged(Detector * const me, uint8_t idx){
                LOG_I("[%d]online port=0x%X", (int)(idx + 1), (unsigned)portOkMask);
            }
        } else {
-           LOG_W("[%d]offline", (int)(idx + 1));
+           if(d->pendingL1 || d->pendingL2 || d->alarmLevel > ALARM_NORM){
+               LOG_W("[%d]offline(clr pend=%u/%u keep alm=%u)",
+                     (int)(idx + 1), (unsigned)d->pendingL1,
+                     (unsigned)d->pendingL2, (unsigned)d->alarmLevel);
+           } else {
+               LOG_W("[%d]offline", (int)(idx + 1));
+           }
            /* 离线时停止定时器并清除 pending，但保留已确认的报警等级 */
            QTimeEvt_disarm(&d->tmrL1);
            QTimeEvt_disarm(&d->tmrL2);
            d->pendingL1 = 0U;
            d->pendingL2 = 0U;
+           d->smokeHigh = 0U;
        }
        d->isOnline = online;
        d->isBusBroken = busBroken;
@@ -798,6 +825,15 @@ static void Detector_evaluateFireCondition(Detector * const me, uint8_t idx){
     d->pendingL2  = alarm.pending_l2;
 
     if (!enabled) return;
+
+    uint16_t smokePre = Detector_getSmokePre(me);
+    if(!d->smokeHigh && d->smoke >= smokePre){
+        d->smokeHigh = 1U;
+        LOG_W("[%d]smoke high(%u>=%u)", (int)(idx + 1), (unsigned)d->smoke, (unsigned)smokePre);
+    } else if(d->smokeHigh && d->smoke < smokePre){
+        d->smokeHigh = 0U;
+        LOG_I("[%d]smoke norm(%u<%u)", (int)(idx + 1), (unsigned)d->smoke, (unsigned)smokePre);
+    }
 
     /* ========== L2 评估 ========== */
     if (res.arm_l2) {
@@ -925,6 +961,7 @@ static void Detector_cmdSet(int argc, char **argv){
            rt_kprintf("Err:'all' only supports 0 (reset)\n");
            return;
        }
+       LOG_W("MSH det reset id=all");
        Detector_processReset(me, 0);
        rt_kprintf("All detectors reset\n");
        return;
@@ -947,6 +984,7 @@ static void Detector_cmdSet(int argc, char **argv){
    
    if (level == 0) {
        /* Reset */
+       LOG_W("MSH det reset id=%u", (unsigned)id);
        Detector_processReset(me, id);
        rt_kprintf("[%d] reset\n", id);
        return;

@@ -45,7 +45,7 @@ def replay(exe, root, count, full):
     steps, commit, erases, size = map(int, run(reference, "write").split())
     if not 1 < commit <= steps:
         raise RuntimeError(f"missing commit boundary for {count}")
-    if count in (186, 197, 262) and not erases:
+    if count in (164, 186, 273) and not erases:
         raise RuntimeError(f"seed {count} no longer exercises garbage collection")
     run(reference, "check", 1)
     print(f"seed={count} slot={count % 2} operations={steps} commit={commit} "
@@ -71,5 +71,5 @@ if __name__ == "__main__":
         if not args.full:
             replay_running_cut(args.exe.resolve(), Path(tmp))
         # Zero saves, both replacement slots, then both slots with GC.
-        for n in ((186,) if args.full else (0, 2, 3, 197, 262)):
+        for n in ((186,) if args.full else (0, 2, 3, 164, 273)):
             replay(args.exe.resolve(), Path(tmp), n, args.full)

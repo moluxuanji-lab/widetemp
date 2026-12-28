@@ -28,7 +28,7 @@ typedef char FireFaultMaskMatch[
 Q_DEFINE_THIS_FILE
 
 #define DBG_TAG     "fire"
-#define DBG_LVL     DBG_LOG
+#define DBG_LVL     DBG_INFO
 #include <rtdbg.h>
 
 /*===========================================================================*/
@@ -294,7 +294,10 @@ static QState Fire_top(Fire * const me, QEvt const * const e) {
             return Q_HANDLED();
        
         case SYS_RESET_SIG:
-            LOG_I("Warm reset");
+            LOG_I("Warm reset (alm=%d ch0=%d/%02X/%d ch1=%d/%02X/%d)",
+                  (int)me->alarmLevel,
+                  (int)me->ch[0].state, (unsigned)me->ch[0].fault, (int)me->ch[0].valveCmd,
+                  (int)me->ch[1].state, (unsigned)me->ch[1].fault, (int)me->ch[1].valveCmd);
             fire_closeAllCylinders(me);
             fire_stopAllTimers(me);
             fire_hardResetChannels(me);
@@ -320,7 +323,8 @@ static QState Fire_top(Fire * const me, QEvt const * const e) {
 static QState Fire_idle(Fire * const me, QEvt const * const e) {
     switch (e->sig) {
         case Q_ENTRY_SIG:
-            LOG_D("Enter idle");
+            LOG_I("Enter idle (alm=%d ch=%d/%d)",
+                  (int)me->alarmLevel, (int)me->ch[0].state, (int)me->ch[1].state);
             fire_softResetChannels(me);
             Fire_PublishStatus(me);
             return Q_HANDLED();
@@ -337,6 +341,7 @@ static QState Fire_idle(Fire * const me, QEvt const * const e) {
                 }
             }
             if (me->alarmLevel >= ALARM_L1 && fire_countAvailableCyl(me) > 0) {
+                LOG_W("Idle: alm=%d active & cyl avail, start extinguish", (int)me->alarmLevel);
                 return fire_enterAlarmFromIdle(me, me->alarmLevel);
             }
             return Q_HANDLED();
@@ -386,7 +391,7 @@ static QState Fire_extinguish(Fire * const me, QEvt const * const e) {
 static QState Fire_l1(Fire * const me, QEvt const * const e) {
     switch (e->sig) {
         case Q_ENTRY_SIG:
-            LOG_D("Enter L1");
+            LOG_I("Enter L1");
             me->alarmLevel = ALARM_L1;
             Fire_PublishLevel1();
             return Q_HANDLED();
@@ -594,12 +599,10 @@ static QState Fire_l2(Fire * const me, QEvt const * const e) {
 static QState Fire_l2_act(Fire * const me, QEvt const * const e) {
     switch (e->sig) {
         case Q_ENTRY_SIG: {
-            LOG_I("Enter L2_act");
-            
             uint8_t activeCount = fire_countActiveCyl(me);
             uint8_t availCount = fire_countAvailableCyl(me);
             
-            LOG_D("L2_act: active=%d, avail=%d", activeCount, availCount);
+            LOG_I("Enter L2_act (act=%u avail=%u)", (unsigned)activeCount, (unsigned)availCount);
             
             if (activeCount > 0) {
                 /* 从 L1 升级或重入，已有气瓶在喷放 */
@@ -848,7 +851,10 @@ static uint8_t fire_countActiveCyl(Fire * const me) {
 static void fire_openCylinder(Fire * const me, uint8_t idx) {
     FireChannel *ch = &me->ch[idx];
    
-    if (!fire_isCylAvailable(ch)) return;
+    if (!fire_isCylAvailable(ch)) {
+        LOG_W("Open cyl %d rejected (state=%d)", (int)idx, (int)ch->state);
+        return;
+    }
    
     ch->hadFaultBeforeAction = (ch->state == CYL_STATE_ACTION_FAULT);
    
@@ -1215,6 +1221,7 @@ static void fire_show_status(void) {
 static void fire_set_cyl_state(uint8_t ch, CylState state) {
     if (ch < FIRE_CH_NUM) {
         Fire_inst.ch[ch].state = state;
+        LOG_W("MSH set CH%d state=%s", (int)ch, fire_cylStateStr(state));
         rt_kprintf("SET: CH%d state=%s\n", ch, fire_cylStateStr(state));
     }
 }
@@ -1223,6 +1230,7 @@ static void fire_set_feedback(uint8_t ch, uint8_t valveFb, uint8_t cylLowPrs) {
     if (ch < FIRE_CH_NUM) {
         Fire_inst.ch[ch].valveFb = valveFb;
         Fire_inst.ch[ch].cylLowPrs = cylLowPrs;
+        LOG_W("MSH set CH%d fb=%u prs=%u", (int)ch, (unsigned)valveFb, (unsigned)cylLowPrs);
     }
 }
 

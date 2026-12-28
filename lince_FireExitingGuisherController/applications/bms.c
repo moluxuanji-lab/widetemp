@@ -336,7 +336,10 @@ static QState BMS_active(BMS * const me, QEvt const * const e) {
             if (evt->id >= 1U && evt->id <= DETECTOR_DEF_NUM) {
                 uint8_t idx = evt->id - 1U;
                 /* 按消防与轨交规范，单探测器火警标志锁存至人工手动复位（SYS_RESET_SIG） */
-                if(evt->alarmLevel != 0U) me->detCache[idx].isFire = 1U;
+                if(evt->alarmLevel != 0U && !me->detCache[idx].isFire) {
+                    me->detCache[idx].isFire = 1U;
+                    LOG_I("tx det[%u] fire latched", (unsigned)evt->id);
+                }
                 me->detCache[idx].hasFltTemp    = (evt->fault & 0x08U) ? 1U : 0U;
                 me->detCache[idx].hasFltCo      = (evt->fault & 0x04U) ? 1U : 0U;
                 me->detCache[idx].hasFltSmoke   = (evt->fault & 0x02U) ? 1U : 0U;
@@ -362,20 +365,27 @@ static QState BMS_active(BMS * const me, QEvt const * const e) {
         
         case FB_STATE_SIG: {
             FeedbackEvt const *evt = Q_EVT_CAST(FeedbackEvt);
-            if(evt->cylLowPrs[FIRE_CH1] || evt->cylLowPrs[FIRE_CH2]) me->txExtLeak = 1U;
-            else me->txExtLeak = 0U;
+            uint8_t newLeak = (evt->cylLowPrs[FIRE_CH1] || evt->cylLowPrs[FIRE_CH2]) ? 1U : 0U;
+            if (newLeak != me->txExtLeak) {
+                LOG_W("tx extLeak %u->%u", (unsigned)me->txExtLeak, (unsigned)newLeak);
+                me->txExtLeak = newLeak;
+            }
             return Q_HANDLED();
         }
         
         /* 按国内及欧洲轨交防火规范，火警等级锁存至人工手动复位（SYS_RESET_SIG），不随现场信号回落自动清除 */
         case FIRE_LEVEL1_SIG:
             if (me->txFireLevel < ALARM_L1) {
+                LOG_W("tx fireLevel %u->%u", (unsigned)me->txFireLevel, (unsigned)ALARM_L1);
                 me->txFireLevel = ALARM_L1;
             }
             return Q_HANDLED();
         
         case FIRE_LEVEL2_SIG:
-            me->txFireLevel = ALARM_L2;
+            if (me->txFireLevel != ALARM_L2) {
+                LOG_W("tx fireLevel %u->%u", (unsigned)me->txFireLevel, (unsigned)ALARM_L2);
+                me->txFireLevel = ALARM_L2;
+            }
             return Q_HANDLED();
         
         case SYS_VALVE_ON_SIG:
@@ -476,10 +486,21 @@ static inline void BMS_parseTemp(BMS * const me, const uint8_t * const data) {
     const uint8_t temp_raw    = data[3];
     
     if (temp_raw > 240U) {
+        static rt_uint32_t bad_temp_cnt = 0U;
+        if ((bad_temp_cnt & 63U) == 0U) {
+            LOG_W("BMS temp raw invalid: %u", (unsigned)temp_raw);
+        }
+        bad_temp_cnt++;
         return;
     }
     
     const int16_t temperature = (int16_t)temp_raw - 40;
+    static uint8_t info_logged = 0U;
+    if (!info_logged || me->vendor_id != vendor_id || me->software != software) {
+        info_logged = 1U;
+        LOG_I("BMS info: vendor=%u sw=%u t=%d",
+              (unsigned)vendor_id, (unsigned)software, (int)temperature);
+    }
     
     me->vendor_id   = vendor_id;
     me->software    = software;
@@ -657,6 +678,7 @@ static uint8_t BMS_shouldBeMasked(BMS const * const me) {
     if (me->currentSetting.bms_mask & BMS_MASK_BIT) {
         /* 火警触发时保持原状态，否则允许屏蔽 */
         if (me->alarmLevel >= ALARM_L1) {
+            LOG_W("mask ignored: alm=%u active", (unsigned)me->alarmLevel);
             return me->isMasked;
         }
         return RT_TRUE;
@@ -720,7 +742,13 @@ static void BMS_publishStatusIfChanged(BMS * const me) {
         if(online){
             LOG_I("online");
         } else {
-            LOG_W("offline");
+            if (me->pendingL1 || me->pendingL2 || me->alarmLevel > ALARM_NORM) {
+                LOG_W("offline(clr pend=%u/%u keep alm=%u)",
+                      (unsigned)me->pendingL1, (unsigned)me->pendingL2,
+                      (unsigned)me->alarmLevel);
+            } else {
+                LOG_W("offline");
+            }
             /* 离线时停止定时器并清除 pending */
             QTimeEvt_disarm(&me->tmrL1);
             QTimeEvt_disarm(&me->tmrL2);
@@ -858,6 +886,7 @@ static void bms(int argc, char **argv) {
        }
        int level = atoi(argv[2]);
        if(level == 0){
+           LOG_W("MSH bms reset");
            BMS_processReset(me);
            rt_kprintf("BMS reset\n");
        } else if(level == 1 || level == 2){
@@ -879,6 +908,7 @@ static void bms(int argc, char **argv) {
            QTimeEvt_disarm(&me->tmrL1);
            QTimeEvt_disarm(&me->tmrL2);
            me->lastPublishedStatus = 0xFFFFFFFFU;
+           LOG_W("L%d FIRE (manual)!", level);
            BMS_publishStatusIfChanged(me);
            rt_kprintf("BMS -> L%d\n", level);
        } else {

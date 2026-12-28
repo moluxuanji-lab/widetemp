@@ -69,7 +69,7 @@ static void replyConfigRead(QTcpSocket *peer)
 {
     QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
     const auto request = peer->readAll();
-    QCOMPARE(request.mid(4), QByteArray::fromHex("0006010301100009"));
+    QCOMPARE(request.mid(4), QByteArray::fromHex("000601030110000F"));
     uint8_t response[CONFIG_STORE_REPLY_CAPACITY]{};
     auto read = [](ConfigStore *out) { *out = config_store_default; return CONFIG_STORE_OK; };
     const auto count = config_store_reply(reinterpret_cast<const uint8_t *>(request.constData()),
@@ -282,7 +282,7 @@ private slots:
         QVERIFY(!start->isEnabled());
         peer->write(sent.left(4) + QByteArray::fromHex("0006") + sent.mid(6, 6));
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
-        QCOMPARE(peer->readAll().mid(4), QByteArray::fromHex("0006010301100009"));
+        QCOMPARE(peer->readAll().mid(4), QByteArray::fromHex("000601030110000F"));
         live.findChild<QPushButton *>("modbusUptimeDisconnect")->click();
         QVERIFY(!read->isEnabled() && !write->isEnabled());
         QVERIFY(snapshot->text().contains(QStringLiteral("写入结果未知")));

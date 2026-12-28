@@ -12,10 +12,10 @@
 #define QF_MONITOR_MAX_POOLS        QF_MAX_EPOOL
 
 typedef struct {
-    uint16_t block_size;        /* ¿é´óĞ¡ */
-    uint16_t total_blocks;      /* ×Ü¿éÊı */
-    uint16_t free_blocks;       /* µ±Ç°¿ÕÏĞÊı */
-    uint16_t min_free;          /* ÀúÊ·×îĞ¡¿ÕÏĞÊı£¨Ë®Î»Ïß£©*/
+    uint16_t block_size;        /* å—å¤§å° */
+    uint16_t total_blocks;      /* æ€»å—æ•° */
+    uint16_t free_blocks;       /* å½“å‰ç©ºé—²æ•° */
+    uint16_t min_free;          /* å†å²æœ€å°ç©ºé—²æ•°ï¼ˆæ°´ä½çº¿ï¼‰*/
 } QfPoolStats;
 
 typedef struct {
@@ -31,5 +31,6 @@ void qf_monitor_print_stats(void);
 void qf_monitor_reset_watermark(void);
 uint8_t qf_monitor_is_healthy(void);
 int qf_monitor_get_usage(uint8_t pool_id);
+void qf_monitor_check_and_log(rt_bool_t log_summary, rt_uint64_t uptime_min);
 
 #endif /* __QF_MONITOR_H */

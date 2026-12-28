@@ -15,6 +15,7 @@
 #endif
 #include <board.h>
 #include "qpc.h"
+#include "app.h"
 #include "led.h"
 #include "input.h"
 #include "logxfer.h"
@@ -60,7 +61,7 @@ static QState logxfer_active(LogXfer *me, QEvt const * const e);
 /* ======================== LED 控制辅助函数 ======================== */
 static void Status_led_ctr(uint8_t chx, uint16_t onT, uint16_t offT) {
     if (AO_Led == RT_NULL || AO_Led->prio == 0) {
-        LOG_E("Error: AO_Led not ready\n");
+        LOG_E("Error: AO_Led not ready");
         return;
     }
     LedCtrlEvt *evt = Q_NEW(LedCtrlEvt, LED_CTRL_SIG);
@@ -113,7 +114,10 @@ static int file_copy_worker(LogXfer *me, const char *src, const char *dst, ml_bo
     int rc = RT_EOK;
 
     sfd = open(src, O_RDONLY);
-    if (sfd < 0) return -RT_ERROR;
+    if (sfd < 0) {
+        LOG_W("copy fail %s (open src err=%d)", src, rt_get_errno());
+        return -RT_ERROR;
+    }
 
     if (!check_is_mounted(UDISK_MOUNTPOINT)) {
         close(sfd);
@@ -122,12 +126,14 @@ static int file_copy_worker(LogXfer *me, const char *src, const char *dst, ml_bo
     }
     dfd = open(dst, O_CREAT | O_WRONLY | O_TRUNC, 0666);
     if (dfd < 0) {
+        LOG_W("copy fail %s (open dst err=%d)", src, rt_get_errno());
         close(sfd);
         return -RT_ERROR;
     }
     
     if (add_header) {
         if (write_csv_header(dfd) != RT_EOK) {
+            LOG_W("copy fail %s (hdr err=%d)", src, rt_get_errno());
             close(sfd);
             close(dfd);
             unlink(dst);
@@ -144,6 +150,7 @@ static int file_copy_worker(LogXfer *me, const char *src, const char *dst, ml_bo
         ssize_t r = read(sfd, buf, sizeof(buf));
         if (r > 0) {
             if (write_all(dfd, buf, (rt_size_t)r) != RT_EOK) {
+                LOG_W("copy fail %s (wr err=%d)", src, rt_get_errno());
                 rc = -RT_ERROR;
                 break;
             }
@@ -151,6 +158,7 @@ static int file_copy_worker(LogXfer *me, const char *src, const char *dst, ml_bo
             continue;
         }
         if (r == 0) break;
+        LOG_W("copy fail %s (rd err=%d)", src, rt_get_errno());
         rc = -RT_ERROR;
         break;
     }
@@ -190,6 +198,7 @@ static void copy_one_set(LogXfer *me, const char *prefix, rt_uint8_t count, ml_b
 }
 
 static void copy_logs_worker(LogXfer *me) {
+    App_ulogFlush(1500);
     copy_one_set(me, "sys", 24, RT_FALSE);
     copy_one_set(me, "data", 96, RT_TRUE);
 }
@@ -282,16 +291,16 @@ static QState logxfer_active(LogXfer *me, QEvt const * const e) {
                 return Q_HANDLED();
             }
             if (!me->connected || !check_is_mounted(UDISK_MOUNTPOINT)) {
-                LOG_D("USB not connected");
+                LOG_W("copy ignored: USB not mounted");
                 return Q_HANDLED();
             }
             if (me->copying) {
-                LOG_D("copy busy");
+                LOG_W("copy ignored: busy");
                 return Q_HANDLED();
             }
 
             Status_led_ctr(LOAD_LED, 100, 100);
-            LOG_D("copy start");
+            LOG_I("copy start");
             if (!start_copy_worker(me)) {
                 Status_led_ctr(LOAD_LED, 0, 1000);
             }

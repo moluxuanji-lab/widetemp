@@ -8,7 +8,6 @@
 
 #include <rtdevice.h>
 #include <board.h>
-#include <ulog.h>
 #include "qpc.h"
 #include "logstore.h"
 #include "config.h"
@@ -106,7 +105,7 @@ static QState logStore_active(LogStore *me, QEvt const * const e) {
                 me->detector_temp[evt->id - 1] = evt->temperature;
                 me->detector_smoke[evt->id - 1] = evt->smoke;
             } else {
-                LOG_D("det id bad %u",(unsigned int)evt->id);
+                LOG_W("det id bad %u",(unsigned int)evt->id);
             }
             return Q_HANDLED();
         }
@@ -205,9 +204,11 @@ static void system_time_maintain(uint32_t bms_ts) {
         struct timeval tv;
         tv.tv_sec = (time_t)RTC_DEF_UNIX_TS;
         tv.tv_usec = 0;
-        settimeofday(&tv, RT_NULL);
-
-        LOG_I("rtc init");
+        if (settimeofday(&tv, RT_NULL) != 0) {
+            LOG_W("rtc set fail");
+        } else {
+            LOG_I("rtc init");
+        }
         return;
     }
 
@@ -216,7 +217,15 @@ static void system_time_maintain(uint32_t bms_ts) {
     }
 
     if (bms_ts < RTC_DEF_UNIX_TS) {
-        LOG_D("bms ts bad %u",(unsigned int)bms_ts);
+        static rt_tick_t last_bad_ts_tick = 0U;
+        static uint8_t bad_ts_logged = 0U;
+        rt_tick_t tick_now = rt_tick_get();
+        if (!bad_ts_logged || (tick_now - last_bad_ts_tick) >= rt_tick_from_millisecond(3600000U)) {
+            bad_ts_logged = 1U;
+            last_bad_ts_tick = tick_now;
+            LOG_W("bms ts rejected: %lu < %lu",
+                  (unsigned long)bms_ts, (unsigned long)RTC_DEF_UNIX_TS);
+        }
         return;
     }
 
@@ -225,9 +234,11 @@ static void system_time_maintain(uint32_t bms_ts) {
         struct timeval tv;
         tv.tv_sec  = (time_t)bms_ts;
         tv.tv_usec = 0;
-        settimeofday(&tv, RT_NULL);
-
-        LOG_I("rtc %ld->%lu",(long)now,(unsigned long)bms_ts);
+        if (settimeofday(&tv, RT_NULL) != 0) {
+            LOG_W("rtc set fail");
+        } else {
+            LOG_I("rtc %ld->%lu",(long)now,(unsigned long)bms_ts);
+        }
     }
 }
 

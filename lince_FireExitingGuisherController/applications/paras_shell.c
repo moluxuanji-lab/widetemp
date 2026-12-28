@@ -84,15 +84,16 @@ static bool parse_setting_word(const char *text, uint16_t *out)
 
 static bool edit_setting(ConfigStore *cfg, const char *key, const char *text)
 {
+    if (!rt_strcmp(key, "project"))
+        return config_store_set_project_name(cfg, text);
     uint16_t value;
     if (!parse_setting_word(text, &value))
         return false;
     if (!rt_strcmp(key, "smoke"))        cfg->smoke = value;
     else if (!rt_strcmp(key, "warn"))    cfg->warn = value;
     else if (!rt_strcmp(key, "alarm"))   cfg->alarm = value;
-    else if (!rt_strcmp(key, "count") && value >= 1 && value <= DETECTOR_DEF_NUM)
-        cfg->reserved7 = DETECTOR_COUNT_TAG + value;
-    else if (!rt_strcmp(key, "dmask"))   cfg->mask_lo = value;
+    else if (!rt_strcmp(key, "count"))   cfg->detector_count = value;
+    else if (!rt_strcmp(key, "dmask"))   cfg->detector_mask = value;
     else if (!rt_strcmp(key, "bmask"))   cfg->bms_mask = value;
     else if (!rt_strcmp(key, "bright"))  cfg->brightness = value;
     else return false;
@@ -130,7 +131,7 @@ static void paras(int argc, char **argv)
     } else if (!rt_strcmp(cmd, "help") || !rt_strcmp(cmd, "?") ||
                !rt_strcmp(cmd, "set") || reset) {
         rt_kprintf("paras                 - status\n");
-        rt_kprintf("paras set <key> <val> - smoke warn alarm count dmask bmask bright\n");
+        rt_kprintf("paras set <key> <val> - smoke warn alarm count dmask bmask bright project\n");
         rt_kprintf("paras reset           - factory defaults, reset record and running history\n");
     } else {
         rt_kprintf("Unknown: %s (paras help)\n", cmd);

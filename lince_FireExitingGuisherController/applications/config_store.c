@@ -2,7 +2,16 @@
 #include "config_store.h"
 #include <string.h>
 
-const ConfigStore config_store_default = {'A', 300, 80, 120, 0, 0, 0, 1, 7};
+typedef char config_store_size_guard[
+    (sizeof(ConfigStore) == CONFIG_STORE_PAYLOAD_BYTES &&
+     CONFIG_STORE_FIELDS * 2 == CONFIG_STORE_PAYLOAD_BYTES &&
+     CONFIG_STORE_FC16_WRITE_SIZE == 13 + CONFIG_STORE_PAYLOAD_BYTES &&
+     CONFIG_STORE_RECORD_SIZE == 2 + 4 + CONFIG_STORE_PAYLOAD_BYTES + 4 &&
+     CONFIG_STORE_REPLY_CAPACITY == 9 + CONFIG_STORE_PAYLOAD_BYTES) ? 1 : -1];
+
+const ConfigStore config_store_default = {
+    300, 80, 120, DETECTOR_CAPACITY, 0, 0, 7, "WideTemp"
+};
 
 static uint16_t get16(const uint8_t *p)
 {
@@ -26,36 +35,78 @@ static void put32(uint8_t *p, uint32_t value)
     put16(p + 2, (uint16_t)value);
 }
 
-static ConfigStore decode_words(const uint8_t *data)
+bool config_store_project_name_valid(const char name[CONFIG_STORE_PROJECT_NAME_SIZE])
 {
-    return (ConfigStore){
-        get16(data), get16(data + 2), get16(data + 4), get16(data + 6),
-        get16(data + 8), get16(data + 10), get16(data + 12),
-        get16(data + 14), get16(data + 16)
-    };
+    if (name == NULL || name[0] == '\0')
+        return false;
+    bool ended = false;
+    for (size_t i = 0; i < CONFIG_STORE_PROJECT_NAME_SIZE; ++i) {
+        const unsigned char ch = (unsigned char)name[i];
+        if (!ended) {
+            if (ch == '\0')
+                ended = true;
+            else if (ch < 0x21U || ch > 0x7EU)
+                return false;
+        } else if (ch != '\0') {
+            return false;
+        }
+    }
+    return ended;
 }
 
-static void encode_words(uint8_t data[18], const ConfigStore *c)
+bool config_store_set_project_name(ConfigStore *config, const char *text)
 {
-    put16(data, c->reserved0);
-    put16(data + 2, c->smoke);
-    put16(data + 4, c->warn);
-    put16(data + 6, c->alarm);
-    put16(data + 8, c->mask_hi);
-    put16(data + 10, c->mask_lo);
-    put16(data + 12, c->bms_mask);
-    put16(data + 14, c->reserved7);
-    put16(data + 16, c->brightness);
+    if (config == NULL || text == NULL)
+        return false;
+    const size_t len = strlen(text);
+    if (len == 0 || len > CONFIG_STORE_PROJECT_NAME_MAX)
+        return false;
+    for (size_t i = 0; i < len; ++i) {
+        const unsigned char ch = (unsigned char)text[i];
+        if (ch < 0x21U || ch > 0x7EU)
+            return false;
+    }
+    memset(config->project_name, 0, sizeof(config->project_name));
+    memcpy(config->project_name, text, len);
+    return true;
+}
+
+static ConfigStore decode_words(const uint8_t *data)
+{
+    ConfigStore cfg;
+    cfg.smoke          = get16(data);
+    cfg.warn           = get16(data + 2);
+    cfg.alarm          = get16(data + 4);
+    cfg.detector_count = get16(data + 6);
+    cfg.detector_mask  = get16(data + 8);
+    cfg.bms_mask       = get16(data + 10);
+    cfg.brightness     = get16(data + 12);
+    memcpy(cfg.project_name, data + 14, CONFIG_STORE_PROJECT_NAME_SIZE);
+    return cfg;
+}
+
+static void encode_words(uint8_t data[CONFIG_STORE_PAYLOAD_BYTES], const ConfigStore *c)
+{
+    put16(data,      c->smoke);
+    put16(data + 2,  c->warn);
+    put16(data + 4,  c->alarm);
+    put16(data + 6,  c->detector_count);
+    put16(data + 8,  c->detector_mask);
+    put16(data + 10, c->bms_mask);
+    put16(data + 12, c->brightness);
+    memcpy(data + 14, c->project_name, CONFIG_STORE_PROJECT_NAME_SIZE);
 }
 
 bool config_store_valid(const ConfigStore *c)
 {
-    return c != NULL && (c->reserved0 == 'A' || c->reserved0 == 'B') &&
+    return c != NULL &&
         c->smoke >= 1 && c->smoke <= 520 &&
         c->warn >= 1 && c->warn <= 200 && c->alarm > c->warn && c->alarm <= 200 &&
-        c->mask_hi == 0 && c->mask_lo <= UINT8_MAX && c->bms_mask <= 1 &&
-        ((c->reserved7 >= 1 && c->reserved7 <= 3) || detector_count_tagged(c->reserved7)) &&
-        c->brightness <= 100;
+        detector_count_valid(c->detector_count) &&
+        c->detector_mask <= UINT8_MAX &&
+        c->bms_mask <= 1 &&
+        c->brightness <= 100 &&
+        config_store_project_name_valid(c->project_name);
 }
 
 bool config_store_decode_fc16(const uint8_t *frame, size_t length, ConfigStore *config)
@@ -64,7 +115,8 @@ bool config_store_decode_fc16(const uint8_t *frame, size_t length, ConfigStore *
         get16(frame + 2) != 0 || get16(frame + 4) != length - 6 ||
         frame[6] != 1 || frame[7] != 0x10 ||
         get16(frame + 8) != CONFIG_STORE_FC16_FIRST ||
-        get16(frame + 10) != CONFIG_STORE_FIELDS || frame[12] != 18)
+        get16(frame + 10) != CONFIG_STORE_FIELDS ||
+        frame[12] != CONFIG_STORE_PAYLOAD_BYTES)
         return false;
 
     const ConfigStore candidate = decode_words(frame + 13);
@@ -74,8 +126,8 @@ bool config_store_decode_fc16(const uint8_t *frame, size_t length, ConfigStore *
     return true;
 }
 
-/* Fixed-endian encoding: schema, generation, nine values, CRC32. Compiler ABI/padding
- * is not on disk. Tests exercise a logical two-slot backend, not physical Flash. */
+/* Fixed-endian encoding: schema, generation, 15 words (30 bytes), CRC32.
+ * Compiler ABI/padding is not on disk. */
 static uint32_t checksum(const uint8_t *data, size_t n)
 {
     uint32_t crc = UINT32_MAX;
@@ -87,8 +139,8 @@ static uint32_t checksum(const uint8_t *data, size_t n)
     return ~crc;
 }
 
-#define SCHEMA 1
-#define PAYLOAD_END 24
+#define SCHEMA 2
+#define PAYLOAD_END (6 + CONFIG_STORE_PAYLOAD_BYTES)
 static bool valid_record(const uint8_t record[CONFIG_STORE_RECORD_SIZE])
 {
     if (get16(record) != SCHEMA || get32(record + PAYLOAD_END) != checksum(record, PAYLOAD_END))
@@ -169,7 +221,7 @@ bool config_store_record_matches(const uint8_t record[CONFIG_STORE_RECORD_SIZE],
     uint32_t actual;
     if (!expected || !config_store_record_generation(record, &actual) || actual != generation)
         return false;
-    uint8_t words[2 * CONFIG_STORE_FIELDS];
+    uint8_t words[CONFIG_STORE_PAYLOAD_BYTES];
     encode_words(words, expected);
     return memcmp(record + 6, words, sizeof(words)) == 0;
 }
@@ -193,12 +245,12 @@ ConfigStoreResult config_store_save_guarded(const ConfigStoreSlots *slots, const
             return CONFIG_STORE_IO_ERROR;
         if (cache->persisted) {
             encode_words(encoded + 6, &cache->value);
-            if (memcmp(encoded + 6, records[active] + 6, 18) != 0)
+            if (memcmp(encoded + 6, records[active] + 6, CONFIG_STORE_PAYLOAD_BYTES) != 0)
                 return CONFIG_STORE_IO_ERROR;
         }
     }
     encode_words(encoded + 6, next);
-    if (active != 2 && memcmp(encoded + 6, records[active] + 6, 18) == 0)
+    if (active != 2 && memcmp(encoded + 6, records[active] + 6, CONFIG_STORE_PAYLOAD_BYTES) == 0)
         return CONFIG_STORE_OK;
     put16(encoded, SCHEMA);
     put32(encoded + 2, active == 2 ? 0 : get32(records[active] + 2) + 1);
@@ -232,8 +284,8 @@ size_t config_store_reply(const uint8_t *r, size_t n, ConfigStoreRead read,
         if (n != 12 || get16(r + 10) != CONFIG_STORE_FIELDS)
             result = CONFIG_STORE_INVALID;
         else if ((result = read(&cfg)) == CONFIG_STORE_OK) {
-            out[5] = 21;
-            out[8] = 18;
+            out[5] = 3 + CONFIG_STORE_PAYLOAD_BYTES;
+            out[8] = CONFIG_STORE_PAYLOAD_BYTES;
             encode_words(out + 9, &cfg);
             return CONFIG_STORE_REPLY_CAPACITY;
         }
