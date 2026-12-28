@@ -73,6 +73,7 @@ if __name__ == "__main__":
         + section("canbus.c", "static QState Canbus_active(Canbus *me, QEvt const * const e) {",
                   "\n/*====")
         + section("detector.c", "static CanRxDrops detector_drops", "static Detector Detector_inst")
+        + section("detector.c", "static uint8_t Detector_shouldBeMasked(Detector * const me, uint8_t idx){", "\n/*====")
         + section("detector.c", "static void Detector_processRx(Detector * const me, CanRxEvt const * const e){",
                   "\n/*====")
         + section("bms.c", "static CanRxDrops bms_drops", "static BMS BMS_inst")

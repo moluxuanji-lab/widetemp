@@ -27,6 +27,7 @@ struct CanProbePacket {
     bool probeTempFault[8];
     bool probeCoFault[8];
     bool probeSmokeFault[8];
+    bool probeNoSample[8];
     bool bmsOffline;
     quint8 tempRawByProbe[8];
     quint8 coRawByProbe[8];

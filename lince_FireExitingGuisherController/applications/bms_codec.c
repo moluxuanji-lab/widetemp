@@ -59,6 +59,7 @@ void bms_codec_pack_upload(const BmsUploadInput *in, uint8_t out[8])
     const uint8_t flt_temp        = (in->flt_temp && init) ? 1U : 0U;
     const uint8_t det_offline     = (in->det_offline && init) ? 1U : 0U;
     const uint8_t det_fire        = in->det_fire ? 1U : 0U;
+    const uint8_t det_no_sample   = in->det_no_sample ? 1U : 0U;
 
     /* BMS CAN upload frame layout (8 bytes, 0x18FF301D):
      *   byte 0: detector_id
@@ -70,7 +71,8 @@ void bms_codec_pack_upload(const BmsUploadInput *in, uint8_t out[8])
      *   byte 5: swVer   (0..255, actual = val * 0.1)
      *   byte 6: heartbeat (0..255, rolling counter)
      *   byte 7: bit0=bmsOffline, bit1=fltSmoke, bit2=fltCo,
-     *           bit3=fltTemp, bit4=detOffline, bit5=detFire */
+     *           bit3=fltTemp, bit4=detOffline, bit5=detFire,
+     *           bit6=detNoSample (masked slot; bytes 3/4 are placeholders) */
     out[0] = in->detector_id;
     out[1] = (uint8_t)((any_flt_smoke << 1) |
                        (any_flt_co << 2) |
@@ -90,5 +92,6 @@ void bms_codec_pack_upload(const BmsUploadInput *in, uint8_t out[8])
                        (flt_co << 2) |
                        (flt_temp << 3) |
                        (det_offline << 4) |
-                       (det_fire << 5));
+                       (det_fire << 5) |
+                       (det_no_sample << 6));
 }

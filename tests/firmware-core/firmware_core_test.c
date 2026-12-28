@@ -515,7 +515,8 @@ static void test_bms_codec_and_versions(void)
         .flt_co          = 1U,
         .flt_temp        = 1U,
         .det_offline     = 1U,
-        .det_fire        = 1U
+        .det_fire        = 1U,
+        .det_no_sample   = 1U
     };
     uint8_t frame[8];
 
@@ -528,7 +529,7 @@ static void test_bms_codec_and_versions(void)
     CHECK(frame[4] == 12U);
     CHECK(frame[5] == 10U); /* SW_BASELINE_VER -> 1.0 */
     CHECK(frame[6] == 0x5AU);
-    CHECK(frame[7] == (1U << 5)); /* det_fire=1 only */
+    CHECK(frame[7] == ((1U << 5) | (1U << 6)));
 
     /* After is_init, fault/leak/offline flags are exposed */
     in.is_init = 1U;
@@ -538,7 +539,7 @@ static void test_bms_codec_and_versions(void)
     CHECK(frame[1] == ((1U << 1) | (1U << 2) | (1U << 3) | (1U << 4) | (1U << 5) | (1U << 6)));
     CHECK(frame[2] == ((1U << 2) | (1U << 5) | (2U << 6)));
     CHECK(frame[5] == 10U);
-    CHECK(frame[7] == 0x3FU);
+    CHECK(frame[7] == 0x7FU);
 
     /* Checksum verification */
     uint8_t rx[8] = {0x01, 0x02, 0x03, 0x40, 0x00, 0x00, 0x05, 0x00};
@@ -586,6 +587,7 @@ static void test_bms_codec_and_versions(void)
     in.flt_temp    = 1U; bms_codec_pack_upload(&in, frame); CHECK(frame[7] == (1U << 3)); in.flt_temp    = 0U;
     in.det_offline = 1U; bms_codec_pack_upload(&in, frame); CHECK(frame[7] == (1U << 4)); in.det_offline = 0U;
     in.det_fire    = 1U; bms_codec_pack_upload(&in, frame); CHECK(frame[7] == (1U << 5)); in.det_fire    = 0U;
+    in.det_no_sample = 1U; bms_codec_pack_upload(&in, frame); CHECK(frame[7] == (1U << 6)); in.det_no_sample = 0U;
 }
 
 static void test_bms_installation_change(void)

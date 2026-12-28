@@ -218,7 +218,7 @@ def run(url,screens=None):
         check(d.value.suggested_filename=='data.log','download fixture')
         L('transferLog').fill('手动标注');N('can');N('maintenance');expect(L('transferLog')).to_have_value('手动标注')
 
-        check(L('nav-history').count()==0,'no data curves')
+        check(L('nav-history').count()==0,'history navigation removed')
         p.reload();N('settings');expect(L('target')).to_have_value('192.168.123.112');expect(L('custom-0')).to_have_value('测温')
         check(not err,err);check(all(x.startswith(url.rsplit('/',1)[0]+'/') or x.startswith('blob:') for x in requests),requests)
         b.close()

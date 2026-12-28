@@ -276,6 +276,10 @@ int main(int argc, char **argv)
     read->click();
     assert(done() && !write->isEnabled() && !restore->isEnabled() && fullWrites == 0);
     assert(status->text().contains(QStringLiteral("设备忙，请稍后重新读取")));
+    fullReadResult = CONFIG_STORE_IO_ERROR;
+    read->click();
+    assert(done() && !write->isEnabled() && !restore->isEnabled() && fullWrites == 0);
+    assert(status->text().contains(QStringLiteral("设备配置存储失败")));
     fullReadResult = CONFIG_STORE_INVALID;
     read->click();
     assert(done() && !write->isEnabled() && !restore->isEnabled());
@@ -341,7 +345,7 @@ int main(int argc, char **argv)
     select(QMessageBox::Yes);
     write->click();
     assert(done() && fullWrites == 5 && !write->isEnabled());
-    assert(status->text().contains(QStringLiteral("未能确认持久化")));
+    assert(status->text().contains(QStringLiteral("设备存储失败，写入未完成")));
 
     fullWriteResult=CONFIG_STORE_OK;
     read->click();

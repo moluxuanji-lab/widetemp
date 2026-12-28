@@ -21,8 +21,11 @@ static rt_tick_t now;
 static unsigned publications;
 static rt_tick_t rt_tick_get(void) { return now; }
 #define QACTIVE_PUBLISH(...) (++publications)
+#define QTimeEvt_disarm(...) ((void)0)
 #define Detector_evaluateFireCondition(...) ((void)0)
-#define Detector_publishStatusIfChanged(...) ((void)0)
+#define Detector_publishStatusIfChanged(me, idx) \
+    ((me)->detectors[idx].isOnline = \
+        ((me)->detectors[idx].lastRxTickPort1 != 0U || (me)->detectors[idx].lastRxTickPort2 != 0U))
 #define BMS_publishStatusIfChanged(...) ((void)0)
 #define BMS_evaluateFireCondition(...) ((void)0)
 
@@ -215,9 +218,46 @@ static void check_frames(void)
     assert(detector_drops[CAN_PORT_NUM].unknown_port == UINT32_MAX);
 }
 
+static void check_unmasked_zero_sample(void)
+{
+    Detector d = {0};
+    memset(modbus_detectors, 0, sizeof(modbus_detectors));
+    d.isSettingValid = RT_TRUE;
+    d.currentSetting.reserved9 = DETECTOR_COUNT_TAG + 1U;
+    d.detectors[1].temperature = 34;
+    d.detectors[1].smoke = 99U;
+    d.detectors[1].co = 42U;
+    d.detectors[1].lastRxTickPort2 = 1U;
+    d.detectors[1].isOnline = RT_TRUE;
+
+    Detector_processMask(&d, 1U);
+    assert(d.detectors[1].isMasked);
+    assert(!d.detectors[1].temperature && !d.detectors[1].smoke && !d.detectors[1].co);
+    assert(!d.detectors[1].isOnline);
+
+    d.currentSetting.reserved9 = DETECTOR_COUNT_TAG + 2U;
+    Detector_processMask(&d, 1U);
+    assert(!d.detectors[1].isMasked && !d.detectors[1].isOnline);
+
+    publications = 0;
+    CanRxEvt e = {.port = CAN_PORT_2, .msg = {
+        .id = CAN_ID_DETECTOR_RSP(2), .ide = RT_CAN_EXTID, .len = 8U,
+        .data = {0, 0, 0, 50, 0, 0, 0, 0}}};
+    Detector_processRx(&d, &e);
+    assert(publications == 1U);
+    assert(d.detectors[1].isOnline);
+    assert(!d.detectors[1].temperature && !d.detectors[1].smoke && !d.detectors[1].co);
+    assert(modbus_detectors[1].has_sample);
+    assert(modbus_detectors[1].reading.temperature_c == 0);
+
+    Detector_processRx(&d, &e);
+    assert(publications == 1U);
+}
+
 int main(void)
 {
     check_mailbox();
     check_frames();
+    check_unmasked_zero_sample();
     assert(!irq);
 }

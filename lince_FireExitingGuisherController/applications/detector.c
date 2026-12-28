@@ -510,8 +510,8 @@ static void Detector_processRx(Detector * const me, CanRxEvt const * const e){
      (unsigned)newCo,
      (unsigned)d->sensorFault);
    
-   /* 数据变化时发布数据事件 */
-   if((newTemp != oldTemp) || (newSmoke != oldSmoke) || (newCo != oldCo)){
+   /* 首个有效样本必须发布，即使数值恰好等于清空后的 0。 */
+   if((newTemp != oldTemp) || (newSmoke != oldSmoke) || (newCo != oldCo) || !d->isOnline){
        DetectorDataEvt * const evt = Q_NEW(DetectorDataEvt, DETECTOR_DATA_SIG);
        evt->id          = detectorId;
        evt->temperature = newTemp;

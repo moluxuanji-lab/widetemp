@@ -436,7 +436,8 @@ static void BMS_processPollTx(BMS * const me) {
         .flt_co          = me->detCache[idx].hasFltCo,
         .flt_temp        = me->detCache[idx].hasFltTemp,
         .det_offline     = me->detCache[idx].hasFltComm,
-        .det_fire        = me->detCache[idx].isFire
+        .det_fire        = me->detCache[idx].isFire,
+        .det_no_sample   = me->detCache[idx].masked
     };
 
     bms_codec_pack_upload(&in, txEvt->msg.data);

@@ -61,9 +61,9 @@ BMS 的状态上传帧，同样通过 CAN2 发送。
 
 ### 控制器状态上传（控制器 → BMS）
 
-- ID `0x18FF301D`，固定 8 字节扩展数据帧（DLC = 8），按地址 1～8 循环发送。屏蔽槽（含安装范围之外的槽）的温度和 CO 原始字节为 0，表示无样本。该槽的传感器故障和离线位清零，不计入汇总；已锁存的火警仍由系统复位清除。重新启用后按通信状态报告离线，收到新样本后更新读数。
+- ID `0x18FF301D`，固定 8 字节扩展数据帧（DLC = 8），按地址 1～8 循环发送。屏蔽槽（含安装范围之外的槽）在 `data[7]` 置 `detNoSample`（bit6），温度和 CO 占位字节为 0。消费方必须先检查该位，不能把占位字节解释为 -40 ℃ 或 0 ppm。该槽的传感器故障和离线位清零，不计入汇总；已锁存的火警仍由系统复位清除。重新启用后清除 `detNoSample` 并按通信状态报告离线，收到首个有效样本（包括 0 ℃、CO 0）后更新读数。
 - `data[7]` 是状态标志位（bmsOffline / fltSmoke / fltCo / fltTemp /
-  detOffline / detFire），不是累加和。位域定义见
+  detOffline / detFire / detNoSample），不是累加和；bit7 保留。位域定义见
   `applications/bms_codec.c` 中 `bms_codec_pack_upload()`。
 
 ## 丢弃与可见日志

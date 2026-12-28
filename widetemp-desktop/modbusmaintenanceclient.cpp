@@ -183,6 +183,7 @@ bool ModbusMaintenanceClient::canConfigure() const
 
 void ModbusMaintenanceClient::submitConfig(QObject *context, ModbusConfigExchange exchange)
 {
+    Q_ASSERT(!m_config);
     m_config=std::move(exchange);
     m_configDestroyed=connect(context,&QObject::destroyed,this,[this] {
         finishConfig(bool(m_config->begin)); // No request in flight if still queued.
@@ -272,12 +273,6 @@ void ModbusMaintenanceClient::handleConnectionLoss(const QString &reason)
         stopConnection(tr("恢复未确认，请重连"), tr("恢复出厂固件结果未确认，请重新连接检查设备状态"));
         return;
     }
-    // Legacy firmware can close or ignore the optional capability request.
-    // Do not repeat it on automatic reconnects; keep the button unavailable.
-    if (m_pending == Read::Capability)
-        m_restartProbeRejected = true;
-    if (m_pending == Read::FactoryCapability)
-        m_factoryProbeRejected = true;
     if (m_startupDeadline.isActive())
         m_startupFailure = reason;
 
@@ -608,7 +603,11 @@ void ModbusMaintenanceClient::receiveRestartOperation()
         if (restart) {
             finishRestart();
             refreshMaintenanceTarget();
-            setConnectionStatus(tr("重启被拒绝"));
+            const auto code = octet(m_response, 8);
+            setConnectionStatus(code == 6
+                ? tr("设备忙，重启未受理")
+                : code == 4 ? tr("设备故障，重启未受理")
+                            : tr("重启被拒绝（%1）").arg(code));
             sendRead(Read::Capability);
         } else if (factoryRestore) {
             finishFactoryRestore();
@@ -669,6 +668,7 @@ void ModbusMaintenanceClient::receiveRestartOperation()
         m_deadline.stop();
         const auto availability = word(m_response, 9);
         m_factoryCapable = availability == 1;
+        m_factoryProbeRejected = availability > 1;
         if (!m_factoryCapable)
             finishFactoryRestore();
         refreshMaintenanceTarget();

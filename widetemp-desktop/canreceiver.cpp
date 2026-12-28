@@ -140,8 +140,8 @@ void CanReceiver::updateFromPacket(const CanProbePacket &pkt, const QString &sou
 
 void CanReceiver::publishSnapshot()
 {
-    // Only combine fresh frames from this source. A raw zero is a real value,
-    // not a marker for a missing frame.
+    // Only combine fresh frames from this source. Raw zero is a real value
+    // unless the frame explicitly sets probeNoSample.
     CanProbePacket view{};
     const auto &latest = m_probePackets[m_latest];
     view.heartbeat = latest.heartbeat;
@@ -159,6 +159,7 @@ void CanReceiver::publishSnapshot()
         view.probeTempFault[i] = p.probeTempFault[i];
         view.probeCoFault[i] = p.probeCoFault[i];
         view.probeSmokeFault[i] = p.probeSmokeFault[i];
+        view.probeNoSample[i] = p.probeNoSample[i];
 
         // Keep expressly reported warnings visible as unconfirmed while the
         // common fields are incomplete or disagree. Never infer a normal state.

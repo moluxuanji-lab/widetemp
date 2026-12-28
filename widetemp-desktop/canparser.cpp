@@ -42,6 +42,7 @@ bool CanParser::parse18FF301D(const QByteArray &payload, CanProbePacket &out) {
     out.probeTempFault[idx]  = (b6 & 0x08) != 0;
     out.probeCoFault[idx]    = (b6 & 0x04) != 0;
     out.probeSmokeFault[idx] = (b6 & 0x02) != 0;
+    out.probeNoSample[idx]   = (b6 & 0x40) != 0;
     out.bmsOffline = (b6 & 0x01) != 0;
 
     return true;

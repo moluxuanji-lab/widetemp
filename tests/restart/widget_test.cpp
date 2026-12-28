@@ -192,6 +192,66 @@ private slots:
         QTest::newRow("unknown-value") << 2;
     }
 
+    void capabilityProbesRetryAfterTransportFailure()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        int connections = 0;
+        int restartProbes = 0;
+        int factoryProbes = 0;
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+            auto *socket = server.nextPendingConnection();
+            ++connections;
+            auto pending = std::make_shared<QByteArray>();
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket, pending] {
+                pending->append(socket->readAll());
+                while (pending->size() >= 12) {
+                    const QByteArray frame = pending->left(12);
+                    pending->remove(0, 12);
+                    const auto operation = frame.mid(7, 5).toHex();
+                    if (operation == "0300420002")
+                        socket->write(frame.left(2) + QByteArray::fromHex("000000070103040000002a"));
+                    else if (operation == "0300400004")
+                        socket->write(frame.left(2) + QByteArray::fromHex("0000000b010308800080000000002a"));
+                    else if (operation == "0300040006")
+                        socket->write(frame.left(2) + QByteArray::fromHex("00000003018302"));
+                    else if (operation == "030080002a") {
+                        QByteArray payload(DetectorTelemetry::PayloadBytes, '\0');
+                        payload[1] = 1;
+                        payload[3] = 8;
+                        socket->write(frame.left(2) + QByteArray::fromHex("00000057010354") + payload);
+                    } else if (operation == "0303100001") {
+                        ++restartProbes;
+                        if (restartProbes == 1) {
+                            socket->disconnectFromHost();
+                            return;
+                        }
+                        socket->write(frame.left(2) + QByteArray::fromHex("000000050103020001"));
+                    } else if (operation == "0303110001") {
+                        ++factoryProbes;
+                        if (factoryProbes == 1) {
+                            socket->disconnectFromHost();
+                            return;
+                        }
+                        socket->write(frame.left(2) + QByteArray::fromHex("000000050103020001"));
+                    }
+                }
+            });
+        });
+
+        ModbusUptimeWidget page(nullptr, QHostAddress::LocalHost, server.serverPort());
+        page.show();
+        auto *restart = page.findChild<DeviceRestartButton *>();
+        auto *factory = page.findChild<DeviceFactoryRestoreButton *>();
+        auto *connectButton = page.findChild<QPushButton *>("modbusUptimeConnect");
+        QVERIFY(restart && factory && connectButton);
+        connectButton->click();
+        QTRY_VERIFY_WITH_TIMEOUT(restart->isEnabled() && factory->isEnabled(), 8000);
+        QCOMPARE(connections, 3);
+        QCOMPARE(restartProbes, 3);
+        QCOMPARE(factoryProbes, 2);
+    }
+
     void isolatedLoopbackDispatchesOnlyAfterConfirmation()
     {
         QTcpServer server;

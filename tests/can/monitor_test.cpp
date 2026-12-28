@@ -320,6 +320,20 @@ void CanMonitorTest::widgetPartialTimeoutAndTones()
     QCOMPARE(labelText(page, "label_status"), QStringLiteral("● 已接收 CAN 数据"));
     QCOMPARE(labelTone(page, "label_status"), QStringLiteral("ok"));
 
+    // A masked slot reports explicit no-sample; raw zero is not -40 C / 0 ppm.
+    auto masked = frame(1);
+    masked[7] = 0x60; // detNoSample + latched detFire
+    rx->handleFrame(masked, a);
+    QCOMPARE(labelText(page, "lblTemp_1"), QStringLiteral("——"));
+    QCOMPARE(labelTone(page, "lblTemp_1"), QStringLiteral("muted"));
+    QCOMPARE(labelText(page, "lblCO_1"), QStringLiteral("——"));
+    QCOMPARE(labelTone(page, "lblCO_1"), QStringLiteral("muted"));
+    QCOMPARE(labelText(page, "lblProbeOffline_1"), QStringLiteral("正常"));
+    QCOMPARE(labelText(page, "lblProbeFire_1"), QStringLiteral("▲ 火警"));
+    rx->handleFrame(frame(1), a);
+    QCOMPARE(labelText(page, "lblTemp_1"), QStringLiteral("0"));
+    QCOMPARE(labelText(page, "lblCO_1"), QStringLiteral("0"));
+
     // Single-probe timeout rendering and tones via updateUi with CanMonitorSnapshot.
     CanMonitorSnapshot timeoutSnap;
     timeoutSnap.source = a;
