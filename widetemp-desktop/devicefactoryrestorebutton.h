@@ -20,6 +20,8 @@ public:
     void finishFactoryRestoreRequest(quint64 requestId);
 
 signals:
+    // Transfer focus before disabling the confirmed command button.
+    void confirmationFocusHandoffRequested();
     void factoryRestoreRequested(quint64 requestId);
 
 private:

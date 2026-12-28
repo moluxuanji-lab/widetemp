@@ -88,17 +88,5 @@ inline bool saveThemeChoice(int choice)
     return saveValues({{QStringLiteral("appearance/theme"),choice}});
 }
 
-inline int detectorDisplayCount()
-{
-    bool valid=false;
-    const int count=readValue(QStringLiteral("modbus/detectorDisplayCount"),32).toInt(&valid);
-    return qBound(1,valid ? count : 32,32);
-}
-
-inline int saveDetectorDisplayCount(int count)
-{
-    const int clamped=qBound(1,count,32);
-    return saveValues({{QStringLiteral("modbus/detectorDisplayCount"),clamped}}) ? clamped : detectorDisplayCount();
-}
 }
 #endif

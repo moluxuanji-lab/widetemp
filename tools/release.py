@@ -3,6 +3,7 @@ import hashlib
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -23,8 +24,69 @@ def run(*args, **kwargs):
     subprocess.run(args, check=True, **kwargs)
 
 
+def validate_x64_dll(dll):
+    if not dll.is_file():
+        raise RuntimeError(f"Missing ZLG x64 SDK {dll.name}")
+    with dll.open("rb") as stream:
+        dos = stream.read(64)
+        if len(dos) != 64 or dos[:2] != b"MZ":
+            raise RuntimeError(f"Invalid x64 {dll.name} DOS header")
+        offset = struct.unpack_from("<I", dos, 60)[0]
+        stream.seek(offset)
+        header = stream.read(26)
+        if offset < 64 or len(header) != 26 or header[:4] != b"PE\0\0":
+            raise RuntimeError(f"Invalid x64 {dll.name} PE header")
+        machine, sections, optional_size, flags, magic = struct.unpack_from("<HH12xHHH", header, 4)
+        if (machine != 0x8664 or magic != 0x20B or not flags & 0x2000
+                or not sections or optional_size < 112
+                or offset + 24 + optional_size + sections * 40 > dll.stat().st_size):
+            raise RuntimeError(f"Expected x64 PE32+ {dll.name}")
+
+
+def validate_zlg_sdk(sdk):
+    def check_path(path):
+        if (path.is_symlink() or path.resolve() != path.absolute()
+                or getattr(path, "is_junction", lambda: False)()):
+            raise RuntimeError(f"Unexpected SDK link: {path}")
+
+    check_path(sdk)
+    check_path(sdk / "zlgcan.dll")
+    validate_x64_dll(sdk / "zlgcan.dll")
+    kernels = sdk / "kerneldlls"
+    check_path(kernels)
+    config = kernels / "dll_cfg.ini"
+    check_path(config)
+    if not config.is_file() or not config.stat().st_size:
+        raise RuntimeError("Missing or empty ZLG x64 SDK kerneldlls/dll_cfg.ini")
+
+    # The vendor INI also lists optional adapters absent from the x64
+    # distribution. It also ships 32-bit CANDevCore/CANDevice helpers.
+    # Validate the actual USB driver, not unrelated optional adapters.
+    has_usb = False
+    for root, directories, files in os.walk(kernels, onerror=raise_walk_error):
+        for name in directories + files:
+            path = Path(root) / name
+            check_path(path)
+            if (path.parent == kernels and name in files
+                    and name.lower() in ("usbcan.dll", "usbcan_e_64.dll")):
+                validate_x64_dll(path)
+                has_usb = True
+    if not has_usb:
+        raise RuntimeError("Missing kerneldlls x64 USBCAN driver")
+
+
+def raise_walk_error(error):
+    raise error
+
+
 def desktop(work, tools, env):
     print("Building Windows x64 Release...", flush=True)
+    sdk_path = os.environ.get("ZLGCAN_SDK_ROOT", "").strip()
+    allow_missing_zlg = os.environ.get("WIDETEMP_ALLOW_MISSING_ZLGCAN") == "1"
+    if not sdk_path and not allow_missing_zlg:
+        raise RuntimeError(
+            "ZLGCAN_SDK_ROOT is required for a CAN-capable Windows release; "
+            "set WIDETEMP_ALLOW_MISSING_ZLGCAN=1 only for an explicit CAN-less package")
     curl = ROOT / "build/curl"
     mingw = Path(tools["mingw"])
     dev.prepare_curl(curl, mingw / "gcc.exe", env)
@@ -48,11 +110,19 @@ def desktop(work, tools, env):
             raise RuntimeError(f"Missing Qt Chinese translation: {name}")
         shutil.copyfile(source, translation_dest / name)
     for name in ("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll",
-                 "Qt6Sql.dll", "platforms/qwindows.dll", "sqldrivers/qsqlite.dll",
+                 "platforms/qwindows.dll",
                  "libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll",
                  "translations/qtbase_zh_CN.qm", "translations/qt_zh_CN.qm"):
         if not (package / name).is_file() or not (package / name).stat().st_size:
             raise RuntimeError(f"Missing Windows dependency: {name}")
+    if sdk_path:
+        sdk = Path(sdk_path)
+        validate_zlg_sdk(sdk)
+        shutil.copyfile(sdk / "zlgcan.dll", package / "zlgcan.dll", follow_symlinks=False)
+        shutil.copytree(sdk / "kerneldlls", package / "kerneldlls")
+    else:
+        print("WARNING: building an explicit CAN-less package without zlgcan.dll/kerneldlls",
+              file=sys.stderr, flush=True)
     shutil.make_archive(str(work / Path(DESKTOP).stem), "zip", package)
 
 

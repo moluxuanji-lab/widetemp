@@ -52,6 +52,7 @@ struct tftp_xfer
 };
 
 struct tftp_xfer *tftp_xfer_create(const char *ip_addr, int port);
+bool tftp_same_pending_wrq(const struct tftp_xfer *active, const struct tftp_xfer *request);
 void tftp_xfer_destroy(struct tftp_xfer *xfer);
 int tftp_send_request(struct tftp_xfer *xfer, uint16_t cmd, const char *remote_file);
 struct tftp_xfer *tftp_recv_request(struct tftp_xfer *xfer, struct tftp_packet *packet);

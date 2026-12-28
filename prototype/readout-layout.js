@@ -21,7 +21,7 @@ function fitReadouts(){
    for(const i of constrained){left-=ws[i];open=open.filter(j=>i!==j)}
   }
   if(total>room)ws=ws.map(w=>w*room/total);
-  grid.style.gridTemplateColumns=ws.map(w=>Math.max(0,w).toFixed(2)+'px').join(' ');
+  grid.style.setProperty('--readout-columns',ws.map(w=>Math.max(0,w).toFixed(2)+'px').join(' '));
   items.forEach(({e,n,u,preset})=>{
    if(u.hidden)return;
    const value=n.textContent,label=u.textContent;let choice;

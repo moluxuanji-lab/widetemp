@@ -6,9 +6,7 @@
 #include <QDateTime>
 #include <QMetaType>
 #include <array>
-#include <deque>
 #include <optional>
-#include <vector>
 
 namespace DetectorTelemetry {
 
@@ -16,7 +14,6 @@ inline constexpr quint16 Address = 0x0080;
 inline constexpr int MaxDetectors = 8;
 inline constexpr quint16 RegisterCount = 2 + 5 * MaxDetectors;
 inline constexpr quint16 PayloadBytes = 2 * RegisterCount;
-inline constexpr int TrendSampleLimit = 300;
 
 enum class LinkState { Unknown, Online, Offline, Masked };
 enum class Field { Temperature, Smoke, Co, Fault };
@@ -44,20 +41,6 @@ struct Snapshot
 // Decode an entire FC03 data payload (after the byte count). A bad payload is
 // not a sample. This carries no device identity or control information.
 std::optional<Snapshot> decode(const QByteArray &payload, const QDateTime &receivedUtc);
-
-struct TrendSample
-{
-    QDateTime receivedUtc;
-    std::optional<Snapshot> snapshot; // nullopt means the acquisition stream ended.
-};
-
-struct TrendPoint
-{
-    qint64 receiveMs;
-    int value;
-};
-using TrendSegments = std::vector<std::vector<TrendPoint>>;
-TrendSegments splitTrend(const std::deque<TrendSample> &samples, int index, Field field);
 
 } // namespace DetectorTelemetry
 

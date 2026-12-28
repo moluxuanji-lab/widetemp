@@ -29,13 +29,16 @@ public:
     void setServer(const QHostAddress& ip, quint16 port);
     //PUT
     void startUpload(const QString& localFile, const QString& remoteFile);
-    void startUploadData(const QByteArray& data, const QString& remoteFile);
+    enum class UploadCheck { Direct, ReadIndex };
+    void startUploadData(const QByteArray& data, const QString& remoteFile,
+                         UploadCheck check = UploadCheck::Direct);
     //GET
     void startDownload(const QString& remoteFile, const QString& localSavePath);
 
     void stop();
     void setMaxUploadBytes(qint64 bytes) { m_maxUploadBytes = bytes; }
     void setMaxDownloadBytes(qint64 bytes) { m_maxDownloadBytes = bytes; }
+    void setPinnedLocalPort(quint16 port, quint16 range = 1);
 
 signals:
     void progressChanged(int percent);
@@ -44,7 +47,7 @@ signals:
 
 private:
     struct CurlTransfer;
-    void startCurlTransfer();
+    void startCurlTransfer(bool allowPinnedLocalPort = true);
     void driveCurlTransfer();
     void finishCurlTransfer(bool ok, const QString &reason = QString());
     std::unique_ptr<CurlTransfer> m_curl;
@@ -58,10 +61,13 @@ private:
     static constexpr long StartupTimeoutMs = 12000L;
     static constexpr long InactivityTimeoutMs = 12000L;
     TftpJob m_currentJob;
+    bool m_checkingUpload = false;
 
     qint64 m_maxUploadBytes = -1;     //-1 = unlimited
     qint64 m_maxDownloadBytes = -1;   //-1 = unlimited
     qint64 m_downloadedBytes = 0;     //GET累计已写入
+    quint16 m_pinnedLocalPort = 0;
+    quint16 m_pinnedLocalPortRange = 0;
 };
 
 #endif // TFTPCLIENTWORKER_H

@@ -173,26 +173,26 @@ static rt_err_t fdb_write_verified(Paras *me, const char *key, const void *buf,
 
 static void setting_from_config_store(struct setting *dst, const ConfigStore *src)
 {
-    dst->node          = (uint8_t)src->node;
+    dst->reserved11    = (uint8_t)src->reserved0;
     dst->smokepre      = src->smoke;
     dst->tempWarn      = (uint8_t)src->warn;
     dst->tempAlarm     = (uint8_t)src->alarm;
     dst->detector_mask = ((uint32_t)src->mask_hi << 16) | (uint32_t)src->mask_lo;
     dst->bms_mask      = (uint8_t)src->bms_mask;
-    dst->cabinet_id    = (uint8_t)src->cabinet;
+    dst->reserved9     = (uint8_t)src->reserved7;
     dst->bright        = (uint8_t)src->brightness;
 }
 
 static void config_store_from_setting(ConfigStore *dst, const struct setting *src)
 {
-    dst->node       = src->node;
+    dst->reserved0  = src->reserved11;
     dst->smoke      = src->smokepre;
     dst->warn       = src->tempWarn;
     dst->alarm      = src->tempAlarm;
     dst->mask_hi    = (uint16_t)(src->detector_mask >> 16);
     dst->mask_lo    = (uint16_t)src->detector_mask;
     dst->bms_mask   = src->bms_mask;
-    dst->cabinet    = src->cabinet_id;
+    dst->reserved7  = src->reserved9;
     dst->brightness = src->bright;
 }
 
@@ -660,11 +660,10 @@ static uint16_t setting_diff(const struct setting *old_cfg, const struct setting
     if (old_cfg->smokepre != new_cfg->smokepre)         flags |= CFG_CHG_SMOKE_PRE;
     if (old_cfg->tempWarn != new_cfg->tempWarn)         flags |= CFG_CHG_TEMP_WARN;
     if (old_cfg->tempAlarm != new_cfg->tempAlarm)       flags |= CFG_CHG_TEMP_ALARM;
-    if (old_cfg->detector_mask != new_cfg->detector_mask) flags |= CFG_CHG_DET_MASK;
+    if (old_cfg->detector_mask != new_cfg->detector_mask || old_cfg->reserved9 != new_cfg->reserved9)
+        flags |= CFG_CHG_DET_MASK;
     if (old_cfg->bms_mask != new_cfg->bms_mask)         flags |= CFG_CHG_BMS_MASK;
-    if (old_cfg->cabinet_id != new_cfg->cabinet_id)     flags |= CFG_CHG_CAB_NO;
     if (old_cfg->bright != new_cfg->bright)             flags |= CFG_CHG_BRIGHT;
-    if (old_cfg->node != new_cfg->node)                 flags |= CFG_CHG_NODE;
     
     return flags;
 }
@@ -708,6 +707,7 @@ static uint16_t paras_apply_setting(struct setting *target, const struct setting
     
     if (flags & CFG_CHG_DET_MASK) {
         target->detector_mask = new_cfg->detector_mask;
+        target->reserved9 = new_cfg->reserved9;
         applied |= CFG_CHG_DET_MASK;
         LOG_I("detector_mask->0x%08X", (unsigned)new_cfg->detector_mask);
     }
@@ -718,33 +718,12 @@ static uint16_t paras_apply_setting(struct setting *target, const struct setting
         LOG_I("bms_mask->0x%08X", (unsigned)new_cfg->bms_mask);
     }
     
-    if (flags & CFG_CHG_CAB_NO) {
-        if (new_cfg->cabinet_id >= 1 && new_cfg->cabinet_id <= 3) {
-            target->cabinet_id = new_cfg->cabinet_id;
-            applied |= CFG_CHG_CAB_NO;
-            LOG_I("cabinet_id->%u", new_cfg->cabinet_id);
-        } else {
-            LOG_W("cabinet_id %u out of range", new_cfg->cabinet_id);
-        }
-    }
-    
     if (flags & CFG_CHG_BRIGHT) {
         uint8_t br = new_cfg->bright;
         if(br > 100U) br = 100U;
         target->bright = br;
         applied |= CFG_CHG_BRIGHT;
         LOG_I("bright->%u%%", br);
-    }
-    
-    if (flags & CFG_CHG_NODE) {
-        uint8_t n = new_cfg->node;
-        if (n == 'A' || n == 'B') {
-            target->node = n;
-            applied |= CFG_CHG_NODE;
-            LOG_I("node->%c", n);
-        } else {
-            LOG_W("invalid node: 0x%02X", n);
-        }
     }
     
     return applied;
@@ -826,9 +805,10 @@ static QState paras_active(Paras *me, QEvt const * const e) {
                 /* Inferred changes depend on an unreadable baseline. Even an
                  * explicit full update must pass every existing field check. */
                 const uint16_t fields = CFG_CHG_SMOKE_PRE | CFG_CHG_TEMP_WARN | CFG_CHG_TEMP_ALARM |
-                    CFG_CHG_DET_MASK | CFG_CHG_BMS_MASK | CFG_CHG_CAB_NO | CFG_CHG_BRIGHT | CFG_CHG_NODE;
+                    CFG_CHG_DET_MASK | CFG_CHG_BMS_MASK | CFG_CHG_BRIGHT;
                 if ((request_flags & fields) == fields) {
-                    struct setting replacement = {0};
+                    struct setting replacement;
+                    setting_from_config_store(&replacement, &config_store_default);
                     if (paras_apply_setting(&replacement, &evt->setting, fields) == fields) {
                         me->setting = replacement;
                         applied = fields;
@@ -1067,13 +1047,12 @@ bool paras_get_status_snapshot(ParasStatusSnapshot *out)
     out->fault_time = snapshot.fault_time;
     out->reboot_times = snapshot.reboot_times;
     out->running_ready = ready;
-    out->node = paras_inst.setting.node;
-    out->cabinet_id = paras_inst.setting.cabinet_id;
     out->bright = paras_inst.setting.bright;
     out->smokepre = paras_inst.setting.smokepre;
     out->tempWarn = paras_inst.setting.tempWarn;
     out->tempAlarm = paras_inst.setting.tempAlarm;
     out->detector_mask = paras_inst.setting.detector_mask;
+    out->detector_count = installed_detectors(paras_inst.setting.reserved9);
     out->bms_mask = paras_inst.setting.bms_mask;
     return true;
 }

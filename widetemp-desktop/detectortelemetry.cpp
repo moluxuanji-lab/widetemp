@@ -15,7 +15,6 @@ constexpr quint16 SmokeFault = 0x02;
 constexpr quint16 CoFault = 0x04;
 constexpr quint16 TemperatureFault = 0x08;
 constexpr quint16 FaultMask = 0x1f;
-constexpr qint64 MaxTrendIntervalMs = 3000;
 
 quint16 word(const QByteArray &payload, int reg)
 {
@@ -112,29 +111,4 @@ std::optional<Snapshot> decode(const QByteArray &payload, const QDateTime &recei
     return result;
 }
 
-TrendSegments splitTrend(const std::deque<TrendSample> &samples, int index, Field field)
-{
-    TrendSegments result;
-    if (index < 0 || index >= MaxDetectors)
-        return result;
-    std::optional<qint64> previous;
-    for (const auto &sample : samples) {
-        if (!sample.receivedUtc.isValid() || !sample.snapshot || index >= sample.snapshot->detectorCount) {
-            previous.reset();
-            continue;
-        }
-        const auto value = sample.snapshot->detectors[static_cast<size_t>(index)].value(field);
-        if (!value) {
-            previous.reset();
-            continue;
-        }
-        const qint64 stamp = sample.receivedUtc.toMSecsSinceEpoch();
-        // Do not draw across missing data, a stalled poll, or a PC clock adjustment.
-        if (!previous || stamp <= *previous || stamp - *previous > MaxTrendIntervalMs)
-            result.emplace_back();
-        result.back().push_back({stamp, *value});
-        previous = stamp;
-    }
-    return result;
-}
 } // namespace DetectorTelemetry

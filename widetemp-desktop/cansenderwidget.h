@@ -6,9 +6,8 @@
 #include <QDateTime>
 #include "cansender.h"
 
-class QCheckBox;
-class QComboBox;
-class QPushButton;
+class QButtonGroup;
+class QLineEdit;
 
 namespace Ui {
 class cansenderwidget;
@@ -22,7 +21,10 @@ public:
     explicit cansenderwidget(QWidget *parent = nullptr);
     ~cansenderwidget();
     void setSender(CanSender *sender);
-    void refreshNetworkInterfaces();
+    void setAlarmThresholds(int warning, int alarm);
+
+signals:
+    void sendingChanged(bool active);
 
 private slots:
     void on_btnStartSend_clicked();
@@ -30,18 +32,21 @@ private slots:
 
 private:
     void syncControls();
-    void applySelectedInterface();
     void sendTick();
 
     Ui::cansenderwidget *ui;
     CanSender *m_sender = nullptr;
     QTimer *m_sendTimer = nullptr;
     bool m_sendTempFirst = true;
+    QString pendingText;
     bool m_sending = false;
-    QCheckBox *m_chkEnableSimulation = nullptr;
-    QCheckBox *m_chkAllowHighTemp = nullptr;
-    QComboBox *m_comboInterface = nullptr;
-    QPushButton *m_btnRefreshInterfaces = nullptr;
+    QButtonGroup *presets = nullptr;
+    QLineEdit *temperatureEdit = nullptr;
+    void applyPreset(int level);
+    int selectedTemperature() const;
+    quint64 sendRevision = 0;
+    int confirmedTemperature = -1;
+    bool confirming = false;
 };
 
 #endif // CANSENDERWIDGET_H

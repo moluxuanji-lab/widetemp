@@ -49,9 +49,7 @@ EXPECTED_RUNTIME_DLLS = (
     "Qt6Gui.dll",
     "Qt6Widgets.dll",
     "Qt6Network.dll",
-    "Qt6Sql.dll",
     "platforms/qwindows.dll",
-    "sqldrivers/qsqlite.dll",
     "libstdc++-6.dll",
     "libgcc_s_seh-1.dll",
     "libwinpthread-1.dll",
@@ -620,11 +618,6 @@ def validate_workflows(workflows):
                 and _has_active_command(c, ("-DWIDETEMP_BUILD_MODBUS_TESTS=ON", "-DWIDETEMP_BUILD_RESTART_TESTS=ON"))
                 and _has_active_command(c, ("ctest --test-dir build/modbus-ci", "--no-tests=error"))
             )),
-            ("history tests", lambda c: (
-                _has_pwsh_exit_check(c, "cmake -S tests/history -B build/history-ci")
-                and _has_pwsh_exit_check(c, "cmake --build build/history-ci")
-                and _has_active_command(c, ("ctest --test-dir build/history-ci", "--no-tests=error"))
-            )),
             ("maintenance-ui tests", lambda c: (
                 _has_pwsh_exit_check(c, "cmake -S tests/maintenance-ui -B build/maintenance-ui-ci")
                 and _has_pwsh_exit_check(c, "cmake --build build/maintenance-ui-ci")
@@ -1025,30 +1018,30 @@ class WorkflowHardening(unittest.TestCase):
         )
         self.assertRejects(mutated_flag, "missing or disabled firmware core unit tests step")
 
-    def test_counterexample_history_continue_or_missing_no_tests(self):
+    def test_counterexample_maintenance_continue_or_missing_no_tests(self):
         mutated_cont = self.copy()
         mutated_cont["ci-pipeline.yml"] = mutated_cont["ci-pipeline.yml"].replace(
-            "      - name: Run history and SQLite widget tests\n",
-            "      - name: Run history and SQLite widget tests\n        continue-on-error: true\n",
+            "      - name: Run maintenance UI widget tests\n",
+            "      - name: Run maintenance UI widget tests\n        continue-on-error: true\n",
             1,
         )
-        self.assertRejects(mutated_cont, "missing or disabled history tests step")
+        self.assertRejects(mutated_cont, "missing or disabled maintenance-ui tests step")
 
         mutated_comment = self.copy()
         mutated_comment["ci-pipeline.yml"] = mutated_comment["ci-pipeline.yml"].replace(
-            "          ctest --test-dir build/history-ci --output-on-failure --no-tests=error\n",
-            "          # ctest --test-dir build/history-ci --output-on-failure --no-tests=error\n",
+            "          ctest --test-dir build/maintenance-ui-ci --output-on-failure --no-tests=error\n",
+            "          # ctest --test-dir build/maintenance-ui-ci --output-on-failure --no-tests=error\n",
             1,
         )
-        self.assertRejects(mutated_comment, "missing or disabled history tests step")
+        self.assertRejects(mutated_comment, "missing or disabled maintenance-ui tests step")
 
         mutated_flag = self.copy()
         mutated_flag["ci-pipeline.yml"] = mutated_flag["ci-pipeline.yml"].replace(
-            "ctest --test-dir build/history-ci --output-on-failure --no-tests=error",
-            "ctest --test-dir build/history-ci --output-on-failure",
+            "ctest --test-dir build/maintenance-ui-ci --output-on-failure --no-tests=error",
+            "ctest --test-dir build/maintenance-ui-ci --output-on-failure",
             1,
         )
-        self.assertRejects(mutated_flag, "missing or disabled history tests step")
+        self.assertRejects(mutated_flag, "missing or disabled maintenance-ui tests step")
 
     def test_counterexample_maintenance_ui_missing_ctest(self):
         mutated = self.copy()
@@ -1109,11 +1102,11 @@ class WorkflowHardening(unittest.TestCase):
     def test_counterexample_event_gate_or_late_test(self):
         mutated_gate = self.copy()
         mutated_gate["ci-pipeline.yml"] = mutated_gate["ci-pipeline.yml"].replace(
-            "      - name: Run history and SQLite widget tests\n",
-            "      - name: Run history and SQLite widget tests\n        if: github.event_name == 'pull_request'\n",
+            "      - name: Run maintenance UI widget tests\n",
+            "      - name: Run maintenance UI widget tests\n        if: github.event_name == 'pull_request'\n",
             1,
         )
-        self.assertRejects(mutated_gate, "missing or disabled history tests step")
+        self.assertRejects(mutated_gate, "missing or disabled maintenance-ui tests step")
 
         mutated_order = self.copy()
         text = mutated_order["ci-pipeline.yml"]

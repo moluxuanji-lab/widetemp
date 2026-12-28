@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "../lince_FireExitingGuisherController/applications/installed_detectors.h"
 #include <QString>
 #include <QtGlobal>
 #include <array>

@@ -11,6 +11,7 @@
 #include <QPointer>
 #include <QStyledItemDelegate>
 #include <QToolTip>
+#include <QWheelEvent>
 
 namespace FluentUI {
 
@@ -56,7 +57,7 @@ inline QString comboStyleSheet()
     const auto restArrow = c.highContrast ? arrowTone(c.surface) : normalArrow;
     const auto hoverArrow = c.highContrast ? arrowTone(c.hover) : normalArrow;
     return QStringLiteral(R"(
-QComboBox { color:%1; padding:5px 28px 5px 8px; border:1px solid %2; border-radius:7px; background:%3; min-height:24px; }
+QComboBox { color:%1; padding:5px 28px 5px 8px; border:1px solid %2; border-radius:4px; background:%3; min-height:24px; }
 QComboBox:enabled:hover { background:%4; color:%5; }
 QComboBox:enabled:on,QComboBox:enabled:focus { border:2px solid %6; padding:4px 27px 4px 7px; }
 QComboBox:disabled { color:%9; }
@@ -234,6 +235,54 @@ private:
     bool m_pointing = false;
 };
 
+class ClosedComboWheel final : public QObject
+{
+public:
+    explicit ClosedComboWheel(QComboBox *combo) : QObject(combo), m_combo(combo) {}
+
+protected:
+    bool eventFilter(QObject *object, QEvent *event) override
+    {
+        if (object != m_combo || event->type() != QEvent::Wheel || m_forwarding)
+            return QObject::eventFilter(object, event);
+        if (m_combo->view()->isVisible())
+            return false;
+        // Returning true from an event filter stops QApplication::notify from
+        // propagating the wheel event, so forward it manually to ancestors
+        // while still blocking the closed combo from changing its value.
+        auto *wheel = static_cast<QWheelEvent *>(event);
+        bool accepted = false;
+        m_forwarding = true;
+        for (QWidget *target = m_combo->parentWidget(); target; target = target->parentWidget()) {
+            QWheelEvent forwarded(
+                QPointF(target->mapFrom(m_combo, wheel->position().toPoint())),
+                wheel->globalPosition(),
+                wheel->pixelDelta(),
+                wheel->angleDelta(),
+                wheel->buttons(),
+                wheel->modifiers(),
+                wheel->phase(),
+                wheel->inverted(),
+                wheel->source());
+            forwarded.ignore();
+            QCoreApplication::sendEvent(target, &forwarded);
+            if (forwarded.isAccepted()) {
+                accepted = true;
+                break;
+            }
+            if (target->isWindow())
+                break;
+        }
+        m_forwarding = false;
+        event->setAccepted(accepted);
+        return true;
+    }
+
+private:
+    QComboBox *m_combo;
+    bool m_forwarding = false;
+};
+
 inline void installComboPopup(QComboBox &combo)
 {
     auto *view = combo.view();
@@ -241,6 +290,10 @@ inline void installComboPopup(QComboBox &combo)
         view->setMouseTracking(true);
         view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         combo.setItemDelegate(new ComboPopupItems(&combo, view));
+    }
+    if (!combo.property("fluentClosedWheelInstalled").toBool()) {
+        combo.setProperty("fluentClosedWheelInstalled", true);
+        combo.installEventFilter(new ClosedComboWheel(&combo));
     }
 }
 

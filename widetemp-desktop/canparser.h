@@ -10,7 +10,7 @@ class CanParser : public QObject {
 public:
     explicit CanParser(QObject* parent = nullptr);
 
-    bool parse18FF301D(const QByteArray& udpPayload, CanProbePacket& out);
+    bool parse18FF301D(const QByteArray& payload, CanProbePacket& out);
 };
 
 #endif

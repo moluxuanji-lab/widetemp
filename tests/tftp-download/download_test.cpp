@@ -20,6 +20,11 @@ QByteArray packet(quint16 opcode, quint16 number, const QByteArray &payload = {}
     return bytes + payload;
 }
 
+QByteArray tftpError(quint16 number, const QByteArray &message)
+{
+    return packet(5, number, message + QByteArray(1, '\0'));
+}
+
 QByteArray take(QUdpSocket &socket, quint16 *port = nullptr)
 {
     QByteArray bytes(qsizetype(socket.pendingDatagramSize()), '\0');
@@ -298,6 +303,163 @@ private slots:
         QTRY_VERIFY(server.hasPendingDatagrams());
         QCOMPARE(take(server), packet(4, 1));
         QVERIFY(QDir(temp.path()).entryList(QDir::Files | QDir::Hidden).isEmpty());
+    }
+
+    void uploadCheckPrecedesWriteAndPinsDestination()
+    {
+        QUdpSocket server, transfer, other;
+        for (auto *socket : {&server, &transfer, &other})
+            QVERIFY(socket->bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
+        TftpClientWorker worker;
+        QSignalSpy finished(&worker, &TftpClientWorker::transferFinished);
+        worker.setServer(QHostAddress::LocalHost, server.localPort());
+        worker.startUploadData("image", "app.rbl", TftpClientWorker::UploadCheck::ReadIndex);
+        QTRY_VERIFY(server.hasPendingDatagrams());
+        quint16 port = 0;
+        const QByteArray rrq("\0\1log/index.txt\0octet\0", 22);
+        QCOMPARE(take(server, &port), rrq);
+        worker.setServer(QHostAddress::LocalHost, other.localPort());
+        // Drop the first response. Only the harmless read may repeat.
+        QTRY_VERIFY_WITH_TIMEOUT(server.hasPendingDatagrams(), 7000);
+        QCOMPARE(take(server, &port), rrq);
+        QVERIFY(transfer.writeDatagram(packet(3, 1, "list"), QHostAddress::LocalHost, port) > 0);
+        QTRY_VERIFY(transfer.hasPendingDatagrams());
+        QCOMPARE(take(transfer), packet(4, 1));
+        QTRY_VERIFY(server.hasPendingDatagrams());
+        QCOMPARE(take(server, &port), QByteArray("\0\2app.rbl\0octet\0", 16));
+        QVERIFY(!other.hasPendingDatagrams());
+        QCOMPARE(finished.count(), 0);
+        QVERIFY(transfer.writeDatagram(packet(4, 0), QHostAddress::LocalHost, port) > 0);
+        QTRY_VERIFY(transfer.hasPendingDatagrams());
+        QCOMPARE(take(transfer), packet(3, 1, "image"));
+        QVERIFY(transfer.writeDatagram(packet(4, 1), QHostAddress::LocalHost, port) > 0);
+        QTRY_COMPARE(finished.count(), 1);
+        QVERIFY(finished.first().first().toBool());
+    }
+
+    void uploadCheckErrorStillStartsWrite_data()
+    {
+        QTest::addColumn<int>("errorCode");
+        QTest::newRow("not-found") << 1;
+        QTest::newRow("access-violation") << 2;
+        QTest::newRow("illegal-operation") << 4;
+    }
+
+    void uploadCheckErrorStillStartsWrite()
+    {
+        QFETCH(int, errorCode);
+        QUdpSocket server, transfer;
+        QVERIFY(server.bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
+        QVERIFY(transfer.bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
+        TftpClientWorker worker;
+        QSignalSpy finished(&worker, &TftpClientWorker::transferFinished);
+        worker.setServer(QHostAddress::LocalHost, server.localPort());
+        worker.startUploadData("image", "app.rbl", TftpClientWorker::UploadCheck::ReadIndex);
+        QTRY_VERIFY(server.hasPendingDatagrams());
+        quint16 clientPort = 0;
+        QCOMPARE(take(server, &clientPort), QByteArray("\0\1log/index.txt\0octet\0", 22));
+        QVERIFY(transfer.writeDatagram(tftpError(quint16(errorCode), "denied"),
+                                       QHostAddress::LocalHost, clientPort) > 0);
+
+        QTRY_VERIFY(server.hasPendingDatagrams());
+        quint16 transferPort = 0;
+        QCOMPARE(take(server, &transferPort), QByteArray("\0\2app.rbl\0octet\0", 16));
+        QVERIFY(transfer.writeDatagram(packet(4, 0), QHostAddress::LocalHost, transferPort) > 0);
+        QTRY_VERIFY(transfer.hasPendingDatagrams());
+        quint16 dataPort = 0;
+        QCOMPARE(take(transfer, &dataPort), packet(3, 1, "image"));
+        QVERIFY(transfer.writeDatagram(packet(4, 1), QHostAddress::LocalHost, dataPort) > 0);
+        QTRY_COMPARE(finished.count(), 1);
+        QVERIFY(finished.first().first().toBool());
+    }
+
+    void uploadCheckNoResponseTimesOutWithoutWriting()
+    {
+        QUdpSocket server;
+        QVERIFY(server.bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
+        TftpClientWorker worker;
+        QSignalSpy finished(&worker, &TftpClientWorker::transferFinished);
+        worker.setServer(QHostAddress::LocalHost, server.localPort());
+        worker.startUploadData("image", "app.rbl", TftpClientWorker::UploadCheck::ReadIndex);
+        QTRY_VERIFY(server.hasPendingDatagrams());
+        quint16 clientPort = 0;
+        QCOMPARE(take(server, &clientPort), QByteArray("\0\1log/index.txt\0octet\0", 22));
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 16000);
+        QCOMPARE(finished.first().first().toBool(), false);
+        QVERIFY(finished.first().at(1).toString().contains(QStringLiteral("服务器无初始响应")));
+        while (server.hasPendingDatagrams()) {
+            const auto request = take(server);
+            QVERIFY(request.isEmpty() || request.at(0) != '\0' || request.size() < 2 || request.at(1) != 2);
+        }
+    }
+
+    void pinnedUploadRetriesOnEphemeralPort()
+    {
+        QUdpSocket blocker, server;
+        QVERIFY(blocker.bind(QHostAddress::AnyIPv4, quint16(0), QAbstractSocket::DontShareAddress));
+        QVERIFY(server.bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
+        TftpClientWorker worker;
+        QSignalSpy finished(&worker, &TftpClientWorker::transferFinished);
+        QSignalSpy logs(&worker, &TftpClientWorker::logMessage);
+        worker.setServer(QHostAddress::LocalHost, server.localPort());
+        worker.setPinnedLocalPort(blocker.localPort(), 1);
+        const QByteArray image = QByteArray(512, char(0xA5)) + QByteArray("\0end", 4);
+        worker.startUploadData(image, "app.rbl");
+        QTRY_VERIFY(server.hasPendingDatagrams());
+        quint16 port = 0;
+        QCOMPARE(take(server, &port), QByteArray("\0\2app.rbl\0octet\0", 16));
+        QVERIFY(port && port != blocker.localPort());
+        for (int block = 0; block <= 2; ++block) {
+            QVERIFY(server.writeDatagram(packet(4, block), QHostAddress::LocalHost, port) > 0);
+            if (block < 2) {
+                QTRY_VERIFY(server.hasPendingDatagrams());
+                QCOMPARE(take(server), packet(3, block + 1, image.mid(512 * block, 512)));
+            }
+        }
+        QTRY_COMPARE(finished.count(), 1);
+        QVERIFY(finished.first().first().toBool());
+        bool retried = false;
+        for (const auto &entry : logs)
+            retried |= entry.first().toString().contains(QStringLiteral("回退"));
+        QVERIFY(retried);
+    }
+
+    void pinnedLocalPortExhaustionFallsBackToEphemeral()
+    {
+        QUdpSocket blocker;
+        QVERIFY(blocker.bind(QHostAddress::AnyIPv4, quint16(0), QAbstractSocket::DontShareAddress));
+        const quint16 busyPort = blocker.localPort();
+        QVERIFY(busyPort != 0);
+
+        QUdpSocket server;
+        QVERIFY(server.bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QString target = temp.filePath("fallback.txt");
+
+        TftpClientWorker worker;
+        QSignalSpy finished(&worker, &TftpClientWorker::transferFinished);
+        QSignalSpy logs(&worker, &TftpClientWorker::logMessage);
+        worker.setServer(QHostAddress::LocalHost, server.localPort());
+        worker.setPinnedLocalPort(busyPort, 1);
+        worker.startDownload("log/test.txt", target);
+
+        QTRY_VERIFY(server.hasPendingDatagrams());
+        quint16 clientPort = 0;
+        const QByteArray rrq = take(server, &clientPort);
+        QCOMPARE(rrq, QByteArray("\0\1log/test.txt\0octet\0", 21));
+        QVERIFY(clientPort != busyPort);
+
+        QVERIFY(server.writeDatagram(packet(3, 1, "fallback-ok"), QHostAddress::LocalHost, clientPort) > 0);
+        QTRY_COMPARE(finished.count(), 1);
+        QCOMPARE(finished.at(0).at(0).toBool(), true);
+        QCOMPARE(finished.at(0).at(1).toString(), QString());
+        QCOMPARE(readFile(target), QByteArray("fallback-ok"));
+
+        bool sawFallbackLog = false;
+        for (const auto &entry : logs)
+            sawFallbackLog |= entry.at(0).toString().contains(QStringLiteral("回退"));
+        QVERIFY(sawFallbackLog);
     }
 };
 

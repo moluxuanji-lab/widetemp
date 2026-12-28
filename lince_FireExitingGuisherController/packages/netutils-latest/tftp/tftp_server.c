@@ -357,6 +357,27 @@ static struct tftp_client_xfer *tftp_server_request_handle(struct tftp_server *s
         return NULL;
     }
 
+    /* A lost ACK 0 makes the client retransmit its WRQ to port 69.
+     * Respond from the original transfer socket, without reopening the
+     * destination or granting another write lease. */
+    if (ntohs(packet->cmd) == TFTP_CMD_WRQ)
+    {
+        int i;
+        for (i = 0; i < _private->table_num; ++i)
+        {
+            struct tftp_client_xfer *active = &_private->client_table[i];
+            if (active->xfer && active->w_r == TFTP_SERVER_REQ_WRITE &&
+                active->pos == 0 && active->retry > 0 &&
+                tftp_same_pending_wrq(active->xfer, xfer))
+            {
+                tftp_xfer_destroy(xfer);
+                --active->retry;
+                tftp_server_send_ack(server, active);
+                return NULL;
+            }
+        }
+    }
+
     /* Get file path */
     path = packet->info.filename;
     /* Get transfer mode */

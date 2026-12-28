@@ -24,6 +24,9 @@ struct tftp_xfer_private
     char *ip_addr;
     uint16_t port;
     uint16_t block;
+    /* Retain the original WRQ only until DATA 1 arrives. */
+    unsigned char *wrq;
+    int wrq_size;
 };
 
 static int tftp_recv_raw_data(struct tftp_xfer *xfer, void *buff, int len)
@@ -132,6 +135,11 @@ int tftp_read_data(struct tftp_xfer *xfer, struct tftp_packet *pack, int len)
     /* Check that the data is correct  */
     if (r_size >= 4 && ntohs(pack->cmd) == TFTP_CMD_DATA && ntohs(pack->info.block) == (uint16_t)(_private->block + 1))
     {
+        if (_private->wrq)
+        {
+            free(_private->wrq);
+            _private->wrq = NULL;
+        }
         _private->block = ntohs(pack->info.block);
         /* Return data length */
         return r_size - 4;
@@ -249,15 +257,34 @@ struct tftp_xfer *tftp_recv_request(struct tftp_xfer *xfer, struct tftp_packet *
             {
                 struct tftp_xfer_private *_client_private = client_xfer->_private;
                 rt_memcpy(&_client_private->sender, &_private->sender, sizeof(struct sockaddr_in));
-            }
-            if (ntohs(packet->cmd) == TFTP_CMD_RRQ)
-            {
-                ((struct tftp_xfer_private *)client_xfer->_private)->block = 1;
+                if (ntohs(packet->cmd) == TFTP_CMD_RRQ)
+                    _client_private->block = 1;
+                else
+                {
+                    _client_private->wrq = malloc(size);
+                    if (!_client_private->wrq)
+                    {
+                        tftp_xfer_destroy(client_xfer);
+                        return NULL;
+                    }
+                    rt_memcpy(_client_private->wrq, packet, size);
+                    _client_private->wrq_size = size;
+                }
             }
         }
     }
 
     return client_xfer;
+}
+
+bool tftp_same_pending_wrq(const struct tftp_xfer *active, const struct tftp_xfer *request)
+{
+    const struct tftp_xfer_private *a = active->_private;
+    const struct tftp_xfer_private *b = request->_private;
+    return a->wrq && b->wrq && a->block == 0 &&
+           a->sender.sin_addr.s_addr == b->sender.sin_addr.s_addr &&
+           a->sender.sin_port == b->sender.sin_port &&
+           a->wrq_size == b->wrq_size && memcmp(a->wrq, b->wrq, a->wrq_size) == 0;
 }
 
 int tftp_xfer_type_set(struct tftp_xfer *xfer, int type)
@@ -380,6 +407,7 @@ void tftp_xfer_destroy(struct tftp_xfer *xfer)
     {
         free(_private->ip_addr);
     }
+    free(_private->wrq);
     free(xfer->mode);
     free(xfer);
 }

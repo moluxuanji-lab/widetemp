@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "modbusuptimewidget.h"
+#include "detectorcardview.h"
+#include "detectorpanel.h"
 #include "deviceconfigdraftwidget.h"
 #include <QMessageBox>
 
@@ -11,6 +13,8 @@ extern "C" {
 #include <QElapsedTimer>
 #include <QLabel>
 #include <QRegularExpression>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QComboBox>
 #include <QSettings>
 #include <QScopeGuard>
@@ -61,10 +65,8 @@ void rejectLegacyVersion(QTcpSocket *peer)
     peer->write(reply(rx, 0));
 }
 
-static void serveConfigRead(QTcpServer &server)
+static void replyConfigRead(QTcpSocket *peer)
 {
-    QTRY_VERIFY(server.hasPendingConnections());
-    auto *peer = server.nextPendingConnection();
     QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
     const auto request = peer->readAll();
     QCOMPARE(request.mid(4), QByteArray::fromHex("0006010301100009"));
@@ -76,73 +78,180 @@ static void serveConfigRead(QTcpServer &server)
     QCOMPARE(peer->write(reinterpret_cast<const char *>(response), count), qint64(count));
 }
 
+static void confirmConfig(QPushButton *button)
+{
+    QTimer::singleShot(10,button,[] {
+        if (auto *box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+            if (auto *yes=box->button(QMessageBox::Yes)) yes->click();
+    });
+    button->click();
+}
+
 class ModbusUptimeWidgetTest : public QObject
 {
     Q_OBJECT
     QTemporaryDir m_settings;
 private slots:
+    void uniformCardLayoutAtOddWidth()
+    {
+        using namespace DetectorCards;
+        Grid grid(nullptr);
+        Card first(1, &grid), second(2, &grid);
+        grid.addCard(&first);
+        grid.addCard(&second);
+        grid.setCount(2);
+        grid.show();
+        for (int width : {779, 780, 779}) {
+            grid.resize(width, grid.height());
+            QCoreApplication::processEvents();
+            QCOMPARE(first.height(), second.height());
+            QCOMPARE(first.height(), width < 780 ? Card::RowHeight : Card::Height);
+        }
+    }
+
     void initTestCase()
     {
         QVERIFY(m_settings.isValid());
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settings.path());
     }
 
-    void monitoringKeepsEndpointUntilManualDisconnect()
+    void configurationSharesPollingSocket()
     {
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
         QSignalSpy connections(&server, &QTcpServer::newConnection);
         ModbusUptimeWidget live(nullptr, QHostAddress::LocalHost, server.serverPort());
-        DeviceConfigDraftWidget config(nullptr, QHostAddress::LocalHost, server.serverPort());
         auto *start = live.findChild<QPushButton *>("modbusUptimeConnect");
         auto *stop = live.findChild<QPushButton *>("modbusUptimeDisconnect");
         auto *state = live.findChild<QLabel *>("modbusUptimeState");
-        auto *read = config.findChild<QPushButton *>("configReadDevice");
-        auto *write = config.findChild<QPushButton *>("configWriteDevice");
-        auto *restore = config.findChild<QPushButton *>("configRestoreDevice");
-        auto *notice = config.findChild<QLabel *>("configMaintenanceNotice");
+        auto *read = live.findChild<QPushButton *>("configReadDevice");
+        auto *write = live.findChild<QPushButton *>("configWriteDevice");
+        auto *restore = live.findChild<QPushButton *>("configRestoreDevice");
         QVERIFY(start && stop && state && read && write && restore);
-        read->click();
-        serveConfigRead(server);
-        QTRY_VERIFY(write->isEnabled() && restore->isEnabled());
-
+        QVERIFY(!live.findChild<QLabel *>("configMaintenanceNotice"));
         start->click();
-        read->click(); // Connecting already owns the endpoint.
-        QVERIFY(read->isEnabled());
-        QVERIFY(notice && notice->text().contains(QStringLiteral("未发送")));
         QTRY_VERIFY(server.hasPendingConnections());
         auto *peer = server.nextPendingConnection();
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
-        peer->write(reply(peer->readAll(), 777));
+        peer->write(reply(peer->readAll(),777));
         rejectLegacyVersion(peer);
-        write->click();
-        // Do not even ask to restore defaults while the endpoint is busy.
-        bool asked = false;
-        QTimer dismiss;
-        connect(&dismiss, &QTimer::timeout, &config, [&] {
-            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
-                asked = true;
-                box->reject();
-            }
-        });
-        dismiss.start(10);
-        restore->click();
-        dismiss.stop();
-        QVERIFY(!asked && read->isEnabled() && write->isEnabled());
-        QTRY_COMPARE(peer->bytesAvailable(), qint64(12)); // Still polling, even hidden.
-        QCOMPARE(peer->readAll().at(7), char(3));
-        QCOMPARE(connections.size(), 2);
-
-        peer->disconnectFromHost();
-        QTRY_VERIFY(state->text().contains(QStringLiteral("重连")));
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        const auto poll=peer->readAll();
+        QCOMPARE(poll.mid(8,2).toHex(),QByteArray("0080"));
         read->click();
-        QVERIFY(read->isEnabled());
+        QVERIFY(!read->isEnabled());
+        QTest::qWait(40);
+        QCOMPARE(peer->bytesAvailable(),qint64(0));
+        peer->write(poll.left(4)+QByteArray::fromHex("0003018302"));
+        replyConfigRead(peer);
+        QTRY_VERIFY(write->isEnabled() && restore->isEnabled());
+        for (auto *button:{write,restore}) {
+            confirmConfig(button);
+            QTRY_COMPARE(peer->bytesAvailable(),qint64(CONFIG_STORE_FC16_WRITE_SIZE));
+            const auto sent=peer->readAll();
+            QCOMPARE(sent.at(7),char(16));
+            peer->write(sent.left(4)+QByteArray::fromHex("0006")+sent.mid(6,6));
+            QTRY_COMPARE(peer->bytesAvailable(),qint64(12));
+            QVERIFY(sent.left(2)!=peer->peek(2));
+            if (button==write) QTest::qWait(1100); // no polling between FC16 and readback
+            replyConfigRead(peer);
+            QTRY_VERIFY(write->isEnabled());
+        }
+        QTRY_COMPARE(peer->bytesAvailable(),qint64(12));
+        const auto resumed=peer->readAll();
+        QCOMPARE(resumed.mid(8,2).toHex(),QByteArray("0040"));
+        QCOMPARE(connections.size(),1);
+        QVERIFY(!start->isEnabled() && stop->isEnabled());
         stop->click();
         read->click();
-        serveConfigRead(server);
+        QVERIFY(!read->isEnabled() && !write->isEnabled() && !restore->isEnabled());
+        QVERIFY(live.findChild<QPushButton *>("configLoadDraft")->isEnabled());
+        QVERIFY(live.findChild<QPushButton *>("configSaveDraft")->isEnabled());
+        QTest::qWait(100);
+        QCOMPARE(connections.size(),1);
+        start->click();
+        QTRY_VERIFY(server.hasPendingConnections());
+        peer = server.nextPendingConnection();
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        QVERIFY(!read->isEnabled());
+        peer->write(reply(peer->readAll(),778));
+        rejectLegacyVersion(peer);
+        QVERIFY(read->isEnabled() && !write->isEnabled() && !restore->isEnabled());
+        read->click();
+        replyConfigRead(peer);
+        QTRY_VERIFY(write->isEnabled() && restore->isEnabled());
+        QCOMPARE(connections.size(),2);
+    }
+
+    void sharedReadExceptionAndTimeout()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        ModbusUptimeWidget live(nullptr,QHostAddress::LocalHost,server.serverPort());
+        auto *read=live.findChild<QPushButton *>("configReadDevice");
+        auto *snapshot=live.findChild<QLabel *>("configDeviceSnapshot");
+        auto *state=live.findChild<QLabel *>("modbusUptimeState");
+        live.findChild<QPushButton *>("modbusUptimeConnect")->click();
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *peer=server.nextPendingConnection();
+        QTRY_COMPARE(peer->bytesAvailable(),qint64(12));
+        peer->write(reply(peer->readAll(),123));
+        rejectLegacyVersion(peer);
+        read->click();
+        QTRY_COMPARE(peer->bytesAvailable(),qint64(12));
+        const auto request=peer->readAll();
+        QCOMPARE(request.mid(8,2).toHex(),QByteArray("0110"));
+        QVERIFY(state->toolTip().contains(QStringLiteral("暂停")));
+        peer->write(request.left(4)+QByteArray::fromHex("0003018306"));
+        QTRY_VERIFY(read->isEnabled());
+        QVERIFY(snapshot->text().contains(QStringLiteral("设备忙")));
+        QVERIFY(!state->toolTip().contains(QStringLiteral("暂停")));
+        QTRY_COMPARE(peer->bytesAvailable(),qint64(12));
+        const auto poll=peer->readAll();
+        QCOMPARE(poll.mid(8,2).toHex(),QByteArray("0080"));
+        read->click();
+        peer->write(poll.left(4)+QByteArray::fromHex("0003018302"));
+        QTRY_COMPARE(peer->bytesAvailable(),qint64(12));
+        QCOMPARE(peer->readAll().mid(8,2).toHex(),QByteArray("0110"));
+        QTRY_VERIFY_WITH_TIMEOUT(snapshot->text().contains(QStringLiteral("读取失败")),4500);
+        QVERIFY(!read->isEnabled());
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *retry=server.nextPendingConnection();
+        QTRY_COMPARE(retry->bytesAvailable(),qint64(12));
+        QCOMPARE(retry->readAll().mid(8,2).toHex(),QByteArray("0040"));
+        live.findChild<QPushButton *>("modbusUptimeDisconnect")->click();
+        read->click();
+        QVERIFY(!read->isEnabled());
+        QVERIFY(!server.hasPendingConnections());
+    }
+
+    void interruptedSharedWriteIsNeverRetried()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        ModbusUptimeWidget live(nullptr,QHostAddress::LocalHost,server.serverPort());
+        auto *read=live.findChild<QPushButton *>("configReadDevice");
+        auto *write=live.findChild<QPushButton *>("configWriteDevice");
+        auto *snapshot=live.findChild<QLabel *>("configDeviceSnapshot");
+        live.findChild<QPushButton *>("modbusUptimeConnect")->click();
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *peer=server.nextPendingConnection();
+        QTRY_COMPARE(peer->bytesAvailable(),qint64(12));
+        peer->write(reply(peer->readAll(),777));
+        rejectLegacyVersion(peer);
+        read->click();
+        replyConfigRead(peer);
         QTRY_VERIFY(write->isEnabled());
-        QVERIFY(!notice->text().contains(QStringLiteral("未发送")));
-        QCOMPARE(connections.size(), 3);
+        confirmConfig(write);
+        QTRY_COMPARE(peer->bytesAvailable(),qint64(CONFIG_STORE_FC16_WRITE_SIZE));
+        peer->readAll();
+        peer->disconnectFromHost();
+        QTRY_VERIFY(snapshot->text().contains(QStringLiteral("写入结果未知")));
+        QVERIFY(!write->isEnabled() && !read->isEnabled());
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *retry=server.nextPendingConnection();
+        QTRY_COMPARE(retry->bytesAvailable(),qint64(12));
+        QCOMPARE(retry->readAll().at(7),char(3));
     }
 
     void configurationKeepsEndpointUntilReadbackEnds()
@@ -150,48 +259,34 @@ private slots:
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
         QSignalSpy connections(&server, &QTcpServer::newConnection);
-        DeviceConfigDraftWidget config(nullptr, QHostAddress::LocalHost, server.serverPort());
         ModbusUptimeWidget live(nullptr, QHostAddress::LocalHost, server.serverPort());
         auto *start = live.findChild<QPushButton *>("modbusUptimeConnect");
         auto *state = live.findChild<QLabel *>("modbusUptimeState");
-        auto *read = config.findChild<QPushButton *>("configReadDevice");
-        auto *write = config.findChild<QPushButton *>("configWriteDevice");
-        auto *snapshot = config.findChild<QLabel *>("configDeviceSnapshot");
+        auto *read = live.findChild<QPushButton *>("configReadDevice");
+        auto *write = live.findChild<QPushButton *>("configWriteDevice");
+        auto *snapshot = live.findChild<QLabel *>("configDeviceSnapshot");
         QVERIFY(start && state && read && write && snapshot);
-        read->click();
         start->click();
-        QVERIFY(start->isEnabled() && state->text().contains(QStringLiteral("未连接")));
-        serveConfigRead(server);
-        QTRY_VERIFY(write->isEnabled());
-
-        QTimer::singleShot(10, &config, [] {
-            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
-                if (auto *yes = box->button(QMessageBox::Yes)) yes->click();
-            }
-        });
-        write->click();
         QTRY_VERIFY(server.hasPendingConnections());
         auto *peer = server.nextPendingConnection();
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        peer->write(reply(peer->readAll(),777));
+        rejectLegacyVersion(peer);
+        read->click();
+        replyConfigRead(peer);
+        QTRY_VERIFY(write->isEnabled());
+        confirmConfig(write);
         QTRY_COMPARE(peer->bytesAvailable(), qint64(CONFIG_STORE_FC16_WRITE_SIZE));
         const auto sent = peer->readAll();
         QCOMPARE(sent.at(7), char(16));
-        start->click();
-        QVERIFY(start->isEnabled());
+        QVERIFY(!start->isEnabled());
         peer->write(sent.left(4) + QByteArray::fromHex("0006") + sent.mid(6, 6));
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         QCOMPARE(peer->readAll().mid(4), QByteArray::fromHex("0006010301100009"));
-        start->click(); // FC16 accepted, but verification is still outstanding.
-        QVERIFY(start->isEnabled());
-        peer->disconnectFromHost();
-        QTRY_VERIFY(read->isEnabled());
-        QVERIFY(!write->isEnabled() && snapshot->text().contains(QStringLiteral("写入结果未知")));
-        QCOMPARE(connections.size(), 2);
-        start->click();
-        QTRY_VERIFY(server.hasPendingConnections());
-        peer = server.nextPendingConnection();
-        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
-        QCOMPARE(peer->readAll().at(7), char(3)); // No automatic write retry.
-        QCOMPARE(connections.size(), 3);
+        live.findChild<QPushButton *>("modbusUptimeDisconnect")->click();
+        QVERIFY(!read->isEnabled() && !write->isEnabled());
+        QVERIFY(snapshot->text().contains(QStringLiteral("写入结果未知")));
+        QCOMPARE(connections.size(), 1);
     }
 
     void dynamicMaintenanceTargetSharesOnlyItsOwnSession()
@@ -211,35 +306,41 @@ private slots:
         settings.setValue(key, QStringLiteral("127.0.0.1"));
         settings.sync();
         ModbusUptimeWidget live(nullptr, {}, a.serverPort());
-        DeviceConfigDraftWidget config(nullptr, {}, a.serverPort());
         auto *start = live.findChild<QPushButton *>("modbusUptimeConnect");
         auto *stop = live.findChild<QPushButton *>("modbusUptimeDisconnect");
-        auto *read = config.findChild<QPushButton *>("configReadDevice");
-        auto *write = config.findChild<QPushButton *>("configWriteDevice");
-        auto *notice = config.findChild<QLabel *>("configMaintenanceNotice");
+        auto *read = live.findChild<QPushButton *>("configReadDevice");
+        auto *write = live.findChild<QPushButton *>("configWriteDevice");
+        auto *notice = live.findChild<QLabel *>("configDeviceSnapshot");
         QVERIFY(start && stop && read && write && notice);
         start->click();
         read->click();
-        QVERIFY(notice->text().contains(QStringLiteral("未发送")));
+        QVERIFY(!read->isEnabled());
         QTRY_VERIFY(a.hasPendingConnections());
         auto *peer = a.nextPendingConnection();
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         peer->write(reply(peer->readAll(), 777));
         rejectLegacyVersion(peer);
 
+        read->click();
+        replyConfigRead(peer);
+        QTRY_VERIFY(write->isEnabled());
         settings.setValue(key, QStringLiteral("127.0.0.2"));
         settings.sync();
+        live.refreshMaintenanceTarget();
+        QVERIFY(!read->isEnabled() && !write->isEnabled());
         read->click();
-        serveConfigRead(b);
-        QTRY_VERIFY(write->isEnabled());
-
-        settings.setValue(key, QStringLiteral("127.0.0.1"));
-        settings.sync();
-        read->click();
-        QVERIFY(notice->text().contains(QStringLiteral("未发送")));
+        QTest::qWait(100);
+        QVERIFY(!b.hasPendingConnections());
         stop->click();
+        start->click();
+        QTRY_VERIFY(b.hasPendingConnections());
+        peer = b.nextPendingConnection();
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        peer->write(reply(peer->readAll(), 888));
+        rejectLegacyVersion(peer);
+        QVERIFY(read->isEnabled() && !write->isEnabled());
         read->click();
-        serveConfigRead(a);
+        replyConfigRead(peer);
         QTRY_VERIFY(write->isEnabled());
     }
 
@@ -258,28 +359,22 @@ private slots:
         const auto target = samePort ? QHostAddress(QStringLiteral("127.0.0.2"))
                                      : QHostAddress(QHostAddress::LocalHost);
         QVERIFY2(b.listen(target, samePort ? a.serverPort() : 0), qPrintable(b.errorString()));
-        DeviceConfigDraftWidget config(nullptr, target, b.serverPort());
-        auto *read = config.findChild<QPushButton *>("configReadDevice");
-        auto *write = config.findChild<QPushButton *>("configWriteDevice");
-        QVERIFY(read && write);
-        {
-            ModbusUptimeWidget live(nullptr, QHostAddress::LocalHost, a.serverPort());
-            live.findChild<QPushButton *>("modbusUptimeConnect")->click();
-            read->click();
-            serveConfigRead(b);
-            QTRY_VERIFY(write->isEnabled());
-            QTRY_VERIFY(a.hasPendingConnections());
-            auto *peer = a.nextPendingConnection();
-            QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
-        }
-        // Destroying a monitoring widget also releases its original endpoint.
-        DeviceConfigDraftWidget reopened(nullptr, QHostAddress::LocalHost, a.serverPort());
-        reopened.findChild<QPushButton *>("configReadDevice")->click();
-        serveConfigRead(a);
-        QTRY_VERIFY(reopened.findChild<QPushButton *>("configWriteDevice")->isEnabled());
+        ModbusUptimeWidget live(nullptr, QHostAddress::LocalHost, a.serverPort());
+        ModbusUptimeWidget second(nullptr, target, b.serverPort());
+        live.findChild<QPushButton *>("modbusUptimeConnect")->click();
+        second.findChild<QPushButton *>("modbusUptimeConnect")->click();
+        QTRY_VERIFY(a.hasPendingConnections() && b.hasPendingConnections());
+        auto *peer = b.nextPendingConnection();
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        peer->write(reply(peer->readAll(), 777));
+        rejectLegacyVersion(peer);
+        second.findChild<QPushButton *>("configReadDevice")->click();
+        replyConfigRead(peer);
+        QTRY_VERIFY(second.findChild<QPushButton *>("configWriteDevice")->isEnabled());
+        QVERIFY(!live.findChild<QPushButton *>("configReadDevice")->isEnabled());
     }
 
-    void detectorCountSettingsAreLocalAndPersistent()
+    void detectorCountFollowsController()
     {
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
@@ -305,17 +400,24 @@ private slots:
             }
             return visible;
         };
-        widget.setDisplayCount(3);
-        QCOMPARE(visibleCards(widget), 3);
-        widget.setDisplayCount(4);
-        QCOMPARE(visibleCards(widget), 4);
-        widget.setDisplayCount(10);
         QCOMPARE(visibleCards(widget), 8);
         QVERIFY(!server.hasPendingConnections());
-
-        ModbusUptimeWidget reopened;
-        QCOMPARE(visibleCards(reopened), 8);
-        QCOMPARE(reopened.displayCount(), 10);
+        auto *panel = widget.findChild<DetectorPanel *>();
+        QVERIFY(panel);
+        DetectorTelemetry::Snapshot snapshot{};
+        snapshot.detectorCount = 2;
+        panel->present(snapshot);
+        QCOMPARE(visibleCards(widget), 2);
+        panel->setUnavailable(QStringLiteral("读取失败"));
+        QCOMPARE(visibleCards(widget), 2);
+        snapshot.detectorCount = 8;
+        panel->present(snapshot);
+        QCOMPARE(visibleCards(widget), 8);
+        snapshot.detectorCount = 1;
+        panel->present(snapshot);
+        QCOMPARE(visibleCards(widget), 1);
+        panel->setUnavailable(QStringLiteral("已断开"), true);
+        QCOMPARE(visibleCards(widget), 8);
     }
 
     void readsActualFlagsAndSamplesOnOneSession()
@@ -327,14 +429,11 @@ private slots:
         ModbusUptimeWidget widget(nullptr, QHostAddress::LocalHost, server.serverPort());
         widget.resize(820, 680);
         widget.show(); // CTest sets QT_QPA_PLATFORM=offscreen.
-        auto *detector = widget.findChild<QComboBox *>("modbusTrendDetector");
-        auto *field = widget.findChild<QComboBox *>("modbusTrendField");
+        QVERIFY(!widget.findChild<QComboBox *>("modbusTrendDetector"));
+        QVERIFY(!widget.findChild<QComboBox *>("modbusTrendField"));
         auto *start = widget.findChild<QPushButton *>("modbusUptimeConnect");
         auto text = [&](const char *name) { return widget.findChild<QLabel *>(name)->text(); };
-        QSignalSpy snapshots(&widget, &ModbusUptimeWidget::detectorSnapshotReceived);
-        QSignalSpy interruptions(&widget, &ModbusUptimeWidget::detectorStreamInterrupted);
 
-        widget.setDisplayCount(4);
         start->click();
         QTRY_VERIFY(server.hasPendingConnections());
         auto *peer = server.nextPendingConnection();
@@ -349,27 +448,26 @@ private slots:
         QVERIFY(!server.hasPendingConnections());
 
         ModbusDetectorSnapshot fixture{};
-        fixture.count = MODBUS_DETECTOR_MAX;
+        fixture.count = 4;
         fixture.detectors[0] = { MODBUS_DETECTOR_ONLINE | MODBUS_DETECTOR_CURRENT, { -15, 0, 200, 0 } };
         fixture.detectors[1].flags = MODBUS_DETECTOR_ONLINE;
         fixture.detectors[2].flags = MODBUS_DETECTOR_MASKED;
         fixture.detectors[3] = { MODBUS_DETECTOR_ONLINE | MODBUS_DETECTOR_CURRENT, { -40, 516, 2047, 0x05 } };
         const auto response = detectorReply(request, fixture);
         QCOMPARE(response.size(), qsizetype(MODBUS_DETECTOR_REPLY_CAPACITY));
-        const auto before = QDateTime::currentDateTimeUtc();
         peer->write(response.left(25));
         peer->flush();
         QTest::qWait(30);
-        QCOMPARE(snapshots.size(), qsizetype(0));
         QCOMPARE(text("detector1Temperature"), Unavailable);
         peer->write(response.mid(25));
-        QTRY_COMPARE(snapshots.size(), qsizetype(1));
 
-        const auto snapshot = snapshots.at(0).at(0).value<DetectorTelemetry::Snapshot>();
-        QCOMPARE(snapshot.detectorCount, 8);
-        QVERIFY(snapshot.receivedUtc >= before && snapshot.receivedUtc <= QDateTime::currentDateTimeUtc());
+        QTRY_COMPARE(text("detector1Temperature"), QStringLiteral("-15.0"));
+        const auto decoded = DetectorTelemetry::decode(response.mid(9), QDateTime::currentDateTimeUtc());
+        QVERIFY(decoded);
+        const auto &snapshot = *decoded;
+        QCOMPARE(snapshot.detectorCount, 4);
+        QVERIFY(widget.findChild<QWidget *>("detectorCard5")->isHidden());
         QCOMPARE(snapshot.receivedUtc.timeSpec(), Qt::UTC);
-        QCOMPARE(text("detector1Temperature"), QStringLiteral("-15.0"));
         QCOMPARE(text("detector1Smoke"), QStringLiteral("0.0"));
         QCOMPARE(text("detector1Co"), QStringLiteral("200.0"));
         namespace Style=DetectorReadoutStyle;
@@ -378,9 +476,6 @@ private slots:
         labels[Style::Smoke]={3,QString{}};
         labels[Style::Co]={3,QStringLiteral("本地标记")};
         widget.setReadoutUnits(labels);
-        QVERIFY(field->itemText(field->findData(int(Field::Temperature))).contains(QStringLiteral("°C")));
-        QVERIFY(field->itemText(field->findData(int(Field::Smoke))).contains(QStringLiteral("%")));
-        QVERIFY(field->itemText(field->findData(int(Field::Co))).contains(QStringLiteral("本地标记")));
         QCOMPARE(text("detector1Temperature"),QStringLiteral("-15.0"));
         QCOMPARE(text("detector1Smoke"),QStringLiteral("0.0"));
         QCOMPARE(text("detector1Co"),QStringLiteral("200.0"));
@@ -398,7 +493,7 @@ private slots:
         QCOMPARE(text("detector4Smoke"), QStringLiteral("516.0"));
         QCOMPARE(text("detector4Co"), Unavailable);
         QCOMPARE(text("detector4CoFault"), QStringLiteral("一氧化碳故障"));
-        QCOMPARE(text("detector5Link"), QStringLiteral("离线"));
+        QCOMPARE(text("detector5Link"), QStringLiteral("无此槽"));
         QVERIFY(snapshot.detectors[0].value(Field::Smoke) == 0);
         QVERIFY(snapshot.detectors[1].link == LinkState::Online);
         QVERIFY(!snapshot.detectors[1].value(Field::Temperature));
@@ -406,16 +501,8 @@ private slots:
         QVERIFY(snapshot.detectors[3].value(Field::Fault) == 5);
         QVERIFY(!snapshot.detectors[3].value(Field::Co));
 
-        widget.setDisplayCount(2);
-        QVERIFY(widget.findChild<QWidget *>("detectorCard4")->isHidden());
-        detector->setCurrentIndex(3);
-        field->setCurrentIndex(3);
-        QCOMPARE(detector->currentData().toInt(), 3);
-        QCOMPARE(field->currentData().toInt(), int(Field::Fault));
-        ModbusUptimeWidget reopened;
-        QCOMPARE(reopened.displayCount(), 2);
+        QVERIFY(!widget.findChild<QWidget *>("detectorCard4")->isHidden());
 
-        // A display setting changes only the PC, not requests or collected slots.
         // The default UI now probes restart support; behave like legacy firmware.
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         const auto capability = peer->readAll();
@@ -434,18 +521,12 @@ private slots:
         QCOMPARE(nextTelemetry.mid(2).toHex(), QByteArray("0000000601030080002a"));
         fixture.detectors[0] = {};
         peer->write(detectorReply(nextTelemetry, fixture));
-        QTRY_COMPARE(snapshots.size(), qsizetype(2));
-        QCOMPARE(text("detector1Link"), QStringLiteral("离线"));
+        QTRY_COMPARE(text("detector1Link"), QStringLiteral("离线"));
         QCOMPARE(text("detector1Temperature"), QStringLiteral("-15.0"));
         QCOMPARE(text("detector1Smoke"), QStringLiteral("0.0"));
         QCOMPARE(text("detector1Alarm"), QStringLiteral("火警未知"));
-        const auto next = snapshots.at(1).at(0).value<DetectorTelemetry::Snapshot>();
-        QVERIFY(next.detectors[3].value(Field::Smoke) == 516);
-        QCOMPARE(interruptions.size(), qsizetype(0));
         peer->disconnectFromHost();
-        QTRY_COMPARE(interruptions.size(), qsizetype(1));
-        QVERIFY(interruptions.at(0).at(0).toDateTime() >= next.receivedUtc);
-        QCOMPARE(text("detector4Link"), QStringLiteral("离线"));
+        QTRY_COMPARE(text("detector4Link"), QStringLiteral("离线"));
         QCOMPARE(text("detector4Temperature"), QStringLiteral("-40.0"));
         QCOMPARE(text("detector4Co"), Unavailable);
         QCOMPARE(text("detector4CoFault"), QStringLiteral("一氧化碳故障"));
@@ -491,46 +572,6 @@ private slots:
         QVERIFY(rejects(7, MODBUS_DETECTOR_ONLINE));
     }
 
-    void buildsCurvesWithPerFieldGapsAndReceiveTime()
-    {
-        using namespace DetectorTelemetry;
-        const auto t0 = QDateTime::currentDateTimeUtc();
-        std::deque<TrendSample> timeline;
-        auto add = [&](int ms, LinkState link, bool present, quint16 faults, int temp) {
-            Snapshot sample;
-            sample.receivedUtc = t0.addMSecs(ms);
-            sample.detectorCount = 2;
-            sample.detectors[0] = {link, present, static_cast<qint16>(temp), 2, 3, faults};
-            timeline.push_back({sample.receivedUtc, sample});
-        };
-        add(0, LinkState::Online, true, 0, -12);
-        add(1000, LinkState::Online, true, 0, 0);
-        add(2000, LinkState::Online, true, 0x08, 14);
-        add(3000, LinkState::Online, true, 0, 15);
-        timeline.push_back({t0.addMSecs(3600), std::nullopt});
-        add(4000, LinkState::Masked, false, 0, 99);
-        add(5000, LinkState::Offline, false, 0, 99);
-        add(6000, LinkState::Online, false, 0, 99);
-        add(7000, LinkState::Online, true, 0, 20);
-        add(11000, LinkState::Online, true, 0, 22); // Poll stalled.
-        add(10000, LinkState::Online, true, 0, 23); // PC clock adjusted.
-
-        const auto temp = splitTrend(timeline, 0, Field::Temperature);
-        QCOMPARE(temp.size(), size_t(5));
-        QCOMPARE(temp[0].size(), size_t(2));
-        QCOMPARE(temp[0][0].receiveMs, t0.toMSecsSinceEpoch());
-        QCOMPARE(temp[0][1].value, 0);
-        QCOMPARE(temp[1][0].value, 15);
-        QCOMPARE(temp[2][0].value, 20);
-        QCOMPARE(temp[3][0].value, 22);
-        QCOMPARE(temp[4][0].value, 23);
-        const auto smoke = splitTrend(timeline, 0, Field::Smoke);
-        QCOMPARE(smoke.size(), size_t(4));
-        QCOMPARE(smoke[0].size(), size_t(4));
-        QCOMPARE(smoke[0][2].value, 2);
-        QVERIFY(splitTrend(timeline, 1, Field::Co).empty());
-        QVERIFY(splitTrend(timeline, -1, Field::Co).empty());
-    }
     void doesNotDisplayFixedEndpoint()
     {
         const auto address = QStringLiteral("192.0.2.37");
@@ -564,11 +605,11 @@ private slots:
         peer->write(first.left(5));
         peer->flush();
         QTest::qWait(20);
-        QCOMPARE(value->text(), Unavailable);
+        QCOMPARE(value->text(), QStringLiteral("–"));
         peer->write(first.mid(5));
         QTRY_COMPARE(value->text(), QStringLiteral("65538"));
         rejectLegacyVersion(peer);
-        QCOMPARE(state->text(), QStringLiteral("在线，数据有效"));
+        QCOMPARE(state->text(), QStringLiteral("在线"));
 
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         request = peer->readAll();
@@ -586,21 +627,21 @@ private slots:
         QCOMPARE(status->text(), QStringLiteral("一级报警"));
         QCOMPARE(faults->text(), QStringLiteral("BMS 通信故障"));
         peer->disconnectFromHost();
-        QTRY_COMPARE(value->text(), Unavailable);
-        QVERIFY(state->text().contains(QStringLiteral("数据失效")));
-        QCOMPARE(status->text(), Unavailable);
-        QCOMPARE(faults->text(), Unavailable);
+        QTRY_COMPARE(value->text(), QStringLiteral("–"));
+        QVERIFY(state->toolTip().contains(QStringLiteral("数据失效")));
+        QCOMPARE(status->text(), QStringLiteral("–"));
+        QCOMPARE(faults->text(), QStringLiteral("–"));
         QVERIFY(!start->isEnabled());
         QVERIFY(state->text().contains(QStringLiteral("1 秒后重连")));
         QTRY_VERIFY(server.hasPendingConnections());
         auto *recovered = server.nextPendingConnection();
         QTRY_COMPARE(recovered->bytesAvailable(), qint64(12));
-        QCOMPARE(value->text(), Unavailable);
+        QCOMPARE(value->text(), QStringLiteral("–"));
         recovered->write(reply(recovered->readAll(), 65540));
         QTRY_COMPARE(value->text(), QStringLiteral("65540"));
     }
 
-    void displaysThreePartDesktopBuildVersion()
+    void desktopBuildVersionNotInConnectionCard()
     {
         const auto version = QStringLiteral(WIDETEMP_DESKTOP_VERSION);
         const QRegularExpression threeParts(QStringLiteral(R"(^[0-9]+\.[0-9]+\.[0-9]+$)"));
@@ -608,8 +649,8 @@ private slots:
         QCoreApplication::setApplicationVersion(version);
         ModbusUptimeWidget widget;
         const auto *label = widget.findChild<QLabel *>("modbusDesktopVersion");
-        QVERIFY(label);
-        QCOMPARE(label->text(), QCoreApplication::applicationVersion());
+        QVERIFY(!label);
+        QVERIFY(!widget.findChild<QWidget *>("maintenanceVersionsCard"));
     }
 
     void displaysInstalledBootloaderVersion()
@@ -617,8 +658,9 @@ private slots:
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
         ModbusUptimeWidget widget(nullptr, QHostAddress::LocalHost, server.serverPort());
+        auto *appLabel = widget.findChild<QLabel *>("modbusAppVersion");
         auto *bootLabel = widget.findChild<QLabel *>("modbusBootVersion");
-        QVERIFY(bootLabel);
+        QVERIFY(appLabel && bootLabel);
         widget.findChild<QPushButton *>("modbusUptimeConnect")->click();
 
         QTRY_VERIFY(server.hasPendingConnections());
@@ -631,11 +673,133 @@ private slots:
         struct modbus_uptime_counters counters{};
         const struct modbus_boot_version boot = {12, 34, 56};
         QCOMPARE(modbus_versioned_reply(reinterpret_cast<const uint8_t *>(request.constData()),
-                                       request.size(), 12, 101, &boot, &counters, bytes), sizeof(bytes));
+                                       request.size(), 12, 10000, &boot, &counters, bytes), sizeof(bytes));
         peer->write(reinterpret_cast<const char *>(bytes), sizeof(bytes));
+        QTRY_COMPARE(appLabel->text(), QStringLiteral("1.0.0"));
         QTRY_COMPARE(bootLabel->text(), QStringLiteral("12.34.56"));
         peer->disconnectFromHost();
-        QTRY_COMPARE(bootLabel->text(), QStringLiteral("未读取"));
+        QTRY_COMPARE(appLabel->text(), QStringLiteral("–"));
+        QTRY_COMPARE(bootLabel->text(), QStringLiteral("–"));
+
+        // Verify non-10000 packed decimal version formatting (e.g. 101 -> 0.1.1).
+        QTRY_VERIFY_WITH_TIMEOUT(server.hasPendingConnections(), 4000);
+        peer = server.nextPendingConnection();
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        peer->write(reply(peer->readAll(), 13));
+        QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+        const QByteArray request2 = peer->readAll();
+        QCOMPARE(modbus_versioned_reply(reinterpret_cast<const uint8_t *>(request2.constData()),
+                                       request2.size(), 13, 101, &boot, &counters, bytes), sizeof(bytes));
+        peer->write(reinterpret_cast<const char *>(bytes), sizeof(bytes));
+        QTRY_COMPARE(appLabel->text(), QStringLiteral("0.1.1"));
+        widget.findChild<QPushButton *>("modbusUptimeDisconnect")->click();
+        QCOMPARE(appLabel->text(), QStringLiteral("–"));
+    }
+
+    void connectAndDisconnectKeepScrollAtTop()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        ModbusUptimeWidget widget(nullptr, QHostAddress::LocalHost, server.serverPort());
+        widget.resize(640, 480);
+        widget.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&widget));
+        auto *scroll = widget.findChild<QScrollArea *>("maintenanceOverviewScroll");
+        auto *connectButton = widget.findChild<QPushButton *>("modbusUptimeConnect");
+        auto *disconnectButton = widget.findChild<QPushButton *>("modbusUptimeDisconnect");
+        QVERIFY(scroll && connectButton && disconnectButton);
+        QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
+        QCOMPARE(scroll->verticalScrollBar()->value(), 0);
+
+        connectButton->setFocus(Qt::TabFocusReason);
+        QTest::mouseClick(connectButton, Qt::LeftButton);
+        QCoreApplication::processEvents();
+        QCOMPARE(scroll->verticalScrollBar()->value(), 0);
+        QVERIFY(disconnectButton->hasFocus());
+
+        QTest::mouseClick(disconnectButton, Qt::LeftButton);
+        QCoreApplication::processEvents();
+        QCOMPARE(scroll->verticalScrollBar()->value(), 0);
+        QVERIFY(connectButton->hasFocus());
+    }
+
+    void confirmedCommandKeepsConnectionControlsVisible_data()
+    {
+        QTest::addColumn<bool>("factory");
+        QTest::addColumn<bool>("hadFocus");
+        QTest::newRow("restart-focused") << false << true;
+        QTest::newRow("restart-unfocused") << false << false;
+        QTest::newRow("factory-restore-focused") << true << true;
+        QTest::newRow("factory-restore-unfocused") << true << false;
+    }
+
+    void confirmedCommandKeepsConnectionControlsVisible()
+    {
+        QFETCH(bool, factory);
+        QFETCH(bool, hadFocus);
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QTcpSocket *peer = nullptr;
+        QByteArray command;
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+            peer = server.nextPendingConnection();
+            QObject::connect(peer, &QTcpSocket::readyRead, peer, [&] {
+                while (peer->bytesAvailable() >= 12) {
+                    const auto request = peer->read(12);
+                    if (request.at(7) == 6) {
+                        command = request;
+                    } else if (request.mid(8, 2) == QByteArray::fromHex("0310") ||
+                               request.mid(8, 2) == QByteArray::fromHex("0311")) {
+                        peer->write(request.left(4) + QByteArray::fromHex("00050103020001"));
+                    } else {
+                        peer->write(reply(request, 123));
+                    }
+                }
+            });
+        });
+        ModbusUptimeWidget widget(nullptr, QHostAddress::LocalHost, server.serverPort());
+        widget.resize(640, 480);
+        widget.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&widget));
+        widget.activateWindow();
+        auto *scroll = widget.findChild<QScrollArea *>("maintenanceOverviewScroll");
+        auto *connectButton = widget.findChild<QPushButton *>("modbusUptimeConnect");
+        auto *disconnectButton = widget.findChild<QPushButton *>("modbusUptimeDisconnect");
+        auto *button = widget.findChild<QPushButton *>(factory ? "deviceFactoryRestoreButton" : "deviceRestartButton");
+        QVERIFY(scroll && connectButton && disconnectButton && button);
+        QTest::mouseClick(connectButton, Qt::LeftButton);
+        QTRY_VERIFY(button->isEnabled());
+        QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
+        if (hadFocus) {
+            button->setFocus(Qt::TabFocusReason);
+            QTRY_VERIFY(button->hasFocus());
+        } else {
+            if (auto *focused = widget.focusWidget())
+                focused->clearFocus();
+            scroll->verticalScrollBar()->setValue(0);
+            QCoreApplication::processEvents();
+            QVERIFY(!button->hasFocus());
+        }
+        const int initialScroll = scroll->verticalScrollBar()->value();
+        QCOMPARE(initialScroll, 0);
+        if (hadFocus)
+            QTest::mouseClick(button, Qt::LeftButton);
+        else
+            button->click();
+        QTRY_VERIFY(qobject_cast<QMessageBox *>(QApplication::activeModalWidget()));
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        QVERIFY(box->button(QMessageBox::Ok));
+        QTest::mouseClick(box->button(QMessageBox::Ok), Qt::LeftButton);
+        QTRY_VERIFY(!command.isEmpty());
+        QCOMPARE(command.mid(7).toHex(), factory ? QByteArray("0603110001") : QByteArray("0603100001"));
+        QCOMPARE(widget.focusWidget(), static_cast<QWidget *>(disconnectButton));
+        widget.activateWindow();
+        QTRY_VERIFY(disconnectButton->hasFocus());
+        QCOMPARE(scroll->verticalScrollBar()->value(), initialScroll);
+        QCOMPARE(peer->write(command), qint64(command.size()));
+        QTRY_VERIFY(connectButton->isEnabled());
+        QTRY_VERIFY(connectButton->hasFocus());
+        QCOMPARE(scroll->verticalScrollBar()->value(), 0);
     }
 
     void readTimeoutInvalidatesOldValue()
@@ -655,7 +819,7 @@ private slots:
         rejectLegacyVersion(peer);
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         QTRY_VERIFY(state->text().contains(QStringLiteral("读取超时")));
-        QCOMPARE(value->text(), Unavailable);
+        QCOMPARE(value->text(), QStringLiteral("–"));
     }
 
     void oneClickCoversBoardBoot()
@@ -672,10 +836,10 @@ private slots:
         QElapsedTimer elapsed;
         elapsed.start();
         start->click();
-        QVERIFY(state->text().contains(QStringLiteral("等待板卡上线")));
+        QVERIFY(state->toolTip().contains(QStringLiteral("等待板卡上线")));
         QTest::qWait(11000);
         QVERIFY(!start->isEnabled() && stop->isEnabled());
-        QCOMPARE(value->text(), Unavailable);
+        QCOMPARE(value->text(), QStringLiteral("–"));
         QVERIFY(ModbusSession::busy(QHostAddress::LocalHost, port));
 
         QVERIFY(server.listen(QHostAddress::LocalHost, port));
@@ -684,16 +848,16 @@ private slots:
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         const auto request = peer->readAll();
         QCOMPARE(request.mid(2).toHex(), QByteArray("00000006010300400004"));
-        QCOMPARE(value->text(), Unavailable);
+        QCOMPARE(value->text(), QStringLiteral("–"));
         QVERIFY(!state->text().contains(QStringLiteral("在线")));
         const auto response = reply(request, 7);
         peer->write(response.left(8));
         QTest::qWait(60);
-        QCOMPARE(value->text(), Unavailable);
+        QCOMPARE(value->text(), QStringLiteral("–"));
         QVERIFY(!state->text().contains(QStringLiteral("在线")));
         peer->write(response.mid(8));
         QTRY_COMPARE(value->text(), QStringLiteral("7"));
-        QCOMPARE(state->text(), QStringLiteral("在线，数据有效"));
+        QCOMPARE(state->text(), QStringLiteral("在线"));
         rejectLegacyVersion(peer);
 
         // Losing an online session must not resurrect the initial deadline.
@@ -725,13 +889,13 @@ private slots:
         elapsed.start();
         start->click();
         other.findChild<QPushButton *>("modbusUptimeConnect")->click();
-        QTRY_VERIFY_WITH_TIMEOUT(state->text().contains(QStringLiteral("手动重试")), 17000);
-        QTRY_VERIFY(otherState->text().contains(QStringLiteral("手动重试")));
-        QVERIFY(otherState->text().contains(QStringLiteral("读取超时")) ||
-                otherState->text().contains(QStringLiteral("未收到有效的首次读数")));
+        QTRY_VERIFY_WITH_TIMEOUT(state->toolTip().contains(QStringLiteral("手动重试")), 17000);
+        QTRY_VERIFY(otherState->toolTip().contains(QStringLiteral("手动重试")));
+        QVERIFY(otherState->toolTip().contains(QStringLiteral("读取超时")) ||
+                otherState->toolTip().contains(QStringLiteral("未收到有效的首次读数")));
         QVERIFY(!ModbusSession::busy(QHostAddress::LocalHost, silent.serverPort()));
         QVERIFY(elapsed.elapsed() >= 14900 && elapsed.elapsed() < 17500);
-        QVERIFY(state->text().contains(QStringLiteral("等待板卡上线超时")));
+        QVERIFY(state->toolTip().contains(QStringLiteral("等待板卡上线超时")));
         QVERIFY(start->isEnabled() && !stop->isEnabled());
         QVERIFY(!ModbusSession::busy(QHostAddress::LocalHost, port));
         QVERIFY(server.listen(QHostAddress::LocalHost, port));
@@ -819,7 +983,7 @@ private slots:
         auto *silentPeer = server.nextPendingConnection();
         QTRY_COMPARE(silentPeer->bytesAvailable(), qint64(12));
         QCOMPARE(silentPeer->readAll().mid(2).toHex(), QByteArray("00000006010300400004"));
-        QCOMPARE(value->text(), Unavailable);
+        QCOMPARE(value->text(), QStringLiteral("–"));
         QElapsedTimer read;
         read.start();
         QTRY_VERIFY(state->text().contains(QStringLiteral("读取超时")));
@@ -829,7 +993,7 @@ private slots:
         QTRY_VERIFY(server.hasPendingConnections());
         auto *recovered = server.nextPendingConnection();
         QTRY_COMPARE(recovered->bytesAvailable(), qint64(12));
-        QCOMPARE(value->text(), Unavailable);
+        QCOMPARE(value->text(), QStringLiteral("–"));
         recovered->write(reply(recovered->readAll(), 29));
         QTRY_COMPARE(value->text(), QStringLiteral("29"));
         rejectLegacyVersion(recovered);
@@ -855,7 +1019,7 @@ private slots:
         peer->disconnectFromHost();
         QTRY_VERIFY(state->text().contains(QStringLiteral("1 秒后重连")));
         QTRY_VERIFY(state->text().contains(QStringLiteral("2 秒后重连")));
-        QCOMPARE(value->text(), Unavailable);
+        QCOMPARE(value->text(), QStringLiteral("–"));
         QVERIFY(stop->isEnabled());
         stop->click();
         QCOMPARE(state->text(), QStringLiteral("已断开"));
@@ -905,7 +1069,7 @@ private slots:
         wrong[1] = static_cast<char>(wrong.at(1) ^ 1);
         peer->write(wrong);
         QTRY_VERIFY(state->text().contains(QStringLiteral("响应不匹配")));
-        QCOMPARE(value->text(), Unavailable);
+        QCOMPARE(value->text(), QStringLiteral("–"));
     }
 
     void olderFirmwareCanStillPollUptime()
@@ -924,7 +1088,7 @@ private slots:
         peer->write(reply(peer->readAll(), 123));
         QTRY_COMPARE(uptime->text(), QStringLiteral("123"));
         rejectLegacyVersion(peer);
-        QCOMPARE(state->text(), QStringLiteral("在线，数据有效"));
+        QCOMPARE(state->text(), QStringLiteral("在线"));
 
         QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
         const QByteArray detectorProbe = peer->readAll();

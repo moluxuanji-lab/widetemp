@@ -2,6 +2,7 @@
 #ifndef WIDETEMP_CONFIG_STORE_H
 #define WIDETEMP_CONFIG_STORE_H
 
+#include "installed_detectors.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -15,7 +16,8 @@ enum {
 };
 
 typedef struct {
-    uint16_t node, smoke, warn, alarm, mask_hi, mask_lo, bms_mask, cabinet, brightness;
+    /* Word 0 is opaque. Word 7 holds a legacy value or tagged detector count. */
+    uint16_t reserved0, smoke, warn, alarm, mask_hi, mask_lo, bms_mask, reserved7, brightness;
 } ConfigStore;
 
 typedef struct {

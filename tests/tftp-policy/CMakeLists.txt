@@ -19,3 +19,10 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 add_test(NAME widetemp_tftp_policy COMMAND widetemp_tftp_policy_test)
+
+if(UNIX)
+    add_executable(widetemp_wrq_retry_test wrq_retry_test.c)
+    target_include_directories(widetemp_wrq_retry_test PRIVATE
+        "${app}/../packages/netutils-latest/tftp")
+    add_test(NAME widetemp_wrq_retry COMMAND widetemp_wrq_retry_test)
+endif()

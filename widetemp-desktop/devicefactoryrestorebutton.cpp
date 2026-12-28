@@ -68,6 +68,7 @@ void DeviceFactoryRestoreButton::confirmFactoryRestore()
         if (++m_lastRequestId == 0)
             ++m_lastRequestId;
         m_pendingRequestId = m_lastRequestId;
+        emit confirmationFocusHandoffRequested();
         updateAvailability();
         emit factoryRestoreRequested(m_pendingRequestId);
     });

@@ -1,5 +1,6 @@
 """Check the versioned IDE contract without a compiler or hardware."""
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
@@ -7,6 +8,7 @@ import runpy
 import struct
 from tempfile import TemporaryDirectory
 import unittest
+from contextlib import redirect_stderr
 from subprocess import CompletedProcess
 from zipfile import ZipFile
 from unittest.mock import patch
@@ -318,7 +320,7 @@ class FirmwareArtifacts(unittest.TestCase):
                     self.assertIn("--compiler-runtime", args)
                     self.assertIn("--translations", args)
                     for name in ("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll",
-                                 "Qt6Sql.dll", "platforms/qwindows.dll", "sqldrivers/qsqlite.dll",
+                                 "platforms/qwindows.dll",
                                  "libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll"):
                         path = args[-1].parent / name
                         path.parent.mkdir(exist_ok=True)
@@ -347,6 +349,7 @@ class FirmwareArtifacts(unittest.TestCase):
                     (out / f"{target}.{suffix}").write_bytes(out.name.encode())
 
             with patch.object(release, "ROOT", root), patch.object(release.dev, "prepare_curl"), \
+                    patch.dict(release.os.environ, {"WIDETEMP_ALLOW_MISSING_ZLGCAN": "1"}), \
                     patch.object(release.dev, "find_tools", return_value=tools), \
                     patch.object(release, "run", side_effect=build), \
                     patch.object(release, "collect", side_effect=collect), \
@@ -386,13 +389,14 @@ class FirmwareArtifacts(unittest.TestCase):
     def test_release_desktop_missing_dll_without_source_archive(self):
         required_dlls = (
             "Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll",
-            "Qt6Sql.dll", "platforms/qwindows.dll", "sqldrivers/qsqlite.dll",
+            "platforms/qwindows.dll",
             "libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll",
         )
         for omit in required_dlls:
             for mode in ("missing", "empty"):
                 with self.subTest(omit=omit, mode=mode), TemporaryDirectory() as tmp, \
                         patch.object(release, "ROOT", Path(tmp)), \
+                        patch.dict(release.os.environ, {"WIDETEMP_ALLOW_MISSING_ZLGCAN": "1"}), \
                         patch.object(release.dev, "prepare_curl"):
                     work = Path(tmp)
                     for name in ("README.md", "LICENSE", "qt/Widetemp.exe",
@@ -423,6 +427,7 @@ class FirmwareArtifacts(unittest.TestCase):
             for mode in ("missing", "empty"):
                 with self.subTest(omit=omit, mode=mode), TemporaryDirectory() as tmp, \
                         patch.object(release, "ROOT", Path(tmp)), \
+                        patch.dict(release.os.environ, {"WIDETEMP_ALLOW_MISSING_ZLGCAN": "1"}), \
                         patch.object(release.dev, "prepare_curl"):
                     work = Path(tmp)
                     for name in ("README.md", "LICENSE", "qt/Widetemp.exe",
@@ -444,8 +449,8 @@ class FirmwareArtifacts(unittest.TestCase):
                         if args[0] == work / "qt/bin/windeployqt.exe":
                             out_dir = args[-1].parent
                             for name in ("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll",
-                                         "Qt6Network.dll", "Qt6Sql.dll",
-                                         "platforms/qwindows.dll", "sqldrivers/qsqlite.dll",
+                                         "Qt6Network.dll",
+                                         "platforms/qwindows.dll",
                                          "libstdc++-6.dll", "libgcc_s_seh-1.dll",
                                          "libwinpthread-1.dll"):
                                 dll = out_dir / name
@@ -572,6 +577,124 @@ class FirmwareArtifacts(unittest.TestCase):
                 attach.image_digest(bad, "application")
         with self.assertRaises(ValueError):
             attach.image_digest(raw[:-4], "application")
+
+    def test_release_desktop_validates_zlg_sdk_root(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            work = root / "work"
+            work.mkdir()
+            sdk = root / "zlg"
+            (sdk / "kerneldlls").mkdir(parents=True)
+            curl_license = root / "build/curl/install/LICENSE-libcurl.txt"
+            curl_license.parent.mkdir(parents=True)
+            curl_license.write_text("curl", encoding="utf-8")
+            readme = root / "README.md"
+            readme.write_text("readme", encoding="utf-8")
+            lic = root / "LICENSE"
+            lic.write_text("license", encoding="utf-8")
+            qt_trans = root / "qt/translations"
+            qt_trans.mkdir(parents=True)
+            for name in ("qtbase_zh_CN.qm", "qt_zh_CN.qm"):
+                (qt_trans / name).write_bytes(b"qm")
+            deps = (
+                "Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll",
+                "platforms/qwindows.dll",
+                "libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll",
+            )
+            tools = {"mingw": str(root / "mingw"), "cmake": "cmake", "qt": str(root / "qt")}
+
+            def run_desktop(case_name, sdk_root=str(sdk), allow_missing=None):
+                case_work = work / case_name
+                case_work.mkdir()
+                environment = dict(release.os.environ)
+                environment.pop("ZLGCAN_SDK_ROOT", None)
+                environment.pop("WIDETEMP_ALLOW_MISSING_ZLGCAN", None)
+                if sdk_root is not None:
+                    environment["ZLGCAN_SDK_ROOT"] = sdk_root
+                if allow_missing is not None:
+                    environment["WIDETEMP_ALLOW_MISSING_ZLGCAN"] = allow_missing
+                with patch.object(release, "ROOT", root), \
+                     patch.object(release.dev, "prepare_curl"), \
+                     patch.object(release, "run", side_effect=lambda *a, **k: (
+                         (case_work / "qt").mkdir(parents=True, exist_ok=True),
+                         (case_work / "qt/Widetemp.exe").write_bytes(b"exe"),
+                     ) if "--build" in a else (
+                         [
+                             ((case_work / "windows" / rel).parent.mkdir(parents=True, exist_ok=True),
+                              (case_work / "windows" / rel).write_bytes(b"dll"))
+                             for rel in deps
+                         ] if "windeployqt.exe" in str(a[0]) else None
+                     )), \
+                     patch.dict(release.os.environ, environment, clear=True):
+                    release.desktop(case_work, tools, {})
+                return case_work
+
+            with self.assertRaisesRegex(RuntimeError, "ZLGCAN_SDK_ROOT"):
+                run_desktop("missing-env", sdk_root=None)
+            with redirect_stderr(io.StringIO()) as warning:
+                no_can = run_desktop("explicit-no-can", sdk_root=None, allow_missing="1")
+            self.assertIn("CAN-less", warning.getvalue())
+            with ZipFile(no_can / release.DESKTOP) as zf:
+                names = set(zf.namelist())
+                self.assertNotIn("zlgcan.dll", names)
+                self.assertNotIn("kerneldlls/dll_cfg.ini", names)
+
+            # Missing both files -> fails on zlgcan.dll first.
+            with self.assertRaisesRegex(RuntimeError, "zlgcan\\.dll"):
+                run_desktop("missing-dll")
+
+            import struct
+            dll = sdk / "zlgcan.dll"
+            for name, data in [("empty", b""), ("invalid", b"zlg")]:
+                dll.write_bytes(data)
+                with self.assertRaisesRegex(RuntimeError, "zlgcan"):
+                    run_desktop(name)
+
+            def pe(machine, magic):
+                image = bytearray(512)
+                image[:2] = b"MZ"
+                struct.pack_into("<I", image, 60, 128)
+                struct.pack_into("<4sHH12xHHH", image, 128, b"PE\0\0", machine, 1, 240, 0x2002, magic)
+                return image
+
+            for machine, magic in [(0x14C, 0x10B), (0xAA64, 0x20B), (0x8664, 0x10B)]:
+                dll.write_bytes(pe(machine, magic))
+                with self.assertRaisesRegex(RuntimeError, "x64"):
+                    run_desktop(f"bad-{machine}")
+
+            dll.write_bytes(pe(0x8664, 0x20B))
+            with self.assertRaisesRegex(RuntimeError, "dll_cfg\\.ini"):
+                run_desktop("missing-ini")
+
+            (sdk / "kerneldlls/dll_cfg.ini").write_bytes(b"")
+            with self.assertRaisesRegex(RuntimeError, "dll_cfg"):
+                run_desktop("empty-ini")
+            (sdk / "kerneldlls/dll_cfg.ini").write_text("[cfg]\n", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "USBCAN"):
+                run_desktop("missing-driver")
+            driver = sdk / "kerneldlls/USBCAN.dll"
+            driver.write_bytes(pe(0x14C, 0x10B))
+            with self.assertRaisesRegex(RuntimeError, "x64"):
+                run_desktop("wrong-driver")
+            driver.write_bytes(pe(0x8664, 0x20B))
+            (driver.parent / "CANDevCore.dll").write_bytes(pe(0x14C, 0x10B))
+            link = driver.parent / "external"
+            try:
+                link.symlink_to(root, target_is_directory=True)
+            except OSError:
+                # Windows without developer mode cannot create symlinks.
+                with patch.object(Path, "is_symlink", return_value=True):
+                    with self.assertRaisesRegex(RuntimeError, "SDK link"):
+                        release.validate_zlg_sdk(sdk)
+            else:
+                with self.assertRaisesRegex(RuntimeError, "SDK link"):
+                    release.validate_zlg_sdk(sdk)
+                link.unlink()
+            case_work = run_desktop("complete")
+            with ZipFile(case_work / release.DESKTOP) as zf:
+                names = set(zf.namelist())
+                self.assertIn("zlgcan.dll", names)
+                self.assertIn("kerneldlls/dll_cfg.ini", names)
 
 if __name__ == "__main__":
     unittest.main()

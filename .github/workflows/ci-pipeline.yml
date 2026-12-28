@@ -200,7 +200,7 @@ jobs:
             }
             Copy-Item -LiteralPath $source -Destination (Join-Path $translationDest $catalog) -Force
           }
-          foreach ($file in 'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'Qt6Network.dll', 'Qt6Sql.dll', 'platforms/qwindows.dll', 'sqldrivers/qsqlite.dll', 'libstdc++-6.dll', 'libgcc_s_seh-1.dll', 'libwinpthread-1.dll', 'translations/qtbase_zh_CN.qm', 'translations/qt_zh_CN.qm') {
+          foreach ($file in 'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'Qt6Network.dll', 'platforms/qwindows.dll', 'libstdc++-6.dll', 'libgcc_s_seh-1.dll', 'libwinpthread-1.dll', 'translations/qtbase_zh_CN.qm', 'translations/qt_zh_CN.qm') {
             $fullPath = Join-Path $package.FullName $file
             if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf) -or (Get-Item -LiteralPath $fullPath).Length -eq 0) {
               throw "Missing or empty runtime file $file"
@@ -229,19 +229,6 @@ jobs:
             ctest --test-dir build/modbus-ci --output-on-failure --no-tests=error -R ('^' + $testName + '$')
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-
-      - name: Run history and SQLite widget tests
-        shell: pwsh
-        run: |
-          $compiler = (Get-Command g++.exe -ErrorAction Stop).Source
-          cmake -S tests/history -B build/history-ci -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$compiler"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          cmake --build build/history-ci --parallel
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          ctest --test-dir build/history-ci --output-on-failure --no-tests=error
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run maintenance UI widget tests
         shell: pwsh

@@ -9,7 +9,7 @@ set(CMAKE_AUTORCC ON)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets Network Sql)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
 
 include_directories(
 ${PROJECT_SOURCE_DIR}
@@ -20,6 +20,7 @@ set(RESTART_UI_SOURCES devicerestartbutton.h devicerestartbutton.cpp
         devicefactoryrestorebutton.h devicefactoryrestorebutton.cpp)
 set(MODBUS_QT_SOURCES
         modbusuptimewidget.h modbusuptimewidget.cpp
+        modbusmaintenanceclient.h modbusmaintenanceclient.cpp
         detectortelemetry.h detectortelemetry.cpp
         detectorpanel.h detectorpanel.cpp detectorcardview.h
 )
@@ -35,17 +36,13 @@ set(PROJECT_SOURCES
         deviceconfigdraft.h deviceconfigdraft.cpp
         deviceconfigdraftwidget.h deviceconfigdraftwidget.cpp
         ${MODBUS_QT_SOURCES}
-        historydata.cpp
-        historydata.h
-        historywidget.cpp
-        historywidget.h
 )
 
 qt_add_executable(Widetemp
     MANUAL_FINALIZATION
     ${PROJECT_SOURCES}
     maincontroller.h maincontroller.cpp
-    networkmanager.h networkmanager.cpp
+    canbus.h canbus.cpp
     configmanager.h configmanager.cpp
     devicemodel.h
     stylehelper.h stylehelper.cpp
@@ -56,12 +53,11 @@ qt_add_executable(Widetemp
     canreceiverwidget.h canreceiverwidget.cpp canreceiverwidget.ui
     tftpclientworker.h tftpclientworker.cpp
     tftpclientwidget.h tftpclientwidget.cpp tftpclientwidget.ui
-    etherconfigwidget.h etherconfigwidget.cpp etherconfigwidget.ui
 )
 
 target_compile_definitions(Widetemp PRIVATE WIDETEMP_DESKTOP_VERSION="${PROJECT_VERSION}")
 
-target_link_libraries(Widetemp PRIVATE Qt6::Widgets Qt6::Network Qt6::Sql)
+target_link_libraries(Widetemp PRIVATE Qt6::Widgets Qt6::Network)
 
 find_package(CURL 8.14 REQUIRED)
 target_link_libraries(Widetemp PRIVATE CURL::libcurl)
@@ -105,7 +101,7 @@ if(WIDETEMP_BUILD_MODBUS_TESTS)
     add_executable(widetemp_can_monitor_test
         "../tests/can/monitor_test.cpp"
         canreceiverwidget.cpp canreceiverwidget.ui stylehelper.cpp
-        maincontroller.cpp networkmanager.cpp configmanager.cpp
+        maincontroller.cpp canbus.cpp configmanager.cpp
         canreceiver.cpp canparser.cpp cansender.cpp)
     target_link_libraries(widetemp_can_monitor_test PRIVATE
         Qt6::Widgets Qt6::Network Qt6::Test)
@@ -135,12 +131,15 @@ if(WIDETEMP_BUILD_MODBUS_TESTS)
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1")
     add_executable(modbus_config_widget_test
         "${MODBUS_TEST_DIR}/config_widget_test.cpp" "${MODBUS_FW_DIR}/modbus_uptime_protocol.c" "${MODBUS_FW_DIR}/config_store.c"
-        deviceconfigdraftwidget.cpp deviceconfigdraft.cpp)
+        deviceconfigdraftwidget.cpp deviceconfigdraft.cpp
+        ${MODBUS_QT_SOURCES} ${RESTART_UI_SOURCES})
     target_include_directories(modbus_config_widget_test PRIVATE "${MODBUS_FW_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(modbus_config_widget_test PRIVATE Qt6::Widgets
         Qt6::Network Qt6::Test)
     add_test(NAME modbus_config_widget COMMAND modbus_config_widget_test)
-    set_tests_properties(modbus_config_widget PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    # The suite runs ~82.2 s of mandatory real-time protocol waits (total 89-101 s
+    # observed). TIMEOUT 150 absorbs Windows CI variance without relaxing assertions.
+    set_tests_properties(modbus_config_widget PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 150)
 endif()
 
 option(WIDETEMP_BUILD_RESTART_TESTS "Build Qt restart UI tests (no hardware or transport)" OFF)
@@ -149,7 +148,8 @@ if(WIDETEMP_BUILD_RESTART_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     add_executable(widetemp_restart_button_test
         "${CMAKE_CURRENT_SOURCE_DIR}/../tests/restart/widget_test.cpp"
-        ${RESTART_UI_SOURCES} ${MODBUS_QT_SOURCES})
+        ${RESTART_UI_SOURCES} ${MODBUS_QT_SOURCES}
+        deviceconfigdraftwidget.cpp deviceconfigdraft.cpp)
     target_link_libraries(widetemp_restart_button_test PRIVATE
         Qt6::Widgets Qt6::Network Qt6::Test)
     enable_language(C)

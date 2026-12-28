@@ -72,11 +72,16 @@ if __name__ == "__main__":
                   "\n/*====")
         + section("canbus.c", "static QState Canbus_active(Canbus *me, QEvt const * const e) {",
                   "\n/*====")
+        + section("detector.c", "static uint8_t installed_count", "static CanRxDrops detector_drops")
         + section("detector.c", "static CanRxDrops detector_drops", "static Detector Detector_inst")
+        + section("detector.c", "static uint8_t Detector_shouldBeMasked(Detector * const me, uint8_t idx){", "\n/*====")
         + section("detector.c", "static void Detector_processRx(Detector * const me, CanRxEvt const * const e){",
                   "\n/*====")
         + section("bms.c", "static CanRxDrops bms_drops", "static BMS BMS_inst")
+        + section("bms.c", "static void BMS_processPollTx(BMS * const me) {", "\n/*====")
         + section("bms.c", "static inline void BMS_parseTemp(BMS * const me, const uint8_t * const data) {",
+                  "\n/*====")
+        + section("bms.c", "static void BMS_updateDetectorSummary(BMS * const me) {",
                   "\n/*===="),
         [APP / "modbus_detector_telemetry.c", APP / "bms_codec.c"])
 

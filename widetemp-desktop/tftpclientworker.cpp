@@ -79,6 +79,9 @@ struct TftpClientWorker::CurlTransfer {
     QElapsedTimer lastProgress;
     bool attached = false;
     bool responded = false;
+    bool usedPinnedLocalPort = false;
+    quint16 pinnedPort = 0;
+    quint16 pinnedRange = 0;
     QString localError;
     qint64 uploadSize = 0;
     qint64 supplied = 0;
@@ -98,8 +101,16 @@ TftpClientWorker::TftpClientWorker(QObject *parent)
 TftpClientWorker::~TftpClientWorker() = default;
 
 void TftpClientWorker::setServer(const QHostAddress &ip, quint16 port) {
+    // A preflight and its subsequent WRQ must use the confirmed endpoint.
+    if (m_curl)
+        return;
     m_serverIp = ip;
     m_serverPort = port;
+}
+
+void TftpClientWorker::setPinnedLocalPort(quint16 port, quint16 range) {
+    m_pinnedLocalPort = port;
+    m_pinnedLocalPortRange = range;
 }
 
 void TftpClientWorker::startUpload(const QString &localFile, const QString &remoteFile) {
@@ -124,7 +135,8 @@ void TftpClientWorker::startUpload(const QString &localFile, const QString &remo
     startCurlTransfer();
 }
 
-void TftpClientWorker::startUploadData(const QByteArray &data, const QString &remoteFile) {
+void TftpClientWorker::startUploadData(const QByteArray &data, const QString &remoteFile,
+                                       UploadCheck check) {
     stop();
 
     m_currentJob.localPath.clear();
@@ -136,6 +148,7 @@ void TftpClientWorker::startUploadData(const QByteArray &data, const QString &re
                            .arg(data.size()).arg(m_maxUploadBytes));
         return;
     }
+    m_checkingUpload = check == UploadCheck::ReadIndex;
     m_uploadBuffer.setData(data);
     if (!m_uploadBuffer.open(QIODevice::ReadOnly)) {
         finishCurlTransfer(false, tr("无法打开上传数据缓存"));
@@ -169,10 +182,11 @@ void TftpClientWorker::stop() {
     m_downloadFile.reset();
     m_file.close();
     m_downloadedBytes = 0;
+    m_checkingUpload = false;
     m_currentJob = TftpJob{};
 }
 
-void TftpClientWorker::startCurlTransfer()
+void TftpClientWorker::startCurlTransfer(bool allowPinnedLocalPort)
 {
     // Intentionally process-lifetime: no global cleanup while a Qt worker may
     // still be alive. First call occurs on the Qt application thread.
@@ -192,7 +206,10 @@ void TftpClientWorker::startCurlTransfer()
         return;
     }
 
-    const auto filename = m_currentJob.remotePath.toUtf8();
+    // On a new Windows executable path, allow the firewall prompt and the
+    // first server transfer port to be exercised before acquiring a writer.
+    const QString path = m_checkingUpload ? QStringLiteral("log/index.txt") : m_currentJob.remotePath;
+    const auto filename = path.toUtf8();
     if (m_serverIp.protocol() != QAbstractSocket::IPv4Protocol ||
         m_serverPort == 0 || filename.isEmpty() || filename.contains('\0') || filename.size() > 507) {
         finishCurlTransfer(false, tr("libcurl TFTP 需要有效 IPv4、端口和文件名"));
@@ -201,7 +218,7 @@ void TftpClientWorker::startCurlTransfer()
     // Encode the filename, not the server/authority. Preserve existing '/'
     // request prefixes and literal '%' without URL normalization.
     const QByteArray url = QByteArray("tftp://") + m_serverIp.toString().toLatin1() + ':' +
-        QByteArray::number(m_serverPort) + '/' + QUrl::toPercentEncoding(m_currentJob.remotePath, "/");
+        QByteArray::number(m_serverPort) + '/' + QUrl::toPercentEncoding(path, "/");
     m_curl = std::make_unique<CurlTransfer>(*this);
     auto &t = *m_curl;
     t.multi = curl_multi_init();
@@ -218,10 +235,39 @@ void TftpClientWorker::startCurlTransfer()
     set(CURLOPT_NOSIGNAL, 1L);
     set(CURLOPT_PATH_AS_IS, 1L);
     set(CURLOPT_TFTP_NO_OPTIONS, 1L);
+    quint16 pinnedPort = 0;
+    quint16 pinnedRange = 0;
+    if (allowPinnedLocalPort && m_pinnedLocalPort != 0 && m_pinnedLocalPortRange != 0) {
+        pinnedPort = m_pinnedLocalPort;
+        pinnedRange = m_pinnedLocalPortRange;
+    }
+#ifdef Q_OS_WIN
+    // Windows Firewall can raise its native authorization dialog when the
+    // actual UDP transfer socket binds a nonzero local port. Try a bounded
+    // high-port range instead of creating a listener or modifying rules.
+    // Loopback tests and the other platforms retain their ephemeral binding.
+    else if (allowPinnedLocalPort && !m_serverIp.isLoopback()) {
+        pinnedPort = 49152;
+        pinnedRange = 32;
+    }
+#endif
+    if (pinnedPort != 0 && pinnedRange != 0) {
+        set(CURLOPT_LOCALPORT, long(pinnedPort));
+        set(CURLOPT_LOCALPORTRANGE, long(pinnedRange));
+        t.usedPinnedLocalPort = true;
+        t.pinnedPort = pinnedPort;
+        t.pinnedRange = pinnedRange;
+    }
     set(CURLOPT_CONNECTTIMEOUT_MS, StartupTimeoutMs);
     // Deliberately no whole-transfer timeout. The Qt monotonic progress
     // deadline below bounds a stall without capping an active large download.
-    if (m_currentJob.op == TftpOperation::ReadFile) {
+    if (m_checkingUpload) {
+        // Discard probe data. Never publish an index, change upload progress,
+        // or extend the startup deadline for an unbounded response.
+        set(CURLOPT_WRITEFUNCTION, +[](char *, size_t size, size_t count, void *) -> size_t {
+            return size * count;
+        });
+    } else if (m_currentJob.op == TftpOperation::ReadFile) {
         set(CURLOPT_WRITEFUNCTION, &CurlTransfer::receive);
         set(CURLOPT_WRITEDATA, &t);
     } else {
@@ -239,7 +285,8 @@ void TftpClientWorker::startCurlTransfer()
     t.attached = true;
     t.lastProgress.start();
     m_curlTimer.start();
-    emit logMessage(tr("使用 libcurl TFTP：%1").arg(m_currentJob.remotePath));
+    emit logMessage(m_checkingUpload ? tr("正在检查 TFTP 回包，尚未请求写入固件。")
+                                     : tr("使用 libcurl TFTP：%1").arg(path));
 }
 
 void TftpClientWorker::driveCurlTransfer()
@@ -250,7 +297,11 @@ void TftpClientWorker::driveCurlTransfer()
     auto timeout = [this, &t] {
         return t.responded
             ? tr("传输中断：未收到下一有效数据块或确认")
+#ifdef Q_OS_WIN
+            : tr("服务器无初始响应：请检查设备、维护网口连线及 Windows 防火墙。若系统弹出访问请求，请确认后重试。");
+#else
             : tr("服务器无初始响应：请检查设备和维护网口连线");
+#endif
     };
 
     if (t.lastProgress.elapsed() >= (t.responded ? InactivityTimeoutMs : StartupTimeoutMs)) {
@@ -270,8 +321,38 @@ void TftpClientWorker::driveCurlTransfer()
         if (message->msg != CURLMSG_DONE)
             continue;
         const auto result = message->data.result;
+        // A missing/denied index is also a reply. Log access is not required
+        // for firmware maintenance. The upload still needs its own ACK 0.
+        if (m_checkingUpload && (result == CURLE_OK || result == CURLE_TFTP_NOTFOUND ||
+                                 result == CURLE_TFTP_PERM || result == CURLE_TFTP_ILLEGAL)) {
+            m_curlTimer.stop();
+            const bool pinned = t.usedPinnedLocalPort;
+            m_curl.reset();
+            m_checkingUpload = false;
+            startCurlTransfer(pinned);
+            return;
+        }
         if (result != CURLE_OK) {
-            const QString reason = result == CURLE_OPERATION_TIMEDOUT ? timeout()
+            if (result == CURLE_INTERFACE_FAILED && t.usedPinnedLocalPort && !t.responded
+                && m_downloadedBytes == 0 && t.supplied == 0) {
+                const quint16 startPort = t.pinnedPort;
+                const quint16 endPort = quint16(t.pinnedPort + t.pinnedRange - 1);
+                m_curlTimer.stop();
+                m_curl.reset();
+                if (m_file.isOpen())
+                    m_file.seek(0);
+                else if (m_uploadBuffer.isOpen())
+                    m_uploadBuffer.seek(0);
+                emit logMessage(tr("本地端口区间 %1–%2 已被占用，回退到系统自动分配端口重试")
+                                    .arg(startPort).arg(endPort));
+                startCurlTransfer(false);
+                return;
+            }
+            const bool rejectedWrite = !m_checkingUpload && m_currentJob.op == TftpOperation::WriteFile &&
+                !t.responded && result == CURLE_TFTP_ILLEGAL;
+            const QString reason = rejectedWrite
+                ? tr("设备拒绝写请求，尚未发送固件数据。请核对目标路径，等待设备释放上一次传输后再试。")
+                : result == CURLE_OPERATION_TIMEDOUT ? timeout()
                 : !t.localError.isEmpty() ? t.localError
                 : tr("TFTP 错误：%1").arg(QString::fromLatin1(curl_easy_strerror(result)));
             finishCurlTransfer(false, reason);

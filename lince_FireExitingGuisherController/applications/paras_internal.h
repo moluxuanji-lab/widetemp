@@ -13,13 +13,12 @@ typedef struct {
     uint64_t fault_time;
     uint32_t reboot_times;
     bool running_ready;
-    uint8_t node;
-    uint8_t cabinet_id;
     uint8_t bright;
     uint16_t smokepre;
     uint8_t tempWarn;
     uint8_t tempAlarm;
     uint32_t detector_mask;
+    uint8_t detector_count;
     uint8_t bms_mask;
 } ParasStatusSnapshot;
 

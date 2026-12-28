@@ -30,6 +30,7 @@ typedef struct {
     uint8_t flt_temp;
     uint8_t det_offline;
     uint8_t det_fire;
+    uint8_t det_no_sample;
 } BmsUploadInput;
 
 uint8_t bms_codec_checksum(const uint8_t *data, uint8_t len);
