@@ -460,6 +460,39 @@ public:
         return true;
     }
 
+    bool resetTarget(JLinkTargetInfo *info, QString *error) override
+    {
+        if (!isConnected()) {
+            if (error)
+                *error = QObject::tr("尚未连接目标芯片。");
+            return false;
+        }
+        const int rstRc = m_reset();
+        if (rstRc < 0) {
+            if (error)
+                *error = QObject::tr("JLINK_Reset() 失败（错误码 %1）。").arg(rstRc);
+            return false;
+        }
+        emitLog(QStringLiteral("DLL"), QStringLiteral("JLINK_Reset() -> 0 (halted)"));
+        if (info)
+            fillTargetInfo(info);
+        return true;
+    }
+
+    bool goTarget(JLinkTargetInfo *info, QString *error) override
+    {
+        if (!isConnected()) {
+            if (error)
+                *error = QObject::tr("尚未连接目标芯片。");
+            return false;
+        }
+        m_go();
+        emitLog(QStringLiteral("DLL"), QStringLiteral("JLINK_Go() -> running"));
+        if (info)
+            fillTargetInfo(info);
+        return true;
+    }
+
     bool haltCore(JLinkTargetInfo *info, QString *error) override
     {
         if (!isConnected()) {
@@ -1037,8 +1070,8 @@ QString JLinkProbeInfo::displayText() const
     if (!nickname.isEmpty())
         text += QStringLiteral(" (%1)").arg(nickname);
     text += QStringLiteral(" · S/N %1").arg(serialNumber);
-    if (!connection.isEmpty())
-        text += QStringLiteral(" (%1)").arg(connection);
+    if (!connection.isEmpty() && connection.compare(QStringLiteral("USB"), Qt::CaseInsensitive) != 0)
+        text += QStringLiteral(" · %1").arg(connection);
     return text;
 }
 
@@ -1179,6 +1212,30 @@ public:
         emit owner->operationFinished(
             QStringLiteral("reset"), ok, false,
             ok ? QObject::tr("芯片已复位并运行。") : error,
+            ok ? QStringLiteral("ok") : QStringLiteral("err"));
+    }
+
+    void doReset()
+    {
+        QString error;
+        const bool ok = driver->resetTarget(&target, &error);
+        owner->endBusy();
+        emit owner->targetUpdated(target);
+        emit owner->operationFinished(
+            QStringLiteral("reset"), ok, false,
+            ok ? QObject::tr("芯片已复位。") : error,
+            ok ? QStringLiteral("ok") : QStringLiteral("err"));
+    }
+
+    void doGo()
+    {
+        QString error;
+        const bool ok = driver->goTarget(&target, &error);
+        owner->endBusy();
+        emit owner->targetUpdated(target);
+        emit owner->operationFinished(
+            QStringLiteral("go"), ok, false,
+            ok ? QObject::tr("目标已启动运行。") : error,
             ok ? QStringLiteral("ok") : QStringLiteral("err"));
     }
 
@@ -1487,7 +1544,7 @@ public:
             names.append(FirmwareImage::slotSpec(t.slot).label);
         const QString stats = formatStats(totalBytes, timer.elapsed());
         emit owner->progressChanged(100, QObject::tr("烧录完成"), stats);
-        QString summary = QObject::tr("✓ 烧录成功：%1（共 %2，耗时 %3 s）")
+        QString summary = QObject::tr("烧录完成：%1，共 %2，耗时 %3 s")
                               .arg(names.join(QStringLiteral(" + ")),
                                    FirmwareImage::formatByteSize(totalBytes),
                                    QString::number(timer.elapsed() / 1000.0, 'f', 2));
@@ -1545,7 +1602,7 @@ public:
         owner->endBusy();
         emit owner->operationFinished(
             QStringLiteral("verify"), true, false,
-            QObject::tr("✓ 校验通过：%1 与片内 Flash 完全一致。").arg(names.join(QStringLiteral(" + "))),
+            QObject::tr("校验通过：%1 与片内 Flash 完全一致。").arg(names.join(QStringLiteral(" + "))),
             QStringLiteral("ok"));
     }
 
@@ -1596,7 +1653,7 @@ public:
                     .arg(spec.label, FirmwareImage::formatHexAddress(spec.base))
                     .arg(spec.partitionSize / 1024u)
                     .arg(blank ? QObject::tr("BLANK（全 0xFF）") : QObject::tr("NOT BLANK")));
-            reports.append(QObject::tr("%1：%2").arg(spec.label, blank ? QObject::tr("已擦空 (0xFF)") : QObject::tr("存在非 FF 数据")));
+            reports.append(QObject::tr("%1：%2").arg(spec.label, blank ? QObject::tr("已擦空") : QObject::tr("非空")));
         }
         emit owner->progressChanged(100, allBlank ? QObject::tr("目标为空") : QObject::tr("存在数据"),
                                     formatStats(totalBytes, timer.elapsed()));
@@ -1638,7 +1695,7 @@ public:
             if (ok) {
                 emit owner->slotStatusChanged(FirmwareImage::Slot::Bootloader, QStringLiteral("reset"));
                 emit owner->slotStatusChanged(FirmwareImage::Slot::Application, QStringLiteral("reset"));
-                summary = QObject::tr("✓ 整片擦除完成：S0–S7 共 512 KiB 已恢复为 0xFF。");
+                summary = QObject::tr("整片擦除完成：S0–S7 共 512 KiB 已恢复为 0xFF。");
             }
         } else {
             const auto slot = region == JLinkFlashRegion::Bootloader
@@ -1648,7 +1705,7 @@ public:
             ok = driver->eraseRange(spec.base, spec.partitionSize, owner->m_cancel, &error);
             if (ok) {
                 emit owner->slotStatusChanged(slot, QStringLiteral("reset"));
-                summary = QObject::tr("✓ 擦除完成：%1（%2）已恢复为 0xFF。").arg(spec.label, spec.sectors);
+                summary = QObject::tr("擦除完成：%1 %2 已恢复为 0xFF。").arg(spec.label, spec.sectors);
             }
         }
         const bool cancelled = (!ok && error == QLatin1String("__CANCELLED__")) || (ok && owner->m_cancel.load());
@@ -1681,15 +1738,15 @@ public:
         }
         quint32 base = FirmwareImage::FlashBase;
         quint32 length = FirmwareImage::FlashTotalSize;
-        QString label = QObject::tr("整片 Flash (512 KiB)");
+        QString label = QObject::tr("整片 Flash");
         if (region == JLinkFlashRegion::Bootloader) {
             base = FirmwareImage::BootBase;
             length = FirmwareImage::BootPartitionSize;
-            label = QObject::tr("Bootloader (128 KiB)");
+            label = QObject::tr("Bootloader");
         } else if (region == JLinkFlashRegion::Application) {
             base = FirmwareImage::AppBase;
             length = FirmwareImage::AppPartitionSize;
-            label = QObject::tr("应用固件 (384 KiB)");
+            label = QObject::tr("应用固件");
         }
         QByteArray data;
         const bool ok = driver->readMemory(
@@ -1730,7 +1787,7 @@ public:
         owner->endBusy();
         emit owner->operationFinished(
             QStringLiteral("readback"), true, false,
-            QObject::tr("✓ 回读完成：%1，CRC-32 %2。").arg(label, crc),
+            QObject::tr("回读完成：%1，CRC-32 %2。").arg(label, crc),
             QStringLiteral("ok"));
     }
 };
@@ -1821,6 +1878,26 @@ void JLinkFlasherService::resetAndGo()
     beginBusy();
     QMetaObject::invokeMethod(m_worker, [w = m_worker] {
         w->doResetAndGo();
+    }, Qt::QueuedConnection);
+}
+
+void JLinkFlasherService::resetTarget()
+{
+    if (m_busy.load())
+        return;
+    beginBusy();
+    QMetaObject::invokeMethod(m_worker, [w = m_worker] {
+        w->doReset();
+    }, Qt::QueuedConnection);
+}
+
+void JLinkFlasherService::goTarget()
+{
+    if (m_busy.load())
+        return;
+    beginBusy();
+    QMetaObject::invokeMethod(m_worker, [w = m_worker] {
+        w->doGo();
     }, Qt::QueuedConnection);
 }
 

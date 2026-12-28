@@ -102,6 +102,8 @@ public:
     virtual void disconnectTarget() = 0;
     virtual bool isConnected() const = 0;
     virtual bool resetAndGo(JLinkTargetInfo *info, QString *error) = 0;
+    virtual bool resetTarget(JLinkTargetInfo *info, QString *error) = 0;
+    virtual bool goTarget(JLinkTargetInfo *info, QString *error) = 0;
     virtual bool haltCore(JLinkTargetInfo *info, QString *error) = 0;
     virtual bool eraseChip(const std::atomic_bool &cancel, QString *error) = 0;
     virtual bool eraseRange(quint32 base,
@@ -138,6 +140,8 @@ public:
     void connectTarget(const QString &customDllPath, quint32 serialNumber, int speedKhz);
     void disconnectTarget();
     void resetAndGo();
+    void resetTarget();
+    void goTarget();
     void haltCore();
     void runFlash(const QString &customDllPath,
                   quint32 serialNumber,

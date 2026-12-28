@@ -10,6 +10,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QFrame;
 class QGridLayout;
 class QLabel;
 class QLineEdit;
@@ -79,7 +80,6 @@ private:
     QWidget *m_connRight = nullptr;
     QLabel *m_connPill = nullptr;
     QLabel *m_connNotice = nullptr;
-    QLabel *m_dllBadge = nullptr;
     QLineEdit *m_dllPathEdit = nullptr;
     QPushButton *m_dllConfigBtn = nullptr;
     QComboBox *m_probeCombo = nullptr;
@@ -88,6 +88,7 @@ private:
     QPushButton *m_connectBtn = nullptr;
     QPushButton *m_disconnectBtn = nullptr;
     QPushButton *m_resetBtn = nullptr;
+    QPushButton *m_goBtn = nullptr;
     QPushButton *m_haltBtn = nullptr;
     QLabel *m_infoDllVer = nullptr;
     QLabel *m_infoVtref = nullptr;
@@ -98,6 +99,9 @@ private:
 
     // Card 2: Flash Map + Slots
     FlashMapBarWidget *m_flashMap = nullptr;
+    QFrame *m_legendBlSwatch = nullptr;
+    QFrame *m_legendAppSwatch = nullptr;
+    QFrame *m_legendTailSwatch = nullptr;
     QGridLayout *m_slotsGrid = nullptr;
     std::array<SlotUi, 2> m_slots;
 
@@ -116,6 +120,7 @@ private:
     std::array<QLabel *, 5> m_steps{};
     std::array<QString, 5> m_stepStates{};
     QProgressBar *m_progressBar = nullptr;
+    QLabel *m_progressPhase = nullptr;
     QLabel *m_progressStats = nullptr;
     QWidget *m_resultBanner = nullptr;
     QLabel *m_resultLabel = nullptr;
