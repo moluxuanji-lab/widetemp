@@ -350,7 +350,14 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
                 if (stale())
                     return;
                 bool overwriteFields = true;
-                if (!writing && *draftDirty && info != currentValues()) {
+                // A failed exchange clears the snapshot. Opaque legacy words
+                // are not user edits and must not cause a spurious prompt.
+                const Batch draft = currentValues();
+                bool differs = *countEdited &&
+                    installed_detectors(info[7]) != installed_detectors(draft[7]);
+                for (const auto offset : offsets)
+                    differs |= info[offset] != draft[offset];
+                if (!writing && *draftDirty && differs) {
                     overwriteFields = UiDialogs::confirm(
                         this,
                         tr("覆盖当前草稿？"),
