@@ -3,6 +3,7 @@
 #include "canbus.h"
 #include "bms.h"
 #include "bms_codec.h"
+#include "bms_detector_cache.h"
 #include "detector.h"
 #include "modbus_detector_telemetry.h"
 #include <time.h>
