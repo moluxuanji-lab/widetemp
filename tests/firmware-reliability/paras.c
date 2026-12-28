@@ -175,7 +175,19 @@ static void reset_logs(void)
 #define LOG_W(...) capture_log(__VA_ARGS__)
 #define LOG_E(...) capture_log(__VA_ARGS__)
 #define RT_USING_FINSH
+#define RT_USING_ULOG
 #define FINSH_THREAD_NAME "tshell"
+/* App diagnostics are not part of this host harness. Capture the reason
+ * setter so a denied serial reset cannot silently overwrite it. */
+enum { APP_REBOOT_OTA = 4, APP_REBOOT_MSH = 5 };
+static unsigned reason_writes, recorded_reason;
+static void App_setRebootReason(unsigned reason)
+{
+    ++reason_writes;
+    recorded_reason = reason;
+}
+#define App_ulogFlush(...) ((void)0)
+#define qf_monitor_check_and_log(...) ((void)0)
 static unsigned raw_resets;
 static int interrupt_depth;
 static struct { struct { const char *name; } parent; } reset_caller, *current_thread = &reset_caller;
@@ -922,6 +934,30 @@ static void check_reboot_deadline(void)
     test_tick = saved_tick;
 }
 
+static void check_msh_reason_reservation(void)
+{
+    reset_caller.parent.name = FINSH_THREAD_NAME;
+    recorded_reason = APP_REBOOT_OTA;
+    const unsigned before = reason_writes, starts = timer_starts;
+    transfer_active = true;
+    __wrap_rt_hw_cpu_reset();
+    assert(recorded_reason == APP_REBOOT_OTA && reason_writes == before &&
+           timer_starts == starts && !paras_reboot_pending());
+    transfer_active = false;
+    assert(paras_reserve_reboot());
+    __wrap_rt_hw_cpu_reset();
+    assert(recorded_reason == APP_REBOOT_OTA && reason_writes == before &&
+           timer_starts == starts && reboot_reserved);
+    paras_cancel_reboot();
+    __wrap_rt_hw_cpu_reset();
+    assert(recorded_reason == APP_REBOOT_MSH && reason_writes == before + 1 &&
+           timer_starts == starts + 1 && reboot_armed);
+    __wrap_rt_hw_cpu_reset();
+    assert(reason_writes == before + 1 && timer_starts == starts + 1);
+    advance_ticks(5000);
+    assert(!paras_reboot_pending());
+}
+
 int main(void)
 {
 #ifdef _WIN32
@@ -941,6 +977,7 @@ int main(void)
     check_pending_end_to_end_and_cooldown();
     check_status_snapshot();
     check_storage_suspect_cooldown();
+    check_msh_reason_reservation();
     assert(!snapshots.held && !production_db_lock.held);
     assert(fdb_kvdb_deinit(&me->db) == FDB_NO_ERR);
 }

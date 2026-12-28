@@ -85,6 +85,37 @@ if __name__ == "__main__":
                   "\n/*===="),
         [APP / "modbus_detector_telemetry.c", APP / "bms_codec.c"])
 
+    # Exercise actual application barrier callbacks and crash-record lifecycle
+    # behind deterministic RTOS, async-log and filesystem doubles.
+    log_control_src = (
+        section("app.c", "typedef struct {\n    uint32_t magic;\n    uint32_t reason;", "/* Only the normal async consumer")
+        + b"static AppRebootRecord retained_reboot;\nstatic AppAssertRecord retained_assert;\n"
+        + b"#define APP_REBOOT_CCM_ADDR ((uintptr_t)&retained_reboot)\n"
+        + b"#define APP_ASSERT_CCM_ADDR ((uintptr_t)&retained_assert)\n"
+        + b"#define APP_REBOOT_MAGIC 0x52425452UL\n#define APP_ASSERT_MAGIC 0x41535254UL\n"
+        + section("app.c", "/* Only the normal async consumer", "rt_bool_t App_isLogReady")
+        + section("app.c", "static uint32_t app_crc32", "static void app_copy_str")
+        + section("app.c", "static void app_make_reboot_record", "static const char *app_reboot_reason_str")
+        + section("app.c", "static void app_finish_boot_records(void) {", "static void app_snapshot_prev_assert")
+        + section("app.c", "static void app_recover_assert_thread(rt_thread_t thread) {", "\n#endif")
+    )
+    run("log_control", log_control_src, [])
+
+    # These integration entry points cannot expose stale exports if the
+    # barrier failed, and the assertion hook runs before ENV init.
+    app_src = (APP / "app.c").read_text(encoding="utf-8")
+    assert "INIT_PREV_EXPORT(app_install_assert_hook)" in app_src
+    tftp_src = (APP / "tftp_service.c").read_text(encoding="utf-8")
+    read_path = tftp_src.index('rt_strncmp(session->path, "/log/", 5)')
+    assert read_path < tftp_src.index("if (tftp_policy_is_log_index(session->path))", read_path)
+    guard = tftp_src[read_path:tftp_src.index("/* TFTP client calls", read_path)]
+    assert "App_ulogFlush(1000) != RT_EOK" in guard and "goto _fail;" in guard
+    usb_src = (APP / "logxfer.c").read_text(encoding="utf-8")
+    worker = usb_src[usb_src.index("static void copy_logs_worker"):usb_src.index("/* ======================== Worker thread")]
+    assert worker.index("App_ulogFlush(1500) != RT_EOK") < worker.index("copy_one_set(")
+    assert "return;" in worker[:worker.index("copy_one_set(")]
+    print("log_export_and_early_assert_hooks passed", flush=True)
+
     # P3-8: shell configuration persistence must rely on the static shell
     # priority instead of mutating current_priority at runtime.
     rtconfig = (FW / "rtconfig.h").read_text(encoding="utf-8", errors="replace")

@@ -24,7 +24,7 @@ typedef enum {
 
 void App_setRebootReason(AppRebootReason reason);
 rt_bool_t App_isLogReady(void);
-void App_ulogFlush(rt_int32_t timeout_ms);
+rt_err_t App_ulogFlush(rt_int32_t timeout_ms);
 void App_init(void);
 void App_Start(void);
 

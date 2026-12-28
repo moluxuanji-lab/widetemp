@@ -540,14 +540,14 @@ _exit:
             LOG_I("APP firmware ready! Requesting storage sync and reboot in %u seconds...",
                   (unsigned int)(TFTP_AUTO_REBOOT_DELAY_MS / 1000U));
             LOG_I("========================================");
-            App_setRebootReason(APP_REBOOT_OTA);
-
             rt_enter_critical();
             g_upgrade_in_progress = RT_FALSE;
             const bool reserved = paras_reserve_reboot();
             rt_exit_critical();
-            if (reserved)
+            if (reserved) {
+                App_setRebootReason(APP_REBOOT_OTA);
                 paras_start_reserved_reboot(TFTP_AUTO_REBOOT_DELAY_MS);
+            }
             return;
         }
         else
@@ -663,6 +663,16 @@ void *tftp_file_open(const char *fname, const char *mode, int is_write)
     rt_free(norm_path);
     norm_path = RT_NULL;
 
+    /* Refresh every canonical log read before stat/open or virtual index
+     * generation. A failed barrier is a failed download, not a silently
+     * stale snapshot. The path has already been normalized above. */
+    if (!session->is_write && rt_strncmp(session->path, "/log/", 5) == 0 &&
+        App_ulogFlush(1000) != RT_EOK)
+    {
+        LOG_W("Log flush failed before read: %s", session->path);
+        goto _fail;
+    }
+
     /* TFTP client calls outside tftps thread bypass server whitelist / OTA / virtual index. */
     if (!session->is_server_session)
     {
@@ -729,10 +739,6 @@ void *tftp_file_open(const char *fname, const char *mode, int is_write)
     else
     {
         struct stat st;
-        if (rt_strncmp(session->path, "/log/sys", 8) == 0)
-        {
-            App_ulogFlush(1000);
-        }
         if (stat(session->path, &st) < 0 || !S_ISREG(st.st_mode))
         {
             LOG_W("Read file not found or not regular: %s", session->path);

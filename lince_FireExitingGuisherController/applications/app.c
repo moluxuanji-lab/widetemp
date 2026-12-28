@@ -9,6 +9,8 @@
 #include <rtdevice.h>
 #include <rthw.h>
 #include <board.h>
+#include <unistd.h>
+#include <ulog_be.h>
 #ifdef PKG_USING_SYSWATCH
 #include <syswatch.h>
 #endif
@@ -17,6 +19,7 @@
 #include <netdev.h>
 #endif
 #include "app.h"
+#include "app_log_control.h"
 #include "config.h"
 #include "modbus_uptime_protocol.h"
 #include "qf_monitor.h"
@@ -68,47 +71,158 @@ typedef struct {
 static volatile rt_bool_t s_in_assert_log = RT_FALSE;
 static volatile rt_bool_t s_app_log_ready = RT_FALSE;
 
-#define APP_FLUSH_TAG           "__FLUSH__"
-
+/* Only the normal async consumer may flush its file backends. A direct
+ * ulog_flush() call from an export worker would become a second consumer.
+ * Use the independent raw queue as a control channel instead of a regular
+ * filtered log record. A two-phase, ticketed barrier handles a producer
+ * arriving between ulog's ordinary and raw queue drains. */
 static ulog_backend_t s_sys_be = RT_NULL;
 static ulog_backend_t s_data_be = RT_NULL;
 static ulog_backend_t s_console_be = RT_NULL;
-static ulog_backend_filter_t s_orig_sys_filter = RT_NULL;
-static ulog_backend_filter_t s_orig_console_filter = RT_NULL;
+static void (*s_orig_console_output)(struct ulog_backend *, rt_uint32_t,
+                                     const char *, rt_bool_t, const char *, rt_size_t);
+static void (*s_orig_sys_output)(struct ulog_backend *, rt_uint32_t,
+                                 const char *, rt_bool_t, const char *, rt_size_t);
+static struct ulog_backend s_control_be;
 static rt_thread_t s_ulog_async_th = RT_NULL;
 static struct rt_mutex s_flush_req_lock;
 static struct rt_semaphore s_flush_done_sem;
 static volatile rt_bool_t s_flush_hook_ready = RT_FALSE;
+static volatile AppLogControl s_flush_control;
+static volatile rt_err_t s_flush_result;
+static uint32_t s_flush_next_ticket;
 
-static rt_bool_t app_console_filter(struct ulog_backend *backend, rt_uint32_t level,
-                                    const char *tag, rt_bool_t is_raw,
-                                    const char *log, rt_size_t len) {
-    if (!is_raw && tag != RT_NULL && rt_strcmp(tag, APP_FLUSH_TAG) == 0) {
-        return RT_FALSE;
+static AppRebootRecord s_boot_reboot;
+static AppAssertRecord s_boot_assert;
+static volatile rt_bool_t s_boot_reboot_valid;
+static volatile rt_bool_t s_boot_assert_valid;
+static volatile rt_bool_t s_boot_logged;
+static volatile rt_bool_t s_boot_assert_logged;
+static volatile rt_bool_t s_boot_assert_expr_logged;
+static volatile rt_thread_t s_asserting_thread = RT_NULL;
+static uint32_t s_asserting_tick;
+static uint32_t s_reboot_epoch, s_assert_epoch;
+static uint32_t s_boot_reboot_epoch, s_boot_assert_epoch;
+
+static void app_finish_boot_records(void);
+#ifdef PKG_USING_SYSWATCH
+static void app_syswatch_hook(syswatch_event_t eid, rt_thread_t t);
+#endif
+
+static rt_err_t app_flush_file(ulog_backend_t backend) {
+    /* These are the existing ulog file backend objects, not console
+     * backends. Its void flush callback can leave bytes pending on error
+     * and ignores fsync's return. Explicitly verify both conditions. */
+    struct ulog_file_be *be = (struct ulog_file_be *)backend;
+    if (be == RT_NULL || !be->enable || be->file_buf == RT_NULL ||
+        backend->flush == RT_NULL) {
+        return -RT_ERROR;
     }
-    if (s_orig_console_filter != RT_NULL) {
-        return s_orig_console_filter(backend, level, tag, is_raw, log, len);
+    backend->flush(backend);
+    if (be->buf_ptr_now != be->file_buf) {
+        return -RT_ERROR;
     }
-    return RT_TRUE;
+    if (be->cur_log_file_fd >= 0 && fsync(be->cur_log_file_fd) != 0) {
+        return -RT_ERROR;
+    }
+    return RT_EOK;
 }
 
-static rt_bool_t app_sys_filter(struct ulog_backend *backend, rt_uint32_t level,
-                                const char *tag, rt_bool_t is_raw,
-                                const char *log, rt_size_t len) {
-    if (!is_raw && tag != RT_NULL && rt_strcmp(tag, APP_FLUSH_TAG) == 0) {
-        if (backend != RT_NULL && backend->flush != RT_NULL) {
-            backend->flush(backend);
-        }
-        if (s_data_be != RT_NULL && s_data_be->flush != RT_NULL) {
-            s_data_be->flush(s_data_be);
-        }
-        rt_sem_release(&s_flush_done_sem);
-        return RT_FALSE;
+static rt_bool_t app_log_contains(const char *log, rt_size_t len, const char *word) {
+    rt_size_t n = rt_strlen(word);
+    if (n > len) return RT_FALSE;
+    for (rt_size_t i = 0; i <= len - n; ++i) {
+        if (rt_memcmp(log + i, word, n) == 0) return RT_TRUE;
     }
-    if (s_orig_sys_filter != RT_NULL) {
-        return s_orig_sys_filter(backend, level, tag, is_raw, log, len);
+    return RT_FALSE;
+}
+
+static void app_sys_output(struct ulog_backend *backend, rt_uint32_t level,
+                           const char *tag, rt_bool_t is_raw,
+                           const char *log, rt_size_t len) {
+    rt_bool_t boot = RT_FALSE, last_assert = RT_FALSE, assert_expr = RT_FALSE;
+    struct ulog_file_be *file = (struct ulog_file_be *)backend;
+    if (!is_raw && tag != RT_NULL && rt_strcmp(tag, "app") == 0 &&
+        rt_thread_self() == s_ulog_async_th) {
+        boot = !s_boot_logged && app_log_contains(log, len, "BOOT app=");
+        last_assert = !s_boot_assert_logged && app_log_contains(log, len, "LAST ASSERT(");
+        assert_expr = !s_boot_assert_expr_logged && app_log_contains(log, len, "LAST ASSERT expr=");
     }
-    return RT_TRUE;
+    /* Before accepting a boot diagnostic into the file backend, verify
+     * there is room for the complete line. A void backend callback may
+     * otherwise silently drop the remainder of a line on a failed write. */
+    rt_bool_t track = (boot || last_assert || assert_expr) && len < file->buf_size &&
+                      app_flush_file(backend) == RT_EOK;
+    s_orig_sys_output(backend, level, tag, is_raw, log, len);
+    if (track && file->buf_ptr_now == file->file_buf + len &&
+        app_flush_file(backend) == RT_EOK) {
+        if (boot) s_boot_logged = RT_TRUE;
+        if (last_assert) s_boot_assert_logged = RT_TRUE;
+        if (assert_expr) s_boot_assert_expr_logged = RT_TRUE;
+    }
+}
+
+static void app_console_output(struct ulog_backend *backend, rt_uint32_t level,
+                               const char *tag, rt_bool_t is_raw,
+                               const char *log, rt_size_t len) {
+    if (!is_raw) {
+        s_orig_console_output(backend, level, tag, is_raw, log, len);
+        return;
+    }
+    /* Raw ulog records are NUL-separated. Suppress the private control
+     * records (including truncated writes); preserve other raw text. */
+    for (rt_size_t i = 0; i < len;) {
+        rt_size_t end = i;
+        while (end < len && log[end] != '\0') ++end;
+        rt_size_t prefix = i;
+        while (prefix < end && !app_log_control_prefix(log + prefix, end - prefix))
+            ++prefix;
+        if (prefix == end) {
+            if (end > i) s_orig_console_output(backend, level, tag, is_raw, log + i, end - i);
+        } else if (prefix > i) {
+            rt_kprintf("%.*s", (int)(prefix - i), log + i);
+        }
+        i = end + 1U;
+    }
+}
+
+static void app_control_output(struct ulog_backend *backend, rt_uint32_t level,
+                               const char *tag, rt_bool_t is_raw,
+                               const char *log, rt_size_t len) {
+    RT_UNUSED(backend);
+    RT_UNUSED(level);
+    RT_UNUSED(tag);
+    if (!is_raw || rt_thread_self() != s_ulog_async_th) return;
+
+    for (rt_size_t i = 0; i < len; ++i) {
+        uint32_t ticket;
+        unsigned phase;
+        if (!app_log_control_decode(log + i, len - i, &ticket, &phase)) continue;
+        rt_base_t irq = rt_hw_interrupt_disable();
+        rt_bool_t matches = app_log_control_matches(&s_flush_control, ticket, phase);
+        rt_hw_interrupt_enable(irq);
+        if (!matches) continue;
+
+        rt_err_t result = RT_EOK;
+        if (phase == 2U) {
+            rt_err_t sys_result = app_flush_file(s_sys_be);
+            rt_err_t data_result = app_flush_file(s_data_be);
+            if (sys_result != RT_EOK || data_result != RT_EOK)
+                result = -RT_ERROR;
+            if (sys_result == RT_EOK) app_finish_boot_records();
+        }
+        /* The request may have timed out while the filesystem was busy.
+         * Never signal a later caller for an expired ticket/phase. */
+        irq = rt_hw_interrupt_disable();
+        matches = app_log_control_matches(&s_flush_control, ticket, phase);
+        if (matches) {
+            s_flush_result = result;
+            s_flush_control.acknowledged = true;
+        }
+        rt_hw_interrupt_enable(irq);
+        if (matches) rt_sem_release(&s_flush_done_sem);
+        i += APP_LOG_CONTROL_SIZE - 1U;
+    }
 }
 
 static void app_ulog_flush_init(void) {
@@ -117,47 +231,90 @@ static void app_ulog_flush_init(void) {
     s_console_be = ulog_backend_find("console");
     s_ulog_async_th = rt_thread_find("ulog_async");
 
-    if (s_sys_be == RT_NULL || s_ulog_async_th == RT_NULL) {
-        return;
-    }
-    if (rt_mutex_init(&s_flush_req_lock, "uflk", RT_IPC_FLAG_PRIO) != RT_EOK) {
-        return;
-    }
+    if (s_sys_be == RT_NULL || s_data_be == RT_NULL || s_ulog_async_th == RT_NULL ||
+        s_sys_be->output == RT_NULL) return;
+    if (rt_mutex_init(&s_flush_req_lock, "uflk", RT_IPC_FLAG_PRIO) != RT_EOK) return;
     if (rt_sem_init(&s_flush_done_sem, "ufdn", 0, RT_IPC_FLAG_FIFO) != RT_EOK) {
         rt_mutex_detach(&s_flush_req_lock);
         return;
     }
 
-    if (s_console_be != RT_NULL) {
-        s_orig_console_filter = s_console_be->filter;
-        ulog_backend_set_filter(s_console_be, app_console_filter);
+    s_control_be.output = app_control_output;
+    if (ulog_backend_register(&s_control_be, "ufctrl", RT_TRUE) != RT_EOK) {
+        rt_sem_detach(&s_flush_done_sem);
+        rt_mutex_detach(&s_flush_req_lock);
+        return;
     }
-    s_orig_sys_filter = s_sys_be->filter;
-    ulog_backend_set_filter(s_sys_be, app_sys_filter);
+
+    rt_base_t irq = rt_hw_interrupt_disable();
+    s_orig_sys_output = s_sys_be->output;
+    s_sys_be->output = app_sys_output;
+    if (s_console_be != RT_NULL && s_console_be->output != RT_NULL) {
+        s_orig_console_output = s_console_be->output;
+        s_console_be->output = app_console_output;
+    }
     s_flush_hook_ready = RT_TRUE;
+    rt_hw_interrupt_enable(irq);
 }
 
-void App_ulogFlush(rt_int32_t timeout_ms) {
-    if (!s_flush_hook_ready ||
-        rt_thread_self() == RT_NULL ||
-        rt_thread_self() == s_ulog_async_th ||
-        rt_interrupt_get_nest() != 0 ||
-        rt_critical_level() != 0 ||
-        rt_hw_interrupt_is_disabled()) {
-        return;
+static rt_int32_t app_flush_remaining(rt_tick_t start, rt_tick_t budget) {
+    rt_tick_t elapsed = rt_tick_get() - start;
+    return elapsed < budget ? (rt_int32_t)(budget - elapsed) : 0;
+}
+
+rt_err_t App_ulogFlush(rt_int32_t timeout_ms) {
+    if (!s_flush_hook_ready || rt_thread_self() == RT_NULL ||
+        rt_interrupt_get_nest() != 0 || rt_critical_level() != 0 ||
+        rt_hw_interrupt_is_disabled() || timeout_ms <= 0) return -RT_ERROR;
+
+    rt_thread_t consumer = rt_thread_find("ulog_async");
+    if (consumer == RT_NULL || rt_thread_self() == consumer) return -RT_ERROR;
+    rt_tick_t budget = rt_tick_from_millisecond((rt_uint32_t)timeout_ms);
+    rt_tick_t start = rt_tick_get();
+    if (rt_mutex_take(&s_flush_req_lock, (rt_int32_t)budget) != RT_EOK) return -RT_ETIMEOUT;
+    s_ulog_async_th = consumer;
+
+    uint32_t ticket = ++s_flush_next_ticket;
+    if (ticket == 0U) ticket = ++s_flush_next_ticket;
+    rt_err_t result = -RT_ETIMEOUT;
+    for (unsigned phase = 1U; phase <= 2U; ++phase) {
+        rt_base_t irq = rt_hw_interrupt_disable();
+        s_flush_control.ticket = ticket;
+        s_flush_control.phase = phase;
+        s_flush_control.acknowledged = false;
+        rt_hw_interrupt_enable(irq);
+        rt_sem_control(&s_flush_done_sem, RT_IPC_CMD_RESET, RT_NULL);
+
+        char packet[APP_LOG_CONTROL_SIZE];
+        app_log_control_encode(packet, ticket, phase);
+        for (;;) {
+            rt_int32_t remaining = app_flush_remaining(start, budget);
+            if (remaining <= 0) { result = -RT_ETIMEOUT; break; }
+            /* ulog_raw bypasses regular filters/queue capacity. Its own
+             * buffer can still be full or allocation fail. Retry until a
+             * complete token is acknowledged, or report timeout. */
+            ulog_raw("%s", packet);
+            rt_int32_t retry_ticks = (rt_int32_t)rt_tick_from_millisecond(100);
+            if (retry_ticks < 1) retry_ticks = 1;
+            remaining = app_flush_remaining(start, budget);
+            if (remaining > 0)
+                (void)rt_sem_take(&s_flush_done_sem, remaining < retry_ticks ? remaining : retry_ticks);
+
+            irq = rt_hw_interrupt_disable();
+            rt_bool_t acknowledged = s_flush_control.acknowledged;
+            if (acknowledged) result = s_flush_result;
+            rt_hw_interrupt_enable(irq);
+            if (acknowledged) break;
+        }
+        if (result != RT_EOK) break;
     }
 
-    if (timeout_ms < 100) {
-        timeout_ms = 100;
-    }
-    rt_tick_t ticks = rt_tick_from_millisecond((rt_uint32_t)timeout_ms);
-    if (rt_mutex_take(&s_flush_req_lock, ticks) != RT_EOK) {
-        return;
-    }
-    rt_sem_control(&s_flush_done_sem, RT_IPC_CMD_RESET, RT_NULL);
-    ulog_output(LOG_LVL_ASSERT, APP_FLUSH_TAG, RT_FALSE, " ");
-    (void)rt_sem_take(&s_flush_done_sem, ticks);
+    rt_base_t irq = rt_hw_interrupt_disable();
+    s_flush_control.ticket = 0U;
+    s_flush_control.phase = 0U;
+    rt_hw_interrupt_enable(irq);
     rt_mutex_release(&s_flush_req_lock);
+    return result;
 }
 
 rt_bool_t App_isLogReady(void) {
@@ -190,14 +347,27 @@ static void app_copy_str(char *dst, rt_size_t dst_size, const char *src) {
     dst[i] = '\0';
 }
 
+static void app_make_reboot_record(AppRebootRecord *rec, AppRebootReason reason, uint32_t tick) {
+    rec->magic  = APP_REBOOT_MAGIC;
+    rec->reason = (uint32_t)reason;
+    rec->tick   = tick;
+    rec->crc32  = app_crc32(rec, (rt_size_t)((const uint8_t *)&rec->crc32 - (const uint8_t *)rec));
+}
+
+static rt_bool_t app_valid_reboot_record(const AppRebootRecord *rec) {
+    return rec->magic == APP_REBOOT_MAGIC &&
+           rec->reason >= APP_REBOOT_BTN && rec->reason <= APP_REBOOT_ASSERT &&
+           app_crc32(rec, (rt_size_t)((const uint8_t *)&rec->crc32 - (const uint8_t *)rec)) == rec->crc32;
+}
+
 void App_setRebootReason(AppRebootReason reason) {
     AppRebootRecord rec;
     volatile AppRebootRecord *slot = (volatile AppRebootRecord *)APP_REBOOT_CCM_ADDR;
-    rec.magic  = APP_REBOOT_MAGIC;
-    rec.reason = (uint32_t)reason;
-    rec.tick   = (uint32_t)rt_tick_get();
-    rec.crc32  = app_crc32(&rec, (rt_size_t)((const uint8_t *)&rec.crc32 - (const uint8_t *)&rec));
+    app_make_reboot_record(&rec, reason, (uint32_t)rt_tick_get());
+    rt_base_t irq = rt_hw_interrupt_disable();
     rt_memcpy((void *)slot, &rec, sizeof(rec));
+    ++s_reboot_epoch;
+    rt_hw_interrupt_enable(irq);
 }
 
 static const char *app_reboot_reason_str(uint32_t reason) {
@@ -217,7 +387,8 @@ static void app_assert_hook(const char *ex, const char *func, rt_size_t line) {
     AppAssertRecord rec;
     volatile AppAssertRecord *slot = (volatile AppAssertRecord *)APP_ASSERT_CCM_ADDR;
 
-    App_setRebootReason(APP_REBOOT_ASSERT);
+    AppRebootRecord rb_rec;
+    volatile AppRebootRecord *rb_slot = (volatile AppRebootRecord *)APP_REBOOT_CCM_ADDR;
 
     rt_memset(&rec, 0, sizeof(rec));
     rec.magic = APP_ASSERT_MAGIC;
@@ -226,13 +397,21 @@ static void app_assert_hook(const char *ex, const char *func, rt_size_t line) {
     app_copy_str(rec.func, sizeof(rec.func), func);
     app_copy_str(rec.ex, sizeof(rec.ex), ex);
     rec.crc32 = app_crc32(&rec, (rt_size_t)((const uint8_t *)&rec.crc32 - (const uint8_t *)&rec));
+    app_make_reboot_record(&rb_rec, APP_REBOOT_ASSERT, rec.tick);
+    rt_base_t irq = rt_hw_interrupt_disable();
     rt_memcpy((void *)slot, &rec, sizeof(rec));
+    rt_memcpy((void *)rb_slot, &rb_rec, sizeof(rb_rec));
+    ++s_assert_epoch;
+    ++s_reboot_epoch;
+    s_asserting_thread = rt_thread_self();
+    s_asserting_tick = rec.tick;
+    rt_hw_interrupt_enable(irq);
 
     rt_kprintf("(%s) assertion failed at function:%s, line number:%d \n",
                ex ? ex : "", func ? func : "", (int)line);
     rt_backtrace();
 
-    if (!s_in_assert_log &&
+    if (s_app_log_ready && !s_in_assert_log &&
         !rt_hw_interrupt_is_disabled() &&
         rt_critical_level() == 0 &&
         rt_interrupt_get_nest() == 0 &&
@@ -249,21 +428,91 @@ static void app_assert_hook(const char *ex, const char *func, rt_size_t line) {
     }
 }
 
-static void app_check_prev_assert(void) {
+static int app_install_assert_hook(void) {
+    /* Before INIT_ENV (FlashDB, parameters, filesystem), not just main.
+     * The hook records CCM diagnostics even when ulog is not ready. */
+    rt_assert_set_hook(app_assert_hook);
+#ifdef PKG_USING_SYSWATCH
+    /* The watcher starts during component init, before main. */
+    syswatch_set_event_hook(app_syswatch_hook);
+#endif
+    return RT_EOK;
+}
+INIT_PREV_EXPORT(app_install_assert_hook);
+
+static void app_finish_boot_records(void) {
+    /* A boot line must have reached the file buffer, then the async
+     * barrier must have drained and fsync'ed it. Never erase an unlogged
+     * record, including when filters drop it or the filesystem fails.
+     * Compare exact snapshots so a new reset/assertion cannot be erased. */
+    if (!s_boot_logged ||
+        (s_boot_assert_valid && (!s_boot_assert_logged || !s_boot_assert_expr_logged))) return;
+    volatile AppRebootRecord *rb_slot = (volatile AppRebootRecord *)APP_REBOOT_CCM_ADDR;
+    volatile AppAssertRecord *as_slot = (volatile AppAssertRecord *)APP_ASSERT_CCM_ADDR;
+    rt_base_t irq = rt_hw_interrupt_disable();
+    if (s_boot_reboot_valid && s_boot_reboot_epoch == s_reboot_epoch &&
+        rt_memcmp((const void *)rb_slot, &s_boot_reboot, sizeof(s_boot_reboot)) == 0) {
+        rb_slot->magic = 0U;
+    }
+    if (s_boot_assert_valid && s_boot_assert_epoch == s_assert_epoch &&
+        rt_memcmp((const void *)as_slot, &s_boot_assert, sizeof(s_boot_assert)) == 0) {
+        as_slot->magic = 0U;
+    }
+    s_boot_reboot_valid = RT_FALSE;
+    s_boot_assert_valid = RT_FALSE;
+    rt_hw_interrupt_enable(irq);
+}
+
+static void app_snapshot_prev_assert(void) {
     volatile AppAssertRecord *slot = (volatile AppAssertRecord *)APP_ASSERT_CCM_ADDR;
-    AppAssertRecord rec;
-    rt_memcpy(&rec, (const void *)slot, sizeof(rec));
-    if (rec.magic == APP_ASSERT_MAGIC) {
-        uint32_t calc = app_crc32(&rec, (rt_size_t)((const uint8_t *)&rec.crc32 - (const uint8_t *)&rec));
-        if (calc == rec.crc32) {
-            rec.func[sizeof(rec.func) - 1U] = '\0';
-            rec.ex[sizeof(rec.ex) - 1U] = '\0';
-            LOG_E("LAST ASSERT(tick=%lu): %s @%s:%lu",
-                  (unsigned long)rec.tick, rec.ex, rec.func, (unsigned long)rec.line);
-        }
-        slot->magic = 0U;
+    rt_base_t irq = rt_hw_interrupt_disable();
+    rt_memcpy(&s_boot_assert, (const void *)slot, sizeof(s_boot_assert));
+    s_boot_assert_epoch = s_assert_epoch;
+    rt_hw_interrupt_enable(irq);
+    s_boot_assert_valid = s_boot_assert.magic == APP_ASSERT_MAGIC &&
+        app_crc32(&s_boot_assert,
+                  (rt_size_t)((const uint8_t *)&s_boot_assert.crc32 - (const uint8_t *)&s_boot_assert)) ==
+        s_boot_assert.crc32;
+}
+
+static void app_check_prev_assert(void) {
+    if (s_boot_assert_valid) {
+        /* Keep the unmodified snapshot for the compare-and-clear step.
+         * Locally ensure NUL termination even for corrupted strings. */
+        AppAssertRecord rec = s_boot_assert;
+        rec.func[sizeof(rec.func) - 1U] = '\0';
+        rec.ex[sizeof(rec.ex) - 1U] = '\0';
+        /* Two bounded lines avoid silently truncating a max-length
+         * expression plus function and location in the 128-byte ulog line. */
+        LOG_E("LAST ASSERT(tick=%lu): @%s:%lu",
+              (unsigned long)rec.tick, rec.func, (unsigned long)rec.line);
+        LOG_E("LAST ASSERT expr=%s", rec.ex);
     }
 }
+
+#ifdef PKG_USING_SYSWATCH
+static void app_recover_assert_thread(rt_thread_t thread) {
+    /* syswatch mode 2 kills/restarts a thread without resetting the MCU.
+     * Its retained assertion remains diagnostic history, not the cause
+     * of a later unrelated hardware reset. Clear only the matching cause,
+     * never a subsequently accepted reboot request. */
+    if (thread == RT_NULL) return;
+    volatile AppRebootRecord *slot = (volatile AppRebootRecord *)APP_REBOOT_CCM_ADDR;
+    rt_base_t irq = rt_hw_interrupt_disable();
+    if (thread == s_asserting_thread) {
+        AppRebootRecord rec;
+        rt_memcpy(&rec, (const void *)slot, sizeof(rec));
+        if (app_valid_reboot_record(&rec) && rec.reason == APP_REBOOT_ASSERT &&
+            rec.tick == s_asserting_tick) {
+            slot->magic = 0U;
+            ++s_reboot_epoch;
+        }
+        s_asserting_thread = RT_NULL;
+        s_in_assert_log = RT_FALSE;
+    }
+    rt_hw_interrupt_enable(irq);
+}
+#endif
 
 static void app_append_rst_flag(char *buf, rt_size_t size, rt_size_t *off, const char *name) {
     if (*off >= size) return;
@@ -280,24 +529,21 @@ static void app_log_boot_info(void) {
     const char *cause = "POR";
     volatile AppRebootRecord *rb_slot = (volatile AppRebootRecord *)APP_REBOOT_CCM_ADDR;
     volatile AppAliveSentinel *al_slot = (volatile AppAliveSentinel *)APP_ALIVE_CCM_ADDR;
-    AppRebootRecord rb_rec;
     AppAliveSentinel al_rec;
 
-    rt_memcpy(&rb_rec, (const void *)rb_slot, sizeof(rb_rec));
+    rt_base_t irq = rt_hw_interrupt_disable();
+    rt_memcpy(&s_boot_reboot, (const void *)rb_slot, sizeof(s_boot_reboot));
+    s_boot_reboot_epoch = s_reboot_epoch;
     rt_memcpy(&al_rec, (const void *)al_slot, sizeof(al_rec));
+    rt_hw_interrupt_enable(irq);
+    s_boot_reboot_valid = app_valid_reboot_record(&s_boot_reboot);
+    app_snapshot_prev_assert();
 
-    if (rb_rec.magic == APP_REBOOT_MAGIC &&
-        app_crc32(&rb_rec, (rt_size_t)((const uint8_t *)&rb_rec.crc32 - (const uint8_t *)&rb_rec)) == rb_rec.crc32) {
-        cause = app_reboot_reason_str(rb_rec.reason);
-        rb_slot->magic = 0U;
-    } else {
-        if (rb_rec.magic != 0U) {
-            rb_slot->magic = 0U;
-        }
-        if (al_rec.magic == APP_ALIVE_MAGIC &&
-            app_crc32(&al_rec, (rt_size_t)((const uint8_t *)&al_rec.crc32 - (const uint8_t *)&al_rec)) == al_rec.crc32) {
-            cause = "WDT/PIN/EXT";
-        }
+    if (s_boot_reboot_valid) {
+        cause = app_reboot_reason_str(s_boot_reboot.reason);
+    } else if (al_rec.magic == APP_ALIVE_MAGIC &&
+        app_crc32(&al_rec, (rt_size_t)((const uint8_t *)&al_rec.crc32 - (const uint8_t *)&al_rec)) == al_rec.crc32) {
+        cause = "WDT/PIN/EXT";
     }
 
     al_rec.magic = APP_ALIVE_MAGIC;
@@ -342,6 +588,10 @@ static void app_log_boot_info(void) {
     }
 
     app_check_prev_assert();
+    /* Try immediately; if a queue or storage error prevents confirmation
+     * the slots survive for the next successful barrier or reboot. */
+    if (App_ulogFlush(1500) != RT_EOK)
+        rt_kprintf("boot diagnostic flush not confirmed; retaining CCM records\n");
 }
 
 #ifdef PKG_USING_SYSWATCH
@@ -361,7 +611,10 @@ static void app_syswatch_hook(syswatch_event_t eid, rt_thread_t t) {
         App_setRebootReason(APP_REBOOT_SYSWATCH);
         ev = "RESET";
     }
-    else if (eid == SYSWATCH_EVENT_THREAD_KILL) ev = "KILL";
+    else if (eid == SYSWATCH_EVENT_THREAD_KILL) {
+        app_recover_assert_thread(t);
+        ev = "KILL";
+    }
     else if (eid == SYSWATCH_EVENT_THREAD_RESUMED) ev = "RESUMED";
 
     if (eid == SYSWATCH_EVENT_THREAD_RESUMED) {
@@ -460,6 +713,7 @@ static QF_MPOOL_EL(LargeEvtTemplate)
 
 void App_init(void){
     app_ulog_flush_init();
+    /* Also install here for builds without component auto-init. */
     rt_assert_set_hook(app_assert_hook);
 #ifdef PKG_USING_SYSWATCH
     syswatch_set_event_hook(app_syswatch_hook);

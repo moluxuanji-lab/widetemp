@@ -1167,10 +1167,14 @@ void __wrap_rt_hw_cpu_reset(void)
 #ifdef RT_USING_FINSH
     if (rt_interrupt_get_nest() == 0 && rt_thread_self() &&
         rt_strcmp(rt_thread_self()->parent.name, FINSH_THREAD_NAME) == 0) {
+        if (paras_reserve_reboot()) {
 #ifdef RT_USING_ULOG
-        App_setRebootReason(APP_REBOOT_MSH);
+            App_setRebootReason(APP_REBOOT_MSH);
 #endif
-        paras_request_reboot(0);
+            paras_start_reserved_reboot(0);
+        } else {
+            LOG_W("reboot busy: transfer or reset pending");
+        }
         return;
     }
 #endif
