@@ -68,6 +68,7 @@ enum class JLinkFlashRegion {
 };
 
 QString jlinkFlashRegionKey(JLinkFlashRegion region);
+QString discoverJLinkDllInAppDir(const QString &appDir);
 QString discoverJLinkDllInSeggerRoots(const QStringList &seggerRoots);
 
 Q_DECLARE_METATYPE(JLinkFlashRegion)

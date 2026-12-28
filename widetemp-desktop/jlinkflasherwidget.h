@@ -20,6 +20,8 @@ class QPushButton;
 class QTabWidget;
 
 class FlashMapBarWidget;
+class FlashStepperWidget;
+class FlashProgressBarWidget;
 
 class JLinkFlasherWidget final : public QWidget {
     Q_OBJECT
@@ -44,15 +46,12 @@ private:
         QWidget *card = nullptr;
         QCheckBox *enableCheck = nullptr;
         QWidget *dropZone = nullptr;
+        QLabel *fileLabel = nullptr;
         QPushButton *pickBtn = nullptr;
         QPushButton *clearBtn = nullptr;
         QLabel *errorLabel = nullptr;
-        QLabel *fileVal = nullptr;
-        QLabel *sizeVal = nullptr;
-        QLabel *rangeVal = nullptr;
         QLabel *vectorVal = nullptr;
         QLabel *crcVal = nullptr;
-        QLabel *shaVal = nullptr;
 
         bool enabled = true;
         FirmwareImage::ParsedImage image;
@@ -87,9 +86,7 @@ private:
     QComboBox *m_speedCombo = nullptr;
     QPushButton *m_connectBtn = nullptr;
     QPushButton *m_disconnectBtn = nullptr;
-    QPushButton *m_resetBtn = nullptr;
     QPushButton *m_goBtn = nullptr;
-    QPushButton *m_haltBtn = nullptr;
     QLabel *m_infoDllVer = nullptr;
     QLabel *m_infoVtref = nullptr;
     QLabel *m_infoMcu = nullptr;
@@ -112,16 +109,13 @@ private:
     QCheckBox *m_optChipErase = nullptr;
     QLabel *m_chipEraseWarn = nullptr;
     QPushButton *m_flashBtn = nullptr;
-    QPushButton *m_verifyBtn = nullptr;
-    QPushButton *m_blankBtn = nullptr;
-    QPushButton *m_eraseBtn = nullptr;
-    QPushButton *m_readbackBtn = nullptr;
-    QPushButton *m_cancelBtn = nullptr;
-    std::array<QLabel *, 5> m_steps{};
-    std::array<QString, 5> m_stepStates{};
-    QProgressBar *m_progressBar = nullptr;
+    QFrame *m_progressPanel = nullptr;
+    FlashStepperWidget *m_stepper = nullptr;
+    FlashProgressBarWidget *m_progressBar = nullptr;
     QLabel *m_progressPhase = nullptr;
     QLabel *m_progressStats = nullptr;
+    QString m_progressTone;
+    QString m_progressPhaseText;
     QWidget *m_resultBanner = nullptr;
     QLabel *m_resultLabel = nullptr;
     QPushButton *m_resultAction1 = nullptr;
@@ -142,24 +136,19 @@ private:
     QPushButton *m_hexVecBtn = nullptr;
     QPushButton *m_hexTailBtn = nullptr;
     QPushButton *m_hexDiffBtn = nullptr;
-    QPushButton *m_hexSaveBtn = nullptr;
     QPlainTextEdit *m_hexView = nullptr;
     QLabel *m_hexInfo = nullptr;
     QPushButton *m_hexPrevBtn = nullptr;
     QPushButton *m_hexNextBtn = nullptr;
 
-    // Readback & Verify mismatch state
-    QString m_readbackMode;
-    QString m_readbackLabel;
-    quint32 m_readbackBase = 0;
-    QByteArray m_readbackData;
-    QString m_readbackCrc;
+    // Verify mismatch state
     JLinkVerifyResult m_lastVerify;
     int m_hexOffset = 0;
     QString m_resultTone;
     QString m_connNoticeTone;
     QString m_connPillState;
     bool m_cancelPending = false;
+    bool m_lastOpBusy = false;
 
     SlotUi &slotUi(FirmwareImage::Slot slot);
     const SlotUi &slotUi(FirmwareImage::Slot slot) const;
@@ -189,11 +178,9 @@ private:
                     const QString &action1 = {}, std::function<void()> cb1 = {},
                     const QString &action2 = {}, std::function<void()> cb2 = {});
     void resetStepper();
+    void updateProgressPhase(const QString &text, const QString &tone);
     void jumpToVerifyMismatch();
-    void saveReadbackBin();
     void openDllConfigDialog();
-    void openEraseDialog();
-    void openReadbackDialog();
     void pickFirmwareFile(FirmwareImage::Slot slot);
     void clearSlot(FirmwareImage::Slot slot);
     void startFlashAction();

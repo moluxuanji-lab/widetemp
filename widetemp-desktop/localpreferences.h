@@ -104,7 +104,7 @@ inline int jlinkSpeedKhz()
     const int speed=readValue(QStringLiteral("jlink/speedKhz"),4000).toInt(&valid);
     if (!valid)
         return 4000;
-    for (int allowed : {1000,2000,4000,8000}) {
+    for (int allowed : {100,500,1000,2000,4000,8000,12000}) {
         if (speed==allowed)
             return allowed;
     }
@@ -113,8 +113,11 @@ inline int jlinkSpeedKhz()
 
 inline bool saveJlinkSpeedKhz(int speedKhz)
 {
-    const int allowed = (speedKhz==1000 || speedKhz==2000 || speedKhz==4000 || speedKhz==8000) ? speedKhz : 4000;
-    return saveValues({{QStringLiteral("jlink/speedKhz"),allowed}});
+    for (int allowed : {100,500,1000,2000,4000,8000,12000}) {
+        if (speedKhz==allowed)
+            return saveValues({{QStringLiteral("jlink/speedKhz"),allowed}});
+    }
+    return saveValues({{QStringLiteral("jlink/speedKhz"),4000}});
 }
 }
 #endif

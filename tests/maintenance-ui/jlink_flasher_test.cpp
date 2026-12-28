@@ -564,6 +564,31 @@ private slots:
         touchDll(root4.path(), QStringLiteral("JLink"));
         touchDll(root4.path(), QStringLiteral("JLink_V612"));
         QVERIFY(discoverJLinkDllInSeggerRoots({root4.path()}).contains(QStringLiteral("JLink_V612")));
+
+        // App-local discovery prefers appDir/JLink_x64.dll and falls back to appDir/jlink/JLink_x64.dll.
+        QTemporaryDir appDir;
+        QVERIFY(appDir.isValid());
+        QVERIFY(discoverJLinkDllInAppDir(appDir.path()).isEmpty());
+        QDir(appDir.path()).mkpath(QStringLiteral("jlink"));
+        {
+            QFile sub(appDir.filePath(QStringLiteral("jlink/JLink_x64.dll")));
+            QVERIFY(sub.open(QIODevice::WriteOnly));
+            sub.write("MZ");
+        }
+        const QString subFound = discoverJLinkDllInAppDir(appDir.path());
+        QVERIFY2(subFound.endsWith(QStringLiteral("jlink\\JLink_x64.dll"))
+                 || subFound.endsWith(QStringLiteral("jlink/JLink_x64.dll")),
+                 qPrintable(subFound));
+        {
+            QFile top(appDir.filePath(QStringLiteral("JLink_x64.dll")));
+            QVERIFY(top.open(QIODevice::WriteOnly));
+            top.write("MZ");
+        }
+        const QString topFound = discoverJLinkDllInAppDir(appDir.path());
+        QVERIFY2(!topFound.contains(QStringLiteral("jlink\\JLink_x64.dll"))
+                 && !topFound.contains(QStringLiteral("jlink/JLink_x64.dll"))
+                 && topFound.endsWith(QStringLiteral("JLink_x64.dll")),
+                 qPrintable(topFound));
     }
 
     void atomicSaveRejectsDirectory()
@@ -768,20 +793,14 @@ private slots:
 
         // Wait for initial probe discovery.
         auto *probeCombo = widget.findChild<QComboBox *>(QStringLiteral("jlinkProbeCombo"));
+        auto *speedCombo = widget.findChild<QComboBox *>(QStringLiteral("jlinkSpeedCombo"));
         auto *dllPath = widget.findChild<QLineEdit *>(QStringLiteral("jlinkDllPath"));
         auto *dllConfigBtn = widget.findChild<QPushButton *>(QStringLiteral("jlinkDllConfigButton"));
         auto *refreshProbesBtn = widget.findChild<QPushButton *>(QStringLiteral("jlinkRefreshProbesButton"));
         auto *flashBtn = widget.findChild<QPushButton *>(QStringLiteral("jlinkFlashButton"));
-        auto *verifyBtn = widget.findChild<QPushButton *>(QStringLiteral("jlinkVerifyButton"));
-        auto *blankBtn = widget.findChild<QPushButton *>(QStringLiteral("jlinkBlankCheckButton"));
-        auto *eraseBtn = widget.findChild<QPushButton *>(QStringLiteral("jlinkEraseButton"));
-        auto *readbackBtn = widget.findChild<QPushButton *>(QStringLiteral("jlinkReadbackButton"));
-        auto *cancelBtn = widget.findChild<QPushButton *>(QStringLiteral("jlinkCancelButton"));
         auto *connectBtn = widget.findChild<QPushButton *>(QStringLiteral("jlinkConnectButton"));
         auto *disconnectBtn = widget.findChild<QPushButton *>(QStringLiteral("jlinkDisconnectButton"));
-        auto *resetBtn = widget.findChild<QPushButton *>(QStringLiteral("jlinkResetButton"));
         auto *goBtn = widget.findChild<QPushButton *>(QStringLiteral("jlinkGoButton"));
-        auto *haltBtn = widget.findChild<QPushButton *>(QStringLiteral("jlinkHaltButton"));
         auto *copyLogBtn = widget.findChild<QPushButton *>(QStringLiteral("jlinkCopyLogButton"));
         auto *exportLogBtn = widget.findChild<QPushButton *>(QStringLiteral("jlinkExportLogButton"));
         auto *clearLogBtn = widget.findChild<QPushButton *>(QStringLiteral("jlinkClearLogButton"));
@@ -789,48 +808,82 @@ private slots:
         auto *appPickBtn = widget.findChild<QPushButton *>(QStringLiteral("jlinkAppPickButton"));
         auto *bootCheck = widget.findChild<QCheckBox *>(QStringLiteral("jlinkBootCheck"));
         auto *appCheck = widget.findChild<QCheckBox *>(QStringLiteral("jlinkAppCheck"));
+        auto *optErase = widget.findChild<QCheckBox *>(QStringLiteral("jlinkOptErase"));
+        auto *optChipErase = widget.findChild<QCheckBox *>(QStringLiteral("jlinkOptChipErase"));
+        auto *stepper = widget.findChild<QWidget *>(QStringLiteral("jlinkStepper"));
+        auto *progressBar = widget.findChild<QWidget *>(QStringLiteral("jlinkProgressBar"));
+        auto *progressPhase = widget.findChild<QLabel *>(QStringLiteral("jlinkProgressPhase"));
         auto *resultBanner = widget.findChild<QWidget *>(QStringLiteral("jlinkResultBanner"));
         auto *connNotice = widget.findChild<QLabel *>(QStringLiteral("jlinkConnectionNotice"));
         auto *tabs = widget.findChild<QTabWidget *>(QStringLiteral("jlinkConsoleTabs"));
         auto *hexView = widget.findChild<QPlainTextEdit *>(QStringLiteral("jlinkHexView"));
-        QVERIFY(probeCombo && dllPath && dllConfigBtn && refreshProbesBtn);
-        QVERIFY(flashBtn && verifyBtn && blankBtn && eraseBtn && readbackBtn && cancelBtn);
-        QVERIFY(connectBtn && disconnectBtn && resetBtn && goBtn && haltBtn);
+        auto *hexSrc = widget.findChild<QComboBox *>(QStringLiteral("jlinkHexSourceCombo"));
+        QVERIFY(probeCombo && speedCombo && dllPath && dllConfigBtn && refreshProbesBtn);
+        QVERIFY(flashBtn && connectBtn && disconnectBtn && goBtn);
         QVERIFY(copyLogBtn && exportLogBtn && clearLogBtn && bootPickBtn && appPickBtn);
-        QVERIFY(bootCheck && appCheck && resultBanner && connNotice && tabs && hexView);
+        QVERIFY(bootCheck && appCheck && optErase && optChipErase);
+        QVERIFY(stepper && progressBar && progressPhase && resultBanner && connNotice && tabs && hexView && hexSrc);
 
-        // Verify removed header badge & concise labels.
-        QVERIFY(!widget.findChild<QWidget *>(QStringLiteral("jlinkChipPresetTag")));
+        // Verify removed buttons are gone.
+        for (const char *removed : {
+                 "jlinkResetButton", "jlinkHaltButton",
+                 "jlinkVerifyButton", "jlinkBlankCheckButton",
+                 "jlinkEraseButton", "jlinkReadbackButton", "jlinkCancelButton",
+                 "jlinkChipPresetTag", "jlinkHexSaveButton",
+             }) {
+            QVERIFY2(!widget.findChild<QWidget *>(QLatin1String(removed)), removed);
+        }
+
+        // Verify compiled Fluent icon resources exist.
+        QVERIFY(QFile::exists(QStringLiteral(":/fluent/fluent-icons/check-paper.xpm")));
+        QVERIFY(QFile::exists(QStringLiteral(":/fluent/fluent-icons/arrow-accent-light.xpm")));
+
+        // Verify 7 SWD speed presets and LocalPreferences round-trip.
+        const QList<int> expectedSpeeds{100, 500, 1000, 2000, 4000, 8000, 12000};
+        QCOMPARE(speedCombo->count(), expectedSpeeds.size());
+        for (int i = 0; i < expectedSpeeds.size(); ++i)
+            QCOMPARE(speedCombo->itemData(i).toInt(), expectedSpeeds[i]);
+        QVERIFY(LocalPreferences::saveJlinkSpeedKhz(12000));
+        QCOMPARE(LocalPreferences::jlinkSpeedKhz(), 12000);
+        QVERIFY(LocalPreferences::saveJlinkSpeedKhz(4000));
+        QCOMPARE(LocalPreferences::jlinkSpeedKhz(), 4000);
+
+        // Verify legend swatches & concise labels.
         QVERIFY(widget.findChild<QWidget *>(QStringLiteral("jlinkLegendBl")));
         QVERIFY(widget.findChild<QWidget *>(QStringLiteral("jlinkLegendApp")));
         QVERIFY(widget.findChild<QWidget *>(QStringLiteral("jlinkLegendTail")));
         QCOMPARE(connectBtn->text(), QStringLiteral("连接"));
-        QCOMPARE(resetBtn->text(), QStringLiteral("复位"));
+        QCOMPARE(disconnectBtn->text(), QStringLiteral("断开"));
         QCOMPARE(goBtn->text(), QStringLiteral("启动"));
-        QCOMPARE(haltBtn->text(), QStringLiteral("暂停"));
         QCOMPARE(flashBtn->text(), QStringLiteral("开始烧录"));
-        QCOMPARE(verifyBtn->text(), QStringLiteral("校验"));
-        QCOMPARE(blankBtn->text(), QStringLiteral("查空"));
-        QCOMPARE(eraseBtn->text(), QStringLiteral("擦除"));
-        QCOMPARE(readbackBtn->text(), QStringLiteral("回读"));
-        QCOMPARE(cancelBtn->text(), QStringLiteral("取消"));
         QCOMPARE(copyLogBtn->text(), QStringLiteral("复制"));
         QCOMPARE(exportLogBtn->text(), QStringLiteral("导出"));
         QCOMPARE(clearLogBtn->text(), QStringLiteral("清空"));
         QCOMPARE(bootPickBtn->text(), QStringLiteral("选择"));
         QCOMPARE(appPickBtn->text(), QStringLiteral("选择"));
+        QCOMPARE(tabs->tabText(0), QStringLiteral("日志"));
+        QCOMPARE(tabs->tabText(1), QStringLiteral("十六进制查看"));
+        QCOMPARE(hexSrc->count(), 2);
+
+        // Chip erase disables sector erase checkbox cleanly.
+        optChipErase->setChecked(true);
+        QVERIFY(!optErase->isEnabled());
+        optChipErase->setChecked(false);
+        QVERIFY(optErase->isEnabled());
 
         // Verify pixel-level height & alignment consistency.
         QCoreApplication::processEvents();
-        QCOMPARE(dllPath->height(), probeCombo->height());
+        QCOMPARE(dllPath->height(), 36);
+        QCOMPARE(probeCombo->height(), 36);
+        QCOMPARE(speedCombo->height(), 36);
         QCOMPARE(dllConfigBtn->height(), dllPath->height());
         QCOMPARE(refreshProbesBtn->height(), probeCombo->height());
         QCOMPARE(dllConfigBtn->size(), refreshProbesBtn->size());
         const int cfgRight = dllConfigBtn->mapTo(&widget, QPoint(dllConfigBtn->width(), 0)).x();
         const int refRight = refreshProbesBtn->mapTo(&widget, QPoint(refreshProbesBtn->width(), 0)).x();
         QVERIFY2(qAbs(cfgRight - refRight) <= 1, qPrintable(QStringLiteral("cfgRight=%1 refRight=%2").arg(cfgRight).arg(refRight)));
-        for (QPushButton *b : {verifyBtn, blankBtn, eraseBtn, readbackBtn, cancelBtn})
-            QCOMPARE(b->size(), flashBtn->size());
+        QCOMPARE(disconnectBtn->size(), connectBtn->size());
+        QCOMPARE(goBtn->size(), connectBtn->size());
         QCOMPARE(exportLogBtn->size(), copyLogBtn->size());
         QCOMPARE(clearLogBtn->size(), copyLogBtn->size());
         auto *logFilter = widget.findChild<QComboBox *>(QStringLiteral("jlinkLogFilter"));
@@ -848,21 +901,12 @@ private slots:
         QVERIFY(connNotice->text().contains(QStringLiteral("VTref")));
         QVERIFY(!disconnectBtn->isEnabled());
 
-        // Normal connect, halt, reset (halted), go (running), disconnect.
+        // Normal connect and 启动 (resetAndGo).
         fakePtr->vtrefMv.store(3300);
         connectBtn->click();
         QTRY_VERIFY(disconnectBtn->isEnabled());
-        haltBtn->click();
-        QTRY_VERIFY(fakePtr->haltCount.load() == 1 && resetBtn->isEnabled() && goBtn->isEnabled());
-        QVERIFY(widget.findChild<QLabel *>(QStringLiteral("jlinkInfoState"))->text().contains(QStringLiteral("暂停")));
         goBtn->click();
-        QTRY_VERIFY(fakePtr->goCount.load() == 1 && disconnectBtn->isEnabled());
-        QVERIFY(widget.findChild<QLabel *>(QStringLiteral("jlinkInfoState"))->text().contains(QStringLiteral("运行")));
-        resetBtn->click();
-        QTRY_VERIFY(fakePtr->resetCount.load() == 1 && disconnectBtn->isEnabled());
-        QVERIFY(widget.findChild<QLabel *>(QStringLiteral("jlinkInfoState"))->text().contains(QStringLiteral("暂停")));
-        goBtn->click();
-        QTRY_VERIFY(fakePtr->goCount.load() == 2 && disconnectBtn->isEnabled());
+        QTRY_VERIFY(fakePtr->resetCount.load() == 1 && fakePtr->goCount.load() == 1 && disconnectBtn->isEnabled());
         QVERIFY(widget.findChild<QLabel *>(QStringLiteral("jlinkInfoState"))->text().contains(QStringLiteral("运行")));
 
         // Save valid BL .bin and App .hex to temp dir and load.
@@ -877,60 +921,41 @@ private slots:
         QVERIFY(widget.loadFirmwareFile(FirmwareImage::Slot::Application, appPath));
         QVERIFY(flashBtn->isEnabled());
         QCOMPARE(flashBtn->text(), QStringLiteral("开始烧录"));
+        QCOMPARE(widget.findChild<QLabel *>(QStringLiteral("jlinkBootFileLabel"))->text(), QStringLiteral("bl.bin"));
+        QCOMPARE(widget.findChild<QLabel *>(QStringLiteral("jlinkAppFileLabel"))->text(), QStringLiteral("app.hex"));
 
-        appCheck->setChecked(false);
-        QCOMPARE(flashBtn->text(), QStringLiteral("开始烧录"));
-        appCheck->setChecked(true);
-        QCOMPARE(flashBtn->text(), QStringLiteral("开始烧录"));
-
-        // Full auto flash (both slots).
+        // Full auto flash (both slots): success hides resultBanner and completes stepper/bar.
         flashBtn->click();
-        QTRY_VERIFY(resultBanner->isVisible() && widget.findChild<QLabel *>(QStringLiteral("jlinkStep_reset"))->text().contains(QStringLiteral("✓")));
+        QTRY_VERIFY(stepper->property("step_reset").toString() == QStringLiteral("done"));
+        QTRY_VERIFY(progressBar->property("value").toInt() == 100);
+        QVERIFY(progressPhase->property("plainText").toString().contains(QStringLiteral("烧录完成")));
+        QVERIFY(resultBanner->isHidden());
         QCOMPARE(fakePtr->readFlashSlice(0, blBin.size()), blBin);
         QCOMPARE(fakePtr->readFlashSlice(FirmwareImage::AppBase - FirmwareImage::FlashBase, appBin.size()), appBin);
 
-        // Verify failure & jump to mismatch in Hex View.
+        // Mid-flash stop via primary button ("停止烧录").
+        fakePtr->setProgramHook([](quint32, const std::atomic_bool &cancel) {
+            QElapsedTimer t;
+            t.start();
+            while (t.elapsed() < 2000 && !cancel.load())
+                QThread::msleep(10);
+        });
+        flashBtn->click();
+        QTRY_VERIFY(flashBtn->text() == QStringLiteral("停止烧录"));
+        flashBtn->click();
+        QTRY_VERIFY(resultBanner->isVisible() && progressPhase->property("plainText").toString().contains(QStringLiteral("已停止")));
+        QCOMPARE(flashBtn->text(), QStringLiteral("开始烧录"));
+        fakePtr->setProgramHook({});
+
+        // Verify failure during flash shows resultBanner + diff button and jumps to Hex View.
         fakePtr->corruptAddr.store(FirmwareImage::AppBase + 0x1A0u);
         fakePtr->corruptOnReadOnce.store(true);
-        verifyBtn->click();
-        QTRY_VERIFY(!widget.findChild<QPushButton *>(QStringLiteral("jlinkHexDiffButton"))->isHidden());
+        flashBtn->click();
+        QTRY_VERIFY(resultBanner->isVisible() && !widget.findChild<QPushButton *>(QStringLiteral("jlinkHexDiffButton"))->isHidden());
         widget.findChild<QPushButton *>(QStringLiteral("jlinkHexDiffButton"))->click();
         QCOMPARE(tabs->currentIndex(), 1);
         QVERIFY(widget.findChild<QPushButton *>(QStringLiteral("jlinkHexDiffButton"))->isVisible());
         QVERIFY(hexView->toPlainText().contains(QStringLiteral("[")));
-
-        // App-only erase leaves Bootloader untouched and syncs halted state.
-        QTimer::singleShot(30, &widget, [&] {
-            if (auto *dlg = widget.findChild<QDialog *>()) {
-                if (auto *rb = dlg->findChild<QRadioButton *>(QStringLiteral("jlinkEraseOptApp")))
-                    rb->setChecked(true);
-                dlg->accept();
-            }
-        });
-        eraseBtn->click();
-        QTRY_VERIFY(resultBanner->isVisible()
-                    && resultBanner->findChild<QLabel *>()->text().contains(QStringLiteral("擦除完成"))
-                    && readbackBtn->isEnabled());
-        QCOMPARE(fakePtr->readFlashSlice(FirmwareImage::AppBase - FirmwareImage::FlashBase, 256), QByteArray(256, '\xFF'));
-        QCOMPARE(fakePtr->readFlashSlice(0, blBin.size()), blBin);
-        QVERIFY(widget.findChild<QLabel *>(QStringLiteral("jlinkInfoState"))->text().contains(QStringLiteral("暂停")));
-
-        // Readback populates Hex View readback buffer.
-        QTimer::singleShot(30, &widget, [&] {
-            if (auto *dlg = widget.findChild<QDialog *>()) {
-                if (auto *rb = dlg->findChild<QRadioButton *>(QStringLiteral("jlinkReadbackOptBl")))
-                    rb->setChecked(true);
-                dlg->accept();
-            }
-        });
-        readbackBtn->click();
-        QTRY_VERIFY(resultBanner->isVisible()
-                    && resultBanner->findChild<QLabel *>()->text().contains(QStringLiteral("回读完成"))
-                    && widget.findChild<QPushButton *>(QStringLiteral("jlinkHexSaveButton"))->isHidden());
-        tabs->setCurrentIndex(1);
-        auto *hexSrc = widget.findChild<QComboBox *>(QStringLiteral("jlinkHexSourceCombo"));
-        hexSrc->setCurrentIndex(2);
-        QTRY_VERIFY(widget.findChild<QPushButton *>(QStringLiteral("jlinkHexSaveButton"))->isVisible());
 
         // Verify all 4 cards are placed cleanly in vertical layout (never orphaned at 0,0).
         auto *connCard = widget.findChild<QWidget *>(QStringLiteral("jlinkConnectionCard"));

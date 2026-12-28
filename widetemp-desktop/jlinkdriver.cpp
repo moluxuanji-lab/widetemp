@@ -158,10 +158,9 @@ public:
     QString discoverDefaultDllPath() const override
     {
 #ifdef Q_OS_WIN
-        const QString appLocal = QCoreApplication::applicationDirPath()
-                                 + QStringLiteral("/JLink_x64.dll");
-        if (QFileInfo::exists(appLocal))
-            return QDir::toNativeSeparators(QFileInfo(appLocal).canonicalFilePath());
+        const QString appLocal = discoverJLinkDllInAppDir(QCoreApplication::applicationDirPath());
+        if (!appLocal.isEmpty())
+            return appLocal;
 
         const QString envDll = qEnvironmentVariable("WIDETEMP_JLINK_DLL").trimmed();
         if (!envDll.isEmpty() && QFileInfo::exists(envDll))
@@ -998,6 +997,24 @@ QString jlinkFlashRegionKey(JLinkFlashRegion region)
     case JLinkFlashRegion::FullChip: return QStringLiteral("chip");
     }
     return QStringLiteral("app");
+}
+
+QString discoverJLinkDllInAppDir(const QString &appDir)
+{
+    if (appDir.trimmed().isEmpty())
+        return {};
+    const QDir dir(appDir);
+    for (const QString &rel : {
+             QStringLiteral("JLink_x64.dll"),
+             QStringLiteral("jlink/JLink_x64.dll"),
+         }) {
+        const QString candidate = dir.filePath(rel);
+        if (QFileInfo::exists(candidate)) {
+            const QString canon = QFileInfo(candidate).canonicalFilePath();
+            return QDir::toNativeSeparators(canon.isEmpty() ? QFileInfo(candidate).absoluteFilePath() : canon);
+        }
+    }
+    return {};
 }
 
 QString discoverJLinkDllInSeggerRoots(const QStringList &seggerRoots)

@@ -31,9 +31,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPlainTextEdit>
-#include <QProgressBar>
 #include <QPushButton>
-#include <QRadioButton>
 #include <QResizeEvent>
 #include <QSaveFile>
 #include <QSignalBlocker>
@@ -109,11 +107,9 @@ QColor flashSegmentColor(bool isBl, const QString &status, bool dark)
         return dark ? QColor(0xF0, 0x6C, 0x82, 185) : QColor(0xC4, 0x31, 0x4B, 185);
     if (status == QLatin1String("flashing"))
         return dark ? QColor(0xE6, 0xB8, 0x3F, 210) : QColor(0xD0, 0x8C, 0x00, 205);
-    if (status == QLatin1String("verified"))
-        return dark ? QColor(0x6C, 0xCB, 0x5F, 175) : QColor(0x12, 0x63, 0x19, 175);
     if (isBl)
-        return dark ? QColor(0x4B, 0xA3, 0xF5, 195) : QColor(0x2E, 0x77, 0xC7, 195);
-    return dark ? QColor(0x34, 0xC4, 0x9A, 190) : QColor(0x1B, 0x8A, 0x6B, 190);
+        return dark ? QColor(0x4B, 0xA3, 0xF5, 205) : QColor(0x2E, 0x77, 0xC7, 205);
+    return dark ? QColor(0x34, 0xC4, 0x9A, 200) : QColor(0x1B, 0x8A, 0x6B, 200);
 }
 
 QColor qbootTailColor(bool dark)
@@ -129,14 +125,14 @@ QFont monoFont()
     return f;
 }
 
-QString stepTitle(int idx)
+QString stepLabel(int idx)
 {
     switch (idx) {
-    case 0: return QObject::tr("1 连接");
-    case 1: return QObject::tr("2 擦除");
-    case 2: return QObject::tr("3 编程");
-    case 3: return QObject::tr("4 校验");
-    case 4: return QObject::tr("5 复位");
+    case 0: return QObject::tr("连接");
+    case 1: return QObject::tr("擦除");
+    case 2: return QObject::tr("编程");
+    case 3: return QObject::tr("校验");
+    case 4: return QObject::tr("复位");
     default: return {};
     }
 }
@@ -158,7 +154,7 @@ public:
 
     explicit FlashMapBarWidget(QWidget *parent = nullptr) : QWidget(parent)
     {
-        setMinimumHeight(44);
+        setMinimumHeight(48);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         setAccessibleName(QObject::tr("片内 Flash 分区占用图"));
     }
@@ -178,7 +174,7 @@ protected:
         const QPalette pal = qApp->palette();
         const bool dark = isDarkPalette(pal);
 
-        const QRectF bar(1.0, 1.0, width() - 2.0, 22.0);
+        const QRectF bar(1.0, 1.0, width() - 2.0, 26.0);
         const QColor emptyBg = dark ? QColor(0x35, 0x39, 0x3E) : QColor(0xEC, 0xEF, 0xF2);
         const QColor border = pal.color(QPalette::Mid);
 
@@ -218,13 +214,13 @@ protected:
             f.setWeight(QFont::Medium);
             p.setFont(f);
             const QFontMetricsF fm(f);
-            const qreal maxTextW = seg.width() - 14.0;
+            const qreal maxTextW = seg.width() - 16.0;
             if (maxTextW < 24.0)
                 return;
             const QString elided = fm.elidedText(text, Qt::ElideRight, maxTextW);
             const bool onFill = fillW > seg.width() * 0.55;
             p.setPen(onFill ? QColor(Qt::white) : pal.color(QPalette::Text));
-            p.drawText(seg.adjusted(8.0, 0.0, -6.0, 0.0), Qt::AlignVCenter | Qt::AlignLeft, elided);
+            p.drawText(seg.adjusted(8.0, 0.0, -8.0, 0.0), Qt::AlignVCenter | Qt::AlignLeft, elided);
         };
         drawSegLabel(blRect, blFillW, m_bl.label);
         drawSegLabel(appRect, appFillW, m_app.label);
@@ -232,16 +228,16 @@ protected:
         // Sector ticks below bar.
         if (width() >= 540) {
             QFont tickFont = monoFont();
-            tickFont.setPointSizeF(qMax(7.5, tickFont.pointSizeF() - 1.5));
+            tickFont.setPointSizeF(qMax(7.0, tickFont.pointSizeF() - 1.5));
             p.setFont(tickFont);
             p.setPen(pal.color(QPalette::PlaceholderText));
             struct Tick { qreal start; qreal span; const char *text; };
             const Tick ticks[] = {
-                {0.000, 0.125, "S0–S3 4×16K"},
+                {0.000, 0.125, "0x08000000 · S0–S3"},
                 {0.125, 0.125, "S4 64K"},
-                {0.250, 0.250, "S5 128K 0x08020000"},
-                {0.500, 0.250, "S6 128K 0x08040000"},
-                {0.750, 0.250, "S7 128K –0x0807FFFF"},
+                {0.250, 0.250, "0x08020000 · S5 128K"},
+                {0.500, 0.250, "0x08040000 · S6 128K"},
+                {0.750, 0.250, "S7 128K · 0x0807FFFF"},
             };
             const qreal tickTop = bar.bottom() + 4.0;
             for (const auto &t : ticks) {
@@ -258,6 +254,253 @@ protected:
 private:
     SegState m_bl;
     SegState m_app;
+};
+
+class FlashStepperWidget final : public QWidget {
+public:
+    explicit FlashStepperWidget(QWidget *parent = nullptr) : QWidget(parent)
+    {
+        setObjectName(QStringLiteral("jlinkStepper"));
+        setFixedHeight(26);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        reset();
+    }
+
+    void reset()
+    {
+        m_states.fill(QString());
+        for (int i = 0; i < 5; ++i)
+            setProperty(qPrintable(QStringLiteral("step_") + QLatin1String(kStepIds[i])), QString());
+        update();
+    }
+
+    void setStepState(int index, const QString &state)
+    {
+        if (index < 0 || index >= 5)
+            return;
+        m_states[index] = state;
+        setProperty(qPrintable(QStringLiteral("step_") + QLatin1String(kStepIds[index])), state);
+        update();
+    }
+
+    void setStepStateById(const QString &stepId, const QString &state)
+    {
+        for (int i = 0; i < 5; ++i) {
+            if (stepId == QLatin1String(kStepIds[i])) {
+                setStepState(i, state);
+                return;
+            }
+        }
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const QPalette pal = qApp->palette();
+        const bool dark = isDarkPalette(pal);
+        const QColor accent = pal.color(QPalette::Highlight);
+        const QColor onAccent = pal.color(QPalette::HighlightedText);
+        const QColor okFill = dark ? QColor(0x6C, 0xCB, 0x5F) : QColor(0x10, 0x7C, 0x10);
+        const QColor okInk = dark ? QColor(0x14, 0x14, 0x14) : QColor(Qt::white);
+        const QColor errFill = dark ? QColor(0xFF, 0x99, 0xA4) : QColor(0xC4, 0x2B, 0x1C);
+        const QColor errInk = dark ? QColor(0x14, 0x14, 0x14) : QColor(Qt::white);
+        const QColor muted = pal.color(QPalette::PlaceholderText);
+        const QColor textCol = pal.color(QPalette::Text);
+        const QColor lineBase = pal.color(QPalette::Mid);
+
+        QFont numFont = font();
+        numFont.setPointSizeF(qMax(7.5, numFont.pointSizeF() - 1.0));
+        numFont.setWeight(QFont::DemiBold);
+
+        QFont labelNormal = font();
+        labelNormal.setWeight(QFont::Normal);
+        QFont labelBold = font();
+        labelBold.setWeight(QFont::DemiBold);
+        const QFontMetricsF fmBold(labelBold);
+
+        constexpr qreal nodeD = 18.0;
+        constexpr qreal nodeR = nodeD / 2.0;
+        constexpr qreal labelGap = 6.0;
+        constexpr qreal edgePad = 4.0;
+        const qreal cy = height() / 2.0;
+
+        struct NodeLayout {
+            qreal cx;
+            QRectF labelRect;
+            qreal leftEdge;
+            qreal rightEdge;
+        };
+        std::array<NodeLayout, 5> nodes{};
+        std::array<qreal, 5> itemW{};
+        qreal totalItemsW = 0.0;
+        for (int i = 0; i < 5; ++i) {
+            const qreal tw = fmBold.horizontalAdvance(stepLabel(i));
+            itemW[i] = nodeD + labelGap + tw;
+            totalItemsW += itemW[i];
+        }
+        const qreal avail = qMax(0.0, width() - 2.0 * edgePad - totalItemsW);
+        const qreal gap = avail / 4.0;
+        qreal x = edgePad;
+        for (int i = 0; i < 5; ++i) {
+            const qreal tw = fmBold.horizontalAdvance(stepLabel(i));
+            nodes[i].leftEdge = x;
+            nodes[i].cx = x + nodeR;
+            nodes[i].labelRect = QRectF(x + nodeD + labelGap, 0.0, tw + 2.0, height());
+            nodes[i].rightEdge = x + itemW[i];
+            x += itemW[i] + gap;
+        }
+
+        // Draw connectors between step i label and step i+1 circle.
+        for (int i = 0; i < 4; ++i) {
+            const qreal x1 = nodes[i].rightEdge + 8.0;
+            const qreal x2 = nodes[i + 1].leftEdge - 8.0;
+            if (x2 <= x1 + 4.0)
+                continue;
+            QColor col = lineBase;
+            if (m_states[i] == QLatin1String("done"))
+                col = okFill;
+            else if (m_states[i + 1] == QLatin1String("active"))
+                col = accent;
+            p.setPen(QPen(col, 1.5, Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(QPointF(x1, cy), QPointF(x2, cy));
+        }
+
+        // Draw step nodes and labels.
+        for (int i = 0; i < 5; ++i) {
+            const QString &st = m_states[i];
+            const QPointF center(nodes[i].cx, cy);
+            const QRectF circle(center.x() - nodeR, center.y() - nodeR, nodeD, nodeD);
+
+            if (st == QLatin1String("active")) {
+                QColor halo = accent;
+                halo.setAlphaF(0.22);
+                p.setPen(Qt::NoPen);
+                p.setBrush(halo);
+                p.drawEllipse(center, 12.0, 12.0);
+                p.setBrush(accent);
+                p.drawEllipse(circle);
+                p.setPen(onAccent);
+                p.setFont(numFont);
+                p.drawText(circle, Qt::AlignCenter, QString::number(i + 1));
+                p.setPen(accent);
+                p.setFont(labelBold);
+            } else if (st == QLatin1String("done")) {
+                p.setPen(Qt::NoPen);
+                p.setBrush(okFill);
+                p.drawEllipse(circle);
+                QPainterPath tick;
+                tick.moveTo(center + QPointF(-4.0, 0.3));
+                tick.lineTo(center + QPointF(-1.1, 3.3));
+                tick.lineTo(center + QPointF(4.4, -2.8));
+                p.setPen(QPen(okInk, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                p.setBrush(Qt::NoBrush);
+                p.drawPath(tick);
+                p.setPen(textCol);
+                p.setFont(labelBold);
+            } else if (st == QLatin1String("error")) {
+                p.setPen(Qt::NoPen);
+                p.setBrush(errFill);
+                p.drawEllipse(circle);
+                p.setPen(QPen(errInk, 1.8, Qt::SolidLine, Qt::RoundCap));
+                p.drawLine(center + QPointF(-3.2, -3.2), center + QPointF(3.2, 3.2));
+                p.drawLine(center + QPointF(-3.2, 3.2), center + QPointF(3.2, -3.2));
+                p.setPen(errFill);
+                p.setFont(labelBold);
+            } else if (st == QLatin1String("skipped")) {
+                QPen dashPen(muted, 1.3, Qt::DashLine);
+                p.setPen(dashPen);
+                p.setBrush(Qt::NoBrush);
+                p.drawEllipse(circle.adjusted(0.75, 0.75, -0.75, -0.75));
+                p.setPen(QPen(muted, 1.4, Qt::SolidLine, Qt::RoundCap));
+                p.drawLine(center + QPointF(-3.5, 0.0), center + QPointF(3.5, 0.0));
+                p.setPen(muted);
+                p.setFont(labelNormal);
+            } else {
+                p.setPen(QPen(muted, 1.4));
+                p.setBrush(Qt::NoBrush);
+                p.drawEllipse(circle.adjusted(0.75, 0.75, -0.75, -0.75));
+                p.setPen(muted);
+                p.setFont(numFont);
+                p.drawText(circle, Qt::AlignCenter, QString::number(i + 1));
+                p.setPen(muted);
+                p.setFont(labelNormal);
+            }
+            p.drawText(nodes[i].labelRect, Qt::AlignLeft | Qt::AlignVCenter, stepLabel(i));
+        }
+    }
+
+private:
+    std::array<QString, 5> m_states{};
+};
+
+class FlashProgressBarWidget final : public QWidget {
+public:
+    explicit FlashProgressBarWidget(QWidget *parent = nullptr) : QWidget(parent)
+    {
+        setObjectName(QStringLiteral("jlinkProgressBar"));
+        setFixedHeight(6);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setProperty("value", 0);
+        setProperty("tone", QStringLiteral("idle"));
+    }
+
+    int value() const { return m_value; }
+
+    void setValue(int v)
+    {
+        const int clamped = qBound(0, v, 100);
+        if (m_value == clamped)
+            return;
+        m_value = clamped;
+        setProperty("value", clamped);
+        update();
+    }
+
+    void setTone(const QString &tone)
+    {
+        if (m_tone == tone)
+            return;
+        m_tone = tone;
+        setProperty("tone", tone);
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const QPalette pal = qApp->palette();
+        const bool dark = isDarkPalette(pal);
+
+        const QRectF track(0.0, 0.0, width(), height());
+        const qreal radius = height() / 2.0;
+        const QColor trackCol = dark ? QColor(0x3A, 0x3D, 0x42) : QColor(0xE1, 0xE5, 0xEA);
+        p.setPen(Qt::NoPen);
+        p.setBrush(trackCol);
+        p.drawRoundedRect(track, radius, radius);
+
+        if (m_value > 0) {
+            QColor fill = pal.color(QPalette::Highlight);
+            if (m_tone == QLatin1String("ok"))
+                fill = dark ? QColor(0x6C, 0xCB, 0x5F) : QColor(0x10, 0x7C, 0x10);
+            else if (m_tone == QLatin1String("err"))
+                fill = dark ? QColor(0xFF, 0x99, 0xA4) : QColor(0xC4, 0x2B, 0x1C);
+            else if (m_tone == QLatin1String("warn"))
+                fill = dark ? QColor(0xFF, 0xDB, 0x75) : QColor(0xB8, 0x7E, 0x00);
+
+            const qreal fillW = qMax(height() * 1.0, track.width() * (m_value / 100.0));
+            const QRectF fillRect(0.0, 0.0, qMin(fillW, track.width()), height());
+            p.setBrush(fill);
+            p.drawRoundedRect(fillRect, radius, radius);
+        }
+    }
+
+private:
+    int m_value = 0;
+    QString m_tone = QStringLiteral("idle");
 };
 
 JLinkFlasherWidget::JLinkFlasherWidget(QWidget *parent, std::unique_ptr<JLinkDriver> driver)
@@ -409,12 +652,10 @@ void JLinkFlasherWidget::buildConnectionCard(QWidget *parent)
 
     m_speedCombo = new QComboBox(m_connLeft);
     m_speedCombo->setObjectName(QStringLiteral("jlinkSpeedCombo"));
-    m_speedCombo->addItem(tr("1000 kHz"), 1000);
-    m_speedCombo->addItem(tr("2000 kHz"), 2000);
-    m_speedCombo->addItem(tr("4000 kHz"), 4000);
-    m_speedCombo->addItem(tr("8000 kHz"), 8000);
+    for (int khz : {100, 500, 1000, 2000, 4000, 8000, 12000})
+        m_speedCombo->addItem(tr("%1 kHz").arg(khz), khz);
     const int speedIdx = m_speedCombo->findData(m_target.speedKhz);
-    m_speedCombo->setCurrentIndex(speedIdx >= 0 ? speedIdx : 2);
+    m_speedCombo->setCurrentIndex(speedIdx >= 0 ? speedIdx : 4);
     m_speedCombo->setFixedSize(140, 36);
     FluentUI::addFormRow(form, tr("SWD 速率"), m_speedCombo, m_speedCombo);
     leftLayout->addLayout(form);
@@ -426,14 +667,10 @@ void JLinkFlasherWidget::buildConnectionCard(QWidget *parent)
     m_connectBtn->setProperty("primary", true);
     m_disconnectBtn = new QPushButton(tr("断开"), m_connLeft);
     m_disconnectBtn->setObjectName(QStringLiteral("jlinkDisconnectButton"));
-    m_resetBtn = new QPushButton(tr("复位"), m_connLeft);
-    m_resetBtn->setObjectName(QStringLiteral("jlinkResetButton"));
     m_goBtn = new QPushButton(tr("启动"), m_connLeft);
     m_goBtn->setObjectName(QStringLiteral("jlinkGoButton"));
-    m_haltBtn = new QPushButton(tr("暂停"), m_connLeft);
-    m_haltBtn->setObjectName(QStringLiteral("jlinkHaltButton"));
-    for (QPushButton *b : {m_connectBtn, m_disconnectBtn, m_resetBtn, m_goBtn, m_haltBtn}) {
-        b->setFixedSize(72, 32);
+    for (QPushButton *b : {m_connectBtn, m_disconnectBtn, m_goBtn}) {
+        b->setFixedSize(76, 32);
         btnRow->addWidget(b);
     }
     btnRow->addStretch(1);
@@ -502,14 +739,8 @@ void JLinkFlasherWidget::buildConnectionCard(QWidget *parent)
     connect(m_disconnectBtn, &QPushButton::clicked, this, [this] {
         m_service->disconnectTarget();
     });
-    connect(m_resetBtn, &QPushButton::clicked, this, [this] {
-        m_service->resetTarget();
-    });
     connect(m_goBtn, &QPushButton::clicked, this, [this] {
-        m_service->goTarget();
-    });
-    connect(m_haltBtn, &QPushButton::clicked, this, [this] {
-        m_service->haltCore();
+        m_service->resetAndGo();
     });
 }
 
@@ -521,8 +752,7 @@ void JLinkFlasherWidget::buildFirmwareCard(QWidget *parent)
 
     auto *mapTop = new QHBoxLayout;
     mapTop->setSpacing(14);
-    auto *mapTitle = new QLabel(QStringLiteral("0x08000000 – 0x0807FFFF · 512 KiB"), cardFrame);
-    mapTitle->setFont(monoFont());
+    auto *mapTitle = new QLabel(tr("总容量 512 KiB"), cardFrame);
     mapTitle->setProperty("tone", "muted");
     mapTop->addWidget(mapTitle);
     mapTop->addStretch(1);
@@ -579,13 +809,6 @@ void JLinkFlasherWidget::buildFirmwareCard(QWidget *parent)
         su.enableCheck->setFont(f);
         head->addWidget(su.enableCheck);
         head->addStretch(1);
-        const QString rangeText = su.slot == FirmwareImage::Slot::Bootloader
-            ? QStringLiteral("0x08000000 · 128 KiB")
-            : QStringLiteral("0x08020000 · 384 KiB - 96 B");
-        auto *rangeCap = new QLabel(rangeText, slotCard);
-        rangeCap->setFont(monoFont());
-        rangeCap->setProperty("tone", "muted");
-        head->addWidget(rangeCap);
         layout->addLayout(head);
 
         auto *drop = new QFrame(slotCard);
@@ -594,9 +817,11 @@ void JLinkFlasherWidget::buildFirmwareCard(QWidget *parent)
         auto *dropLayout = new QHBoxLayout(drop);
         dropLayout->setContentsMargins(10, 6, 8, 6);
         dropLayout->setSpacing(8);
-        auto *hint = new QLabel(tr("拖入 .bin / .hex / .elf"), drop);
-        hint->setProperty("tone", "muted");
-        hint->setWordWrap(true);
+        su.fileLabel = new QLabel(tr("拖入 .bin / .hex / .elf"), drop);
+        su.fileLabel->setObjectName(prefix + QStringLiteral("FileLabel"));
+        su.fileLabel->setProperty("tone", "muted");
+        su.fileLabel->setTextFormat(Qt::PlainText);
+        su.fileLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         su.pickBtn = new QPushButton(tr("选择"), drop);
         su.pickBtn->setObjectName(prefix + QStringLiteral("PickButton"));
         su.pickBtn->setFixedSize(64, 32);
@@ -604,7 +829,7 @@ void JLinkFlasherWidget::buildFirmwareCard(QWidget *parent)
         su.clearBtn->setObjectName(prefix + QStringLiteral("ClearButton"));
         su.clearBtn->setFixedSize(64, 32);
         su.clearBtn->setEnabled(false);
-        dropLayout->addWidget(hint, 1);
+        dropLayout->addWidget(su.fileLabel, 1);
         dropLayout->addWidget(su.pickBtn);
         dropLayout->addWidget(su.clearBtn);
         layout->addWidget(drop);
@@ -615,12 +840,6 @@ void JLinkFlasherWidget::buildFirmwareCard(QWidget *parent)
         su.errorLabel->setTextFormat(Qt::PlainText);
         su.errorLabel->hide();
         layout->addWidget(su.errorLabel);
-
-        auto *metaDivider = new QFrame(slotCard);
-        metaDivider->setFrameShape(QFrame::HLine);
-        metaDivider->setFrameShadow(QFrame::Plain);
-        metaDivider->setObjectName(prefix + QStringLiteral("Divider"));
-        layout->addWidget(metaDivider);
 
         auto *meta = new QGridLayout;
         meta->setContentsMargins(2, 2, 2, 0);
@@ -638,12 +857,8 @@ void JLinkFlasherWidget::buildFirmwareCard(QWidget *parent)
             meta->addWidget(v, row, 1);
             return v;
         };
-        su.fileVal = addMeta(0, tr("文件"), false);
-        su.sizeVal = addMeta(1, tr("大小"), true);
-        su.rangeVal = addMeta(2, tr("地址范围"), true);
-        su.vectorVal = addMeta(3, tr("向量表"), true);
-        su.crcVal = addMeta(4, tr("CRC-32"), true);
-        su.shaVal = addMeta(5, tr("SHA-256"), true);
+        su.vectorVal = addMeta(0, tr("向量表"), true);
+        su.crcVal = addMeta(1, tr("CRC-32"), true);
         meta->setColumnStretch(1, 1);
         layout->addLayout(meta);
 
@@ -708,69 +923,37 @@ void JLinkFlasherWidget::buildActionsCard(QWidget *parent)
     m_flashBtn = new QPushButton(tr("开始烧录"), cardFrame);
     m_flashBtn->setObjectName(QStringLiteral("jlinkFlashButton"));
     m_flashBtn->setProperty("primary", true);
-    m_verifyBtn = new QPushButton(tr("校验"), cardFrame);
-    m_verifyBtn->setObjectName(QStringLiteral("jlinkVerifyButton"));
-    m_blankBtn = new QPushButton(tr("查空"), cardFrame);
-    m_blankBtn->setObjectName(QStringLiteral("jlinkBlankCheckButton"));
-    m_eraseBtn = new QPushButton(tr("擦除"), cardFrame);
-    m_eraseBtn->setObjectName(QStringLiteral("jlinkEraseButton"));
-    m_readbackBtn = new QPushButton(tr("回读"), cardFrame);
-    m_readbackBtn->setObjectName(QStringLiteral("jlinkReadbackButton"));
-    m_cancelBtn = new QPushButton(tr("取消"), cardFrame);
-    m_cancelBtn->setObjectName(QStringLiteral("jlinkCancelButton"));
-    m_cancelBtn->setEnabled(false);
-
-    int maxActionW = 88;
-    for (QPushButton *b : {m_flashBtn, m_verifyBtn, m_blankBtn, m_eraseBtn, m_readbackBtn, m_cancelBtn}) {
-        b->ensurePolished();
-        maxActionW = qMax(maxActionW, b->sizeHint().width() + 18);
-    }
-    for (QPushButton *b : {m_flashBtn, m_verifyBtn, m_blankBtn, m_eraseBtn, m_readbackBtn, m_cancelBtn}) {
-        b->setFixedSize(maxActionW, 32);
-        btnRow->addWidget(b);
-    }
+    m_flashBtn->setFixedSize(112, 34);
+    btnRow->addWidget(m_flashBtn);
     btnRow->addStretch(1);
     cardLayout->addLayout(btnRow);
 
-    // Subtle inline step strip (no boxed SaaS cards).
-    auto *stepRow = new QHBoxLayout;
-    stepRow->setSpacing(8);
-    for (int i = 0; i < 5; ++i) {
-        if (i > 0) {
-            auto *sep = new QLabel(QStringLiteral("›"), cardFrame);
-            sep->setProperty("tone", "muted");
-            stepRow->addWidget(sep);
-        }
-        auto *lbl = new QLabel(stepTitle(i), cardFrame);
-        lbl->setObjectName(QStringLiteral("jlinkStep_") + QLatin1String(kStepIds[i]));
-        m_steps[i] = lbl;
-        stepRow->addWidget(lbl);
-    }
-    stepRow->addStretch(1);
-    cardLayout->addLayout(stepRow);
+    // Refined status & progress panel
+    m_progressPanel = new QFrame(cardFrame);
+    m_progressPanel->setObjectName(QStringLiteral("jlinkProgressPanel"));
+    auto *panelLayout = new QVBoxLayout(m_progressPanel);
+    panelLayout->setContentsMargins(14, 12, 14, 12);
+    panelLayout->setSpacing(10);
+
+    m_stepper = new FlashStepperWidget(m_progressPanel);
+    panelLayout->addWidget(m_stepper);
 
     auto *progMeta = new QHBoxLayout;
-    m_progressPhase = new QLabel(tr("就绪"), cardFrame);
+    m_progressPhase = new QLabel(m_progressPanel);
     m_progressPhase->setObjectName(QStringLiteral("jlinkProgressPhase"));
-    m_progressPhase->setProperty("tone", "muted");
-    m_progressStats = new QLabel(QStringLiteral("0.0 KiB/s · 0.00 s"), cardFrame);
+    m_progressStats = new QLabel(QStringLiteral("0%"), m_progressPanel);
     m_progressStats->setObjectName(QStringLiteral("jlinkProgressStats"));
     m_progressStats->setFont(monoFont());
     m_progressStats->setProperty("tone", "muted");
-    progMeta->addWidget(m_progressPhase);
-    progMeta->addStretch(1);
+    progMeta->addWidget(m_progressPhase, 1);
     progMeta->addWidget(m_progressStats);
-    cardLayout->addLayout(progMeta);
+    panelLayout->addLayout(progMeta);
 
-    m_progressBar = new QProgressBar(cardFrame);
-    m_progressBar->setObjectName(QStringLiteral("jlinkProgressBar"));
-    m_progressBar->setRange(0, 100);
-    m_progressBar->setValue(0);
-    m_progressBar->setTextVisible(false);
-    m_progressBar->setFixedHeight(10);
-    cardLayout->addWidget(m_progressBar);
+    m_progressBar = new FlashProgressBarWidget(m_progressPanel);
+    panelLayout->addWidget(m_progressBar);
+    updateProgressPhase(tr("就绪"), QStringLiteral("idle"));
 
-    m_resultBanner = new QFrame(cardFrame);
+    m_resultBanner = new QFrame(m_progressPanel);
     m_resultBanner->setObjectName(QStringLiteral("jlinkResultBanner"));
     auto *resLayout = new QHBoxLayout(m_resultBanner);
     resLayout->setContentsMargins(10, 6, 10, 6);
@@ -786,41 +969,24 @@ void JLinkFlasherWidget::buildActionsCard(QWidget *parent)
     resLayout->addWidget(m_resultAction1);
     resLayout->addWidget(m_resultAction2);
     m_resultBanner->hide();
-    cardLayout->addWidget(m_resultBanner);
+    panelLayout->addWidget(m_resultBanner);
+
+    cardLayout->addWidget(m_progressPanel);
 
     connect(m_optChipErase, &QCheckBox::toggled, this, &JLinkFlasherWidget::refreshActionButtons);
-    connect(m_flashBtn, &QPushButton::clicked, this, &JLinkFlasherWidget::startFlashAction);
-    connect(m_verifyBtn, &QPushButton::clicked, this, [this] {
-        const auto tasks = selectedValidTasks();
-        if (tasks.isEmpty())
+    connect(m_flashBtn, &QPushButton::clicked, this, [this] {
+        if (m_service->isBusy()) {
+            if (m_cancelPending)
+                return;
+            m_cancelPending = true;
+            m_flashBtn->setEnabled(false);
+            m_flashBtn->setText(tr("停止中…"));
+            updateProgressPhase(tr("正在停止当前操作…"), QStringLiteral("warn"));
+            appendLog(QStringLiteral("WARN"), tr("已请求停止当前操作，将在当前原子步骤完成后停止。"));
+            m_service->cancelOperation();
             return;
-        resetStepper();
-        m_lastVerify = {};
-        m_hexDiffBtn->hide();
-        m_resultBanner->hide();
-        m_service->runVerify(m_customDllPath, m_selectedSn, selectedSpeedKhz(), tasks);
-    });
-    connect(m_blankBtn, &QPushButton::clicked, this, [this] {
-        QVector<FirmwareImage::Slot> slotsToCheck;
-        if (slotUi(FirmwareImage::Slot::Bootloader).enabled)
-            slotsToCheck.append(FirmwareImage::Slot::Bootloader);
-        if (slotUi(FirmwareImage::Slot::Application).enabled)
-            slotsToCheck.append(FirmwareImage::Slot::Application);
-        if (slotsToCheck.isEmpty())
-            return;
-        m_resultBanner->hide();
-        m_service->runBlankCheck(m_customDllPath, m_selectedSn, selectedSpeedKhz(), slotsToCheck);
-    });
-    connect(m_eraseBtn, &QPushButton::clicked, this, &JLinkFlasherWidget::openEraseDialog);
-    connect(m_readbackBtn, &QPushButton::clicked, this, &JLinkFlasherWidget::openReadbackDialog);
-    connect(m_cancelBtn, &QPushButton::clicked, this, [this] {
-        if (!m_service->isBusy() || m_cancelPending)
-            return;
-        m_cancelPending = true;
-        m_cancelBtn->setEnabled(false);
-        m_cancelBtn->setText(tr("取消中"));
-        appendLog(QStringLiteral("WARN"), tr("已请求取消当前操作，将在当前原子步骤完成后停止。"));
-        m_service->cancelOperation();
+        }
+        startFlashAction();
     });
     connect(m_resultAction1, &QPushButton::clicked, this, [this] {
         if (m_resultCb1) m_resultCb1();
@@ -873,7 +1039,7 @@ void JLinkFlasherWidget::buildConsoleCard(QWidget *parent)
     m_logView->setMinimumHeight(180);
     m_logView->setMaximumBlockCount(1200);
     logLayout->addWidget(m_logView, 1);
-    m_consoleTabs->addTab(logPage, tr("烧录日志"));
+    m_consoleTabs->addTab(logPage, tr("日志"));
 
     // Tab 2: Hex View
     auto *hexPage = new QWidget(m_consoleTabs);
@@ -887,7 +1053,6 @@ void JLinkFlasherWidget::buildConsoleCard(QWidget *parent)
     m_hexSourceCombo->setObjectName(QStringLiteral("jlinkHexSourceCombo"));
     m_hexSourceCombo->addItem(tr("Bootloader 镜像"), QStringLiteral("bl"));
     m_hexSourceCombo->addItem(tr("应用固件镜像"), QStringLiteral("app"));
-    m_hexSourceCombo->addItem(tr("最近回读缓冲"), QStringLiteral("readback"));
     m_hexSourceCombo->setFixedHeight(36);
     m_hexAddrEdit = new QLineEdit(QStringLiteral("0x08000000"), hexPage);
     m_hexAddrEdit->setObjectName(QStringLiteral("jlinkHexAddrEdit"));
@@ -904,10 +1069,6 @@ void JLinkFlasherWidget::buildConsoleCard(QWidget *parent)
     m_hexDiffBtn->setObjectName(QStringLiteral("jlinkHexDiffButton"));
     m_hexDiffBtn->setFixedHeight(36);
     m_hexDiffBtn->hide();
-    m_hexSaveBtn = new QPushButton(tr("保存"), hexPage);
-    m_hexSaveBtn->setObjectName(QStringLiteral("jlinkHexSaveButton"));
-    m_hexSaveBtn->setFixedHeight(36);
-    m_hexSaveBtn->hide();
     hexTools->addWidget(m_hexSourceCombo);
     hexTools->addWidget(m_hexAddrEdit);
     hexTools->addWidget(m_hexJumpBtn);
@@ -915,7 +1076,6 @@ void JLinkFlasherWidget::buildConsoleCard(QWidget *parent)
     hexTools->addWidget(m_hexTailBtn);
     hexTools->addWidget(m_hexDiffBtn);
     hexTools->addStretch(1);
-    hexTools->addWidget(m_hexSaveBtn);
     hexLayout->addLayout(hexTools);
 
     m_hexView = new QPlainTextEdit(hexPage);
@@ -996,26 +1156,16 @@ void JLinkFlasherWidget::buildConsoleCard(QWidget *parent)
     });
     connect(m_hexTailBtn, &QPushButton::clicked, this, [this] {
         const QString src = m_hexSourceCombo->currentData().toString();
-        qsizetype len = 0;
-        if (src == QLatin1String("readback")) len = m_readbackData.size();
-        else len = slotUi(src == QLatin1String("bl") ? FirmwareImage::Slot::Bootloader : FirmwareImage::Slot::Application).image.data.size();
+        const qsizetype len = slotUi(src == QLatin1String("bl") ? FirmwareImage::Slot::Bootloader : FirmwareImage::Slot::Application).image.data.size();
         m_hexOffset = len > 0 ? qMax(0, static_cast<int>(len - kHexPageBytes)) : 0;
         renderHex();
     });
     connect(m_hexDiffBtn, &QPushButton::clicked, this, &JLinkFlasherWidget::jumpToVerifyMismatch);
-    connect(m_hexSaveBtn, &QPushButton::clicked, this, &JLinkFlasherWidget::saveReadbackBin);
     connect(m_hexJumpBtn, &QPushButton::clicked, this, [this] {
         const QString src = m_hexSourceCombo->currentData().toString();
-        quint32 base = 0;
-        qsizetype len = 0;
-        if (src == QLatin1String("readback")) {
-            base = m_readbackBase;
-            len = m_readbackData.size();
-        } else {
-            const auto &su = slotUi(src == QLatin1String("bl") ? FirmwareImage::Slot::Bootloader : FirmwareImage::Slot::Application);
-            base = su.image.base;
-            len = su.image.data.size();
-        }
+        const auto &su = slotUi(src == QLatin1String("bl") ? FirmwareImage::Slot::Bootloader : FirmwareImage::Slot::Application);
+        const quint32 base = su.image.base;
+        const qsizetype len = su.image.data.size();
         if (len <= 0)
             return;
         bool ok = false;
@@ -1049,26 +1199,29 @@ void JLinkFlasherWidget::wireService()
             showConnNotice({}, {});
         refreshConnectionUi();
     });
-    connect(m_service.get(), &JLinkFlasherService::busyChanged, this, [this](bool) {
+    connect(m_service.get(), &JLinkFlasherService::busyChanged, this, [this](bool busy) {
+        m_lastOpBusy = busy;
         refreshConnectionUi();
         refreshSlotUi(FirmwareImage::Slot::Bootloader);
         refreshSlotUi(FirmwareImage::Slot::Application);
         refreshActionButtons();
     });
     connect(m_service.get(), &JLinkFlasherService::stepChanged, this, [this](const QString &step, const QString &state) {
-        for (int i = 0; i < 5; ++i) {
-            if (step == QLatin1String(kStepIds[i]))
-                m_stepStates[i] = state;
-        }
-        refreshStepper();
+        if (m_stepper)
+            m_stepper->setStepStateById(step, state);
     });
     connect(m_service.get(), &JLinkFlasherService::progressChanged, this,
             [this](int percent, const QString &phase, const QString &stats) {
-                m_progressBar->setValue(qBound(0, percent, 100));
+                const int pct = qBound(0, percent, 100);
+                m_progressBar->setValue(pct);
+                if (m_service->isBusy())
+                    m_progressBar->setTone(QStringLiteral("active"));
                 if (!phase.isEmpty())
-                    m_progressPhase->setText(phase);
+                    updateProgressPhase(phase, m_service->isBusy() ? QStringLiteral("accent") : m_progressTone);
                 if (!stats.isEmpty())
-                    m_progressStats->setText(stats);
+                    m_progressStats->setText(QStringLiteral("%1%  ·  %2").arg(pct).arg(stats));
+                else
+                    m_progressStats->setText(QStringLiteral("%1%").arg(pct));
             });
     connect(m_service.get(), &JLinkFlasherService::slotStatusChanged, this,
             [this](FirmwareImage::Slot slot, const QString &status) {
@@ -1084,48 +1237,41 @@ void JLinkFlasherWidget::wireService()
         m_hexDiffBtn->setVisible(res.hasMismatch);
         if (res.hasMismatch) {
             showResult(QStringLiteral("err"), res.error,
-                       tr("定位到差异处"), [this] { jumpToVerifyMismatch(); });
+                       tr("定位差异"), [this] { jumpToVerifyMismatch(); });
         }
     });
-    connect(m_service.get(), &JLinkFlasherService::readbackReady, this,
-            [this](const QString &mode, const QString &label, quint32 base,
-                   const QByteArray &data, const QString &crc32Hex) {
-                m_readbackMode = mode;
-                m_readbackLabel = label;
-                m_readbackBase = base;
-                m_readbackData = data;
-                m_readbackCrc = crc32Hex;
-                if (m_hexSourceCombo->currentData().toString() == QLatin1String("readback")) {
-                    m_hexOffset = 0;
-                    renderHex();
-                }
-            });
     connect(m_service.get(), &JLinkFlasherService::operationFinished, this,
             [this](const QString &op, bool ok, bool cancelled, const QString &summary, const QString &tone) {
                 if (op == QLatin1String("connect") && !ok)
                     showConnNotice(QStringLiteral("err"), summary);
-                if (op == QLatin1String("readback") && ok) {
-                    showResult(tone, summary,
-                               tr("查看"), [this] {
-                                   m_consoleTabs->setCurrentIndex(1);
-                                   m_hexSourceCombo->setCurrentIndex(2);
-                                   m_hexOffset = 0;
-                                   renderHex();
-                               },
-                               tr("保存"), [this] { saveReadbackBin(); });
-                } else if (op == QLatin1String("verify") && !ok && m_lastVerify.hasMismatch) {
+                if (cancelled) {
+                    const QString msg = summary.isEmpty() ? tr("已停止") : summary;
+                    updateProgressPhase(tr("已停止"), QStringLiteral("warn"));
+                    m_progressBar->setTone(QStringLiteral("warn"));
+                    showResult(QStringLiteral("warn"), msg);
+                } else if (!ok && m_lastVerify.hasMismatch) {
+                    updateProgressPhase(tr("校验未通过"), QStringLiteral("err"));
+                    m_progressBar->setTone(QStringLiteral("err"));
                     showResult(QStringLiteral("err"), summary,
                                tr("定位差异"), [this] { jumpToVerifyMismatch(); });
-                } else if (op == QLatin1String("flash") && !ok && m_lastVerify.hasMismatch) {
-                    showResult(QStringLiteral("err"), summary,
-                               tr("定位差异"), [this] { jumpToVerifyMismatch(); });
-                } else if (!summary.isEmpty()) {
-                    showResult(tone, summary);
+                } else if (!ok) {
+                    updateProgressPhase(tr("操作失败"), QStringLiteral("err"));
+                    m_progressBar->setTone(QStringLiteral("err"));
+                    if (!summary.isEmpty())
+                        showResult(tone.isEmpty() ? QStringLiteral("err") : tone, summary);
+                } else {
+                    m_resultBanner->hide();
+                    m_progressBar->setTone(QStringLiteral("ok"));
+                    QString doneText;
+                    if (op == QLatin1String("flash")) {
+                        doneText = summary.startsWith(tr("烧录完成"))
+                            ? summary
+                            : (summary.isEmpty() ? tr("烧录完成") : tr("烧录完成 · %1").arg(summary));
+                    } else {
+                        doneText = summary.isEmpty() ? tr("已完成") : summary;
+                    }
+                    updateProgressPhase(doneText, QStringLiteral("ok"));
                 }
-                if (cancelled)
-                    m_progressPhase->setText(tr("已取消"));
-                else if (ok && op == QLatin1String("flash"))
-                    m_progressPhase->setText(tr("烧录完成"));
                 refreshConnectionUi();
             });
 }
@@ -1307,9 +1453,7 @@ void JLinkFlasherWidget::refreshConnectionUi()
 
     m_connectBtn->setEnabled(!busy && !m_target.connected);
     m_disconnectBtn->setEnabled(!busy && m_target.connected);
-    m_resetBtn->setEnabled(!busy && m_target.connected);
     m_goBtn->setEnabled(!busy && m_target.connected);
-    m_haltBtn->setEnabled(!busy && m_target.connected);
     refreshActionButtons();
 }
 
@@ -1335,11 +1479,6 @@ void JLinkFlasherWidget::refreshSlotUi(FirmwareImage::Slot slot)
     su.dropZone->setStyleSheet(
         QStringLiteral("#%1 { background:%2; border:1px dashed %3; border-radius:6px; }")
             .arg(su.dropZone->objectName(), pal.color(QPalette::Base).name(), pal.color(QPalette::Mid).name()));
-    auto *divider = su.card->findChild<QFrame *>(su.card->objectName().replace(QStringLiteral("Card"), QStringLiteral("Divider")));
-    if (divider) {
-        divider->setStyleSheet(QStringLiteral("background:%1; max-height:1px; border:0;")
-                                   .arg(pal.color(QPalette::Mid).name()));
-    }
 
     if (!su.image.error.isEmpty()) {
         su.errorLabel->setText(su.image.error);
@@ -1354,26 +1493,36 @@ void JLinkFlasherWidget::refreshSlotUi(FirmwareImage::Slot slot)
     }
 
     if (!su.image.ok) {
-        su.fileVal->setText(tr("未选择镜像"));
-        su.fileVal->setToolTip({});
-        su.sizeVal->setText(QStringLiteral("—"));
-        su.rangeVal->setText(QStringLiteral("—"));
+        su.fileLabel->setText(tr("拖入 .bin / .hex / .elf"));
+        su.fileLabel->setToolTip({});
+        auto lf = su.fileLabel->font();
+        lf.setWeight(QFont::Normal);
+        su.fileLabel->setFont(lf);
+        su.fileLabel->setStyleSheet(QStringLiteral("color:%1;").arg(pal.color(QPalette::PlaceholderText).name()));
         su.vectorVal->setText(QStringLiteral("—"));
+        su.vectorVal->setToolTip({});
         su.vectorVal->setStyleSheet({});
         su.crcVal->setText(QStringLiteral("—"));
-        su.shaVal->setText(QStringLiteral("—"));
-        su.shaVal->setToolTip({});
+        su.crcVal->setToolTip({});
     } else {
         const quint64 size = static_cast<quint64>(su.image.data.size());
-        const double maxPct = (static_cast<double>(size) * 100.0) / spec.maxSize;
-        su.fileVal->setText(QStringLiteral("%1  [%2]").arg(su.image.fileName, su.image.format));
-        su.fileVal->setToolTip(su.image.filePath.isEmpty() ? su.image.fileName : su.image.filePath);
-        su.sizeVal->setText(QStringLiteral("%1 · %2%").arg(FirmwareImage::formatByteSize(size), QString::number(maxPct, 'f', 1)));
-        su.rangeVal->setText(size > 0
+        const QString rangeStr = size > 0
             ? QStringLiteral("%1 – %2")
                   .arg(FirmwareImage::formatHexAddress(su.image.base),
                        FirmwareImage::formatHexAddress(su.image.base + static_cast<quint32>(size - 1)))
-            : QStringLiteral("—"));
+            : QStringLiteral("—");
+        const QString detailTip = tr("%1\n大小：%2\n地址：%3\nSHA-256：%4")
+            .arg(su.image.filePath.isEmpty() ? su.image.fileName : QDir::toNativeSeparators(su.image.filePath),
+                 FirmwareImage::formatByteSize(size),
+                 rangeStr,
+                 su.image.sha256Hex);
+        auto lf = su.fileLabel->font();
+        lf.setWeight(QFont::DemiBold);
+        su.fileLabel->setFont(lf);
+        su.fileLabel->setStyleSheet(QStringLiteral("color:%1;").arg(pal.color(QPalette::Text).name()));
+        const int maxLabelW = qMax(80, su.fileLabel->width() > 20 ? su.fileLabel->width() : 280);
+        su.fileLabel->setText(QFontMetrics(lf).elidedText(su.image.fileName, Qt::ElideMiddle, maxLabelW));
+        su.fileLabel->setToolTip(detailTip);
         if (su.image.validation.hasVectors) {
             const bool ok = su.image.validation.ok;
             const QString txt = QStringLiteral("%1 · SP %2 · Reset %3")
@@ -1390,9 +1539,8 @@ void JLinkFlasherWidget::refreshSlotUi(FirmwareImage::Slot slot)
                                             .arg(toneFg(QStringLiteral("err"), pal, dark).name()));
         }
         su.crcVal->setText(su.image.crc32Hex);
-        const QString &sha = su.image.sha256Hex;
-        su.shaVal->setText(sha.size() > 36 ? (sha.left(20) + QStringLiteral("…") + sha.right(8)) : sha);
-        su.shaVal->setToolTip(sha);
+        su.crcVal->setToolTip(tr("SHA-256：%1\n大小：%2\n地址：%3")
+                                  .arg(su.image.sha256Hex, FirmwareImage::formatByteSize(size), rangeStr));
     }
 
     refreshFlashMap();
@@ -1403,12 +1551,21 @@ void JLinkFlasherWidget::refreshFlashMap()
 {
     if (!m_flashMap)
         return;
-    const auto makeSeg = [](const SlotUi &su) -> FlashMapBarWidget::SegState {
+    const auto makeSeg = [](const SlotUi &su, QString *tipOut) -> FlashMapBarWidget::SegState {
         const auto spec = FirmwareImage::slotSpec(su.slot);
+        const QString title = su.slot == FirmwareImage::Slot::Bootloader
+            ? QObject::tr("Bootloader") : QObject::tr("应用固件");
         FlashMapBarWidget::SegState seg;
         if (!su.image.ok) {
             seg.fraction = 0.0;
-            seg.label = QStringLiteral("%1 · 未加载").arg(spec.shortId);
+            seg.label = QStringLiteral("%1 · %2").arg(title, QObject::tr("未选择"));
+            if (tipOut) {
+                *tipOut = QObject::tr("%1（%2 – %3，%4）：未选择镜像")
+                    .arg(title,
+                         FirmwareImage::formatHexAddress(spec.base),
+                         FirmwareImage::formatHexAddress(spec.base + spec.maxSize - 1),
+                         FirmwareImage::formatByteSize(spec.maxSize));
+            }
             return seg;
         }
         const qreal size = static_cast<qreal>(su.image.data.size());
@@ -1417,13 +1574,30 @@ void JLinkFlasherWidget::refreshFlashMap()
         if (!su.enabled) seg.status = QStringLiteral("disabled");
         else if (!su.image.validation.ok || su.status == QLatin1String("error")) seg.status = QStringLiteral("error");
         else seg.status = su.status;
-        seg.label = QStringLiteral("%1 · %2 KiB · %3%")
-            .arg(spec.shortId,
+        const QString prefix = seg.status == QLatin1String("verified") ? QStringLiteral("✓ ") : QString();
+        seg.label = QStringLiteral("%1%2 · %3 KiB (%4%)")
+            .arg(prefix,
+                 title,
                  QString::number(size / 1024.0, 'f', 1),
-                 QString::number(maxPct, 'f', 0));
+                 QString::number(maxPct, 'f', 1));
+        if (tipOut) {
+            const quint64 byteLen = static_cast<quint64>(su.image.data.size());
+            *tipOut = QObject::tr("%1：%2\n  范围：%3 – %4  |  占用：%5 / %6（%7%）")
+                .arg(title,
+                     su.image.fileName,
+                     FirmwareImage::formatHexAddress(su.image.base),
+                     FirmwareImage::formatHexAddress(su.image.base + static_cast<quint32>(byteLen > 0 ? byteLen - 1 : 0)),
+                     FirmwareImage::formatByteSize(byteLen),
+                     FirmwareImage::formatByteSize(spec.maxSize),
+                     QString::number(maxPct, 'f', 1));
+        }
         return seg;
     };
-    m_flashMap->setSegments(makeSeg(m_slots[0]), makeSeg(m_slots[1]));
+    QString tipBl, tipApp;
+    const auto blSeg = makeSeg(m_slots[0], &tipBl);
+    const auto appSeg = makeSeg(m_slots[1], &tipApp);
+    m_flashMap->setSegments(blSeg, appSeg);
+    m_flashMap->setToolTip(tipBl + QLatin1Char('\n') + tipApp);
 }
 
 void JLinkFlasherWidget::refreshActionButtons()
@@ -1433,22 +1607,24 @@ void JLinkFlasherWidget::refreshActionButtons()
     const bool invalidEnabled = hasInvalidEnabledSlot();
     const int enabledCount = (m_slots[0].enabled ? 1 : 0) + (m_slots[1].enabled ? 1 : 0);
 
-    m_flashBtn->setText(tr("开始烧录"));
-    m_flashBtn->setEnabled(!busy && !tasks.isEmpty() && !invalidEnabled && enabledCount > 0);
-    m_verifyBtn->setEnabled(!busy && !tasks.isEmpty() && !invalidEnabled);
-    m_blankBtn->setEnabled(!busy && enabledCount > 0);
-    m_eraseBtn->setEnabled(!busy);
-    m_readbackBtn->setEnabled(!busy);
-    if (!busy) {
-        m_cancelPending = false;
-        m_cancelBtn->setText(tr("取消"));
-        m_cancelBtn->setEnabled(false);
+    if (busy) {
+        m_flashBtn->setProperty("primary", false);
+        m_flashBtn->setText(m_cancelPending ? tr("停止中…") : tr("停止烧录"));
+        m_flashBtn->setEnabled(!m_cancelPending);
     } else {
-        m_cancelBtn->setEnabled(!m_cancelPending);
-        m_cancelBtn->setText(m_cancelPending ? tr("取消中") : tr("取消"));
+        m_cancelPending = false;
+        m_flashBtn->setProperty("primary", true);
+        m_flashBtn->setText(tr("开始烧录"));
+        m_flashBtn->setEnabled(!tasks.isEmpty() && !invalidEnabled && enabledCount > 0);
     }
+    m_flashBtn->style()->unpolish(m_flashBtn);
+    m_flashBtn->style()->polish(m_flashBtn);
 
     const bool chipErase = m_optChipErase->isChecked();
+    m_optErase->setEnabled(!busy && !chipErase);
+    m_optVerify->setEnabled(!busy);
+    m_optReset->setEnabled(!busy);
+    m_optChipErase->setEnabled(!busy);
     m_chipEraseWarn->setVisible(chipErase);
     if (chipErase)
         styleBanner(m_chipEraseWarn, QStringLiteral("warn"));
@@ -1456,27 +1632,23 @@ void JLinkFlasherWidget::refreshActionButtons()
 
 void JLinkFlasherWidget::resetStepper()
 {
-    m_stepStates.fill(QString());
-    refreshStepper();
+    if (m_stepper)
+        m_stepper->reset();
 }
 
 void JLinkFlasherWidget::refreshStepper()
 {
-    const QPalette pal = qApp->palette();
-    const bool dark = isDarkPalette(pal);
-    for (int i = 0; i < 5; ++i) {
-        const QString &st = m_stepStates[i];
-        QString tone = QStringLiteral("idle");
-        QString prefix;
-        if (st == QLatin1String("active")) { tone = QStringLiteral("accent"); prefix = QStringLiteral("● "); }
-        else if (st == QLatin1String("done")) { tone = QStringLiteral("ok"); prefix = QStringLiteral("✓ "); }
-        else if (st == QLatin1String("error")) { tone = QStringLiteral("err"); prefix = QStringLiteral("✗ "); }
-        else if (st == QLatin1String("skipped")) { prefix = QStringLiteral("— "); }
-        m_steps[i]->setText(prefix + stepTitle(i));
-        const QColor fg = tone == QLatin1String("idle") ? pal.color(QPalette::PlaceholderText) : toneFg(tone, pal, dark);
-        m_steps[i]->setStyleSheet(
-            QStringLiteral("QLabel { background:transparent; color:%1; border:0; font-weight:%2; }")
-                .arg(fg.name(), tone == QLatin1String("idle") ? QStringLiteral("400") : QStringLiteral("600")));
+    if (m_stepper)
+        m_stepper->update();
+}
+
+void JLinkFlasherWidget::updateProgressPhase(const QString &text, const QString &tone)
+{
+    m_progressPhaseText = text;
+    m_progressTone = tone;
+    if (m_progressPhase) {
+        styleStatusDot(m_progressPhase, text, tone);
+        m_progressPhase->setProperty("plainText", text);
     }
 }
 
@@ -1549,31 +1721,15 @@ void JLinkFlasherWidget::renderLogs()
 void JLinkFlasherWidget::renderHex()
 {
     const QString src = m_hexSourceCombo->currentData().toString();
-    const QByteArray *data = nullptr;
-    quint32 base = 0;
-    QString label;
-    if (src == QLatin1String("readback")) {
-        if (!m_readbackData.isEmpty()) {
-            data = &m_readbackData;
-            base = m_readbackBase;
-            label = m_readbackLabel;
-        }
-    } else {
-        const auto &su = slotUi(src == QLatin1String("bl")
-                                    ? FirmwareImage::Slot::Bootloader
-                                    : FirmwareImage::Slot::Application);
-        if (su.image.ok && !su.image.data.isEmpty()) {
-            data = &su.image.data;
-            base = su.image.base;
-            label = FirmwareImage::slotSpec(su.slot).label + QStringLiteral(" · ") + su.image.fileName;
-        }
-    }
+    const auto &su = slotUi(src == QLatin1String("bl")
+                                ? FirmwareImage::Slot::Bootloader
+                                : FirmwareImage::Slot::Application);
+    const QByteArray *data = (su.image.ok && !su.image.data.isEmpty()) ? &su.image.data : nullptr;
+    const quint32 base = su.image.base;
+    const QString label = FirmwareImage::slotSpec(su.slot).label + QStringLiteral(" · ") + su.image.fileName;
 
-    m_hexSaveBtn->setVisible(src == QLatin1String("readback") && !m_readbackData.isEmpty());
     if (!data) {
-        m_hexView->setPlainText(src == QLatin1String("readback")
-                                    ? tr("尚未执行 Flash 回读。")
-                                    : tr("该槽位未加载固件镜像。"));
+        m_hexView->setPlainText(tr("该槽位未加载固件镜像。"));
         m_hexInfo->setText(QStringLiteral("—"));
         m_hexPrevBtn->setEnabled(false);
         m_hexNextBtn->setEnabled(false);
@@ -1673,33 +1829,13 @@ bool JLinkFlasherWidget::saveBytesAtomically(const QString &path, const QByteArr
     return true;
 }
 
-void JLinkFlasherWidget::saveReadbackBin()
-{
-    if (m_readbackData.isEmpty())
-        return;
-    const QString suggested = QStringLiteral("stm32f407ze_readback_%1_%2.bin")
-                                  .arg(m_readbackMode, FirmwareImage::formatHexAddress(m_readbackBase));
-    const QString path = QFileDialog::getSaveFileName(
-        this, tr("保存回读 Flash 文件"), suggested,
-        tr("二进制文件 (*.bin)"), nullptr, dialogOptions(m_useNativeDialogs));
-    if (path.isEmpty())
-        return;
-    QString err;
-    if (!saveBytesAtomically(path, m_readbackData, &err)) {
-        appendLog(QStringLiteral("ERR"), tr("保存回读文件失败：%1").arg(err));
-        QMessageBox::warning(this, tr("保存失败"), tr("无法写入文件：%1").arg(err));
-        return;
-    }
-    appendLog(QStringLiteral("OK"), tr("已保存回读文件：%1").arg(QDir::toNativeSeparators(path)));
-}
-
 void JLinkFlasherWidget::openDllConfigDialog()
 {
     QDialog dlg(this);
     dlg.setWindowTitle(tr("配置 J-Link 动态库路径"));
     dlg.setMinimumWidth(460);
     auto *layout = new QVBoxLayout(&dlg);
-    auto *tip = new QLabel(tr("默认自动扫描程序目录、环境变量 WIDETEMP_JLINK_DLL 以及 SEGGER 安装目录下的 JLink_x64.dll。"), &dlg);
+    auto *tip = new QLabel(tr("默认自动扫描程序目录（或 jlink/ 子目录）、环境变量 WIDETEMP_JLINK_DLL 以及 SEGGER 安装目录下的 JLink_x64.dll。"), &dlg);
     tip->setWordWrap(true);
     layout->addWidget(tip);
 
@@ -1741,87 +1877,6 @@ void JLinkFlasherWidget::openDllConfigDialog()
         m_customDllPath = edit->text().trimmed();
         LocalPreferences::saveJlinkDllPath(m_customDllPath);
         refreshEnvironment();
-    }
-}
-
-void JLinkFlasherWidget::openEraseDialog()
-{
-    QDialog dlg(this);
-    dlg.setWindowTitle(tr("擦除片内 Flash"));
-    dlg.setMinimumWidth(440);
-    auto *layout = new QVBoxLayout(&dlg);
-    auto *tip = new QLabel(tr("请选择要擦除的 STM32F407ZE 片内 Flash 区域。擦除不可撤销。"), &dlg);
-    tip->setWordWrap(true);
-    layout->addWidget(tip);
-
-    auto *rbApp = new QRadioButton(tr("仅擦除应用固件（S5–S7, 384 KiB · 保留 Bootloader）"), &dlg);
-    auto *rbBl = new QRadioButton(tr("仅擦除 Bootloader（S0–S4, 128 KiB · 警告：无 Bootloader 无法启动）"), &dlg);
-    auto *rbChip = new QRadioButton(tr("整片擦除（S0–S7, 512 KiB · JLINK_EraseChip）"), &dlg);
-    rbApp->setObjectName(QStringLiteral("jlinkEraseOptApp"));
-    rbBl->setObjectName(QStringLiteral("jlinkEraseOptBl"));
-    rbChip->setObjectName(QStringLiteral("jlinkEraseOptChip"));
-    rbApp->setChecked(true);
-    layout->addWidget(rbApp);
-    layout->addWidget(rbBl);
-    layout->addWidget(rbChip);
-
-    auto *buttons = new QDialogButtonBox(&dlg);
-    auto *cancelBtn = buttons->addButton(tr("取消"), QDialogButtonBox::RejectRole);
-    auto *okBtn = buttons->addButton(tr("确认擦除"), QDialogButtonBox::AcceptRole);
-    cancelBtn->setDefault(true);
-    cancelBtn->setFocus();
-    layout->addWidget(buttons);
-
-    connect(cancelBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
-    connect(okBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
-
-    if (dlg.exec() == QDialog::Accepted) {
-        const JLinkFlashRegion region = rbChip->isChecked() ? JLinkFlashRegion::FullChip
-            : rbBl->isChecked() ? JLinkFlashRegion::Bootloader
-            : JLinkFlashRegion::Application;
-        m_resultBanner->hide();
-        m_service->runErase(m_customDllPath, m_selectedSn, selectedSpeedKhz(), region);
-    }
-}
-
-void JLinkFlasherWidget::openReadbackDialog()
-{
-    QDialog dlg(this);
-    dlg.setWindowTitle(tr("回读片内 Flash"));
-    dlg.setMinimumWidth(420);
-    auto *layout = new QVBoxLayout(&dlg);
-    auto *tip = new QLabel(tr("读取芯片 Flash 内容并载入十六进制查看器，可导出为 .bin 文件。"), &dlg);
-    tip->setWordWrap(true);
-    layout->addWidget(tip);
-
-    auto *rbBl = new QRadioButton(tr("Bootloader (128 KiB · 0x08000000–0x0801FFFF)"), &dlg);
-    auto *rbApp = new QRadioButton(tr("应用固件 (384 KiB · 0x08020000–0x0807FFFF)"), &dlg);
-    auto *rbChip = new QRadioButton(tr("整片 Flash (512 KiB · 0x08000000–0x0807FFFF)"), &dlg);
-    rbBl->setObjectName(QStringLiteral("jlinkReadbackOptBl"));
-    rbApp->setObjectName(QStringLiteral("jlinkReadbackOptApp"));
-    rbChip->setObjectName(QStringLiteral("jlinkReadbackOptChip"));
-    rbApp->setChecked(true);
-    layout->addWidget(rbBl);
-    layout->addWidget(rbApp);
-    layout->addWidget(rbChip);
-
-    auto *buttons = new QDialogButtonBox(&dlg);
-    auto *cancelBtn = buttons->addButton(tr("取消"), QDialogButtonBox::RejectRole);
-    auto *okBtn = buttons->addButton(tr("开始回读"), QDialogButtonBox::AcceptRole);
-    okBtn->setProperty("primary", true);
-    cancelBtn->setDefault(true);
-    cancelBtn->setFocus();
-    layout->addWidget(buttons);
-
-    connect(cancelBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
-    connect(okBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
-
-    if (dlg.exec() == QDialog::Accepted) {
-        const JLinkFlashRegion region = rbChip->isChecked() ? JLinkFlashRegion::FullChip
-            : rbBl->isChecked() ? JLinkFlashRegion::Bootloader
-            : JLinkFlashRegion::Application;
-        m_resultBanner->hide();
-        m_service->runReadback(m_customDllPath, m_selectedSn, selectedSpeedKhz(), region);
     }
 }
 
@@ -1903,6 +1958,11 @@ void JLinkFlasherWidget::applyThemeColors()
             QStringLiteral("#jlinkTargetInfoBox { background:%1; border:0; border-radius:6px; }")
                 .arg(pal.color(QPalette::Window).name()));
     }
+    if (m_progressPanel) {
+        m_progressPanel->setStyleSheet(
+            QStringLiteral("#jlinkProgressPanel { background:%1; border:1px solid %2; border-radius:6px; }")
+                .arg(pal.color(QPalette::Window).name(), pal.color(QPalette::Mid).name()));
+    }
     const auto styleSwatch = [](QFrame *swatch, const QColor &c) {
         if (swatch)
             swatch->setStyleSheet(QStringLiteral("background:%1; border:0; border-radius:2px;").arg(c.name()));
@@ -1910,6 +1970,10 @@ void JLinkFlasherWidget::applyThemeColors()
     styleSwatch(m_legendBlSwatch, flashSegmentColor(true, QString(), dark));
     styleSwatch(m_legendAppSwatch, flashSegmentColor(false, QString(), dark));
     styleSwatch(m_legendTailSwatch, qbootTailColor(dark));
+    if (!m_progressPhaseText.isEmpty())
+        updateProgressPhase(m_progressPhaseText, m_progressTone);
+    if (m_progressBar)
+        m_progressBar->update();
     if (!m_connNoticeTone.isEmpty() && m_connNotice->isVisible())
         styleBanner(m_connNotice, m_connNoticeTone);
     if (!m_resultTone.isEmpty() && m_resultBanner->isVisible())
