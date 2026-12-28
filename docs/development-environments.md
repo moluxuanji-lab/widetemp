@@ -48,7 +48,7 @@ VS Code 的单目标任务采用 `<Target> (<Toolchain>): Build / Rebuild / Clea
 
 ### release
 
-在 VS Code 按 `Ctrl+Shift+B` 选择 `release`，或在仓库根目录执行 `py -3 -u tools/release.py`。需要本机安装 Arm GCC、SCons、Keil、Qt MinGW、CMake 和 Ninja。首次准备 curl 时可能需要联网，已有匹配的编译器记录和完整安装缓存（含 `build/curl/install/LICENSE-libcurl.txt`）时可离线构建，无需保留 curl 源码归档。无需 GitHub、标签或推送。
+在 VS Code 按 `Ctrl+Shift+B` 选择 `release`，或在仓库根目录执行 `py -3 -u tools/release.py`。需要本机安装 Arm GCC、SCons、Keil、Qt MinGW、CMake 和 Ninja。首次准备 curl 时可能需要联网，已有匹配的编译器记录和完整安装缓存（含 `build/curl/install/LICENSE-libcurl.txt`）时可离线构建，无需保留 curl 源码归档。无需 GitHub、标签或推送。Windows 包默认要求 `ZLGCAN_SDK_ROOT` 指向经过校验的 x64 SDK；仅在明确构建不含 CAN 运行库的诊断包时设置 `WIDETEMP_ALLOW_MISSING_ZLGCAN=1`，工具会输出警告且归档不能直接使用 USB CAN。
 
 每次均从当前工作区复制固件源码到临时目录，用 GCC 的 `RTT_BUILD=release` 和 Keil 的 `rt-thread` 目标分别全量构建应用和 Bootloader。上位机在独立目录全量构建一次 Release，打包 Qt、MinGW 运行库及 Qt 中文翻译（`translations/qtbase_zh_CN.qm`、`translations/qt_zh_CN.qm`）。构建不会替换当前工程根目录的调试文件。
 

@@ -1,4 +1,5 @@
 #include "tftpclientwidget.h"
+#include "tftplogfilepolicy.h"
 #include <QTimer>
 #include "ui_tftpclientwidget.h"
 #include "dialoghelper.h"
@@ -276,19 +277,6 @@ void TftpClientWidget::setLogRotationLimit(qint64 maxBytes, int maxBackups)
     m_logMaxBackups = maxBackups;
 }
 
-static bool isSafeLogFileName(const QString &name)
-{
-    const QString n = name.trimmed();
-    if (n.isEmpty())
-        return false;
-    if (n.contains(QLatin1Char('/')) || n.contains(QLatin1Char('\\')))
-        return false;
-    if (n.contains(QStringLiteral("..")))
-        return false;
-    const QString lower = n.toLower();
-    return lower.endsWith(QStringLiteral(".log")) || lower.endsWith(QStringLiteral(".txt"));
-}
-
 static QStringList showLogPickDialog(QWidget *parent, const QStringList &items)
 {
     QDialog dlg(parent);
@@ -548,7 +536,17 @@ void TftpClientWidget::on_btnDownloadSelectedLog_clicked()
     m_worker->setMaxDownloadBytes(MAX_DOWNLOAD_BYTES);
     const QString fileName = m_selectedLogFileNames[m_downloadIndex];
     const QString remote = QStringLiteral("log/") + fileName;
-    const QString local = QDir(downloadDir()).filePath(fileName);
+    const QString local = TftpLogFilePolicy::directChildPath(downloadDir(), fileName);
+    if (local.isEmpty()) {
+        const auto error = tr("日志文件名或保存路径不安全，已拒绝下载。");
+        onLogMessage(error);
+        showResultTip(error, false, true);
+        m_selectedLogFileNames.clear();
+        m_downloadIndex = 0;
+        m_logSelectionTarget = QHostAddress{};
+        updateDownloadLocation();
+        return;
+    }
     m_lastKind = UiTransferKind::DownloadLog;
     setTransferActive(true);
     onLogMessage(tr("开始下载(%1/%2)：%3 -> %4")
@@ -634,7 +632,7 @@ void TftpClientWidget::onTransferFinished(bool ok, const QString &reason)
                 const QString line = QString::fromUtf8(f.readLine()).trimmed();
                 if (line.isEmpty())
                     continue;
-                if (!isSafeLogFileName(line)) {
+                if (!TftpLogFilePolicy::isSafeName(line)) {
                     onLogMessage(tr("index.txt 内文件名不合法（跳过）：") + line);
                     continue;
                 }
@@ -671,7 +669,18 @@ void TftpClientWidget::onTransferFinished(bool ok, const QString &reason)
             m_worker->setMaxDownloadBytes(MAX_DOWNLOAD_BYTES);
             const QString nextName = m_selectedLogFileNames[m_downloadIndex];
             const QString remote = QStringLiteral("log/") + nextName;
-            const QString local = QDir(downloadDir()).filePath(nextName);
+            const QString local = TftpLogFilePolicy::directChildPath(downloadDir(), nextName);
+            if (local.isEmpty()) {
+                setTransferActive(false);
+                m_selectedLogFileNames.clear();
+                m_downloadIndex = 0;
+                m_logSelectionTarget = QHostAddress{};
+                const auto error = tr("日志文件名或保存路径不安全，已拒绝下载。");
+                onLogMessage(error);
+                showResultTip(error, false, true);
+                updateDownloadLocation();
+                return;
+            }
             m_worker->startDownload(remote, local);
             onLogMessage(tr("继续下载(%1/%2)：%3 -> %4")
                              .arg(m_downloadIndex + 1)

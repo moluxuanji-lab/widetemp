@@ -80,6 +80,7 @@ private slots:
     void confirmedOfflinePreservesFaults();
     void sysAlarmConfirmedAndPrecedence();
     void usbLifecycle();
+    void dualChannelPartialFailureRollsBack();
     void routeSwitchStopsMonitoringWithoutError();
     void userStopAndCloseStopMonitoringWithoutError();
     void canTimeoutAppliesImmediately();
@@ -319,6 +320,20 @@ void CanMonitorTest::widgetPartialTimeoutAndTones()
     QCOMPARE(labelText(page, "lblCO_1"), QStringLiteral("0"));
     QCOMPARE(labelText(page, "label_status"), QStringLiteral("● 已接收 CAN 数据"));
     QCOMPARE(labelTone(page, "label_status"), QStringLiteral("ok"));
+
+    // A masked slot reports explicit no-sample; raw zero is not -40 C / 0 ppm.
+    auto masked = frame(1);
+    masked[7] = 0x60; // detNoSample + latched detFire
+    rx->handleFrame(masked, a);
+    QCOMPARE(labelText(page, "lblTemp_1"), QStringLiteral("——"));
+    QCOMPARE(labelTone(page, "lblTemp_1"), QStringLiteral("muted"));
+    QCOMPARE(labelText(page, "lblCO_1"), QStringLiteral("——"));
+    QCOMPARE(labelTone(page, "lblCO_1"), QStringLiteral("muted"));
+    QCOMPARE(labelText(page, "lblProbeOffline_1"), QStringLiteral("正常"));
+    QCOMPARE(labelText(page, "lblProbeFire_1"), QStringLiteral("▲ 火警"));
+    rx->handleFrame(frame(1), a);
+    QCOMPARE(labelText(page, "lblTemp_1"), QStringLiteral("0"));
+    QCOMPARE(labelText(page, "lblCO_1"), QStringLiteral("0"));
 
     // Single-probe timeout rendering and tones via updateUi with CanMonitorSnapshot.
     CanMonitorSnapshot timeoutSnap;
@@ -595,6 +610,31 @@ void CanMonitorTest::usbLifecycle()
     bus->close();
     QTRY_VERIFY(!bus->busy());
     QVERIFY(!bus->ready());
+}
+
+void CanMonitorTest::dualChannelPartialFailureRollsBack()
+{
+    auto driver = std::make_unique<FakeDriver>();
+    auto *fake = driver.get();
+    MainController controller(nullptr, std::move(driver));
+    auto *bus = controller.bus;
+    fake->failChannelIndex = 1;
+    bus->openDevice(0);
+    QTRY_VERIFY(bus->deviceOpen());
+    bus->startAll({0, 250, false});
+    QTRY_VERIFY(!bus->busy());
+    QCOMPARE(bus->runningMask(), 0);
+    QVERIFY(bus->lastError().contains(QStringLiteral("CAN1")));
+    QVERIFY(fake->closeMask.load() & 1);
+    QVERIFY(fake->closeMask.load() & 2);
+
+    fake->failChannelIndex = -1;
+    fake->closeMask = 0;
+    bus->startAll({0, 250, false});
+    QTRY_VERIFY(!bus->busy());
+    QCOMPARE(bus->runningMask(), 3);
+    QVERIFY(bus->lastError().isEmpty());
+    QVERIFY(bus->ready());
 }
 
 void CanMonitorTest::routeSwitchStopsMonitoringWithoutError()

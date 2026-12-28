@@ -272,6 +272,10 @@ int main(int argc, char **argv)
     read->click();
     assert(done() && !write->isEnabled() && !restore->isEnabled() && fullWrites == 0);
     assert(status->text().contains(QStringLiteral("设备忙，请稍后重新读取")));
+    fullReadResult = CONFIG_STORE_IO_ERROR;
+    read->click();
+    assert(done() && !write->isEnabled() && !restore->isEnabled() && fullWrites == 0);
+    assert(status->text().contains(QStringLiteral("设备配置存储失败")));
     fullReadResult = CONFIG_STORE_INVALID;
     read->click();
     assert(done() && !write->isEnabled() && !restore->isEnabled());
@@ -339,7 +343,7 @@ int main(int argc, char **argv)
     select(QMessageBox::Yes);
     write->click();
     assert(done() && fullWrites == 5 && !write->isEnabled());
-    assert(status->text().contains(QStringLiteral("未能确认持久化")));
+    assert(status->text().contains(QStringLiteral("设备存储失败，写入未完成")));
 
     fullWriteResult=CONFIG_STORE_OK;
     read->click();
@@ -436,11 +440,40 @@ int main(int argc, char **argv)
     assert(projEdit && projEdit->text() == QStringLiteral("Site-B"));
     count->setValue(4);
     projEdit->setText(QStringLiteral("Depot-1"));
-    select(QMessageBox::Yes);
+    respondToModal(10000, [](QMessageBox *box) {
+        assert(box->text().contains(QStringLiteral("项目名称：Site-B → Depot-1")));
+        assert(box->text().contains(QStringLiteral("安装探测器数量：2 → 4")));
+        box->button(QMessageBox::Yes)->click();
+        return true;
+    });
+    bool targetChanged = false;
+    const auto targetChange = QObject::connect(
+        &view, &ModbusUptimeWidget::configurationFinished, &view, [&] {
+            if (targetChanged)
+                return;
+            targetChanged = true;
+            panel->setConnected(false);
+            panel->setConnected(true);
+        });
     write->click();
-    assert(done() && write->isEnabled() && full.detector_count == 4);
+    assert(done() && targetChanged && !write->isEnabled());
+    assert(full.detector_count == 4 && strcmp(full.project_name, "Depot-1") == 0);
+    assert(status->text().contains(QStringLiteral("原目标已写入并读回确认")));
+    QObject::disconnect(targetChange);
+    read->click();
+    assert(done() && write->isEnabled());
     assert(count->value() == 4 && full.detector_mask == 0);
     assert(strcmp(full.project_name, "Depot-1") == 0);
+    count->setValue(2);
+    respondToModal(10000, [](QMessageBox *box) {
+        assert(box->text().contains(QStringLiteral("安装探测器数量：4 → 2")));
+        assert(box->text().contains(QStringLiteral("范围外未安装探测器")));
+        assert(box->text().contains(QStringLiteral("这些地址将停止监测")));
+        box->button(QMessageBox::Yes)->click();
+        return true;
+    });
+    write->click();
+    assert(done() && write->isEnabled() && full.detector_count == 2 && count->value() == 2);
     count->setValue(8);
     projEdit->setText(QStringLiteral("WideTemp"));
     select(QMessageBox::Yes);

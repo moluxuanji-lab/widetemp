@@ -320,11 +320,26 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
             if (length == 3) {
                 if (response != (function | 0x80)) { fail(); return; }
                 txn->synchronized=true;
-                if (!writing && bytes.at(8) == 2)
+                const auto code = bytes.at(8);
+                if (!writing && code == 2)
                     finish(tr("此固件不支持整组配置。"));
-                else if (!writing && bytes.at(8) == 3)
+                else if (!writing && code == 3)
                     finish(tr("设备原有配置缺失或无效。请先核对设备配置，禁止写入。"));
-                else if (bytes.at(8) == 6) {
+                else if (code == 4) {
+                    if (!writing)
+                        finish(tr("设备配置存储失败，请稍后重新读取。"));
+                    else if (function == 3)
+                        finish(tr("设备已应答写入，但读回时存储失败，结果尚未确认。请重新读取核对，勿直接重写。"));
+                    else
+                        finish(tr("设备存储失败，写入未完成。请检查设备后重新读取。"));
+                } else if (code == 5) {
+                    if (!writing)
+                        finish(tr("设备正在处理，请稍后重新读取。"));
+                    else if (function == 3)
+                        finish(tr("设备已应答写入，但读回正在处理，尚未确认。请稍后重新读取，勿直接重写。"));
+                    else
+                        finish(tr("设备正在处理写入，结果尚未确认。请稍后重新读取，勿直接重写。"));
+                } else if (code == 6) {
                     if (!writing)
                         finish(tr("设备忙，请稍后重新读取。"));
                     else if (function == 3)
@@ -355,7 +370,8 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
                 const auto stale = [=] {
                     if (m_connected && epoch == m_epoch)
                         return false;
-                    finish(tr("连接已变更，请重新读取设备。"), false);
+                    finish(writing ? tr("原目标已写入并读回确认。连接已变更，请读取当前设备。")
+                                   : tr("连接已变更，请重新读取设备。"));
                     return true;
                 };
                 if (stale())

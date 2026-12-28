@@ -30,25 +30,14 @@ Q_DEFINE_THIS_FILE
 #define DBG_LVL     DBG_INFO
 #include <rtdbg.h>
 #include "can_rx_diag.h"
+#include "bms_detector_cache.h"
 
 #define BMS_MASK_BIT                    (1U << 0)
 
 /*==========================================================================*/
-/* 探测器缓存结构 */
+/* CAN 接收统计 */
 /*==========================================================================*/
 static CanRxDrops bms_drops[CAN_PORT_NUM + 1];
-
-typedef struct {
-    uint8_t isFire          : 1;
-    uint8_t hasFltTemp      : 1;
-    uint8_t hasFltCo        : 1;
-    uint8_t hasFltSmoke     : 1;
-    uint8_t hasFltComm      : 1;
-    uint8_t reserved        : 3;
-    uint8_t temperature;
-    uint8_t smokeVal;
-    uint8_t coVal;
-} BMS_DetCache;
 
 /*==========================================================================*/
 /* Active Object 结构 */
@@ -335,15 +324,12 @@ static QState BMS_active(BMS * const me, QEvt const * const e) {
             
             if (evt->id >= 1U && evt->id <= DETECTOR_DEF_NUM) {
                 uint8_t idx = evt->id - 1U;
-                /* 按消防与轨交规范，单探测器火警标志锁存至人工手动复位（SYS_RESET_SIG） */
-                if(evt->alarmLevel != 0U && !me->detCache[idx].isFire) {
-                    me->detCache[idx].isFire = 1U;
+                const uint8_t wasFire = me->detCache[idx].isFire;
+                bms_detector_status(&me->detCache[idx], evt->masked, evt->online,
+                                    evt->alarmLevel, evt->fault);
+                if (!wasFire && me->detCache[idx].isFire) {
                     LOG_I("tx det[%u] fire latched", (unsigned)evt->id);
                 }
-                me->detCache[idx].hasFltTemp    = (evt->fault & 0x08U) ? 1U : 0U;
-                me->detCache[idx].hasFltCo      = (evt->fault & 0x04U) ? 1U : 0U;
-                me->detCache[idx].hasFltSmoke   = (evt->fault & 0x02U) ? 1U : 0U;
-                me->detCache[idx].hasFltComm    = evt->online ? 0U : 1U;
                 BMS_updateDetectorSummary(me);
             }
             return Q_HANDLED();
@@ -354,10 +340,7 @@ static QState BMS_active(BMS * const me, QEvt const * const e) {
             
             if (evt->id >= 1U && evt->id <= DETECTOR_DEF_NUM) {
                 uint8_t idx = evt->id - 1U;
-                me->detCache[idx].temperature = (uint8_t)(evt->temperature + 40);
-                me->detCache[idx].coVal       = (uint8_t)(evt->co / 10);
-                me->detCache[idx].smokeVal    = (uint8_t)(evt->smoke / 3);
-                
+                bms_detector_sample(&me->detCache[idx], evt->temperature, evt->co, evt->smoke);
                 BMS_updateDetectorSummary(me);
             }
             return Q_HANDLED();
@@ -464,7 +447,8 @@ static void BMS_processPollTx(BMS * const me) {
         .flt_co          = me->detCache[idx].hasFltCo,
         .flt_temp        = me->detCache[idx].hasFltTemp,
         .det_offline     = me->detCache[idx].hasFltComm,
-        .det_fire        = me->detCache[idx].isFire
+        .det_fire        = me->detCache[idx].isFire,
+        .det_no_sample   = me->detCache[idx].masked
     };
 
     bms_codec_pack_upload(&in, txEvt->msg.data);
@@ -486,9 +470,15 @@ static inline void BMS_parseTemp(BMS * const me, const uint8_t * const data) {
     const uint8_t temp_raw    = data[3];
     
     if (temp_raw > 240U) {
+        /* 校验正确但温度字段无效：通信仍存活，陈旧样本立即失效。 */
+        me->temperature = 0;
+        me->pendingL1 = 0U;
+        me->pendingL2 = 0U;
+        QTimeEvt_disarm(&me->tmrL1);
+        QTimeEvt_disarm(&me->tmrL2);
         static rt_uint32_t bad_temp_cnt = 0U;
         if ((bad_temp_cnt & 63U) == 0U) {
-            LOG_W("BMS temp raw invalid: %u", (unsigned)temp_raw);
+            LOG_W("invalid BMS temperature raw=%u", (unsigned)temp_raw);
         }
         bad_temp_cnt++;
         return;
@@ -525,6 +515,11 @@ static inline void BMS_parseTime(BMS * const me, const uint8_t * const data) {
     uint8_t  hour   = data[4];
     uint8_t  minute = data[5];
     uint8_t  second = data[6];
+    if (year < 1970U || year > 9999U || month < 1U || month > 12U ||
+        day < 1U || day > 31U || hour > 23U || minute > 59U || second > 59U) {
+        LOG_W("invalid BMS time fields");
+        return;
+    }
     
     struct tm tm_val = {0};
     tm_val.tm_year = (int)year - 1900;
@@ -535,7 +530,15 @@ static inline void BMS_parseTime(BMS * const me, const uint8_t * const data) {
     tm_val.tm_sec  = (int)second;
     tm_val.tm_isdst = -1;
     
-    me->unixTime = (uint32_t)mktime(&tm_val);
+    const time_t raw_time = mktime(&tm_val);
+    if (raw_time == (time_t)-1 || (uint64_t)raw_time > UINT32_MAX ||
+        tm_val.tm_year != (int)year - 1900 || tm_val.tm_mon != (int)month - 1 ||
+        tm_val.tm_mday != (int)day || tm_val.tm_hour != (int)hour ||
+        tm_val.tm_min != (int)minute || tm_val.tm_sec != (int)second) {
+        LOG_W("invalid or unrepresentable BMS time");
+        return;
+    }
+    me->unixTime = (uint32_t)raw_time;
     
     LOG_D("TIME %04u-%02u-%02u %02u:%02u:%02u -> unix=%u",
           (unsigned)year, (unsigned)month, (unsigned)day,

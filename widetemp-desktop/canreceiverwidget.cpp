@@ -356,7 +356,7 @@ void canreceiverwidget::updateUi(const CanMonitorSnapshot &snapshot)
         auto lblC = findChild<QLabel*>(QString("lblCO_%1").arg(i+1));
         // Offline packets may carry cached samples. Preserve the reported
         // alarm and fault bits below, but do not present those samples as live.
-        if (!snapshot.hasProbe(i) || pkt.probeOffline[i]) {
+        if (!snapshot.hasProbe(i) || pkt.probeOffline[i] || pkt.probeNoSample[i]) {
             StyleHelper::setLabelTextColor(lblT, tr("——"), QStringLiteral("gray"));
             StyleHelper::setLabelTextColor(lblC, tr("——"), QStringLiteral("gray"));
             continue;

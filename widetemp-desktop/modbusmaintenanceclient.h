@@ -28,6 +28,7 @@ signals:
     void sessionStarted(const QString &address);
     void statusChanged(const QString &status, const QString &detail);
     void configurationReady(bool ready);
+    void configurationFinished();
     void restartAvailable(bool available);
     void factoryRestoreAvailable(bool available);
     void restartFinished(quint64 id);
@@ -96,6 +97,7 @@ private:
     QHostAddress requestedAddress() const;
     bool restartTargetMatches() const;
     bool m_probeSupported = true;
+    bool m_restartProbeRejected = false;
     bool m_capable = false;
     quint64 m_restartRequestId = 0;
     bool m_factoryProbeSupported = true;

@@ -844,6 +844,333 @@ static void test_damaged_trial_recovery(void)
     assert(boot_state_prepare_boot() == BOOT_PREPARE_FAIL_CLOSED && boot_state_blocks_app());
 }
 
+static void write_valid_app_image(uint32_t seed, const image_meta_t *qboot_tail_src)
+{
+    memset(app_mem, 0xFF, sizeof(app_mem));
+    write_le32(app_mem + 0U, 0x20020000U);
+    write_le32(app_mem + 4U, 0x08020241U);
+    for (size_t i = 8U; i < RAW_IMAGE_SIZE; ++i)
+        app_mem[i] = (uint8_t)((seed * 29U + i * 7U) & 0xFFU);
+    if (qboot_tail_src != NULL) {
+        uint8_t *tail = app_mem + APP_SIZE - BOOT_RBL_HEADER_SIZE;
+        memcpy(tail,
+               qboot_tail_src == (const image_meta_t *)1 ? download_mem : factory_mem,
+               BOOT_RBL_HEADER_SIZE);
+        /* Keep valid vectors while ensuring tail raw_crc matches app_mem[0..raw_size). */
+        write_le32(tail + 80U, boot_ota_crc32(app_mem, RAW_IMAGE_SIZE));
+        write_le32(tail + 92U, boot_ota_crc32(tail, 92U));
+    }
+}
+
+static bool read_digest_test(uint32_t *crc_out)
+{
+    uint32_t best_gen = 0U;
+    uint32_t best_crc = 0U;
+    bool found = false;
+    for (unsigned slot = 0U; slot < 2U; ++slot) {
+        const uint8_t *r = system_mem + (size_t)(2U + slot) * BOOT_STATE_SLOT_SIZE;
+        if (boot_state_get32(r + 0) != UINT32_C(0x57544144) ||
+            boot_state_get16(r + 4) != UINT16_C(1) ||
+            boot_state_get32(r + 16) != boot_state_crc32(r, 16U))
+            continue;
+        uint32_t gen = boot_state_get32(r + 8);
+        if (!found || boot_state_generation_newer(gen, best_gen)) {
+            best_gen = gen;
+            best_crc = boot_state_get32(r + 12);
+            found = true;
+        }
+    }
+    if (crc_out)
+        *crc_out = best_crc;
+    return found;
+}
+
+static void test_direct_flash_variant_1a(void)
+{
+    BootState state;
+    uint32_t d1 = 0U, d2 = 0U;
+    image_meta_t dl_meta, fac_meta;
+
+    /* 1. Rescuing FACTORY_RESTORE after direct J-Link app flash clears state & pending download. */
+    reset_all();
+    put_factory(61U, 1700U, 0U);
+    put_download(62U, 1701U, 0U);
+    write_valid_app_image(1U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(read_digest_test(&d1));
+    boot_state_default(&state);
+    boot_state_mark_restore(&state);
+    assert(boot_state_store(&state));
+    /* Simulate direct SWD flash of a different app binary (no QBoot tail). */
+    write_valid_app_image(2U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(!boot_state_blocks_app());
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_CONFIRMED &&
+           state.trial_count == 0U && state.image_crc == 0U && state.image_timestamp == 0U);
+    assert(boot_state_get32(download_mem) == UINT32_MAX);
+    assert(read_digest_test(&d2) && d2 != d1);
+
+    /* 2. Rescuing TRIAL 3/3 WITH valid factory image does not roll back new J-Link app. */
+    reset_all();
+    put_factory(63U, 1710U, 0U);
+    dl_meta = put_download(64U, 1711U, 0U);
+    write_release_sign(&download_part, &dl_meta);
+    write_valid_app_image(3U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    boot_state_default(&state);
+    boot_state_mark_trial(&state, dl_meta.pkg_crc, dl_meta.timestamp, BOOT_STATE_MAX_TRIALS);
+    assert(boot_state_store(&state));
+    write_valid_app_image(4U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(!boot_state_blocks_app());
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_CONFIRMED);
+    assert(boot_state_get32(download_mem) == UINT32_MAX);
+
+    /* 3. Rescuing TRIAL 3/3 WITHOUT valid factory image unblocks new J-Link app. */
+    reset_all();
+    dl_meta = put_download(65U, 1720U, 0U);
+    write_release_sign(&download_part, &dl_meta);
+    write_valid_app_image(5U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    boot_state_default(&state);
+    boot_state_mark_trial(&state, dl_meta.pkg_crc, dl_meta.timestamp, BOOT_STATE_MAX_TRIALS);
+    assert(boot_state_store(&state));
+    write_valid_app_image(6U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(!boot_state_blocks_app());
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_CONFIRMED);
+
+    /* 4. Clearing stale unreleased download on CONFIRMED app change. */
+    reset_all();
+    write_valid_app_image(7U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    boot_state_default(&state);
+    boot_state_mark_confirmed(&state);
+    assert(boot_state_store(&state));
+    put_download(66U, 1730U, 0U);
+    write_valid_app_image(8U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(!boot_state_blocks_app());
+    assert(boot_state_get32(download_mem) == UINT32_MAX);
+
+    /* 5. Normal QBoot OTA trial 1 -> 2 -> 3 -> rollback still works with valid app + tail fw_info. */
+    reset_all();
+    fac_meta = put_factory(67U, 1740U, 0U);
+    dl_meta = put_download(68U, 1741U, 0U);
+    assert(boot_state_note_download());
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_TRIAL && state.trial_count == 1U);
+    write_valid_app_image(68U, (const image_meta_t *)1);
+    write_release_sign(&download_part, &dl_meta);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(boot_state_load(&state) && state.trial_count == 2U);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(boot_state_load(&state) && state.trial_count == 3U);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_RESTORE_QUEUED);
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_TRIAL &&
+           state.trial_count == 1U && state.image_crc == fac_meta.pkg_crc);
+
+    /* 6. Normal FACTORY_RESTORE after J-Link baseline boot (unchanged app CRC) still restores. */
+    reset_all();
+    fac_meta = put_factory(69U, 1750U, 0U);
+    write_valid_app_image(9U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    boot_state_default(&state);
+    boot_state_mark_restore(&state);
+    assert(boot_state_store(&state));
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_RESTORE_QUEUED);
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_TRIAL &&
+           state.image_crc == fac_meta.pkg_crc);
+
+    /* 7. Mid-release power loss (unreleased download matches TRIAL state) is NOT wiped. */
+    reset_all();
+    write_valid_app_image(10U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    dl_meta = put_download(70U, 1760U, 0U);
+    assert(boot_state_note_download());
+    /* Simulate interrupted QBoot write leaving different app bytes with no tail. */
+    write_valid_app_image(11U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_TRIAL && state.trial_count == 2U);
+    assert(boot_state_get32(download_mem) != UINT32_MAX);
+
+    /* 8. QBoot OTA confirmed on Boot 1 records digest; later FACTORY_RESTORE works,
+       and later direct J-Link flash clears FACTORY_RESTORE. */
+    reset_all();
+    fac_meta = put_factory(71U, 1770U, 0U);
+    dl_meta = put_download(72U, 1771U, 0U);
+    write_valid_app_image(72U, (const image_meta_t *)1);
+    write_release_sign(&download_part, &dl_meta);
+    boot_state_default(&state);
+    boot_state_mark_confirmed(&state);
+    state.image_crc = dl_meta.pkg_crc;
+    state.image_timestamp = dl_meta.timestamp;
+    assert(boot_state_store(&state));
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(read_digest_test(&d1));
+    boot_state_mark_restore(&state);
+    assert(boot_state_store(&state));
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_RESTORE_QUEUED);
+    /* Now simulate direct J-Link flash while FACTORY_RESTORE is set. */
+    boot_state_mark_restore(&state);
+    assert(boot_state_store(&state));
+    write_valid_app_image(12U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(!boot_state_blocks_app());
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_CONFIRMED);
+
+    /* 9. Legacy upgrade (digest SLOT_EMPTY) rescues TRIAL without QBoot tail. */
+    reset_all();
+    dl_meta = put_download(73U, 1780U, 0U);
+    write_release_sign(&download_part, &dl_meta);
+    boot_state_default(&state);
+    boot_state_mark_trial(&state, dl_meta.pkg_crc, dl_meta.timestamp, BOOT_STATE_MAX_TRIALS);
+    assert(boot_state_store(&state));
+    write_valid_app_image(13U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(!boot_state_blocks_app());
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_CONFIRMED);
+    assert(boot_state_get32(download_mem) == UINT32_MAX);
+
+    /* 10. I/O failure during direct-flash cleanup fails closed. */
+    reset_all();
+    write_valid_app_image(14U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    put_download(74U, 1790U, 0U);
+    boot_state_default(&state);
+    boot_state_mark_restore(&state);
+    assert(boot_state_store(&state));
+    write_valid_app_image(15U, NULL);
+    arm_fault(FAL_FAULT_ERASE, &download_part, -1);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_FAIL_CLOSED);
+    reset_faults();
+
+    /* 11. Legacy non-WTAD log garbage in sectors 2 & 3 is treated as empty and reclaimed. */
+    reset_all();
+    memcpy(system_mem + 2U * BOOT_STATE_SLOT_SIZE, "01-01 11:51:25 W/ old log", 25U);
+    memcpy(system_mem + 3U * BOOT_STATE_SLOT_SIZE, "01-01 11:51:25 W/ old log", 25U);
+    put_factory(75U, 1800U, 0U);
+    put_download(76U, 1801U, 0U);
+    write_valid_app_image(16U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(read_digest_test(&d1));
+    boot_state_default(&state);
+    boot_state_mark_restore(&state);
+    assert(boot_state_store(&state));
+    write_valid_app_image(17U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(!boot_state_blocks_app());
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_CONFIRMED);
+    assert(boot_state_get32(download_mem) == UINT32_MAX);
+    assert(read_digest_test(&d2) && d2 != d1);
+
+    /* 12. Corrupt WTAD in slot 0 + empty slot 1 recovers via slot 1 without overwriting slot 0. */
+    reset_all();
+    write_valid_app_image(18U, NULL);
+    memset(system_mem + 2U * BOOT_STATE_SLOT_SIZE, 0xFF, BOOT_STATE_SLOT_SIZE);
+    memset(system_mem + 3U * BOOT_STATE_SLOT_SIZE, 0xFF, BOOT_STATE_SLOT_SIZE);
+    boot_state_put32(system_mem + 2U * BOOT_STATE_SLOT_SIZE, UINT32_C(0x57544144));
+    boot_state_put16(system_mem + 2U * BOOT_STATE_SLOT_SIZE + 4U, UINT16_C(1));
+    boot_state_put32(system_mem + 2U * BOOT_STATE_SLOT_SIZE + 16U, 0xDEADBEEFU);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(read_digest_test(&d1));
+    assert(boot_state_get32(system_mem + 2U * BOOT_STATE_SLOT_SIZE + 16U) == 0xDEADBEEFU);
+    /* Subsequent direct flash while FACTORY_RESTORE is active is rescued via recovered digest. */
+    boot_state_default(&state);
+    boot_state_mark_restore(&state);
+    assert(boot_state_store(&state));
+    write_valid_app_image(19U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(!boot_state_blocks_app());
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_CONFIRMED);
+    assert(read_digest_test(&d2) && d2 != d1);
+    /* A/B ping-pong now rotates gen=2 into slot 0 while preserving valid gen=1 (d1) in slot 1. */
+    assert(boot_state_get32(system_mem + 2U * BOOT_STATE_SLOT_SIZE + 8U) == 2U);
+    assert(boot_state_get32(system_mem + 3U * BOOT_STATE_SLOT_SIZE + 8U) == 1U);
+    assert(boot_state_get32(system_mem + 3U * BOOT_STATE_SLOT_SIZE + 12U) == d1);
+
+    /* 12b. Corrupt WTAD slot 0 + empty slot 1 under stale TRIAL rescues immediately into slot 1. */
+    reset_all();
+    dl_meta = put_download(77U, 1810U, 0U);
+    write_release_sign(&download_part, &dl_meta);
+    boot_state_default(&state);
+    boot_state_mark_trial(&state, dl_meta.pkg_crc, dl_meta.timestamp, BOOT_STATE_MAX_TRIALS);
+    assert(boot_state_store(&state));
+    boot_state_put32(system_mem + 2U * BOOT_STATE_SLOT_SIZE, UINT32_C(0x57544144));
+    boot_state_put16(system_mem + 2U * BOOT_STATE_SLOT_SIZE + 4U, UINT16_C(1));
+    boot_state_put32(system_mem + 2U * BOOT_STATE_SLOT_SIZE + 16U, 0xCAFEBABEU);
+    write_valid_app_image(20U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(!boot_state_blocks_app());
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_CONFIRMED);
+    assert(boot_state_get32(download_mem) == UINT32_MAX);
+    assert(read_digest_test(&d1));
+    assert(boot_state_get32(system_mem + 2U * BOOT_STATE_SLOT_SIZE + 16U) == 0xCAFEBABEU);
+
+    /* 13. BOTH WTAD digest slots damaged fails closed and leaves both slots untouched. */
+    reset_all();
+    write_valid_app_image(21U, NULL);
+    for (unsigned s = 2U; s < 4U; ++s) {
+        boot_state_put32(system_mem + (size_t)s * BOOT_STATE_SLOT_SIZE, UINT32_C(0x57544144));
+        boot_state_put16(system_mem + (size_t)s * BOOT_STATE_SLOT_SIZE + 4U, UINT16_C(1));
+        boot_state_put32(system_mem + (size_t)s * BOOT_STATE_SLOT_SIZE + 16U, 0xBAD00000U + s);
+    }
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_FAIL_CLOSED);
+    assert(boot_state_get32(system_mem + 2U * BOOT_STATE_SLOT_SIZE + 16U) == 0xBAD00002U);
+    assert(boot_state_get32(system_mem + 3U * BOOT_STATE_SLOT_SIZE + 16U) == 0xBAD00003U);
+
+    /* 14. TRIAL + unreleased download with valid header but corrupt payload does NOT block rescue. */
+    reset_all();
+    write_valid_app_image(22U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    dl_meta = put_download(78U, 1820U, RBL_FLAG_CORRUPT_PKG_CRC);
+    boot_state_default(&state);
+    boot_state_mark_trial(&state, dl_meta.pkg_crc, dl_meta.timestamp, BOOT_STATE_MAX_TRIALS);
+    assert(boot_state_store(&state));
+    write_valid_app_image(23U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    assert(!boot_state_blocks_app());
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_CONFIRMED);
+    assert(boot_state_get32(download_mem) == UINT32_MAX);
+
+    /* 15. App read I/O failure fails closed and retains FACTORY_RESTORE state. */
+    reset_all();
+    write_valid_app_image(24U, NULL);
+    boot_state_default(&state);
+    boot_state_mark_restore(&state);
+    assert(boot_state_store(&state));
+    arm_fault(FAL_FAULT_READ, &app_part, -1);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_FAIL_CLOSED);
+    reset_faults();
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_FACTORY_RESTORE);
+
+    /* 16. Digest read I/O failure fails closed and retains TRIAL state. */
+    reset_all();
+    dl_meta = put_download(79U, 1830U, 0U);
+    write_release_sign(&download_part, &dl_meta);
+    write_valid_app_image(25U, NULL);
+    boot_state_default(&state);
+    boot_state_mark_trial(&state, dl_meta.pkg_crc, dl_meta.timestamp, 1U);
+    assert(boot_state_store(&state));
+    arm_fault(FAL_FAULT_READ, &system_part, 2);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_FAIL_CLOSED);
+    reset_faults();
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_TRIAL && state.trial_count == 1U);
+
+    /* 17. Download read I/O failure during mid_release check fails closed and retains TRIAL state. */
+    reset_all();
+    write_valid_app_image(26U, NULL);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_NORMAL);
+    dl_meta = put_download(80U, 1840U, 0U);
+    boot_state_default(&state);
+    boot_state_mark_trial(&state, dl_meta.pkg_crc, dl_meta.timestamp, 1U);
+    assert(boot_state_store(&state));
+    write_valid_app_image(27U, NULL);
+    arm_fault(FAL_FAULT_READ, &download_part, -1);
+    assert(boot_state_prepare_boot() == BOOT_PREPARE_FAIL_CLOSED);
+    reset_faults();
+    assert(boot_state_load(&state) && state.mode == BOOT_STATE_TRIAL && state.trial_count == 1U);
+}
+
 int main(void)
 {
     test_codec();
@@ -858,6 +1185,7 @@ int main(void)
     test_store_retry_fallback_and_failures();
     test_store_generation_wrap_and_api_guards();
     test_corrupt_newest_slot_falls_back();
+    test_direct_flash_variant_1a();
     puts("boot_state passed");
     return 0;
 }

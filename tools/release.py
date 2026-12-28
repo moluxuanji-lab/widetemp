@@ -81,6 +81,12 @@ def raise_walk_error(error):
 
 def desktop(work, tools, env):
     print("Building Windows x64 Release...", flush=True)
+    sdk_path = os.environ.get("ZLGCAN_SDK_ROOT", "").strip()
+    allow_missing_zlg = os.environ.get("WIDETEMP_ALLOW_MISSING_ZLGCAN") == "1"
+    if not sdk_path and not allow_missing_zlg:
+        raise RuntimeError(
+            "ZLGCAN_SDK_ROOT is required for a CAN-capable Windows release; "
+            "set WIDETEMP_ALLOW_MISSING_ZLGCAN=1 only for an explicit CAN-less package")
     curl = ROOT / "build/curl"
     mingw = Path(tools["mingw"])
     dev.prepare_curl(curl, mingw / "gcc.exe", env)
@@ -109,11 +115,14 @@ def desktop(work, tools, env):
                  "translations/qtbase_zh_CN.qm", "translations/qt_zh_CN.qm"):
         if not (package / name).is_file() or not (package / name).stat().st_size:
             raise RuntimeError(f"Missing Windows dependency: {name}")
-    if sdk_path := os.environ.get("ZLGCAN_SDK_ROOT"):
+    if sdk_path:
         sdk = Path(sdk_path)
         validate_zlg_sdk(sdk)
         shutil.copyfile(sdk / "zlgcan.dll", package / "zlgcan.dll", follow_symlinks=False)
         shutil.copytree(sdk / "kerneldlls", package / "kerneldlls")
+    else:
+        print("WARNING: building an explicit CAN-less package without zlgcan.dll/kerneldlls",
+              file=sys.stderr, flush=True)
     shutil.make_archive(str(work / Path(DESKTOP).stem), "zip", package)
 
 

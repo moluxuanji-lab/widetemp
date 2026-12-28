@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(WidetempMaintenanceUiTest LANGUAGES CXX)
+project(WidetempMaintenanceUiTest LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -37,5 +37,19 @@ target_link_libraries(desktop_ux_test PRIVATE
     Qt6::Widgets Qt6::Network Qt6::Test)
 add_test(NAME desktop_ux COMMAND desktop_ux_test)
 
+add_library(fake_jlink_shim SHARED fake_jlink_dll.c)
+add_executable(jlink_flasher_test jlink_flasher_test.cpp
+    "${APP}/firmwareimage.cpp" "${APP}/firmwareimage.h"
+    "${APP}/jlinkdriver.cpp" "${APP}/jlinkdriver.h"
+    "${APP}/jlinkflasherwidget.cpp" "${APP}/jlinkflasherwidget.h"
+    "${APP}/fluent-icons.qrc")
+add_dependencies(jlink_flasher_test fake_jlink_shim)
+set_target_properties(jlink_flasher_test PROPERTIES AUTORCC ON)
+target_include_directories(jlink_flasher_test PRIVATE "${APP}")
+target_compile_definitions(jlink_flasher_test PRIVATE
+    FAKE_JLINK_SHIM_PATH="$<TARGET_FILE:fake_jlink_shim>")
+target_link_libraries(jlink_flasher_test PRIVATE Qt6::Widgets Qt6::Test)
+add_test(NAME jlink_flasher COMMAND jlink_flasher_test)
+
 include("${CMAKE_CURRENT_LIST_DIR}/../qt-offscreen.cmake")
-widetemp_offscreen_tests(maintenance_ui combo_style desktop_ux)
+widetemp_offscreen_tests(maintenance_ui combo_style desktop_ux jlink_flasher)

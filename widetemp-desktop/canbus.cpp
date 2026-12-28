@@ -68,12 +68,16 @@ public:
     }
     void closeChannel(int ch) override {
         auto &channel=channels[ch];
+        // ZCANPro calls ResetCAN and discards the status before releasing its
+        // local channel record. Match that close and rollback behavior.
         if (channel) reset(channel);
         channel=nullptr;
     }
     void close() override {
         closeChannel(0);
         closeChannel(1);
+        // ZCANPro likewise closes the device handle without branching on the
+        // returned status, even when an earlier channel reset failed.
         if (device) closeDevice(device);
         device = nullptr;
     }

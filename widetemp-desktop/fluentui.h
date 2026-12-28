@@ -280,6 +280,19 @@ inline QIcon pageIcon(int page, const QColor &color)
             p.drawLine(QPointF(8,13), QPointF(15,13));
             p.drawEllipse(QPointF(6.5,13), 1.5, 1.5);
             break;
+        case 9: // J-Link program flasher (microcontroller chip with flash bolt).
+            p.drawRoundedRect(QRectF(4.5,4.5,9,9), 1.4, 1.4);
+            for (qreal x : {7.0, 11.0}) {
+                p.drawLine(QPointF(x,2.0), QPointF(x,4.5));
+                p.drawLine(QPointF(x,13.5), QPointF(x,16.0));
+            }
+            for (qreal y : {7.0, 11.0}) {
+                p.drawLine(QPointF(2.0,y), QPointF(4.5,y));
+                p.drawLine(QPointF(13.5,y), QPointF(16.0,y));
+            }
+            p.drawPolyline(QPolygonF({QPointF(9.6,6.7), QPointF(7.6,9.6), QPointF(9.2,9.6),
+                                      QPointF(8.4,11.4), QPointF(10.5,8.6), QPointF(8.9,8.6)}));
+            break;
         default: break;
     }
     return QIcon(pixmap);

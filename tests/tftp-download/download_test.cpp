@@ -20,6 +20,11 @@ QByteArray packet(quint16 opcode, quint16 number, const QByteArray &payload = {}
     return bytes + payload;
 }
 
+QByteArray tftpError(quint16 number, const QByteArray &message)
+{
+    return packet(5, number, message + QByteArray(1, '\0'));
+}
+
 QByteArray take(QUdpSocket &socket, quint16 *port = nullptr)
 {
     QByteArray bytes(qsizetype(socket.pendingDatagramSize()), '\0');
@@ -330,6 +335,62 @@ private slots:
         QVERIFY(transfer.writeDatagram(packet(4, 1), QHostAddress::LocalHost, port) > 0);
         QTRY_COMPARE(finished.count(), 1);
         QVERIFY(finished.first().first().toBool());
+    }
+
+    void uploadCheckErrorStillStartsWrite_data()
+    {
+        QTest::addColumn<int>("errorCode");
+        QTest::newRow("not-found") << 1;
+        QTest::newRow("access-violation") << 2;
+        QTest::newRow("illegal-operation") << 4;
+    }
+
+    void uploadCheckErrorStillStartsWrite()
+    {
+        QFETCH(int, errorCode);
+        QUdpSocket server, transfer;
+        QVERIFY(server.bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
+        QVERIFY(transfer.bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
+        TftpClientWorker worker;
+        QSignalSpy finished(&worker, &TftpClientWorker::transferFinished);
+        worker.setServer(QHostAddress::LocalHost, server.localPort());
+        worker.startUploadData("image", "app.rbl", TftpClientWorker::UploadCheck::ReadIndex);
+        QTRY_VERIFY(server.hasPendingDatagrams());
+        quint16 clientPort = 0;
+        QCOMPARE(take(server, &clientPort), QByteArray("\0\1log/index.txt\0octet\0", 22));
+        QVERIFY(transfer.writeDatagram(tftpError(quint16(errorCode), "denied"),
+                                       QHostAddress::LocalHost, clientPort) > 0);
+
+        QTRY_VERIFY(server.hasPendingDatagrams());
+        quint16 transferPort = 0;
+        QCOMPARE(take(server, &transferPort), QByteArray("\0\2app.rbl\0octet\0", 16));
+        QVERIFY(transfer.writeDatagram(packet(4, 0), QHostAddress::LocalHost, transferPort) > 0);
+        QTRY_VERIFY(transfer.hasPendingDatagrams());
+        quint16 dataPort = 0;
+        QCOMPARE(take(transfer, &dataPort), packet(3, 1, "image"));
+        QVERIFY(transfer.writeDatagram(packet(4, 1), QHostAddress::LocalHost, dataPort) > 0);
+        QTRY_COMPARE(finished.count(), 1);
+        QVERIFY(finished.first().first().toBool());
+    }
+
+    void uploadCheckNoResponseTimesOutWithoutWriting()
+    {
+        QUdpSocket server;
+        QVERIFY(server.bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
+        TftpClientWorker worker;
+        QSignalSpy finished(&worker, &TftpClientWorker::transferFinished);
+        worker.setServer(QHostAddress::LocalHost, server.localPort());
+        worker.startUploadData("image", "app.rbl", TftpClientWorker::UploadCheck::ReadIndex);
+        QTRY_VERIFY(server.hasPendingDatagrams());
+        quint16 clientPort = 0;
+        QCOMPARE(take(server, &clientPort), QByteArray("\0\1log/index.txt\0octet\0", 22));
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 16000);
+        QCOMPARE(finished.first().first().toBool(), false);
+        QVERIFY(finished.first().at(1).toString().contains(QStringLiteral("服务器无初始响应")));
+        while (server.hasPendingDatagrams()) {
+            const auto request = take(server);
+            QVERIFY(request.isEmpty() || request.at(0) != '\0' || request.size() < 2 || request.at(1) != 2);
+        }
     }
 
     void pinnedUploadRetriesOnEphemeralPort()
