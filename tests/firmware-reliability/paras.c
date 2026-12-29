@@ -298,6 +298,7 @@ static void check_boot(void)
 
     // Old firmware could publish "complete" before the last record existed.
     me->setting.detector_count = 3;
+    memset(me->setting.project_name, 0, sizeof(me->setting.project_name));
     strcpy(me->setting.project_name, "SiteB");
     save(KV_SETTING_BLOB_NAME, &me->setting, sizeof(me->setting));
     assert(fdb_kv_del(&me->db, KV_RECORD_BLOB_NAME) == FDB_NO_ERR);
@@ -737,6 +738,7 @@ static void check_status_snapshot(void)
     wr_running.fault_time = 678;
     wr_running.reboot_times = 99;
     wr_running_ready = true;
+    memset(me->setting.project_name, 0, sizeof(me->setting.project_name));
     strcpy(me->setting.project_name, "SiteB");
     me->setting.detector_count = 2;
     me->setting.bright = 44;
@@ -748,11 +750,20 @@ static void check_status_snapshot(void)
 
     memset(&snap, 0, sizeof(snap));
     assert(paras_get_status_snapshot(&snap));
-    assert(strcmp(snap.name, "UnitCtrl") == 0 && strcmp(snap.local, "Rack-B") == 0);
+    assert(strcmp(snap.name, "UnitCtrl") == 0 && strcmp(snap.local, "SiteB") == 0);
+    assert(snap.detector_count == 2);
     assert(snap.run_time == 12345 && snap.fault_time == 678 && snap.reboot_times == 99);
     assert(snap.running_ready && snap.bright == 44);
     assert(snap.smokepre == 350 && snap.tempWarn == 75 && snap.tempAlarm == 115);
     assert(snap.detector_mask == 0x55 && snap.bms_mask == 1);
+
+    /* Non-zero tail byte invalidates project_name and must fall back to record.local. */
+    me->setting.project_name[7] = 'x';
+    memset(&snap, 0, sizeof(snap));
+    assert(paras_get_status_snapshot(&snap));
+    assert(strcmp(snap.local, "Rack-B") == 0 && snap.detector_count == 2);
+    memset(me->setting.project_name, 0, sizeof(me->setting.project_name));
+    strcpy(me->setting.project_name, "SiteB");
 }
 
 /* B8: cover storage_suspect cooldown branch in paras_production_config_read(). */

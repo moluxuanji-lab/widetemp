@@ -46,6 +46,7 @@
 #define APP_REBOOT_MAGIC        0x52425452UL  /* "RBTR" */
 #define APP_ALIVE_CCM_ADDR      0x1000FFC0UL
 #define APP_ALIVE_MAGIC         0x414C4956UL  /* "ALIV" */
+#define APP_CCM_END_ADDR        0x10010000UL
 
 typedef struct {
     uint32_t magic;
@@ -67,6 +68,14 @@ typedef struct {
     char ex[64];
     uint32_t crc32;
 } AppAssertRecord;
+
+typedef char app_ccm_struct_guard[
+    (sizeof(AppAssertRecord) == 112U &&
+     offsetof(AppAssertRecord, crc32) == 108U &&
+     sizeof(AppRebootRecord) == 16U &&
+     offsetof(AppRebootRecord, crc32) == 12U &&
+     sizeof(AppAliveSentinel) == 8U &&
+     offsetof(AppAliveSentinel, crc32) == 4U) ? 1 : -1];
 
 static volatile rt_bool_t s_in_assert_log = RT_FALSE;
 static volatile rt_bool_t s_app_log_ready = RT_FALSE;
@@ -232,15 +241,23 @@ static void app_ulog_flush_init(void) {
     s_ulog_async_th = rt_thread_find("ulog_async");
 
     if (s_sys_be == RT_NULL || s_data_be == RT_NULL || s_ulog_async_th == RT_NULL ||
-        s_sys_be->output == RT_NULL) return;
-    if (rt_mutex_init(&s_flush_req_lock, "uflk", RT_IPC_FLAG_PRIO) != RT_EOK) return;
+        s_sys_be->output == RT_NULL) {
+        rt_kprintf("app_ulog_flush_init failed: missing backend or ulog_async\n");
+        return;
+    }
+    if (rt_mutex_init(&s_flush_req_lock, "uflk", RT_IPC_FLAG_PRIO) != RT_EOK) {
+        rt_kprintf("app_ulog_flush_init failed: mutex init\n");
+        return;
+    }
     if (rt_sem_init(&s_flush_done_sem, "ufdn", 0, RT_IPC_FLAG_FIFO) != RT_EOK) {
+        rt_kprintf("app_ulog_flush_init failed: sem init\n");
         rt_mutex_detach(&s_flush_req_lock);
         return;
     }
 
     s_control_be.output = app_control_output;
     if (ulog_backend_register(&s_control_be, "ufctrl", RT_TRUE) != RT_EOK) {
+        rt_kprintf("app_ulog_flush_init failed: ufctrl register\n");
         rt_sem_detach(&s_flush_done_sem);
         rt_mutex_detach(&s_flush_req_lock);
         return;
@@ -358,18 +375,25 @@ static void app_make_reboot_record(AppRebootRecord *rec, AppRebootReason reason,
     rec->magic  = APP_REBOOT_MAGIC;
     rec->reason = (uint32_t)reason;
     rec->tick   = tick;
-    rec->crc32  = app_crc32(rec, (rt_size_t)((const uint8_t *)&rec->crc32 - (const uint8_t *)rec));
+    rec->crc32  = app_crc32(rec, offsetof(AppRebootRecord, crc32));
 }
 
 static rt_bool_t app_valid_reboot_record(const AppRebootRecord *rec) {
     return rec->magic == APP_REBOOT_MAGIC &&
            rec->reason >= APP_REBOOT_BTN && rec->reason <= APP_REBOOT_ASSERT &&
-           app_crc32(rec, (rt_size_t)((const uint8_t *)&rec->crc32 - (const uint8_t *)rec)) == rec->crc32;
+           app_crc32(rec, offsetof(AppRebootRecord, crc32)) == rec->crc32;
 }
 
 void App_setRebootReason(AppRebootReason reason) {
-    AppRebootRecord rec;
     volatile AppRebootRecord *slot = (volatile AppRebootRecord *)APP_REBOOT_CCM_ADDR;
+    if (reason < APP_REBOOT_BTN || reason > APP_REBOOT_ASSERT) {
+        rt_base_t irq = rt_hw_interrupt_disable();
+        slot->magic = 0U;
+        ++s_reboot_epoch;
+        rt_hw_interrupt_enable(irq);
+        return;
+    }
+    AppRebootRecord rec;
     app_make_reboot_record(&rec, reason, (uint32_t)rt_tick_get());
     rt_base_t irq = rt_hw_interrupt_disable();
     rt_memcpy((void *)slot, &rec, sizeof(rec));
@@ -390,7 +414,7 @@ static const char *app_reboot_reason_str(uint32_t reason) {
     }
 }
 
-static void app_assert_hook(const char *ex, const char *func, rt_size_t line) {
+static void app_record_assert_ccm(const char *ex, const char *func, rt_size_t line) {
     AppAssertRecord rec;
     volatile AppAssertRecord *slot = (volatile AppAssertRecord *)APP_ASSERT_CCM_ADDR;
 
@@ -403,7 +427,7 @@ static void app_assert_hook(const char *ex, const char *func, rt_size_t line) {
     rec.line  = (uint32_t)line;
     app_copy_str(rec.func, sizeof(rec.func), func);
     app_copy_str(rec.ex, sizeof(rec.ex), ex);
-    rec.crc32 = app_crc32(&rec, (rt_size_t)((const uint8_t *)&rec.crc32 - (const uint8_t *)&rec));
+    rec.crc32 = app_crc32(&rec, offsetof(AppAssertRecord, crc32));
     app_make_reboot_record(&rb_rec, APP_REBOOT_ASSERT, rec.tick);
     rt_base_t irq = rt_hw_interrupt_disable();
     rt_memcpy((void *)slot, &rec, sizeof(rec));
@@ -413,6 +437,10 @@ static void app_assert_hook(const char *ex, const char *func, rt_size_t line) {
     s_asserting_thread = rt_thread_self();
     s_asserting_tick = rec.tick;
     rt_hw_interrupt_enable(irq);
+}
+
+static void app_assert_hook(const char *ex, const char *func, rt_size_t line) {
+    app_record_assert_ccm(ex, func, line);
 
     rt_kprintf("(%s) assertion failed at function:%s, line number:%d \n",
                ex ? ex : "", func ? func : "", (int)line);
@@ -470,16 +498,41 @@ static void app_finish_boot_records(void) {
     rt_hw_interrupt_enable(irq);
 }
 
-static void app_snapshot_prev_assert(void) {
-    volatile AppAssertRecord *slot = (volatile AppAssertRecord *)APP_ASSERT_CCM_ADDR;
+static rt_bool_t app_valid_assert_record(const AppAssertRecord *rec) {
+    return rec->magic == APP_ASSERT_MAGIC &&
+           app_crc32(rec, offsetof(AppAssertRecord, crc32)) == rec->crc32;
+}
+
+static rt_bool_t app_valid_alive_sentinel(const AppAliveSentinel *rec) {
+    return rec->magic == APP_ALIVE_MAGIC &&
+           app_crc32(rec, offsetof(AppAliveSentinel, crc32)) == rec->crc32;
+}
+
+static void app_snapshot_boot_records(AppAliveSentinel *al_rec) {
+    volatile AppRebootRecord *rb_slot = (volatile AppRebootRecord *)APP_REBOOT_CCM_ADDR;
+    volatile AppAssertRecord *as_slot = (volatile AppAssertRecord *)APP_ASSERT_CCM_ADDR;
+    volatile AppAliveSentinel *al_slot = (volatile AppAliveSentinel *)APP_ALIVE_CCM_ADDR;
+
     rt_base_t irq = rt_hw_interrupt_disable();
-    rt_memcpy(&s_boot_assert, (const void *)slot, sizeof(s_boot_assert));
+    rt_memcpy(&s_boot_reboot, (const void *)rb_slot, sizeof(s_boot_reboot));
+    s_boot_reboot_epoch = s_reboot_epoch;
+    rt_memcpy(&s_boot_assert, (const void *)as_slot, sizeof(s_boot_assert));
     s_boot_assert_epoch = s_assert_epoch;
+    rt_memcpy(al_rec, (const void *)al_slot, sizeof(*al_rec));
     rt_hw_interrupt_enable(irq);
-    s_boot_assert_valid = s_boot_assert.magic == APP_ASSERT_MAGIC &&
-        app_crc32(&s_boot_assert,
-                  (rt_size_t)((const uint8_t *)&s_boot_assert.crc32 - (const uint8_t *)&s_boot_assert)) ==
-        s_boot_assert.crc32;
+
+    s_boot_reboot_valid = app_valid_reboot_record(&s_boot_reboot);
+    s_boot_assert_valid = app_valid_assert_record(&s_boot_assert);
+}
+
+static const char *app_resolve_boot_cause(const AppAliveSentinel *al_rec) {
+    if (s_boot_reboot_valid) {
+        return app_reboot_reason_str(s_boot_reboot.reason);
+    }
+    if (app_valid_alive_sentinel(al_rec)) {
+        return "WDT/PIN/EXT";
+    }
+    return "POR";
 }
 
 static void app_check_prev_assert(void) {
@@ -533,28 +586,14 @@ static void app_append_rst_flag(char *buf, rt_size_t size, rt_size_t *off, const
 static void app_log_boot_info(void) {
     char rst[48];
     rt_size_t off = 0U;
-    const char *cause = "POR";
-    volatile AppRebootRecord *rb_slot = (volatile AppRebootRecord *)APP_REBOOT_CCM_ADDR;
     volatile AppAliveSentinel *al_slot = (volatile AppAliveSentinel *)APP_ALIVE_CCM_ADDR;
     AppAliveSentinel al_rec;
 
-    rt_base_t irq = rt_hw_interrupt_disable();
-    rt_memcpy(&s_boot_reboot, (const void *)rb_slot, sizeof(s_boot_reboot));
-    s_boot_reboot_epoch = s_reboot_epoch;
-    rt_memcpy(&al_rec, (const void *)al_slot, sizeof(al_rec));
-    rt_hw_interrupt_enable(irq);
-    s_boot_reboot_valid = app_valid_reboot_record(&s_boot_reboot);
-    app_snapshot_prev_assert();
-
-    if (s_boot_reboot_valid) {
-        cause = app_reboot_reason_str(s_boot_reboot.reason);
-    } else if (al_rec.magic == APP_ALIVE_MAGIC &&
-        app_crc32(&al_rec, (rt_size_t)((const uint8_t *)&al_rec.crc32 - (const uint8_t *)&al_rec)) == al_rec.crc32) {
-        cause = "WDT/PIN/EXT";
-    }
+    app_snapshot_boot_records(&al_rec);
+    const char *cause = app_resolve_boot_cause(&al_rec);
 
     al_rec.magic = APP_ALIVE_MAGIC;
-    al_rec.crc32 = app_crc32(&al_rec, (rt_size_t)((const uint8_t *)&al_rec.crc32 - (const uint8_t *)&al_rec));
+    al_rec.crc32 = app_crc32(&al_rec, offsetof(AppAliveSentinel, crc32));
     rt_memcpy((void *)al_slot, &al_rec, sizeof(al_rec));
 
     rst[0] = '\0';
@@ -712,6 +751,11 @@ typedef struct {
 typedef char app_large_evt_guard[
     (sizeof(ParasSetEvt) <= sizeof(LargeEvtTemplate) &&
      sizeof(ParasSettingEvt) <= sizeof(LargeEvtTemplate)) ? 1 : -1];
+
+typedef char app_ccm_slot_guard[
+    (APP_ASSERT_CCM_ADDR + sizeof(AppAssertRecord) <= APP_REBOOT_CCM_ADDR &&
+     APP_REBOOT_CCM_ADDR + sizeof(AppRebootRecord) <= APP_ALIVE_CCM_ADDR &&
+     APP_ALIVE_CCM_ADDR + sizeof(AppAliveSentinel) <= APP_CCM_END_ADDR) ? 1 : -1];
 
 static QF_MPOOL_EL(LargeEvtTemplate)
     largePoolSto[EVT_POOL_LARGE_NUM];

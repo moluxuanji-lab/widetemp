@@ -90,7 +90,7 @@ static void test_codec(void)
     assert(!config_store_decode_fc16(f, sizeof(f), &config));
     assert(config.alarm == 120);
     f[18] = 120;
-    f[21] = 1; /* mask cannot address nonexistent detectors */
+    f[21] = 1; /* mask high byte non-zero (> 0xFF, beyond 8-detector capacity) */
     assert(!config_store_decode_fc16(f, sizeof(f), &config));
     f[21] = 0;
     f[24] = 2; /* BMS only bit0 */

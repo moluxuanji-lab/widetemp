@@ -10,10 +10,22 @@
 #include <string.h>
 #include "app_log_control.h"
 
+typedef unsigned char rt_uint8_t;
+typedef unsigned short rt_uint16_t;
 typedef unsigned rt_uint32_t, rt_tick_t;
 typedef int rt_int32_t, rt_err_t, rt_bool_t, rt_base_t;
+typedef rt_bool_t ml_bool;
 typedef size_t rt_size_t;
-typedef void *rt_thread_t;
+#define RT_NAME_MAX 8
+#define RTTHREAD_VERSION 50100
+#define PKG_USING_SYSWATCH 1
+struct rt_thread {
+    struct {
+        char name[RT_NAME_MAX];
+    } parent;
+    rt_uint8_t current_priority;
+};
+typedef struct rt_thread *rt_thread_t;
 #define RT_FALSE 0
 #define RT_TRUE 1
 #define RT_NULL NULL
@@ -28,7 +40,47 @@ typedef void *rt_thread_t;
 #define rt_strlen strlen
 #define rt_memcmp memcmp
 #define rt_memcpy memcpy
+#define rt_memset memset
 #define rt_kprintf printf
+
+typedef enum {
+    SYSWATCH_EVENT_SYSTEM_RESET = 0,
+    SYSWATCH_EVENT_THREAD_KILL,
+    SYSWATCH_EVENT_THREAD_RESUMED,
+} syswatch_event_t;
+
+typedef struct {
+    rt_bool_t abort;
+    rt_uint16_t fail_cnt;
+} LogXfer;
+
+typedef struct {
+    const char *prefix;
+    rt_uint8_t count;
+    ml_bool add_header;
+} CopyCall;
+
+static CopyCall copy_calls[4];
+static unsigned copy_call_count;
+static void copy_one_set(LogXfer *me, const char *prefix, rt_uint8_t count, ml_bool add_header) {
+    RT_UNUSED(me);
+    if (copy_call_count < (sizeof(copy_calls) / sizeof(copy_calls[0]))) {
+        copy_calls[copy_call_count++] = (CopyCall){ prefix, count, add_header };
+    }
+}
+
+static char pending_logs[8][160];
+static unsigned pending_log_count;
+static void queue_app_log(const char *fmt, ...) {
+    if (pending_log_count >= (sizeof(pending_logs) / sizeof(pending_logs[0]))) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(pending_logs[pending_log_count], sizeof(pending_logs[0]), fmt, ap);
+    va_end(ap);
+    ++pending_log_count;
+}
+#define LOG_E(...) queue_app_log(__VA_ARGS__)
+#define LOG_W(...) queue_app_log(__VA_ARGS__)
 
 struct ulog_backend {
     void (*output)(struct ulog_backend *, rt_uint32_t, const char *,
@@ -51,7 +103,9 @@ typedef enum {
     APP_REBOOT_OTA, APP_REBOOT_MSH, APP_REBOOT_SYSWATCH, APP_REBOOT_ASSERT
 } AppRebootReason;
 
-static int caller, consumer, other;
+static struct rt_thread caller = { { "caller" }, 20 };
+static struct rt_thread consumer = { { "ulog" }, 30 };
+static struct rt_thread other = { { "worker" }, 18 };
 static rt_thread_t current = &caller;
 static rt_tick_t now;
 static int irq_depth;
@@ -135,9 +189,19 @@ static rt_err_t rt_sem_take(struct rt_semaphore *s, rt_int32_t timeout) {
             /* Reproduce the race: a preceding normal log was queued
              * after the first ordinary drain ended, before raw phase 1.
              * Only the next ordinary drain may deliver that log. */
-            if (phase == 2U && normal_waiting) {
-                normal_waiting = false;
-                drained_normal = true;
+            if (phase == 2U) {
+                if (normal_waiting) {
+                    normal_waiting = false;
+                    drained_normal = true;
+                }
+                rt_thread_t old = current;
+                current = &consumer;
+                for (unsigned i = 0U; i < pending_log_count; ++i) {
+                    sys_file.parent.output(&sys_file.parent, 3, "app", RT_FALSE,
+                                           pending_logs[i], strlen(pending_logs[i]));
+                }
+                pending_log_count = 0U;
+                current = old;
             }
             deliver(raw_packet, sizeof(raw_packet));
         }
@@ -190,6 +254,8 @@ static void reset_files(void) {
     drop_first = drop_phase2_first = drop_all = fail_write = fail_sync = stale_first = false;
     normal_waiting = drained_normal = raw_pending = false;
     sem_timeout_count = 0;
+    pending_log_count = 0;
+    copy_call_count = 0;
 }
 
 static void test_protocol(void) {
@@ -303,6 +369,125 @@ static void test_retained_records(void) {
     App_setRebootReason(APP_REBOOT_OTA);
     app_recover_assert_thread(&other);
     assert(retained_reboot.magic == APP_REBOOT_MAGIC && retained_reboot.reason == APP_REBOOT_OTA);
+
+    /* APP_REBOOT_NONE clears any existing reboot slot and bumps epoch instead
+     * of writing a dead magic record. */
+    uint32_t prev_epoch = s_reboot_epoch;
+    App_setRebootReason(APP_REBOOT_NONE);
+    assert(retained_reboot.magic == 0U && s_reboot_epoch == prev_epoch + 1U);
+    assert(!app_valid_reboot_record(&retained_reboot));
+
+    /* Early assertion before ulog is ready still records valid CCM diagnostics. */
+    reset_files();
+    memset(&retained_reboot, 0, sizeof(retained_reboot));
+    memset(&retained_assert, 0, sizeof(retained_assert));
+    memset(&retained_alive, 0, sizeof(retained_alive));
+    s_app_log_ready = RT_FALSE;
+    current = &other;
+    now = 123;
+    app_record_assert_ccm("db_status == FDB_NO_ERR", "db_paras_init", 1052);
+    current = &caller;
+    assert(app_valid_assert_record(&retained_assert));
+    assert(app_valid_reboot_record(&retained_reboot) && retained_reboot.reason == APP_REBOOT_ASSERT);
+    assert(strcmp(retained_assert.func, "db_paras_init") == 0 && retained_assert.line == 1052U);
+    assert(strcmp(retained_assert.ex, "db_status == FDB_NO_ERR") == 0);
+
+    /* Boot cause resolution priority: reboot record > alive sentinel > POR. */
+    AppAliveSentinel al;
+    memset(&retained_reboot, 0, sizeof(retained_reboot));
+    memset(&retained_assert, 0, sizeof(retained_assert));
+    memset(&retained_alive, 0, sizeof(retained_alive));
+    app_snapshot_boot_records(&al);
+    assert(!s_boot_reboot_valid && !s_boot_assert_valid);
+    assert(strcmp(app_resolve_boot_cause(&al), "POR") == 0);
+
+    retained_alive.magic = APP_ALIVE_MAGIC;
+    retained_alive.crc32 = app_crc32(&retained_alive, offsetof(AppAliveSentinel, crc32));
+    app_snapshot_boot_records(&al);
+    assert(!s_boot_reboot_valid && strcmp(app_resolve_boot_cause(&al), "WDT/PIN/EXT") == 0);
+    retained_alive.crc32 ^= 1U;
+    app_snapshot_boot_records(&al);
+    assert(strcmp(app_resolve_boot_cause(&al), "POR") == 0);
+
+    retained_alive.crc32 ^= 1U;
+    app_make_reboot_record(&retained_reboot, APP_REBOOT_MSH, 500);
+    app_snapshot_boot_records(&al);
+    assert(s_boot_reboot_valid && strcmp(app_resolve_boot_cause(&al), "MSH") == 0);
+    retained_reboot.crc32 ^= 1U;
+    app_snapshot_boot_records(&al);
+    assert(!s_boot_reboot_valid && strcmp(app_resolve_boot_cause(&al), "WDT/PIN/EXT") == 0);
+
+    /* Full boot record persistence lifecycle via app_check_prev_assert() + BOOT line. */
+    reset_files();
+    s_boot_logged = s_boot_assert_logged = s_boot_assert_expr_logged = RT_FALSE;
+    app_make_reboot_record(&retained_reboot, APP_REBOOT_ASSERT, 77);
+    memset(&retained_assert, 0, sizeof(retained_assert));
+    retained_assert.magic = APP_ASSERT_MAGIC;
+    retained_assert.tick = 77;
+    retained_assert.line = 9;
+    strcpy(retained_assert.func, "fn");
+    strcpy(retained_assert.ex, "cond");
+    retained_assert.crc32 = app_crc32(&retained_assert, offsetof(AppAssertRecord, crc32));
+    app_snapshot_boot_records(&al);
+    assert(s_boot_reboot_valid && s_boot_assert_valid);
+    queue_app_log("I/app: BOOT app=1.0.0(b1.0) boot=1.0.0 rst=ASSERT");
+    app_check_prev_assert();
+    fail_sync = true;
+    assert(App_ulogFlush(500) == -RT_ERROR);
+    assert(retained_reboot.magic == APP_REBOOT_MAGIC && retained_assert.magic == APP_ASSERT_MAGIC);
+    /* Since fsync failed when those lines entered the buffer, the conservative
+     * tracker leaves them unconfirmed until re-logged on a healthy flush/boot. */
+    fail_sync = false;
+    assert(App_ulogFlush(500) == RT_EOK);
+    assert(retained_reboot.magic == APP_REBOOT_MAGIC && retained_assert.magic == APP_ASSERT_MAGIC);
+    queue_app_log("I/app: BOOT app=1.0.0(b1.0) boot=1.0.0 rst=ASSERT");
+    app_check_prev_assert();
+    assert(App_ulogFlush(500) == RT_EOK);
+    assert(retained_reboot.magic == 0U && retained_assert.magic == 0U);
+
+    /* syswatch hook: SYSTEM_RESET records SYSWATCH; THREAD_KILL clears matching
+     * ASSERT while keeping assert history and never clobbering OTA. */
+    reset_files();
+    app_syswatch_hook(SYSWATCH_EVENT_SYSTEM_RESET, &other);
+    assert(app_valid_reboot_record(&retained_reboot) && retained_reboot.reason == APP_REBOOT_SYSWATCH);
+
+    reset_files();
+    retained_assert.magic = APP_ASSERT_MAGIC;
+    s_asserting_thread = &other;
+    s_asserting_tick = now;
+    App_setRebootReason(APP_REBOOT_ASSERT);
+    app_syswatch_hook(SYSWATCH_EVENT_THREAD_KILL, &other);
+    assert(retained_reboot.magic == 0U && retained_assert.magic == APP_ASSERT_MAGIC);
+
+    reset_files();
+    s_asserting_thread = &other;
+    s_asserting_tick = now;
+    App_setRebootReason(APP_REBOOT_OTA);
+    app_syswatch_hook(SYSWATCH_EVENT_THREAD_KILL, &other);
+    assert(retained_reboot.magic == APP_REBOOT_MAGIC && retained_reboot.reason == APP_REBOOT_OTA);
+}
+
+static void test_usb_export_abort(void) {
+    LogXfer lx;
+
+    reset_files();
+    memset(&lx, 0, sizeof(lx));
+    drop_all = true;
+    copy_logs_worker(&lx);
+    assert(lx.abort == RT_TRUE && lx.fail_cnt == 1U && copy_call_count == 0U);
+
+    reset_files();
+    memset(&lx, 0, sizeof(lx));
+    fail_sync = true;
+    copy_logs_worker(&lx);
+    assert(lx.abort == RT_TRUE && lx.fail_cnt == 1U && copy_call_count == 0U);
+
+    reset_files();
+    memset(&lx, 0, sizeof(lx));
+    copy_logs_worker(&lx);
+    assert(lx.abort == RT_FALSE && lx.fail_cnt == 0U && copy_call_count == 2U);
+    assert(strcmp(copy_calls[0].prefix, "sys") == 0 && copy_calls[0].count == 24U && !copy_calls[0].add_header);
+    assert(strcmp(copy_calls[1].prefix, "data") == 0 && copy_calls[1].count == 96U && copy_calls[1].add_header);
 }
 
 int main(void) {
@@ -315,5 +500,6 @@ int main(void) {
     test_protocol();
     test_barrier();
     test_retained_records();
+    test_usb_export_abort();
     return 0;
 }

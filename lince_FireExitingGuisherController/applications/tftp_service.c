@@ -666,7 +666,7 @@ void *tftp_file_open(const char *fname, const char *mode, int is_write)
     /* Refresh every canonical log read before stat/open or virtual index
      * generation. A failed barrier is a failed download, not a silently
      * stale snapshot. The path has already been normalized above. */
-    if (!session->is_write && rt_strncmp(session->path, "/log/", 5) == 0 &&
+    if (tftp_policy_requires_log_flush(session->is_write != RT_FALSE, session->path) &&
         App_ulogFlush(1000) != RT_EOK)
     {
         LOG_W("Log flush failed before read: %s", session->path);

@@ -199,6 +199,7 @@ static void copy_one_set(LogXfer *me, const char *prefix, rt_uint8_t count, ml_b
 
 static void copy_logs_worker(LogXfer *me) {
     if (App_ulogFlush(1500) != RT_EOK) {
+        me->abort = RT_TRUE;
         ++me->fail_cnt;
         LOG_E("Log flush failed; USB export aborted");
         return;

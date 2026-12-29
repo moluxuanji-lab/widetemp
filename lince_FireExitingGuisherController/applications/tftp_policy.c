@@ -89,6 +89,11 @@ bool tftp_policy_is_log_index(const char *norm_path)
     return strcmp(norm_path, "/log/index.txt") == 0;
 }
 
+bool tftp_policy_requires_log_flush(bool is_write, const char *norm_path)
+{
+    return !is_write && norm_path != NULL && strncmp(norm_path, "/log/", 5U) == 0;
+}
+
 void tftp_write_tracker_init(tftp_write_tracker_t *tracker, uint32_t max_bytes)
 {
     if (tracker == NULL)

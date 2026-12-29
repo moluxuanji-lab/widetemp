@@ -195,7 +195,7 @@ size_t __wrap_fdb_blob_read(fdb_db_t db, fdb_blob_t blob)
         else if (injected == FUTURE || injected == PRIOR_GENERATION)
             ++record[5];
         else
-            record[9] ^= 1; /* Change smoke, leaving brightness identical. */
+            record[9] ^= 1; /* Change warn, leaving brightness identical. */
         update_record_crc(record);
         uint32_t generation;
         assert(config_store_record_generation(record, &generation));
@@ -749,7 +749,7 @@ static void test_single_cached_early_return(void)
     const unsigned single_miss = flash_read_calls;
     assert(single_miss > 0);
 
-    /* Warm cache for cfg_v1_0 only; cfg_v1_1 does not exist. */
+    /* Warm cache for cfg_v2_0 only; cfg_v2_1 does not exist. */
     assert(__real_fdb_kv_get_obj(&db, "cfg_v2_0", &kv));
     bool present = false, both_invalid = true;
     flash_read_calls = 0;
@@ -1074,7 +1074,7 @@ static void test_full_1mib_missing_and_pending_reads(void)
     const double both_cached_ms = monotonic_ms() - t0;
     assert(present && out.brightness == 14 && both_cached < single_miss);
 
-    /* verify_pending with cfg_v1_0 actually deleted while cfg_v1_1 stays cached:
+    /* verify_pending with cfg_v2_0 actually deleted while cfg_v2_1 stays cached:
      * forces early return from scan_uncached_slots() and a real 256-sector scan. */
     assert(fdb_kv_del(&db, "cfg_v2_0") == FDB_NO_ERR);
     ConfigStoreCache cache;
@@ -1143,7 +1143,7 @@ static void test_status_double_read_faults(void)
     assert(__real_fdb_kv_get_obj(&db, "cfg_v2_0", &kv));
     const uint32_t hdr_addr = kv.addr.start;
 
-    /* Leave a genuine PRE_WRITE record on cfg_v1_1 so recovery calls kv_status_is_pre_write(). */
+    /* Leave a genuine PRE_WRITE record on cfg_v2_1 so recovery calls kv_status_is_pre_write(). */
     fail_marker = 1;
     assert(config_store_flashdb_write_production(&db, &cache, &next) == CONFIG_STORE_IO_ERROR);
     struct fdb_kv pre = {0};

@@ -59,10 +59,12 @@ static inline bool app_log_control_decode(const char *log, size_t len,
 
 /* The caller serializes requests; the ulog backend must match both
  * ticket and phase, including after any potentially blocking file I/O.
- * Phase 1 is acknowledged from the raw drain. Phase 2 is enqueued only
- * after that callback, so it cannot be in the same raw-drain batch.
- * The next ordinary-log drain precedes phase 2 and includes everything
- * queued before phase 1 even if phase 1 raced the end of the first drain. */
+ * Phase 1 is acknowledged from the raw drain after ulog_async has copied
+ * the current raw chunk out of async_rb, so even if rt_sem_release() lets
+ * a higher-priority caller enqueue phase 2 before that callback returns,
+ * phase 2 lands in a subsequent async_rb drain preceded by the next
+ * ordinary-log drain. That ordinary drain includes everything queued
+ * before phase 1 even if phase 1 raced the end of the first drain. */
 typedef struct {
     uint32_t ticket;
     unsigned phase;
