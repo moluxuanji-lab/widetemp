@@ -55,9 +55,11 @@ static int caller, consumer, other;
 static rt_thread_t current = &caller;
 static rt_tick_t now;
 static int irq_depth;
-static bool drop_first, drop_all, stale_first, fail_write, fail_sync;
+static bool drop_first, drop_phase2_first, drop_all, stale_first, fail_write, fail_sync;
 static bool normal_waiting, drained_normal;
 static unsigned raw_calls, phase1_calls, phase2_calls, file_flushes;
+static rt_int32_t sem_timeouts[16];
+static unsigned sem_timeout_count;
 static char raw_packet[APP_LOG_CONTROL_SIZE], stale_packet[APP_LOG_CONTROL_SIZE];
 static bool raw_pending;
 static struct ulog_backend *control;
@@ -106,6 +108,8 @@ static void deliver(const char *bytes, size_t len) {
 static rt_err_t rt_sem_take(struct rt_semaphore *s, rt_int32_t timeout) {
     uint32_t ticket;
     unsigned phase;
+    if (sem_timeout_count < (sizeof(sem_timeouts) / sizeof(sem_timeouts[0])))
+        sem_timeouts[sem_timeout_count++] = timeout;
     if (raw_pending) {
         raw_pending = false;
         assert(app_log_control_decode(raw_packet, sizeof(raw_packet), &ticket, &phase));
@@ -121,6 +125,11 @@ static rt_err_t rt_sem_take(struct rt_semaphore *s, rt_int32_t timeout) {
             /* Independent raw buffer can short-write, including missing
              * terminator. It must not acknowledge even a valid prefix. */
             deliver(raw_packet, sizeof(raw_packet) - 1U);
+            assert(s->count == 0);
+        } else if (drop_phase2_first && phase == 2U) {
+            /* Simulate a high-priority caller whose phase 2 notice is cleared
+             * by ulog_async_waiting_log()'s RT_IPC_CMD_RESET. */
+            drop_phase2_first = false;
             assert(s->count == 0);
         } else if (!drop_all) {
             /* Reproduce the race: a preceding normal log was queued
@@ -178,8 +187,9 @@ static void reset_files(void) {
     sys_file.buf_ptr_now = sys_file.file_buf;
     data_file.buf_ptr_now = data_file.file_buf;
     raw_calls = phase1_calls = phase2_calls = file_flushes = 0;
-    drop_first = drop_all = fail_write = fail_sync = stale_first = false;
+    drop_first = drop_phase2_first = drop_all = fail_write = fail_sync = stale_first = false;
     normal_waiting = drained_normal = raw_pending = false;
+    sem_timeout_count = 0;
 }
 
 static void test_protocol(void) {
@@ -201,10 +211,22 @@ static void test_barrier(void) {
     drop_first = true;
     sys_file.buf_ptr_now++;
     data_file.buf_ptr_now++;
+    rt_tick_t start = now;
     assert(App_ulogFlush(1000) == RT_EOK);
+    assert((now - start) < 30U);
     assert(drained_normal && phase1_calls == 2 && phase2_calls == 1 &&
            file_flushes == 2 && !s_flush_req_lock.held);
     memcpy(stale_packet, raw_packet, sizeof(stale_packet));
+
+    reset_files();
+    drop_phase2_first = true;
+    sys_file.buf_ptr_now++;
+    data_file.buf_ptr_now++;
+    start = now;
+    assert(App_ulogFlush(1000) == RT_EOK);
+    assert((now - start) < 30U);
+    assert(phase1_calls == 1 && phase2_calls == 2 &&
+           file_flushes == 2 && !s_flush_req_lock.held);
 
     reset_files();
     stale_first = true;
@@ -213,7 +235,11 @@ static void test_barrier(void) {
 
     reset_files();
     drop_all = true;
-    assert(App_ulogFlush(250) == -RT_ETIMEOUT && raw_calls >= 2);
+    assert(App_ulogFlush(250) == -RT_ETIMEOUT && raw_calls == 5);
+    assert(sem_timeout_count == 5 &&
+           sem_timeouts[0] == 10 && sem_timeouts[1] == 20 &&
+           sem_timeouts[2] == 50 && sem_timeouts[3] == 100 &&
+           sem_timeouts[4] == 70);
     assert(!file_flushes && s_flush_control.ticket == 0 && !s_flush_req_lock.held);
 
     reset_files();

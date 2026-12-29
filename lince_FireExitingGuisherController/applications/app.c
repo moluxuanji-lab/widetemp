@@ -10,7 +10,6 @@
 #include <rthw.h>
 #include <board.h>
 #include <unistd.h>
-#include <ulog_be.h>
 #ifdef PKG_USING_SYSWATCH
 #include <syswatch.h>
 #endif
@@ -39,6 +38,7 @@
 #define DBG_TAG     "app"
 #define DBG_LVL     DBG_INFO
 #include <rtdbg.h>
+#include <ulog_be.h>
 
 #define APP_ASSERT_CCM_ADDR     0x1000FF00UL
 #define APP_ASSERT_MAGIC        0x41535254UL  /* "ASRT" */
@@ -277,6 +277,7 @@ rt_err_t App_ulogFlush(rt_int32_t timeout_ms) {
     uint32_t ticket = ++s_flush_next_ticket;
     if (ticket == 0U) ticket = ++s_flush_next_ticket;
     rt_err_t result = -RT_ETIMEOUT;
+    static const rt_uint32_t retry_ms_table[] = { 10U, 20U, 50U, 100U };
     for (unsigned phase = 1U; phase <= 2U; ++phase) {
         rt_base_t irq = rt_hw_interrupt_disable();
         s_flush_control.ticket = ticket;
@@ -287,15 +288,21 @@ rt_err_t App_ulogFlush(rt_int32_t timeout_ms) {
 
         char packet[APP_LOG_CONTROL_SIZE];
         app_log_control_encode(packet, ticket, phase);
+        rt_size_t retry_idx = 0U;
         for (;;) {
             rt_int32_t remaining = app_flush_remaining(start, budget);
             if (remaining <= 0) { result = -RT_ETIMEOUT; break; }
             /* ulog_raw bypasses regular filters/queue capacity. Its own
-             * buffer can still be full or allocation fail. Retry until a
-             * complete token is acknowledged, or report timeout. */
+             * buffer can still be full, allocation fail, or a higher-priority
+             * caller's wakeup can be cleared by ulog_async_waiting_log()'s
+             * RT_IPC_CMD_RESET. Back off 10->20->50->100 ms to recover quickly
+             * from the wakeup race without filling the 4 KiB async_rb under
+             * prolonged stalls. */
             ulog_raw("%s", packet);
-            rt_int32_t retry_ticks = (rt_int32_t)rt_tick_from_millisecond(100);
+            rt_int32_t retry_ticks = (rt_int32_t)rt_tick_from_millisecond(retry_ms_table[retry_idx]);
             if (retry_ticks < 1) retry_ticks = 1;
+            if (retry_idx + 1U < (sizeof(retry_ms_table) / sizeof(retry_ms_table[0])))
+                ++retry_idx;
             remaining = app_flush_remaining(start, budget);
             if (remaining > 0)
                 (void)rt_sem_take(&s_flush_done_sem, remaining < retry_ticks ? remaining : retry_ticks);

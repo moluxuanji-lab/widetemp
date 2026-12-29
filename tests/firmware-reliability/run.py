@@ -105,6 +105,10 @@ if __name__ == "__main__":
     # barrier failed, and the assertion hook runs before ENV init.
     app_src = (APP / "app.c").read_text(encoding="utf-8")
     assert "INIT_PREV_EXPORT(app_install_assert_hook)" in app_src
+    # ulog_be.h pulls in ulog_def.h, which locks LOG_TAG to "NO_TAG" if DBG_TAG
+    # and rtdbg.h have not already been processed. app_sys_output matches "app".
+    assert app_src.index('#define DBG_TAG     "app"') < app_src.index("#include <rtdbg.h>")
+    assert app_src.index("#include <rtdbg.h>") < app_src.index("#include <ulog_be.h>")
     tftp_src = (APP / "tftp_service.c").read_text(encoding="utf-8")
     read_path = tftp_src.index('rt_strncmp(session->path, "/log/", 5)')
     assert read_path < tftp_src.index("if (tftp_policy_is_log_index(session->path))", read_path)
