@@ -607,6 +607,32 @@ void CanMonitorTest::usbLifecycle()
             QCOMPARE(quint8(tx.second[7]),checksum);
         }
     }
+    QVERIFY(!bus->encodeDetector(0));
+    QVERIFY(!bus->encodeDetector(255));
+    QVERIFY(bus->encodeDetector(254));
+    QVERIFY(!bus->encodeDetector(1));
+    QTRY_COMPARE(sent.size(),3);
+    {
+        QMutexLocker lock(&fake->mutex);
+        QCOMPARE(fake->outgoing.size(),5);
+        QVERIFY(fake->sentAt[3] - fake->sentAt[2] >= std::chrono::milliseconds(50));
+        QVERIFY(fake->sentAt[4] - fake->sentAt[3] >= std::chrono::milliseconds(1200));
+        QCOMPARE(fake->outgoing[2].first,0x50u);
+        QCOMPARE(fake->outgoing[2].second,QByteArray::fromHex("a55a1f"));
+        QCOMPARE(fake->outgoing[3].first,0x4ffu);
+        QCOMPARE(fake->outgoing[3].second,QByteArray::fromHex("5aff01"));
+        QCOMPARE(fake->outgoing[4].first,0x1a0cf500u);
+        QCOMPARE(fake->outgoing[4].second,QByteArray::fromHex("01fe030107000000"));
+    }
+    QVERIFY(bus->encodeDetector(2));
+    QTRY_VERIFY(([&] { QMutexLocker lock(&fake->mutex); return fake->outgoing.size() == 7; })());
+    bus->cancelPending();
+    QTRY_COMPARE(sent.size(), 4);
+    QVERIFY(!sent.last().first().toBool());
+    {
+        QMutexLocker lock(&fake->mutex);
+        QCOMPARE(fake->outgoing.size(), 7);
+    }
     bus->close();
     QTRY_VERIFY(!bus->busy());
     QVERIFY(!bus->ready());

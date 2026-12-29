@@ -294,6 +294,8 @@ private slots:
         QVERIFY(server.writeDatagram(QByteArray::fromHex("00040002"), QHostAddress::LocalHost, port) > 0);
         QTRY_VERIFY(!stop->isEnabled());
         QVERIFY(result->text().contains("传输完成"));
+        QVERIFY(widget.findChild<QTextEdit *>("logText")->toPlainText().contains(
+            QRegularExpression(QStringLiteral("(?m)^[0-9]+\\) 传输完成$"))));
         QCOMPARE(widget.findChild<QTextEdit *>("logText")->toPlainText().contains(
                      QStringLiteral("无法写入上位机日志")), blockLog);
     }
@@ -453,7 +455,7 @@ private slots:
             assert(confirm && confirm->text() == QStringLiteral("确认上传"));
             assert(cancel && cancel->text() == QStringLiteral("取消"));
             assert(cancel->isDefault() && box->escapeButton() == cancel);
-            assert(box->text().contains(QStringLiteral("SHA-256")));
+            assert(!box->text().contains(QStringLiteral("SHA-256")));
             assert(box->text().contains(QStringLiteral("small.rbl")));
             assert(box->text().contains(QStringLiteral("校验失败则不会安装或重启")));
             cancel->click();
@@ -707,7 +709,7 @@ private slots:
                 box->button(QMessageBox::Cancel)->click();
             });
             upload->click();
-            QVERIFY(confirmed && sizeShown);
+            QVERIFY(confirmed && !sizeShown);
             QVERIFY(!result->text().contains(QStringLiteral("超出允许范围")));
             QVERIFY(!result->text().contains(QStringLiteral("解压大小无效")));
             QVERIFY(noUdpPayload(server));
@@ -784,7 +786,7 @@ private slots:
         QTimer::singleShot(10, &widget, [&] {
             auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
             assert(box != nullptr);
-            confirmationSeen = box->text().contains(QStringLiteral("SHA-256")) &&
+            confirmationSeen = !box->text().contains(QStringLiteral("SHA-256")) &&
                                box->text().contains(QStringLiteral("127.0.0.1"));
             // A settings change during confirmation must not redirect a
             // write that the user reviewed for the original board.

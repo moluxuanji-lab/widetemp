@@ -15,11 +15,11 @@ git push origin v0.1.0
 
 | 发布附件 | 用途 |
 | --- | --- |
-| `application.hex` / `application.bin` | 应用固件。烧写 BIN 时使用地址 `0x08020000`。 |
-| `bootloader.hex` / `bootloader.bin` | Bootloader。烧写 BIN 时使用地址 `0x08000000`。 |
-| `application.rbl` | QBoot 应用 OTA 升级包，可在上位机中选择上传。 |
-| `application.elf` / `bootloader.elf` | 固件调试与符号分析。 |
-| `widetemp-windows-x64.zip` | Windows x64 上位机。完整解压后运行 `Widetemp.exe`。 |
+| `widetemp-application-v0.1.0.hex` / `widetemp-application-v0.1.0.bin` | 应用固件。烧写 BIN 时使用地址 `0x08020000`。 |
+| `widetemp-bootloader-v0.1.0.hex` / `widetemp-bootloader-v0.1.0.bin` | Bootloader。烧写 BIN 时使用地址 `0x08000000`。 |
+| `widetemp-application-v0.1.0.rbl` | QBoot 应用 OTA 升级包，可在上位机中选择上传。 |
+| `widetemp-application-v0.1.0.elf` / `widetemp-bootloader-v0.1.0.elf` | 固件调试与符号分析。 |
+| `widetemp-windows-x64-v0.1.0.zip` | Windows x64 上位机。完整解压后运行 `Widetemp.exe`。 |
 | `SHA256SUMS.txt` | 发布附件的 SHA-256 校验值。 |
 
 ## USB CAN 通信
@@ -31,6 +31,7 @@ Windows x64 上位机使用周立功 USBCAN-2E-U。安装设备驱动和 Microso
 在「CAN 通信 → CAN 网关」选择设备索引并点击「打开设备」。打开成功后显示 CAN0、CAN1。
 点击对应的「启动」，选择波特率和工作模式后确认。全部通道可以统一启动或停止。
 默认波特率为 250 kbit/s。两个通道同时启动时，单选按钮指定收发通道；切换时会停止原通道的监听和仿真发送。
+在「探测器编码」选择 1–8 或输入 1–254，点击「编码」后通过选定的网关通道依次发送三帧，第一帧后等待 50 ms，第二帧后等待 1200 ms。编码前停止仿真发送，并只连接待编码的探测器。发送完成不代表探测器已保存编号。
 只听模式禁止发送。停止通道后设备保持打开，关闭设备时自动停止全部通道。
 在「CAN 接收」点击「开始监听」。仅在隔离台架使用「CAN 发送」，切换页面后发送会继续，停止时请点击「停止发送」或关闭设备。
 「CAN 发送」提供常温（25 ℃）、1级火警、2级火警三个预设，也可以手动输入 0–200 ℃ 的整数。发送期间锁定温度，停止后可修改。两级火警默认使用 80 ℃、120 ℃。读取设备配置或写入并读回成功后使用设备阈值，未保存的草稿不影响预设。断开维护连接或切换维护目标后恢复默认阈值。阈值变更会停止正在发送的火警预设。选择预设不会发送，点击「开始发送」并确认后交替发送温度和本机时间。切换通道或断线后回到常温。

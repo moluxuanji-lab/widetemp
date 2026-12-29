@@ -113,10 +113,7 @@ jobs:
       - name: Package application for OTA
         if: matrix.target == 'application'
         run: |
-          version="dev-${GITHUB_SHA:0:7}"
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            version="$GITHUB_REF_NAME"
-          fi
+          version="0.1.0"
           python .github/scripts/package-ota.py "$RUNNER_TEMP/firmware/application.bin" "$RUNNER_TEMP/firmware/application.rbl" "$version" "$(git log -1 --format=%ct)" lince_FireExitingGuisherController-bootloader/rtconfig.h
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
@@ -275,10 +272,7 @@ jobs:
       - name: Verify release artifacts before publishing
         run: |
           release="$RUNNER_TEMP/release"
-          version="dev-${GITHUB_SHA:0:7}"
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            version="$GITHUB_REF_NAME"
-          fi
+          version="0.1.0"
           python -W error .github/scripts/verify-release-assets.py "$release" \
             --expected-version "$version" \
             --boot-config lince_FireExitingGuisherController-bootloader/rtconfig.h

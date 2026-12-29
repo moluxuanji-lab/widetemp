@@ -42,12 +42,8 @@ void DeviceFactoryRestoreButton::confirmFactoryRestore()
     if (!m_available || !isEnabled() || m_pendingRequestId != 0 || m_confirmation)
         return;
 
-    const auto target = m_targetAddress.isEmpty()
-        ? tr("当前设备")
-        : m_targetAddress;
-    const auto message = tr("恢复出厂固件会重启设备，并由 Bootloader 用 factory 分区中的固件替换当前应用固件。"
-                            "确认恢复 %1？").arg(target);
-    auto *dialog = new QMessageBox(QMessageBox::Warning, tr("确认恢复出厂固件"), message,
+    const auto message = tr("恢复出厂固件会回退到factory固件并重启设备，请确认是否恢复？");
+    auto *dialog = new QMessageBox(QMessageBox::Warning, tr("恢复出厂固件"), message,
                                    QMessageBox::Ok | QMessageBox::Cancel, this);
     dialog->setTextFormat(Qt::PlainText);
     m_confirmation = dialog;

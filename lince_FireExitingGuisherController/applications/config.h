@@ -17,9 +17,9 @@ typedef uint8_t ml_bool;            /* 布尔类型 */
 typedef uint8_t ml_enum;            /* 枚举类型 */
 
 /* 客户冻结/业务交互基线版本（BMS 协议：0-255，实际版本 = val * 0.1；10U 表示 1.0）*/
-#define SW_BASELINE_VER                 10U
+#define SW_BASELINE_VER                 1U
 /* 内部迭代版本（上位机维护寄存器 0x0005，uint16_t 范围 0..65535）*/
-#define SW_REVISION                     10000U
+#define SW_REVISION                     100U
 
 /* ======================== INPUT 输入模块配置 ======================== */
 #ifndef INPUT_DEF_QUEUE_SIZE

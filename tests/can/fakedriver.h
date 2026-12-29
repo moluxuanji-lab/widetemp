@@ -1,6 +1,7 @@
 #pragma once
 #include "canbus.h"
 #include <atomic>
+#include <chrono>
 #include <QMutex>
 
 class FakeDriver final : public CanDriver {
@@ -8,6 +9,7 @@ public:
     std::atomic<bool> disconnected{false}, failTx{false}, failOpen{false}, failChannel{false};
     std::atomic<int> channelAttempts{0}, failChannelIndex{-1}, closeMask{0};
     QMutex mutex;
+    QList<std::chrono::steady_clock::time_point> sentAt;
     QList<QByteArray> incoming;
     QList<QPair<quint32,QByteArray>> outgoing;
     QString connectDevice(int) override { return failOpen ? QStringLiteral("设备占用") : QString{}; }
@@ -26,6 +28,7 @@ public:
     }
     bool transmit(int,quint32 id,const QByteArray &payload) override {
         QMutexLocker lock(&mutex);
+        sentAt.append(std::chrono::steady_clock::now());
         outgoing.append({id,payload});
         return !failTx;
     }

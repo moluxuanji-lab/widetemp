@@ -8,7 +8,6 @@
 #include "stylehelper.h"
 
 #include <QCoreApplication>
-#include <QCryptographicHash>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -423,7 +422,6 @@ void TftpClientWidget::on_btnSend_clicked()
         showResultTip(error, false);
         return;
     }
-    const QByteArray sha256 = QCryptographicHash::hash(uploadBytes, QCryptographicHash::Sha256).toHex();
 
     const QString type = ui->cmbProgramType->currentData().toString();
     if (type != QLatin1String("factory") && type != QLatin1String("download")) {
@@ -431,18 +429,17 @@ void TftpClientWidget::on_btnSend_clicked()
         return;
     }
     const QString targetDesc = type == QLatin1String("download")
-        ? tr("应用程序（download）")
+        ? tr("应用程序")
         : tr("出厂备份（factory）");
     const QString consequence = type == QLatin1String("download")
         ? tr("校验通过约 1 秒后重启并安装；校验失败则不会安装或重启。")
         : tr("仅写备份分区，不立即生效、不重启；校验失败时设备拒绝写入。");
     // Bind the confirmed file snapshot and destination to the same operation.
     const auto uploadTarget = WidetempMaintenance::savedAddress();
-    const QString confirmText = tr("目标设备：%1\n目标分区：%2\n文件：%3\n大小：%4 字节\nSHA-256：%5\n\n%6")
-        .arg(uploadTarget.toString(), targetDesc, fi.fileName()).arg(fileSize)
-        .arg(QString::fromLatin1(sha256), consequence);
-    if (!UiDialogs::confirm(this, tr("确认上传固件"), confirmText,
-                            tr("确认上传"), tr("取消"), QMessageBox::Warning)) {
+    const QString confirmText = tr("目标设备：%1\n目标分区：%2\n文件：%3\n\n%4")
+        .arg(uploadTarget.toString(), targetDesc, fi.fileName(), consequence);
+    if (!UiDialogs::confirm(this, tr("上传固件"), confirmText,
+                            tr("确认上传"), tr("取消"), QMessageBox::Information)) {
         onLogMessage(tr("已取消上传操作。"));
         return;
     }
@@ -599,7 +596,7 @@ void TftpClientWidget::onTransferFinished(bool ok, const QString &reason)
 {
     if (!m_transferActive)
         return;
-    appendLogText(ok ? tr("传输完成") : tr("传输失败"));
+    onLogMessage(ok ? tr("传输完成") : tr("传输失败"));
 
     if (!ok) {
         m_downloadingIndex = false;
