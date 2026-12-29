@@ -81,14 +81,12 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
     columns->setContentsMargins(0,0,0,0);
     columns->setSpacing(12);
     std::array<QFormLayout *,2> forms{new QFormLayout, new QFormLayout};
-    const std::array<QString, 2> sections{tr("报警阈值与项目"), tr("显示与探测器")};
     for (size_t i = 0; i < forms.size(); ++i) {
         auto *form = forms[i];
         auto *panel = new QFrame(full);
         panel->setProperty("card", true);
         auto *group = new QVBoxLayout(panel);
-        group->setContentsMargins(12, 8, 12, 12);
-        group->addWidget(FluentUI::title(sections[i], "section", panel));
+        group->setContentsMargins(12, 12, 12, 12);
         group->addLayout(form);
         group->addStretch();
         form->setHorizontalSpacing(16);
@@ -148,8 +146,8 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
     count->setObjectName(QStringLiteral("configInstalledCount"));
     count->setRange(1, DETECTOR_CAPACITY);
     count->setValue(DETECTOR_CAPACITY);
-    const auto countLabel = tr("安装探测器数量");
-    auto *countBox = FluentUI::numberBox(count, tr("减少安装数量"), tr("增加安装数量"),
+    const auto countLabel = tr("探测器数量");
+    auto *countBox = FluentUI::numberBox(count, tr("减少探测器数量"), tr("增加探测器数量"),
                                          QStringLiteral("configInstalled"));
     countBox->focusProxy()->setAccessibleName(countLabel);
     countBox->setMaximumWidth(160);
@@ -162,10 +160,21 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
     maskGrid->setSpacing(8);
     auto *mask = fields[3];
     for (int i = 0; i < DETECTOR_CAPACITY; ++i) {
-        auto *check = new QCheckBox(QString::number(i + 1).rightJustified(2, '0'), maskPanel);
+        auto *cell = new QWidget(maskPanel);
+        cell->setObjectName(QStringLiteral("maskDetectorCell%1").arg(i + 1));
+        auto *cellLayout = new QVBoxLayout(cell);
+        cellLayout->setContentsMargins(0, 0, 0, 0);
+        cellLayout->setSpacing(2);
+        auto *number = new QLabel(QString::number(i + 1).rightJustified(2, '0'), cell);
+        number->setObjectName(QStringLiteral("maskDetectorLabel%1").arg(i + 1));
+        number->setAlignment(Qt::AlignHCenter);
+        auto *check = new QCheckBox(cell);
         check->setObjectName(QStringLiteral("maskDetector%1").arg(i + 1));
         check->setAccessibleName(tr("屏蔽探测器 %1").arg(i + 1));
-        maskGrid->addWidget(check, i / 4, i % 4);
+        number->setBuddy(check);
+        cellLayout->addWidget(number, 0, Qt::AlignHCenter);
+        cellLayout->addWidget(check, 0, Qt::AlignHCenter);
+        maskGrid->addWidget(cell, i / 4, i % 4);
         const int bit = 1 << i;
         connect(check, &QCheckBox::toggled, mask, [mask, bit](bool on) {
             mask->setValue(on ? mask->value() | bit : mask->value() & ~bit);
@@ -174,9 +183,11 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
             const QSignalBlocker guard(check);
             check->setChecked(value & bit);
         });
-        connect(count, &QSpinBox::valueChanged, check, [check, i](int n) {
-            check->setEnabled(i < n);
-            check->setToolTip(i < n ? tr("勾选后屏蔽此探测器") : tr("未安装，保留原屏蔽设置"));
+        connect(count, &QSpinBox::valueChanged, cell, [cell, number, i](int n) {
+            cell->setEnabled(i < n);
+            const auto tip = i < n ? tr("勾选后屏蔽此探测器") : tr("未安装，保留原屏蔽设置");
+            cell->setToolTip(tip);
+            number->setToolTip(tip);
         });
     }
     maskGrid->setColumnStretch(4, 1);

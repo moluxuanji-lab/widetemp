@@ -89,7 +89,12 @@ private slots:
 
     void maintenanceAndSettingsLabels()
     {
+        QCOMPARE(LocalPreferences::themeChoice(), 2);
         MainWindow window;
+        auto *theme = window.findChild<QComboBox *>(QStringLiteral("workbenchTheme"));
+        QVERIFY(theme);
+        QCOMPARE(theme->currentIndex(), 2);
+        QCOMPARE(theme->currentText(), QStringLiteral("跟随系统"));
         QVERIFY(hasLabelText(window, QStringLiteral("设备维护")));
         QVERIFY(!hasLabelText(window, QStringLiteral("不改控制器或网卡")));
         QVERIFY(!hasLabelText(window, QStringLiteral("Modbus 显示 ")));

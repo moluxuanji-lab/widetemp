@@ -27,6 +27,7 @@ extern "C" {
 #include <QSettings>
 #include <QTimer>
 #include <QPointer>
+#include <algorithm>
 #include <functional>
 #include <memory>
 
@@ -303,9 +304,20 @@ int main(int argc, char **argv)
     auto *mask = view.findChild<QSpinBox *>("configField3");
     auto *second = view.findChild<QCheckBox *>("maskDetector2");
     auto *eighth = view.findChild<QCheckBox *>("maskDetector8");
+    auto *secondLabel = view.findChild<QLabel *>("maskDetectorLabel2");
     auto *bms = view.findChild<QCheckBox *>("maskBms");
     auto *installed = view.findChild<QSpinBox *>("configInstalledCount");
-    assert(second && eighth && bms && installed);
+    assert(second && secondLabel && eighth && bms && installed);
+    assert(secondLabel->text() == QStringLiteral("02") && second->text().isEmpty());
+    assert(secondLabel->parentWidget() == second->parentWidget());
+    assert(secondLabel->y() + secondLabel->height() <= second->y());
+    assert(qAbs(secondLabel->geometry().center().x() - second->geometry().center().x()) <= 1);
+    const auto labels = view.findChildren<QLabel *>();
+    const auto hasText = [&](const QString &text) {
+        return std::any_of(labels.cbegin(), labels.cend(), [&](QLabel *label) { return label->text() == text; });
+    };
+    assert(hasText(QStringLiteral("探测器数量")) && !hasText(QStringLiteral("安装探测器数量")));
+    assert(!hasText(QStringLiteral("报警阈值与项目")) && !hasText(QStringLiteral("显示与探测器")));
     mask->setValue(128);
     assert(eighth->isChecked());
     installed->setValue(2);
