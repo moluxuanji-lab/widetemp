@@ -113,7 +113,11 @@ private slots:
         auto *snapshot = page.findChild<QLabel *>("configDeviceSnapshot");
         auto *read = page.findChild<QPushButton *>("configReadDevice");
         QVERIFY(snapshot && read);
-        QVERIFY(snapshot->mapTo(&page, QPoint()).y() < read->mapTo(&page, QPoint()).y());
+        auto *load = page.findChild<QPushButton *>("configLoadDraft");
+        QVERIFY(load);
+        QVERIFY(qAbs(snapshot->geometry().center().y() - load->geometry().center().y()) <= 1);
+        QVERIFY(snapshot->geometry().right() < load->geometry().left());
+        QVERIFY(load->geometry().bottom() < read->geometry().top());
         QCOMPARE(page.findChild<QPushButton *>("configLoadDraft")->text(), QStringLiteral("导入"));
         QCOMPARE(page.findChild<QPushButton *>("configSaveDraft")->text(), QStringLiteral("导出"));
         QCOMPARE(state->text(), QStringLiteral("未连接"));

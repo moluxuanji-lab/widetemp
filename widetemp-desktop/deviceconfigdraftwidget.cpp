@@ -74,10 +74,8 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
     deviceLayout->removeWidget(heading);
     auto *header = new QHBoxLayout;
     header->addWidget(heading);
-    header->addStretch();
-    auto *actions = new QBoxLayout(QBoxLayout::TopToBottom);
-    actions->addLayout(header);
-    deviceLayout->addLayout(actions);
+    header->addSpacing(4);
+    deviceLayout->addLayout(header);
     auto *full = new QWidget(device);
     auto *columns = new QBoxLayout(QBoxLayout::TopToBottom, full);
     columns->setContentsMargins(0,0,0,0);
@@ -217,18 +215,18 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
     read->setProperty("primary", true);
     write->setEnabled(false);
     restore->setEnabled(false);
-    actions->setSpacing(12);
-    actions->addLayout(buttons);
+    buttons->addStretch();
+    deviceLayout->addLayout(buttons);
     auto *snapshot = new QLabel(tr("尚未读取设备"), device);
     snapshot->setObjectName(QStringLiteral("configDeviceSnapshot"));
     snapshot->setWordWrap(true);
-    deviceLayout->addWidget(snapshot);
+    snapshot->setProperty("tone", "muted");
+    header->addWidget(snapshot, 1);
     auto *load = new QPushButton(tr("导入"), device);
     auto *save = new QPushButton(tr("导出"), device);
     load->setObjectName(QStringLiteral("configLoadDraft"));
     save->setObjectName(QStringLiteral("configSaveDraft"));
     save->setEnabled(false);
-    snapshot->setProperty("tone", "muted");
     for (auto *button : {load, save}) {
         button->setMinimumHeight(32);
         button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
@@ -240,9 +238,8 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
     status->hide();
     deviceLayout->addWidget(status);
     deviceLayout->addWidget(full);
-    new FluentUI::ResizeObserver(this, [this, actions, columns] {
+    new FluentUI::ResizeObserver(this, [this, columns] {
         const auto direction = width() >= 720 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
-        actions->setDirection(direction);
         columns->setDirection(direction);
     });
 
@@ -294,16 +291,13 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
             displayValues(available ? values : DeviceConfigDraft::Defaults);
             full->setVisible(available);
             full->setEnabled(!m_busy);
-            snapshot->setVisible(!available);
             snapshot->setText(available ? QString() : tr("尚未读取设备"));
         } else {
-            snapshot->show();
             snapshot->setText(tr("目标已切换，保留当前草稿。"));
         }
         syncControls();
     };
     const auto showBusy = [snapshot] {
-        snapshot->show();
         snapshot->setText(tr("维护连接正在建立或执行其他操作，请稍后重试。"));
     };
     auto transact = [=](bool writing, Batch values) {
@@ -324,7 +318,6 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         timer->setSingleShot(true);
         full->setEnabled(false);
         save->setEnabled(false);
-        snapshot->show();
         snapshot->setText(writing ? tr("正在写入，等待设备确认…")
                                   : tr("正在读取设备…"));
         struct TxnState {
@@ -371,7 +364,6 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
             full->setVisible(supported);
             full->setEnabled(supported);
             syncControls();
-            snapshot->setVisible(!message.isEmpty() || (supported && !m_verified));
             snapshot->setText(supported && !m_verified
                 ? tr("连接已变更，请重新读取设备。") : message);
         };
