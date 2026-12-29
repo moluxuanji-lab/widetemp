@@ -60,6 +60,9 @@ EXPECTED_TRANSLATIONS = (
 )
 EXPECTED_ZIP_ENTRIES = (
     "Widetemp.exe",
+    "zlgcan.dll",
+    "kerneldlls/dll_cfg.ini",
+    "kerneldlls/USBCAN.dll",
     "README.md",
     "LICENSE",
     "LICENSE-libcurl.txt",
@@ -692,6 +695,18 @@ class ReleaseAssets(unittest.TestCase):
                 code, err = run(root)
                 self.assertEqual(code, 1)
                 self.assertIn(f"empty release asset: {name}", err)
+
+    def test_partial_zlg_runtime_fails_even_with_required_entries(self):
+        if __package__:
+            from .package_zlg import package_zlg
+        else:
+            from package_zlg import package_zlg
+
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "desktop.zip"
+            build_zip(archive)
+            with self.assertRaisesRegex(RuntimeError, "Missing or modified ZLG"):
+                package_zlg(archive)
 
     def test_missing_or_empty_zip_entry_fails(self):
         for name in EXPECTED_ZIP_ENTRIES:

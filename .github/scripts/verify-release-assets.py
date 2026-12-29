@@ -42,6 +42,9 @@ REQUIRED_ASSETS = (
 
 REQUIRED_ZIP_ENTRIES = (
     "Widetemp.exe",
+    "zlgcan.dll",
+    "kerneldlls/dll_cfg.ini",
+    "kerneldlls/USBCAN.dll",
     "README.md",
     "LICENSE",
     "LICENSE-libcurl.txt",
