@@ -21,13 +21,6 @@ static struct rt_completion urb_completion;
 static volatile rt_bool_t first_reset;
 static volatile rt_bool_t connect_status = RT_FALSE;
 
-void OTG_FS_IRQHandler(void)
-{
-    rt_interrupt_enter();
-    HAL_HCD_IRQHandler(&stm32_hhcd_fs);
-    rt_interrupt_leave();
-}
-
 void HAL_HCD_Connect_Callback(HCD_HandleTypeDef *hhcd)
 {
     uhcd_t hcd = (uhcd_t)hhcd->pData;
@@ -46,6 +39,7 @@ void HAL_HCD_Disconnect_Callback(HCD_HandleTypeDef *hhcd)
     if (connect_status)
     {
         connect_status = RT_FALSE;
+        rt_completion_done(&urb_completion);
         LOG_D("usb disconnnect");
         rt_usbh_root_hub_disconnect_handler(hcd, OTG_FS_PORT);
     }
@@ -53,17 +47,74 @@ void HAL_HCD_Disconnect_Callback(HCD_HandleTypeDef *hhcd)
 
 void HAL_HCD_HC_NotifyURBChange_Callback(HCD_HandleTypeDef *hhcd, uint8_t chnum, HCD_URBStateTypeDef urb_state)
 {
-    /* HAL reactivates these requests itself. Do not resubmit a live channel. */
+    /* HAL reactivates transaction and toggle errors itself. Do not resubmit a live channel. */
     if (urb_state == URB_NOTREADY)
     {
         if (hhcd->hc[chnum].state == HC_XACTERR || hhcd->hc[chnum].state == HC_DATATGLERR)
             return;
-        if (hhcd->hc[chnum].ep_is_in &&
-            (hhcd->hc[chnum].ep_type == EP_TYPE_CTRL || hhcd->hc[chnum].ep_type == EP_TYPE_BULK))
-            return;
+        /* Clear any stale NAK latched while the IN channel was halting. */
+        if (hhcd->hc[chnum].ep_is_in && hhcd->hc[chnum].state == HC_HALTED)
+        {
+            uintptr_t USBx_BASE = (uintptr_t)hhcd->Instance;
+            USBx_HC(chnum)->HCINT = USB_OTG_HCINT_NAK;
+        }
     }
 
     rt_completion_done(&urb_completion);
+}
+
+void OTG_FS_IRQHandler(void)
+{
+    rt_interrupt_enter();
+    HAL_HCD_IRQHandler(&stm32_hhcd_fs);
+    /* Stock STM32F4 HAL v1.7.13 in slave mode (dma_enable == 0) writes raw
+     * HCCHAR |= CHENA on CHH in two broken cases:
+     * 1) CTRL/BULK IN HC_NAK: causes a priority-0 NAK interrupt storm.
+     * 2) OUT/SETUP HC_XACTERR/HC_DATATGLERR: re-enables CHENA with a drained
+     *    Tx FIFO, deadlocking the channel until transfer timeout.
+     * Convert both to HC_HALTED right after the triggering IRQ so HAL finishes
+     * CHH without CHENA reactivation and drv_pipe_xfer() resubmits cleanly
+     * (refilling HCTSIZ and the Tx FIFO). */
+    for (uint32_t ch = 0U; ch < stm32_hhcd_fs.Init.Host_channels; ch++)
+    {
+        if (stm32_hhcd_fs.hc[ch].ep_is_in)
+        {
+            if (stm32_hhcd_fs.hc[ch].state == HC_NAK &&
+                (stm32_hhcd_fs.hc[ch].ep_type == EP_TYPE_CTRL ||
+                 stm32_hhcd_fs.hc[ch].ep_type == EP_TYPE_BULK))
+            {
+                stm32_hhcd_fs.hc[ch].state = HC_HALTED;
+                stm32_hhcd_fs.hc[ch].urb_state = URB_NOTREADY;
+            }
+        }
+        else if (stm32_hhcd_fs.hc[ch].state == HC_XACTERR ||
+                 stm32_hhcd_fs.hc[ch].state == HC_DATATGLERR)
+        {
+            stm32_hhcd_fs.hc[ch].state = HC_HALTED;
+            /* Allow slow-booting hot-plugged devices to wake up within the
+             * initial address-0 SETUP timeout; cap all other OUT errors at 3. */
+            if (stm32_hhcd_fs.hc[ch].dev_addr == 0U &&
+                stm32_hhcd_fs.hc[ch].ep_type == EP_TYPE_CTRL &&
+                stm32_hhcd_fs.hc[ch].data_pid == HC_PID_SETUP)
+            {
+                stm32_hhcd_fs.hc[ch].urb_state = URB_NOTREADY;
+            }
+            else
+            {
+                stm32_hhcd_fs.hc[ch].ErrCnt++;
+                if (stm32_hhcd_fs.hc[ch].ErrCnt > 2U)
+                {
+                    stm32_hhcd_fs.hc[ch].ErrCnt = 0U;
+                    stm32_hhcd_fs.hc[ch].urb_state = URB_ERROR;
+                }
+                else
+                {
+                    stm32_hhcd_fs.hc[ch].urb_state = URB_NOTREADY;
+                }
+            }
+        }
+    }
+    rt_interrupt_leave();
 }
 
 static rt_err_t drv_reset_port(rt_uint8_t port)
@@ -84,7 +135,7 @@ static rt_err_t drv_reset_port(rt_uint8_t port)
  * Keep SysTick and all non-USB interrupts running while waiting for halt. */
 static void abort_channel(upipe_t pipe)
 {
-    uint32_t USBx_BASE = (uint32_t)stm32_hhcd_fs.Instance;
+    uintptr_t USBx_BASE = (uintptr_t)stm32_hhcd_fs.Instance;
     rt_uint8_t ch = pipe->pipe_index;
     uint32_t enabled = NVIC_GetEnableIRQ(OTG_FS_IRQn);
     NVIC_DisableIRQ(OTG_FS_IRQn);
@@ -119,7 +170,8 @@ static void abort_channel(upipe_t pipe)
 static int drv_pipe_xfer(upipe_t pipe, rt_uint8_t token, void *buffer, int nbytes, int timeouts)
 {
     rt_tick_t start = rt_tick_get();
-    uint32_t USBx_BASE = (uint32_t)stm32_hhcd_fs.Instance;
+    uintptr_t USBx_BASE = (uintptr_t)stm32_hhcd_fs.Instance;
+    stm32_hhcd_fs.hc[pipe->pipe_index].ErrCnt = 0U;
 
     while (1)
     {
@@ -183,8 +235,17 @@ static int drv_pipe_xfer(upipe_t pipe, rt_uint8_t token, void *buffer, int nbyte
             return nbytes;
         }
 
-        /* OUT NAK arrives after halt. Interrupt IN NAK can report URB_IDLE.
+        /* IN/OUT NAK arrives after halt. Interrupt IN NAK can report URB_IDLE.
          * Retry both within the same budget, including the polling interval. */
+        if (USBx_HC(pipe->pipe_index)->HCCHAR & USB_OTG_HCCHAR_CHENA)
+        {
+            abort_channel(pipe);
+            if (!USBx_HC(pipe->pipe_index)->HCINTMSK)
+            {
+                pipe->status = UPIPE_STATUS_ERROR;
+                return -1;
+            }
+        }
         rt_tick_t delay = pipe->ep.bmAttributes == USB_EP_ATTR_INT ?
             rt_tick_from_millisecond(pipe->ep.bInterval) : 1;
         if (!delay) delay = 1;
