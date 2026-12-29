@@ -464,12 +464,22 @@ private slots:
         window.resize(480,360);
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
-        for (const auto &id:QStringList{"canGateway","canReceive","canSend"}) {
+        for (const auto &id:QStringList{"canGateway","canReceive","canSend","canEncode"}) {
             auto *entry=stack->findChild<QPushButton *>(id+"Entry");
             auto *back=stack->findChild<QPushButton *>(id+"Back");
             QVERIFY(entry && back && entry->isVisible());
             entry->click();
             QVERIFY(back->isVisible());
+            if (id == "canEncode") {
+                auto *number = stack->findChild<QComboBox *>("detectorNumber");
+                auto *encode = stack->findChild<QPushButton *>("encodeDetector");
+                QVERIFY(number && encode && !encode->isEnabled());
+                QCOMPARE(number->count(), 8);
+                for (int n : {0, 1, 8, 9, 100, 254, 255}) {
+                    number->setEditText(QString::number(n));
+                    QCOMPARE(number->lineEdit()->hasAcceptableInput(), n >= 1 && n <= 254);
+                }
+            }
             QCOMPARE(back->text(),QStringLiteral("‹ 返回 CAN 通信"));
             back->click();
             QCOMPARE(stack->currentIndex(),0);

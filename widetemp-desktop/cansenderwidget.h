@@ -20,6 +20,7 @@ class cansenderwidget : public QWidget
 public:
     explicit cansenderwidget(QWidget *parent = nullptr);
     ~cansenderwidget();
+    bool isSending() const { return m_sending; }
     void setSender(CanSender *sender);
     void setAlarmThresholds(int warning, int alarm);
 

@@ -93,7 +93,7 @@
 #define QBOOT_PRODUCT_NAME              "Qboot test device"
 #endif
 #ifndef QBOOT_PRODUCT_VER
-#define QBOOT_PRODUCT_VER               "v1.00 2020.07.27"
+#define QBOOT_PRODUCT_VER               "v0.1.0"
 #endif
 #ifndef QBOOT_PRODUCT_MCU
 #define QBOOT_PRODUCT_MCU               "stm32l4r5zi"

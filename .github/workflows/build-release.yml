@@ -37,6 +37,14 @@ jobs:
         working-directory: ${{ runner.temp }}/release
         run: |
           assets=(application.bin application.hex application.elf bootloader.bin bootloader.hex bootloader.elf application.rbl widetemp-windows-x64.zip)
+          for i in "${!assets[@]}"; do
+            file="${assets[$i]}"
+            stem="${file%.*}"
+            stem="${stem#widetemp-}"
+            name="widetemp-$stem-v0.1.0.${file##*.}"
+            mv "$file" "$name"
+            assets[$i]="$name"
+          done
           sha256sum "${assets[@]}" > SHA256SUMS.txt
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${assets[@]}" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber

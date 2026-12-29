@@ -17,7 +17,8 @@ else:
 
 ROOT = dev.ROOT
 CHAINS = ("gcc", "keil")
-DESKTOP = "widetemp-windows-x64.zip"
+VERSION = "0.1.0"
+DESKTOP = f"widetemp-windows-x64-v{VERSION}.zip"
 
 
 def run(*args, **kwargs):
@@ -153,7 +154,7 @@ def firmware(work, tools, env):
     for chain in CHAINS:
         out = work / chain
         run(sys.executable, ROOT / ".github/scripts/package-ota.py", out / "application.bin",
-            out / "application.rbl", f"{chain}-{stamp}", str(stamp), work / "bootloader/rtconfig.h",
+            out / "application.rbl", VERSION, str(stamp), work / "bootloader/rtconfig.h",
             env=env)
 
 
@@ -178,10 +179,14 @@ def finish(out, archive):
     if actual != expected:
         raise RuntimeError(f"{out.name} release: missing {sorted(expected - actual)}, "
                            f"unexpected {sorted(actual - expected)}")
-    sums = []
-    for path in sorted(out.iterdir()):
+    for path in out.iterdir():
         if path.is_symlink() or not path.is_file() or not path.stat().st_size:
             raise RuntimeError(f"Invalid or empty release file: {path}")
+    for path in list(out.iterdir()):
+        if path.name != DESKTOP:
+            path.rename(out / f"widetemp-{path.stem}-v{VERSION}{path.suffix}")
+    sums = []
+    for path in sorted(out.iterdir()):
         sums.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n")
     (out / "SHA256SUMS.txt").write_bytes("".join(sums).encode("ascii"))
 

@@ -383,8 +383,8 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
                 if (!writing && *draftDirty && differs) {
                     overwriteFields = UiDialogs::confirm(
                         this,
-                        tr("覆盖当前草稿？"),
-                        tr("当前草稿尚未写入。\n用设备当前值覆盖编辑区？"),
+                        tr("覆盖当前草稿"),
+                        tr("当前草稿尚未写入，请确认是否用设备当前值覆盖编辑区？"),
                         tr("用设备值覆盖"),
                         tr("保留草稿"),
                         QMessageBox::Question);
@@ -428,33 +428,8 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
             showBusy();
             return;
         }
-        QStringList changes;
-        if (lastDeviceValues->has_value()) {
-            const Batch &oldValues = **lastDeviceValues;
-            const QString oldProj = DeviceConfigDraft::projectName(oldValues);
-            const QString newProj = DeviceConfigDraft::projectName(values);
-            if (oldProj != newProj)
-                changes.append(tr("项目名称：%1 → %2").arg(oldProj, newProj));
-            if (values[DeviceConfigDraft::DetectorCount] != oldValues[DeviceConfigDraft::DetectorCount]) {
-                changes.append(tr("安装探测器数量：%1 → %2（仅轮询地址 1 至 %2，保留手动屏蔽）")
-                                   .arg(oldValues[DeviceConfigDraft::DetectorCount])
-                                   .arg(values[DeviceConfigDraft::DetectorCount]));
-                if (values[DeviceConfigDraft::DetectorCount] < oldValues[DeviceConfigDraft::DetectorCount])
-                    changes.append(tr("请确认范围外未安装探测器，这些地址将停止监测。"));
-            }
-            for (size_t i = 0; i < fields.size(); ++i) {
-                const quint16 oldVal = oldValues[offsets[i]];
-                const quint16 newVal = values[offsets[i]];
-                if (oldVal != newVal)
-                    changes.append(tr("%1：%2 → %3").arg(names[i]).arg(oldVal).arg(newVal));
-            }
-        }
-        QString prompt = changes.isEmpty()
-            ? tr("与设备读回值一致。仍要重写整组配置？")
-            : tr("即将写入：\n%1").arg(changes.join(QLatin1Char('\n')));
-        prompt += tr("\n\n读回确认后立即生效，重启后保留。阈值和屏蔽参与火警判定，亮度立即应用。");
-        if (UiDialogs::confirm(this, tr("确认写入设备配置"), prompt,
-                               tr("确认写入"), tr("取消"), QMessageBox::Warning)) {
+        if (UiDialogs::confirm(this, tr("写入设备配置"), tr("请确认是否将当前设定值写入设备？"),
+                               tr("确认写入"))) {
             transact(true, values);
         }
     });
@@ -466,8 +441,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         }
         if (UiDialogs::confirm(
                 this, tr("恢复默认"),
-                tr("恢复设备配置默认值（含项目名称 WideTemp）？保留安装探测器数量。\n\n"
-                   "立即生效，重启后保留。阈值和屏蔽参与火警判定，亮度立即应用。"),
+                tr("请确认是否将当前设备参数恢复为默认值？"),
                 tr("恢复默认"), tr("取消"), QMessageBox::Question)) {
             auto defaults = DeviceConfigDraft::Defaults;
             if (*lastDeviceValues)

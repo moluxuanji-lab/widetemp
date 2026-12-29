@@ -1772,9 +1772,11 @@ void JLinkFlasherWidget::startFlashAction()
 
     if (opts.chipErase && tasks.size() < 2) {
         QMessageBox box(QMessageBox::Warning,
-                        tr("确认整片擦除后烧录"),
-                        tr("当前仅勾选了 %1，但已启用“烧录前整片擦除”，将同时清空另一分区。是否继续？")
-                            .arg(FirmwareImage::slotSpec(tasks[0].slot).label),
+                        tr("整片擦除烧录"),
+                        tr("当前仅勾选了 %1，但已启用“烧录前整片擦除”，将同时清空%2。是否继续？")
+                            .arg(FirmwareImage::slotSpec(tasks[0].slot).label,
+                                 tasks[0].slot == FirmwareImage::Slot::Bootloader
+                                     ? tr("应用固件") : QStringLiteral("bootloader")),
                         QMessageBox::Yes | QMessageBox::Cancel, this);
         box.setTextFormat(Qt::PlainText);
         if (auto *yes = box.button(QMessageBox::Yes)) yes->setText(tr("继续烧录"));

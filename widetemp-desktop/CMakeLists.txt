@@ -13,7 +13,6 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
 
 include_directories(
 ${PROJECT_SOURCE_DIR}
-${PROJECT_SOURCE_DIR}/Header\ Files
 )
 
 set(RESTART_UI_SOURCES devicerestartbutton.h devicerestartbutton.cpp
@@ -57,6 +56,10 @@ qt_add_executable(Widetemp
     jlinkdriver.h jlinkdriver.cpp
     jlinkflasherwidget.h jlinkflasherwidget.cpp
 )
+
+if(WIN32)
+    target_sources(Widetemp PRIVATE widetemp.rc)
+endif()
 
 target_compile_definitions(Widetemp PRIVATE WIDETEMP_DESKTOP_VERSION="${PROJECT_VERSION}")
 

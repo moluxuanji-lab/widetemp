@@ -101,9 +101,10 @@ public:
     }
     bool transmit(int ch,U id,const QByteArray &data) override {
         Tx tx{};
-        tx.frame.id = extended | id;
-        tx.frame.dlc = 8;
-        std::memcpy(tx.frame.data,data.constData(),8);
+        if (data.size() > 8) return false;
+        tx.frame.id = id > 0x7ff ? extended | id : id;
+        tx.frame.dlc = static_cast<quint8>(data.size());
+        std::memcpy(tx.frame.data,data.constData(),data.size());
         return writeFrames(channels[ch],&tx,1)==1;
     }
 };
@@ -315,15 +316,48 @@ void CanBus::cancelPending()
 bool CanBus::send(quint32 id,const QByteArray &payload)
 {
     if (!writable() || sending || payload.size()!=8 || (id!=0x10fe0000 && id!=0x10ff0000)) return false;
+    return enqueue({{id, payload}});
+}
+
+bool CanBus::encodeDetector(int number)
+{
+    if (number < 1 || number > 254) return false;
+    auto data = QByteArray::fromHex("0100030107000000");
+    data[1] = static_cast<char>(number);
+    // The detector briefly goes offline after 0x4ff. At 1000 ms the
+    // write was ignored on the bench; 1200 ms leaves recovery margin.
+    return enqueue({{0x50, QByteArray::fromHex("a55a1f"), 50},
+                    {0x4ff, QByteArray::fromHex("5aff01"), 1200},
+                    {0x1a0cf500, data}});
+}
+
+bool CanBus::enqueue(Frames frames)
+{
+    if (!writable() || busy() || sending) return false;
     sending=true;
     worker->cancelled.store(false);
-    QMetaObject::invokeMethod(worker,[this,id,payload,ch=selected(),session=txSession] {
-        const bool ok=!worker->cancelled.load() && worker->driver->transmit(ch,id,payload);
-        QMetaObject::invokeMethod(this,[this,ok,session] {
-            if (session!=txSession) return;
-            sending=false;
+    sendNext(frames, txSession);
+    return true;
+}
+
+void CanBus::sendNext(Frames frames, quint64 session)
+{
+    if (session != txSession) return;
+    const auto frame = frames.takeFirst();
+    QMetaObject::invokeMethod(worker, [this, frame, frames, session, ch = selected()] {
+        const bool ok = !worker->cancelled.load()
+            && worker->driver->transmit(ch, frame.id, frame.data);
+        QMetaObject::invokeMethod(this, [this, ok, frames, gapMs = frame.waitAfterMs, session] {
+            if (session != txSession) return;
+            if (ok && !frames.isEmpty()) {
+                // Keep receive polling active while the detector processes each command.
+                QTimer::singleShot(gapMs, Qt::PreciseTimer, this, [this, frames, session] {
+                    sendNext(frames, session);
+                });
+                return;
+            }
+            sending = false;
             emit transmitted(ok);
         });
     });
-    return true;
 }

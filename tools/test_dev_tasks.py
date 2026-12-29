@@ -291,6 +291,8 @@ class FirmwareArtifacts(unittest.TestCase):
                     release.finish(out, archive)
                 extra.unlink()
                 release.finish(out, archive)
+                expected = {(n if n == release.DESKTOP else f"widetemp-{Path(n).stem}-v0.1.0{Path(n).suffix}"): data
+                            for n, data in expected.items()}
                 sums = "".join(f"{hashlib.sha256(expected[n]).hexdigest()}  {n}\n" for n in sorted(expected))
                 self.assertEqual((out / "SHA256SUMS.txt").read_bytes(), sums.encode())
 
@@ -359,11 +361,11 @@ class FirmwareArtifacts(unittest.TestCase):
                                  ["application", "bootloader"])
             for chain, symbol in (("gcc", "elf"), ("keil", "axf")):
                 out = root / "dist" / chain
-                expected = {f"{target}.{ext}" for target in ("application", "bootloader")
+                expected = {f"widetemp-{target}-v0.1.0.{ext}" for target in ("application", "bootloader")
                             for ext in ("bin", "hex", symbol)}
                 self.assertEqual({p.name for p in out.iterdir()},
-                                 expected | {"SHA256SUMS.txt", "application.rbl", release.DESKTOP})
-                self.assertEqual((out / "application.rbl").read_bytes(), chain.encode())
+                                 expected | {"SHA256SUMS.txt", "widetemp-application-v0.1.0.rbl", release.DESKTOP})
+                self.assertEqual((out / "widetemp-application-v0.1.0.rbl").read_bytes(), chain.encode())
                 with ZipFile(out / release.DESKTOP) as archive:
                     self.assertEqual(archive.read("Widetemp.exe"), b"exe")
                     self.assertIn("LICENSE-libcurl.txt", archive.namelist())

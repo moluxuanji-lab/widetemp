@@ -521,7 +521,7 @@ private slots:
 #endif
         restart->click();
         QPointer<QMessageBox> dialog=confirmation(*restart);
-        QVERIFY(dialog&&dialog->text().contains(QStringLiteral("127.0.0.1")));
+        QVERIFY(dialog&&!dialog->text().contains(QStringLiteral("127.0.0.1")));
         QVERIFY(saveAddress(QStringLiteral("127.0.0.2")).isEmpty());
         page.refreshMaintenanceTarget();
         QTRY_VERIFY(!dialog);
@@ -538,7 +538,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(held,4000);
         restart->click();
         dialog=confirmation(*restart);
-        QVERIFY(dialog&&dialog->text().contains(QStringLiteral("127.0.0.1")));
+        QVERIFY(dialog&&!dialog->text().contains(QStringLiteral("127.0.0.1")));
         dialog->button(QMessageBox::Ok)->click();
         QCOMPARE(writeA,0);
         QVERIFY(saveAddress(QStringLiteral("127.0.0.2")).isEmpty());
@@ -553,7 +553,7 @@ private slots:
         QCOMPARE(target->text(),QStringLiteral("127.0.0.2"));
         restart->click();
         dialog=confirmation(*restart);
-        QVERIFY(dialog&&dialog->text().contains(QStringLiteral("127.0.0.2")));
+        QVERIFY(dialog&&!dialog->text().contains(QStringLiteral("127.0.0.2")));
         QCOMPARE(writeB,0);
         dialog->button(QMessageBox::Ok)->click();
         QTRY_COMPARE(writeB,1);
@@ -630,7 +630,7 @@ private slots:
         factory->click();
         QPointer<QMessageBox> dialog = confirmation(*factory);
         QVERIFY(dialog && dialog->isVisible());
-        QVERIFY(dialog->text().contains(QStringLiteral("127.0.0.1")));
+        QVERIFY(!dialog->text().contains(QStringLiteral("127.0.0.1")));
         QCOMPARE(dialog->defaultButton(), qobject_cast<QPushButton *>(dialog->button(QMessageBox::Cancel)));
         dialog->button(QMessageBox::Cancel)->click();
         QTRY_VERIFY(!dialog);
@@ -664,7 +664,7 @@ private slots:
         QTRY_VERIFY(!dialog);
         button.click();
         dialog = confirmation(button);
-        QVERIFY(dialog && dialog->text().contains("127.0.0.2"));
+        QVERIFY(dialog && !dialog->text().contains("127.0.0.2"));
         dialog->close();
         QTRY_VERIFY(!dialog);
         QCOMPARE(requests.size(), 0);
@@ -884,7 +884,7 @@ private slots:
         QTRY_VERIFY(factory->isEnabled());
         factory->click();
         auto *dialog = confirmation(*factory);
-        QVERIFY(dialog && dialog->text().contains(QStringLiteral("127.0.0.1")));
+        QVERIFY(dialog && !dialog->text().contains(QStringLiteral("127.0.0.1")));
         dialog->button(QMessageBox::Ok)->click();
         QTRY_COMPARE(writes, 1);
         QTRY_COMPARE(state->text(), QStringLiteral("恢复被拒绝（4）"));

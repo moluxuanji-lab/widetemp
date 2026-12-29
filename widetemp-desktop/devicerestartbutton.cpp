@@ -74,10 +74,8 @@ void DeviceRestartButton::confirmRestart()
     if (!m_available || !isEnabled() || m_pendingRequestId != 0 || m_confirmation)
         return;
 
-    const auto message=m_targetAddress.isEmpty()
-        ? tr("重启会暂时中断设备通信。确认重启当前设备？")
-        : tr("重启会暂时中断设备通信。确认重启 %1？").arg(m_targetAddress);
-    auto *dialog = new QMessageBox(QMessageBox::Warning, tr("确认重启"),message,
+    const auto message = tr("重启会暂时中断设备通信。确认重启？");
+    auto *dialog = new QMessageBox(QMessageBox::Information, tr("确认重启"),message,
                                    QMessageBox::Ok | QMessageBox::Cancel, this);
     dialog->setTextFormat(Qt::PlainText);
     m_confirmation = dialog;

@@ -487,12 +487,12 @@ static void test_status_logic(void)
 
 static void test_bms_codec_and_versions(void)
 {
-    CHECK(SW_BASELINE_VER == 10U);
+    CHECK(SW_BASELINE_VER == 1U);
     CHECK(SW_BASELINE_VER <= 255U);
-    CHECK(SW_REVISION == 10000U);
+    CHECK(SW_REVISION == 100U);
     CHECK(SW_REVISION <= UINT16_MAX);
 
-    CHECK(bms_codec_encode_sw_ver(SW_BASELINE_VER) == 10U);
+    CHECK(bms_codec_encode_sw_ver(SW_BASELINE_VER) == 1U);
     CHECK(bms_codec_encode_sw_ver(300U) == 255U);
 
     BmsUploadInput in = {
@@ -527,7 +527,7 @@ static void test_bms_codec_and_versions(void)
     CHECK(frame[2] == ((1U << 2) | (2U << 6))); /* valve=1, fire_level=2 */
     CHECK(frame[3] == 65U);
     CHECK(frame[4] == 12U);
-    CHECK(frame[5] == 10U); /* SW_BASELINE_VER -> 1.0 */
+    CHECK(frame[5] == 1U); /* SW_BASELINE_VER -> 0.1 */
     CHECK(frame[6] == 0x5AU);
     CHECK(frame[7] == ((1U << 5) | (1U << 6)));
 
@@ -538,7 +538,7 @@ static void test_bms_codec_and_versions(void)
     bms_codec_pack_upload(&in, frame);
     CHECK(frame[1] == ((1U << 1) | (1U << 2) | (1U << 3) | (1U << 4) | (1U << 5) | (1U << 6)));
     CHECK(frame[2] == ((1U << 2) | (1U << 5) | (2U << 6)));
-    CHECK(frame[5] == 10U);
+    CHECK(frame[5] == 1U);
     CHECK(frame[7] == 0x7FU);
 
     /* Checksum verification */

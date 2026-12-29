@@ -205,9 +205,9 @@ void cansenderwidget::on_btnStartSend_clicked()
     const auto revision = sendRevision;
     confirming = true;
     syncControls();
-    const bool accepted = UiDialogs::confirm(this, tr("开始发送 %1 ℃？").arg(temperature),
-        tr("仅限隔离台架。将持续发送温度并校时。设备阈值可配置，可能触发真实火警和喷放。"),
-        tr("开始发送"), tr("取消"), QMessageBox::Warning);
+    const bool accepted = UiDialogs::confirm(this, tr("CAN发送"),
+        tr("将持续发送温度并校时。设备阈值可配置，可能触发真实火警和喷放。"),
+        tr("开始发送"), tr("取消"), QMessageBox::Information);
     confirming = false;
     syncControls();
     if (!accepted || revision != sendRevision || !bus->writable() || bus->pending()

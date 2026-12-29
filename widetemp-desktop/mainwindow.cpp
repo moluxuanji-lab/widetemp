@@ -1,4 +1,7 @@
 #include "mainwindow.h"
+#include <QRegularExpressionValidator>
+#include <QLineEdit>
+#include "dialoghelper.h"
 #include "ui_mainwindow.h"
 #include "maincontroller.h"
 #include "configmanager.h"
@@ -153,6 +156,55 @@ MainWindow::MainWindow(QWidget *parent)
     addCan(tr("CAN 网关"), tr("通道、波特率"), "canGateway", 5, scrollTool(canGateway(m_controller->bus)));
     addCan(tr("CAN 接收"), tr("探测器、设备状态"), "canReceive", 1, scrollTool(canRxWidget));
     addCan(tr("CAN 发送"), tr("温度、时间"), "canSend", 2, scrollTool(canTxWidget));
+
+    auto *encoding = new QWidget;
+    auto *layout = new QVBoxLayout(encoding);
+    layout->setContentsMargins(24, 20, 24, 24);
+    auto *number = new QComboBox(encoding);
+    number->setObjectName("detectorNumber");
+    number->setEditable(true);
+    number->setInsertPolicy(QComboBox::NoInsert);
+    number->setValidator(new QRegularExpressionValidator(
+        QRegularExpression("[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-4]"), number));
+    for (int i = 1; i <= 8; ++i) number->addItem(QString::number(i));
+    number->setMaximumWidth(200);
+    auto *form = new QFormLayout;
+    FluentUI::addFormRow(form, tr("探测器编号"), number);
+    layout->addLayout(form);
+    auto *encode = new QPushButton(tr("编码"), encoding);
+    encode->setObjectName("encodeDetector");
+    encode->setProperty("primary", true);
+    layout->addWidget(encode, 0, Qt::AlignLeft);
+    layout->addStretch();
+    auto *bus = m_controller->bus;
+    const auto refreshEncoding = [=] {
+        encode->setEnabled(number->lineEdit()->hasAcceptableInput() && bus->writable()
+                           && !bus->busy() && !bus->pending() && !canTxWidget->isSending());
+    };
+    connect(number, &QComboBox::editTextChanged, encoding, refreshEncoding);
+    connect(canTxWidget, &cansenderwidget::sendingChanged, encoding, refreshEncoding);
+    connect(bus, &CanBus::changed, encoding, refreshEncoding);
+    connect(encode, &QPushButton::clicked, encoding, [=] {
+        if (bus->encodeDetector(number->currentText().toInt())) {
+            encode->setProperty("pending", true);
+            number->setEnabled(false);
+            refreshEncoding();
+        }
+    });
+    const auto finishEncoding = [=](bool ok) {
+        const bool pending = encode->property("pending").toBool();
+        encode->setProperty("pending", false);
+        number->setEnabled(true);
+        refreshEncoding();
+        if (pending && !ok)
+            UiDialogs::warning(encoding, tr("探测器编码"), tr("发送中断，请检查 CAN 网关。"));
+    };
+    connect(bus, &CanBus::transmitted, encoding, finishEncoding);
+    connect(bus, &CanBus::changed, encoding, [=] {
+        if (!bus->pending() && !number->isEnabled()) finishEncoding(false);
+    });
+    refreshEncoding();
+    addCan(tr("探测器编码"), tr("设置探测器编号"), "canEncode", 2, scrollTool(encoding));
     addTool(tr("设备连接"), tr("运行状态、版本信息、设备配置"), QStringLiteral("maintenanceModbus"), 7, modbus);
     auto *files = scrollTool(new TftpClientWidget);
     addTool(tr("文件传输"), tr("固件上传、日志下载"), QStringLiteral("maintenanceFiles"), 4, files);

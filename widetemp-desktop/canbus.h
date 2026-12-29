@@ -40,6 +40,7 @@ public:
     QString lastError() const { return error; }
     void close();
     void cancelPending();
+    bool encodeDetector(int number);
     bool send(quint32 id, const QByteArray &payload);
     bool ready() const { return active; }
     bool busy() const { return changing; }
@@ -55,6 +56,14 @@ signals:
     void received(const QByteArray &payload);
     void transmitted(bool ok);
 private:
+    struct TxStep {
+        quint32 id;
+        QByteArray data;
+        int waitAfterMs = 0;
+    };
+    using Frames = QList<TxStep>;
+    bool enqueue(Frames frames);
+    void sendNext(Frames frames, quint64 session);
     struct Worker;
     Worker *worker;
     QThread thread;

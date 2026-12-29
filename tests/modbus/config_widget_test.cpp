@@ -441,8 +441,7 @@ int main(int argc, char **argv)
     count->setValue(4);
     projEdit->setText(QStringLiteral("Depot-1"));
     respondToModal(10000, [](QMessageBox *box) {
-        assert(box->text().contains(QStringLiteral("项目名称：Site-B → Depot-1")));
-        assert(box->text().contains(QStringLiteral("安装探测器数量：2 → 4")));
+        assert(box->text() == QStringLiteral("请确认是否将当前设定值写入设备？"));
         box->button(QMessageBox::Yes)->click();
         return true;
     });
@@ -466,9 +465,7 @@ int main(int argc, char **argv)
     assert(strcmp(full.project_name, "Depot-1") == 0);
     count->setValue(2);
     respondToModal(10000, [](QMessageBox *box) {
-        assert(box->text().contains(QStringLiteral("安装探测器数量：4 → 2")));
-        assert(box->text().contains(QStringLiteral("范围外未安装探测器")));
-        assert(box->text().contains(QStringLiteral("这些地址将停止监测")));
+        assert(box->text() == QStringLiteral("请确认是否将当前设定值写入设备？"));
         box->button(QMessageBox::Yes)->click();
         return true;
     });
@@ -528,10 +525,7 @@ int main(int argc, char **argv)
     assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 2500));
     assert(fullWrites == beforeWrites + 1);
     assert(strcmp(full.project_name, "Line-9") == 0 && full.detector_count == 2 && full.smoke == 310);
-    assert(writePrompt.contains(QStringLiteral("立即生效")));
-    assert(writePrompt.contains(QStringLiteral("亮度立即应用")));
-    assert(writePrompt.contains(QStringLiteral("重启后保留")));
-    assert(!writePrompt.contains(QStringLiteral("重启后生效")));
+    assert(writePrompt == QStringLiteral("请确认是否将当前设定值写入设备？"));
 
     QString restorePrompt;
     respondToModal(10000, [&](QMessageBox *box) {
@@ -546,9 +540,7 @@ int main(int argc, char **argv)
     beforeWrites = fullWrites;
     restore->click();
     assert(fullWrites == beforeWrites && strcmp(full.project_name, "Line-9") == 0 && full.detector_count == 2);
-    assert(!restorePrompt.contains(QStringLiteral("隐藏")));
-    assert(restorePrompt.contains(QStringLiteral("立即生效")));
-    assert(restorePrompt.contains(QStringLiteral("重启后保留")));
+    assert(restorePrompt == QStringLiteral("请确认是否将当前设备参数恢复为默认值？"));
 
     respondToModal(10000, [](QMessageBox *box) {
         auto *button = box->button(QMessageBox::Yes);
@@ -633,7 +625,7 @@ int main(int argc, char **argv)
         assert(fullWrites == beforeWrites + 1);
         assert(!hiddenPrompt.contains(QStringLiteral("业务以太网位置")));
         assert(!hiddenPrompt.contains(QStringLiteral("电池柜编号")));
-        assert(hiddenPrompt.contains(QStringLiteral("烟雾阈值：300 → 445")));
+        assert(hiddenPrompt == QStringLiteral("请确认是否将当前设定值写入设备？"));
         assert(warning == 90 && alarm == 130); // Verified write readback.
         assert(full.detector_count == 3 && full.smoke == 445 && full.brightness == 12 &&
                strcmp(full.project_name, "LoadedProj") == 0);
