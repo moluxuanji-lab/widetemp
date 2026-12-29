@@ -27,7 +27,7 @@ jobs:
     if: github.repository == 'moluxuanji-lab/widetemp'
     name: Sync main and tags to Gitee
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -67,7 +67,7 @@ jobs:
           echo "Checking the Gitee push endpoint (no changes)"
           if [[ "$force" == "true" ]]; then
             echo "Force repair push (workflow_dispatch with force=true)"
-            timeout --kill-after=10s 5m "${git_http[@]}" push --force --progress --porcelain --tags "$target" HEAD:refs/heads/main
+            timeout --kill-after=10s 25m "${git_http[@]}" push --force --progress --porcelain --tags "$target" HEAD:refs/heads/main
           else
             timeout --kill-after=10s 45s "${git_http[@]}" push --dry-run --porcelain --tags "$target" HEAD:refs/heads/main
             echo "Pushing main and tags without force"
