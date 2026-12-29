@@ -697,7 +697,10 @@ class ReleaseAssets(unittest.TestCase):
                 self.assertIn(f"empty release asset: {name}", err)
 
     def test_partial_zlg_runtime_fails_even_with_required_entries(self):
-        from tools.package_zlg import package_zlg
+        if __package__:
+            from .package_zlg import package_zlg
+        else:
+            from package_zlg import package_zlg
 
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / "desktop.zip"

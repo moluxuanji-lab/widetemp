@@ -4,7 +4,10 @@ import hashlib
 from pathlib import Path
 import zipfile
 
-from .release import validate_zlg_sdk
+if __package__:
+    from .release import validate_zlg_sdk
+else:
+    from release import validate_zlg_sdk
 
 # Digest of sorted SDK paths and file hashes, independent of ZIP metadata.
 SDK_SHA256 = "ac14c0f17f1b99e52505f14fa2db6febf8f8926cc066e36db7179236ec103d91"
