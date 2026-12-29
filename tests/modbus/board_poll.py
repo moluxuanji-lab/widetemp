@@ -51,7 +51,7 @@ def monitor(sock):
     busy = False
     recovered = 0
     while time.monotonic() - start < 150:
-        for addr, count in ((0x0042, 2), (0x0080, 42), (0x0110, 9)):
+        for addr, count in ((0x0042, 2), (0x0080, 42), (0x0110, 15)):
             tid += 1
             data, elapsed = read(sock, tid, addr, count)
             peak = max(peak, elapsed)

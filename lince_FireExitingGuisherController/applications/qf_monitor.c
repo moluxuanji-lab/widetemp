@@ -11,16 +11,17 @@
 #include "qf_pkg.h"
 #include "qpc.h"
 #include "qf_monitor.h"
+#include "canbus.h"
 
 #define DBG_TAG     "qf_mon"
 #define DBG_LVL     DBG_INFO
 #include <rtdbg.h>
 
-/* ======================== ≈‰÷√ ======================== */
-#define POOL_WARN_THRESHOLD     80U     /*  π”√¬ ∏ÊæØ„–÷µ (%) */
-#define POOL_CRIT_THRESHOLD     95U     /*  π”√¬ Œ£œ’„–÷µ (%) */
+/* ======================== ÈÖçÁΩÆ ======================== */
+#define POOL_WARN_THRESHOLD     80U     /* ‰ΩøÁî®ÁéáÂëäË≠¶ÈòàÂÄº (%) */
+#define POOL_CRIT_THRESHOLD     95U     /* ‰ΩøÁî®ÁéáÂç±Èô©ÈòàÂÄº (%) */
 
-/* ======================== ÀΩ”–∫Ø ˝ ======================== */
+/* ======================== ÁßÅÊúâÂáΩÊï∞ ======================== */
 static const char* pool_name(uint8_t idx) {
     static const char* names[] = {"Small", "Med", "Large", "Extra"};
     return (idx < sizeof(names)/sizeof(names[0])) ? names[idx] : "Pool";
@@ -30,7 +31,7 @@ static uint16_t calc_usage_pct(uint16_t used, uint16_t total) {
     return (total > 0U) ? (uint16_t)(used * 100U / total) : 0U;
 }
 
-/* ========================  µœ÷ ======================== */
+/* ======================== ÂÆûÁé∞ ======================== */
 void qf_monitor_init(void) {
     LOG_I("QF monitor init(QP/C %s, max_pools=%u)", QP_VERSION_STR, QF_MAX_EPOOL);
 }
@@ -134,7 +135,56 @@ int qf_monitor_get_usage(uint8_t pool_id) {
 #endif
 }
 
-/* ======================== MSH √¸¡Ó ======================== */
+/* ======================== MSH ÂëΩ‰ª§ ======================== */
+void qf_monitor_check_and_log(rt_bool_t log_summary, rt_uint64_t uptime_min) {
+    static uint8_t alerted_lvl[QF_MONITOR_MAX_POOLS];
+    QfMonitorStats stats;
+    qf_monitor_get_stats(&stats);
+
+    for (uint8_t i = 0U; i < stats.pool_count; i++) {
+        QfPoolStats *p = &stats.pools[i];
+        uint16_t peak = (uint16_t)(p->total_blocks - p->min_free);
+        uint16_t pct = calc_usage_pct(peak, p->total_blocks);
+
+        if (pct >= POOL_CRIT_THRESHOLD && alerted_lvl[i] < 2U) {
+            alerted_lvl[i] = 2U;
+            LOG_E("Pool %s crit %u%% (free=%u min=%u/%u)",
+                  pool_name(i), (unsigned)pct, (unsigned)p->free_blocks,
+                  (unsigned)p->min_free, (unsigned)p->total_blocks);
+        } else if (pct >= POOL_WARN_THRESHOLD && alerted_lvl[i] < 1U) {
+            alerted_lvl[i] = 1U;
+            LOG_W("Pool %s warn %u%% (free=%u min=%u/%u)",
+                  pool_name(i), (unsigned)pct, (unsigned)p->free_blocks,
+                  (unsigned)p->min_free, (unsigned)p->total_blocks);
+        }
+    }
+
+    if (log_summary) {
+        rt_size_t mem_tot = 0U, mem_used = 0U, mem_max = 0U;
+        rt_memory_info(&mem_tot, &mem_used, &mem_max);
+        LOG_I("HEALTH up=%lum heap=%u/%u/%uK qf=%u/%u,%u/%u,%u/%u",
+              (unsigned long)uptime_min,
+              (unsigned)(mem_used / 1024U),
+              (unsigned)(mem_max / 1024U),
+              (unsigned)(mem_tot / 1024U),
+              (stats.pool_count > 0U) ? (unsigned)stats.pools[0].min_free : 0U,
+              (stats.pool_count > 0U) ? (unsigned)stats.pools[0].total_blocks : 0U,
+              (stats.pool_count > 1U) ? (unsigned)stats.pools[1].min_free : 0U,
+              (stats.pool_count > 1U) ? (unsigned)stats.pools[1].total_blocks : 0U,
+              (stats.pool_count > 2U) ? (unsigned)stats.pools[2].min_free : 0U,
+              (stats.pool_count > 2U) ? (unsigned)stats.pools[2].total_blocks : 0U);
+#ifdef BSP_USING_CAN
+        rt_uint32_t c1_rx = 0U, c1_tx = 0U, c1_err = 0U;
+        rt_uint32_t c2_rx = 0U, c2_tx = 0U, c2_err = 0U;
+        Canbus_getPortStats(CAN_PORT_1, &c1_rx, &c1_tx, &c1_err);
+        Canbus_getPortStats(CAN_PORT_2, &c2_rx, &c2_tx, &c2_err);
+        LOG_I("HEALTH can1=%lu/%lu/%lu can2=%lu/%lu/%lu",
+              (unsigned long)c1_rx, (unsigned long)c1_tx, (unsigned long)c1_err,
+              (unsigned long)c2_rx, (unsigned long)c2_tx, (unsigned long)c2_err);
+#endif
+    }
+}
+
 //#define QF_USING_MSH
 #if defined(FINSH_USING_MSH) && defined(QF_USING_MSH)
 static void qfpool(int argc, char **argv) {

@@ -596,11 +596,11 @@ static void test_bms_installation_change(void)
     bms_detector_status(&slot, 0, 1, 0, 0x0e);
     bms_detector_sample(&slot, 22, 80, 30);
     CHECK(slot.temperature == 62 && slot.hasFltCo && slot.coVal == 8);
-    bms_detector_status(&slot, detector_excluded(0x82, 0, 2), 0, 0, 0x0e);
+    bms_detector_status(&slot, detector_excluded(2, 0, 2), 0, 0, 0x0e);
     bms_detector_sample(&slot, 30, 90, 60);
     CHECK(slot.masked && !slot.temperature && !slot.coVal && !slot.smokeVal);
     CHECK(!slot.hasFltComm && !slot.hasFltTemp && !slot.hasFltCo && !slot.hasFltSmoke);
-    bms_detector_status(&slot, detector_excluded(0x88, 0, 2), 0, 0, 0);
+    bms_detector_status(&slot, detector_excluded(8, 0, 2), 0, 0, 0);
     CHECK(!slot.masked && slot.hasFltComm && !slot.temperature);
     bms_detector_status(&slot, 0, 1, 1, 0);
     bms_detector_sample(&slot, 31, 90, 60);

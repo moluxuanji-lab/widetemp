@@ -109,7 +109,7 @@ fdb_err_t __wrap_fdb_kv_set_blob(fdb_kvdb_t db, const char *key, fdb_blob_t blob
     if (err == FDB_NO_ERR && !strcmp(key, "kv_blob_running") && during_success)
         during_success();
     if (err == FDB_NO_ERR && skip_read_after_write &&
-        (!strcmp(key, "cfg_v1_0") || !strcmp(key, "cfg_v1_1"))) {
+        (!strcmp(key, "cfg_v2_0") || !strcmp(key, "cfg_v2_1"))) {
         skip_read = true;
         skip_read_after_write = false;
     }
@@ -175,7 +175,19 @@ static void reset_logs(void)
 #define LOG_W(...) capture_log(__VA_ARGS__)
 #define LOG_E(...) capture_log(__VA_ARGS__)
 #define RT_USING_FINSH
+#define RT_USING_ULOG
 #define FINSH_THREAD_NAME "tshell"
+/* App diagnostics are not part of this host harness. Capture the reason
+ * setter so a denied serial reset cannot silently overwrite it. */
+enum { APP_REBOOT_OTA = 4, APP_REBOOT_MSH = 5 };
+static unsigned reason_writes, recorded_reason;
+static void App_setRebootReason(unsigned reason)
+{
+    ++reason_writes;
+    recorded_reason = reason;
+}
+#define App_ulogFlush(...) ((void)0)
+#define qf_monitor_check_and_log(...) ((void)0)
 static unsigned raw_resets;
 static int interrupt_depth;
 static struct { struct { const char *name; } parent; } reset_caller, *current_thread = &reset_caller;
@@ -285,12 +297,14 @@ static void check_boot(void)
     assert(strcmp(fdb_kv_get(&me->db, KV_FIRST_NAME), "1") == 0);
 
     // Old firmware could publish "complete" before the last record existed.
-    me->setting.reserved11 = 'B';
+    me->setting.detector_count = 3;
+    memset(me->setting.project_name, 0, sizeof(me->setting.project_name));
+    strcpy(me->setting.project_name, "SiteB");
     save(KV_SETTING_BLOB_NAME, &me->setting, sizeof(me->setting));
     assert(fdb_kv_del(&me->db, KV_RECORD_BLOB_NAME) == FDB_NO_ERR);
     assert(boot() == RT_EOK);
-    assert(me->setting.reserved11 == 'B' && me->running.reboot_times == 42);
-    assert(boot() == RT_EOK && me->setting.reserved11 == 'B');
+    assert(strcmp(me->setting.project_name, "SiteB") == 0 && me->running.reboot_times == 42);
+    assert(boot() == RT_EOK && strcmp(me->setting.project_name, "SiteB") == 0);
 
     skip_read = true;
     assert(boot() != RT_EOK && !me->running_ready && !legacy_setting_ready);
@@ -308,7 +322,7 @@ static void check_boot(void)
     paras_flash_post_running(me);
     paras_flash_post_running(me);
     assert(me->running_ready && wr_running.run_time == 701 && wr_running.reboot_times == 43);
-    assert(boot() == RT_EOK && me->setting.reserved11 == 'B' && me->running.run_time == 700);
+    assert(boot() == RT_EOK && strcmp(me->setting.project_name, "SiteB") == 0 && me->running.run_time == 700);
 }
 
 static void check_replacement(void)
@@ -332,7 +346,7 @@ static void check_replacement(void)
     req.setting.bright = 52;
     for (unsigned flags = 0; flags < 255; ++flags) {
         const unsigned all = CFG_CHG_SMOKE_PRE | CFG_CHG_TEMP_WARN | CFG_CHG_TEMP_ALARM |
-                             CFG_CHG_DET_MASK | CFG_CHG_BMS_MASK | CFG_CHG_BRIGHT;
+                             CFG_CHG_DET_MASK | CFG_CHG_BMS_MASK | CFG_CHG_PROJECT | CFG_CHG_BRIGHT;
         if ((flags & all) == all) continue;
         req.change_flags = flags;
         paras_active(me, &req.super);
@@ -500,10 +514,10 @@ static void check_maintenance(void)
     memset(&bad, 0xff, sizeof(bad));
     save(KV_SETTING_BLOB_NAME, &bad, sizeof(bad));
     uint8_t corrupt[CONFIG_STORE_RECORD_SIZE] = {0};
-    save("cfg_v1_1", corrupt, sizeof(corrupt));
+    save("cfg_v2_1", corrupt, sizeof(corrupt));
     assert(boot() != RT_EOK && !allow_full_replacement);
     assert(paras_production_config_write(&config_store_default) == CONFIG_STORE_IO_ERROR);
-    assert(fdb_kv_del(&me->db, "cfg_v1_1") == FDB_NO_ERR);
+    assert(fdb_kv_del(&me->db, "cfg_v2_1") == FDB_NO_ERR);
     save(KV_FIRST_NAME, "0", 1);
     assert(boot() != RT_EOK && !allow_full_replacement);
     assert(paras_production_config_write(&config_store_default) == CONFIG_STORE_IO_ERROR);
@@ -516,8 +530,9 @@ static void check_maintenance(void)
     /* Issue #78: full Modbus FC16 creates the production bank from an
      * untrusted legacy setting when the production domain is verified empty. */
     const uint8_t fc16_bright8[] = {
-        0, 1, 0, 0, 0, 25, 1, 16, 1, 0x10, 0, 9, 18,
-        0, 'A', 1, 44, 0, 80, 0, 120, 0, 0, 0, 0, 0, 0, 0, 1, 0, 8
+        0, 1, 0, 0, 0, 37, 1, 16, 1, 0x10, 0, 15, 30,
+        1, 44, 0, 80, 0, 120, 0, 8, 0, 0, 0, 0, 0, 8,
+        'W', 'i', 'd', 'e', 'T', 'e', 'm', 'p', 0, 0, 0, 0, 0, 0, 0, 0
     };
     uint8_t reply[CONFIG_STORE_REPLY_CAPACITY];
     live_requests = publications = posts = 0;
@@ -530,7 +545,7 @@ static void check_maintenance(void)
 
     /* A fresh untrusted-legacy/empty-production boot also accepts a single
      * shell/app field edit, persisting defaults plus that edit as a real bank. */
-    assert(fdb_kv_del(&me->db, "cfg_v1_0") == FDB_NO_ERR);
+    assert(fdb_kv_del(&me->db, "cfg_v2_0") == FDB_NO_ERR);
     save(KV_SETTING_BLOB_NAME, &bad, sizeof(bad));
     save(KV_FIRST_NAME, "1", 1);
     assert(boot() != RT_EOK && allow_full_replacement);
@@ -564,20 +579,26 @@ static void check_maintenance(void)
     assert(shell_update(false, "node", "b") == CONFIG_STORE_INVALID);
     assert(shell_update(false, "cabinet", "2") == CONFIG_STORE_INVALID);
     assert(paras_production_config_read(&out) == CONFIG_STORE_OK);
-    assert(out.brightness == 8 && out.mask_lo == 31);
+    assert(out.brightness == 8 && out.detector_mask == 31);
     assert(shell_update(false, "count", "0") == CONFIG_STORE_INVALID);
     assert(shell_update(false, "count", "9") == CONFIG_STORE_INVALID);
     assert(shell_update(false, "count", "2") == CONFIG_STORE_OK);
+    assert(shell_update(false, "project", "Bad Name") == CONFIG_STORE_INVALID);
+    assert(shell_update(false, "project", "") == CONFIG_STORE_INVALID);
+    assert(shell_update(false, "project", "Site-X") == CONFIG_STORE_OK);
     assert(boot() != RT_EOK && me->setting.detector_mask == 31);
-    assert(installed_detectors(me->setting.reserved9) == 2);
+    assert(installed_detectors(me->setting.detector_count) == 2);
+    assert(strcmp(me->setting.project_name, "Site-X") == 0);
+    assert(strcmp(me->record.local, "Site-X") == 0);
     me->super.prio = 1;
     assert(shell_update(true, NULL, NULL) == CONFIG_STORE_OK);
     assert(posts == PFLAG_RESET_ALL && me->setting.bright == 7);
     drain_worker();
     assert(boot() != RT_EOK && me->setting.bright == 7 && !me->setting.detector_mask);
-    assert(fdb_kv_del(&me->db, "cfg_v1_1") == FDB_NO_ERR);
+    assert(strcmp(me->setting.project_name, "WideTemp") == 0);
+    assert(fdb_kv_del(&me->db, "cfg_v2_1") == FDB_NO_ERR);
     save(KV_SETTING_BLOB_NAME, &saved, sizeof(saved));
-    assert(fdb_kv_del(&me->db, "cfg_v1_0") == FDB_NO_ERR);
+    assert(fdb_kv_del(&me->db, "cfg_v2_0") == FDB_NO_ERR);
     assert(boot() == RT_EOK);
 }
 
@@ -591,8 +612,8 @@ static void check_production(void)
     assert(fdb_read_kv_blob(me, KV_SETTING_BLOB_NAME, &saved, sizeof(saved)) == RT_EOK);
     assert(saved.bright == 53);
     uint8_t bad[CONFIG_STORE_RECORD_SIZE] = {0};
-    save("cfg_v1_0", bad, sizeof(bad));
-    save("cfg_v1_1", bad, sizeof(bad));
+    save("cfg_v2_0", bad, sizeof(bad));
+    save("cfg_v2_1", bad, sizeof(bad));
     assert(boot() == RT_EOK && setting_source == SETTING_RECOVERY);
     ParasSetEvt req = {.super = {PARAS_SET_REQ_SIG}, .setting = saved, .change_flags = CFG_CHG_ALL};
     paras_active(me, &req.super);
@@ -636,10 +657,11 @@ static void check_pending_end_to_end_and_cooldown(void)
 
     /* Gap #6 & Risk #15: uncertain FC16 -> cooldown skips SPI -> late FC03 confirms once. */
     const uint8_t fc16[] = {
-        0, 1, 0, 0, 0, 25, 1, 16, 1, 0x10, 0, 9, 18,
-        0, 'A', 1, 44, 0, 80, 0, 120, 0, 0, 0, 0, 0, 0, 0, 1, 0, 21
+        0, 1, 0, 0, 0, 37, 1, 16, 1, 0x10, 0, 15, 30,
+        1, 44, 0, 80, 0, 120, 0, 8, 0, 0, 0, 0, 0, 21,
+        'W', 'i', 'd', 'e', 'T', 'e', 'm', 'p', 0, 0, 0, 0, 0, 0, 0, 0
     };
-    const uint8_t fc03[] = {0, 2, 0, 0, 0, 6, 1, 3, 1, 0x10, 0, 9};
+    const uint8_t fc03[] = {0, 2, 0, 0, 0, 6, 1, 3, 1, 0x10, 0, 15};
     uint8_t reply[CONFIG_STORE_REPLY_CAPACITY];
     test_tick = 20000U;
     skip_read_after_write = true;
@@ -669,7 +691,7 @@ static void check_pending_end_to_end_and_cooldown(void)
     test_tick += 1000U;
     assert(config_store_reply(fc03, sizeof(fc03), paras_production_config_read,
                               paras_production_config_write, reply) == sizeof(reply));
-    assert(blob_reads > 0 && reply[26] == 21 && !production_config_cache.verify_pending);
+    assert(blob_reads > 0 && reply[22] == 21 && !production_config_cache.verify_pending);
     assert(live_requests == 1 && publications == 1 && !posts && me->setting.bright == 21);
 
     /* Gap #1: pending paras reset must apply defaults once WITHOUT replaying reset event. */
@@ -685,8 +707,8 @@ static void check_pending_end_to_end_and_cooldown(void)
     struct setting bad;
     memset(&bad, 0xff, sizeof(bad));
     save(KV_SETTING_BLOB_NAME, &bad, sizeof(bad));
-    assert(fdb_kv_del(&me->db, "cfg_v1_0") == FDB_NO_ERR);
-    assert(fdb_kv_del(&me->db, "cfg_v1_1") == FDB_NO_ERR);
+    assert(fdb_kv_del(&me->db, "cfg_v2_0") == FDB_NO_ERR);
+    assert(fdb_kv_del(&me->db, "cfg_v2_1") == FDB_NO_ERR);
     save(KV_FIRST_NAME, "1", 1);
     assert(boot() != RT_EOK && allow_full_replacement);
     ConfigStore rep = config_store_default;
@@ -716,8 +738,9 @@ static void check_status_snapshot(void)
     wr_running.fault_time = 678;
     wr_running.reboot_times = 99;
     wr_running_ready = true;
-    me->setting.reserved11 = 'B';
-    me->setting.reserved9 = 2;
+    memset(me->setting.project_name, 0, sizeof(me->setting.project_name));
+    strcpy(me->setting.project_name, "SiteB");
+    me->setting.detector_count = 2;
     me->setting.bright = 44;
     me->setting.smokepre = 350;
     me->setting.tempWarn = 75;
@@ -727,11 +750,20 @@ static void check_status_snapshot(void)
 
     memset(&snap, 0, sizeof(snap));
     assert(paras_get_status_snapshot(&snap));
-    assert(strcmp(snap.name, "UnitCtrl") == 0 && strcmp(snap.local, "Rack-B") == 0);
+    assert(strcmp(snap.name, "UnitCtrl") == 0 && strcmp(snap.local, "SiteB") == 0);
+    assert(snap.detector_count == 2);
     assert(snap.run_time == 12345 && snap.fault_time == 678 && snap.reboot_times == 99);
     assert(snap.running_ready && snap.bright == 44);
     assert(snap.smokepre == 350 && snap.tempWarn == 75 && snap.tempAlarm == 115);
     assert(snap.detector_mask == 0x55 && snap.bms_mask == 1);
+
+    /* Non-zero tail byte invalidates project_name and must fall back to record.local. */
+    me->setting.project_name[7] = 'x';
+    memset(&snap, 0, sizeof(snap));
+    assert(paras_get_status_snapshot(&snap));
+    assert(strcmp(snap.local, "Rack-B") == 0 && snap.detector_count == 2);
+    memset(me->setting.project_name, 0, sizeof(me->setting.project_name));
+    strcpy(me->setting.project_name, "SiteB");
 }
 
 /* B8: cover storage_suspect cooldown branch in paras_production_config_read(). */
@@ -748,9 +780,9 @@ static void check_storage_suspect_cooldown(void)
      * (verify_mask == 0) while active storage is temporarily inconsistent. */
     uint8_t saved_rec[CONFIG_STORE_RECORD_SIZE];
     struct fdb_blob blob;
-    assert(fdb_kv_get_blob(&me->db, "cfg_v1_0",
+    assert(fdb_kv_get_blob(&me->db, "cfg_v2_0",
                            fdb_blob_make(&blob, saved_rec, sizeof(saved_rec))) == sizeof(saved_rec));
-    assert(fdb_kv_del(&me->db, "cfg_v1_0") == FDB_NO_ERR);
+    assert(fdb_kv_del(&me->db, "cfg_v2_0") == FDB_NO_ERR);
     assert(paras_production_config_write(&next) == CONFIG_STORE_IO_ERROR);
     assert(!production_config_cache.verify_pending && production_config_cache.storage_suspect);
 
@@ -761,7 +793,7 @@ static void check_storage_suspect_cooldown(void)
     /* Re-read immediately after setting suspect with a corrupt slot present so
      * FlashDB actually calls fdb_blob_read on the first recheck. */
     uint8_t corrupt[CONFIG_STORE_RECORD_SIZE] = {0};
-    assert(__real_fdb_kv_set_blob(&me->db, "cfg_v1_0",
+    assert(__real_fdb_kv_set_blob(&me->db, "cfg_v2_0",
                                   fdb_blob_make(&blob, corrupt, sizeof(corrupt))) == FDB_NO_ERR);
     test_tick += 1000U;
     blob_reads = 0;
@@ -775,7 +807,7 @@ static void check_storage_suspect_cooldown(void)
 
     /* Restore original record; after cooldown expires, read clears suspect
      * without publishing a new live apply event. */
-    assert(__real_fdb_kv_set_blob(&me->db, "cfg_v1_0",
+    assert(__real_fdb_kv_set_blob(&me->db, "cfg_v2_0",
                                   fdb_blob_make(&blob, saved_rec, sizeof(saved_rec))) == FDB_NO_ERR);
     test_tick += 1000U;
     blob_reads = 0;
@@ -913,6 +945,30 @@ static void check_reboot_deadline(void)
     test_tick = saved_tick;
 }
 
+static void check_msh_reason_reservation(void)
+{
+    reset_caller.parent.name = FINSH_THREAD_NAME;
+    recorded_reason = APP_REBOOT_OTA;
+    const unsigned before = reason_writes, starts = timer_starts;
+    transfer_active = true;
+    __wrap_rt_hw_cpu_reset();
+    assert(recorded_reason == APP_REBOOT_OTA && reason_writes == before &&
+           timer_starts == starts && !paras_reboot_pending());
+    transfer_active = false;
+    assert(paras_reserve_reboot());
+    __wrap_rt_hw_cpu_reset();
+    assert(recorded_reason == APP_REBOOT_OTA && reason_writes == before &&
+           timer_starts == starts && reboot_reserved);
+    paras_cancel_reboot();
+    __wrap_rt_hw_cpu_reset();
+    assert(recorded_reason == APP_REBOOT_MSH && reason_writes == before + 1 &&
+           timer_starts == starts + 1 && reboot_armed);
+    __wrap_rt_hw_cpu_reset();
+    assert(reason_writes == before + 1 && timer_starts == starts + 1);
+    advance_ticks(5000);
+    assert(!paras_reboot_pending());
+}
+
 int main(void)
 {
 #ifdef _WIN32
@@ -932,6 +988,7 @@ int main(void)
     check_pending_end_to_end_and_cooldown();
     check_status_snapshot();
     check_storage_suspect_cooldown();
+    check_msh_reason_reservation();
     assert(!snapshots.held && !production_db_lock.held);
     assert(fdb_kvdb_deinit(&me->db) == FDB_NO_ERR);
 }

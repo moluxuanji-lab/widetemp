@@ -233,7 +233,7 @@ static void check_unmasked_zero_sample(void)
     Detector d = {0};
     memset(modbus_detectors, 0, sizeof(modbus_detectors));
     d.isSettingValid = RT_TRUE;
-    d.currentSetting.reserved9 = DETECTOR_COUNT_TAG + 1U;
+    d.currentSetting.detector_count = 1U;
     d.detectors[1].temperature = 34;
     d.detectors[1].smoke = 99U;
     d.detectors[1].co = 42U;
@@ -245,7 +245,7 @@ static void check_unmasked_zero_sample(void)
     assert(!d.detectors[1].temperature && !d.detectors[1].smoke && !d.detectors[1].co);
     assert(!d.detectors[1].isOnline);
 
-    d.currentSetting.reserved9 = DETECTOR_COUNT_TAG + 2U;
+    d.currentSetting.detector_count = 2U;
     Detector_processMask(&d, 1U);
     assert(!d.detectors[1].isMasked && !d.detectors[1].isOnline);
 
@@ -316,7 +316,7 @@ static void check_detector_installation_lifecycle(void)
     memset(modbus_detectors, 0, sizeof(modbus_detectors));
     now = 100U;
     d.isSettingValid = RT_TRUE;
-    d.currentSetting.reserved9 = DETECTOR_COUNT_TAG + 8U;
+    d.currentSetting.detector_count = 8U;
     d.currentSetting.detector_mask = 1UL << 4U;
     d.detectors[2].alarmLevel = ALARM_L1;
     for (int i = 0; i < 8; ++i) {
@@ -327,7 +327,7 @@ static void check_detector_installation_lifecycle(void)
         Detector_processMask(&d, (uint8_t)i);
 
     installed_count = 2U;
-    d.currentSetting.reserved9 = DETECTOR_COUNT_TAG + 2U;
+    d.currentSetting.detector_count = 2U;
     for (int i = 0; i < 8; ++i)
         Detector_processMask(&d, (uint8_t)i);
     ModbusDetectorSnapshot snapshot;
@@ -343,7 +343,7 @@ static void check_detector_installation_lifecycle(void)
     assert(snapshot.count == 2U && d.detectors[2].isMasked);
 
     installed_count = 8U;
-    d.currentSetting.reserved9 = DETECTOR_COUNT_TAG + 8U;
+    d.currentSetting.detector_count = 8U;
     for (int i = 0; i < 8; ++i)
         Detector_processMask(&d, (uint8_t)i);
     Detector_getModbusSnapshot(&snapshot);

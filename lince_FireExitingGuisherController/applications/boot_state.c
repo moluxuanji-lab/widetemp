@@ -5,6 +5,9 @@
 #include "config.h"
 #include "tftp_policy.h"
 #include "boot_state.h"
+#ifdef RT_USING_ULOG
+#include "app.h"
+#endif
 
 #define DBG_TAG "bootstate"
 #define DBG_LVL DBG_INFO
@@ -228,9 +231,12 @@ bool boot_state_confirm(void)
     } else {
         boot_state_mark_confirmed(&state);
         result = store_state(part, &state);
-        if (result)
+        if (result) {
             LOG_I("application confirmed (generation %u)", (unsigned)state.generation);
-        else
+#ifdef RT_USING_ULOG
+            App_ulogFlush(1000);
+#endif
+        } else
             LOG_E("application confirmation write failed");
     }
     unlock_state();

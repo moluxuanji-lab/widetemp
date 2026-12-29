@@ -109,10 +109,22 @@ int main(int argc, char **argv)
         assert(dir.isValid());
         const auto file = dir.filePath("group.wdcfg.json");
         const auto legacy = dir.filePath("legacy.wdcfg.json");
-        FullConfig expected{'A', 520, 41, 152, 0, 131, 1, 1, 22}, actual{};
+        FullConfig expected = Defaults, actual{};
+        expected[Smoke] = 520;
+        expected[TempWarn] = 41;
+        expected[TempAlarm] = 152;
+        expected[DetectorCount] = 3;
+        expected[DetectorMask] = 131;
+        expected[BmsMask] = 1;
+        expected[Brightness] = 22;
+        assert(setProjectName(expected, QStringLiteral("SiteA-01")));
         QString error;
         assert(saveFull(file, expected, error));
         assert(loadFull(file, actual, error) && expected == actual);
+        assert(projectName(actual) == QStringLiteral("SiteA-01"));
+        assert(!validProjectName(QString()));
+        assert(!validProjectName(QStringLiteral("Bad Name")));
+        assert(!validProjectName(QStringLiteral("1234567890123456")));
         QFile legacyDraft(legacy);
         assert(legacyDraft.open(QIODevice::WriteOnly));
         assert(legacyDraft.write(R"({"schema":"widetemp-device-draft","version":1,"businessEthernetPosition":"B"})") > 0);
@@ -121,18 +133,19 @@ int main(int argc, char **argv)
         assert(legacyDraft.open(QIODevice::WriteOnly | QIODevice::Truncate));
         assert(legacyDraft.write(R"({"schema":"widetemp-device-configuration","version":1,"businessEthernetPosition":"B","cabinet":3,"smokeThreshold":520,"temperatureWarning":41,"temperatureAlarm":152,"detectorMask":131,"bmsMask":1,"brightness":22})") > 0);
         legacyDraft.close();
-        assert(loadFull(legacy, actual, error) && expected == actual);
-        auto two = expected;
-        two[7] = DETECTOR_COUNT_TAG + 2;
-        assert(saveFull(legacy, two, error));
-        assert(loadFull(legacy, actual, error) && actual == two);
+        assert(!loadFull(legacy, actual, error) && expected == actual);
+        assert(legacyDraft.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        assert(legacyDraft.write(R"({"schema":"widetemp-device-configuration","version":2,"smokeThreshold":520,"temperatureWarning":41,"temperatureAlarm":152,"detectorMask":131,"bmsMask":1,"brightness":22})") > 0);
+        legacyDraft.close();
+        assert(!loadFull(legacy, actual, error) && expected == actual);
         auto invalid = expected;
-        invalid[3] = invalid[2];
+        invalid[TempAlarm] = invalid[TempWarn];
         assert(!saveFull(file, invalid, error));
         assert(loadFull(file, actual, error) && expected == actual);
         QFile edited(file);
         assert(edited.open(QIODevice::ReadOnly));
         auto json = edited.readAll();
+        assert(json.contains("\"version\": 4") && json.contains("\"projectName\": \"SiteA-01\""));
         assert(!json.contains("businessEthernetPosition") && !json.contains("cabinet"));
         const auto corrupted = json.replace(": 22", ": 22.5");
         edited.close();
@@ -188,8 +201,8 @@ int main(int argc, char **argv)
                     assert(peer->write(reply) == reply.size());
                     continue;
                 }
-                if (mismatch && pdu.at(7) == 3 && n == 27)
-                    response[26] ^= 1;
+                if (mismatch && pdu.at(7) == 3 && n == CONFIG_STORE_REPLY_CAPACITY)
+                    response[22] ^= 1;
                 assert(n >= 9);
                 const QByteArray bytes(reinterpret_cast<const char *>(response), qsizetype(n));
                 const bool wholeWrite = pdu.at(7) == 16;
@@ -296,7 +309,8 @@ int main(int argc, char **argv)
     assert(status->text().contains(QStringLiteral("等待设备确认")));
     assert(!read->isEnabled() && !write->isEnabled() && !restore->isEnabled());
     assert(QTest::qWaitFor([&]{ return read->isEnabled(); }, 21000));
-    assert(fullWrites == 1 && full.reserved0 == 'A' && full.reserved7 == 1 && full.smoke == 520 && full.brightness == 45);
+    assert(fullWrites == 1 && full.detector_count == 8 && full.smoke == 520 && full.brightness == 45 &&
+           strcmp(full.project_name, "WideTemp") == 0);
     wholeAckDelay = 0;
     assert(status->text().contains(QStringLiteral("整组配置已保存并读回确认")));
     select(QMessageBox::Cancel);
@@ -306,7 +320,8 @@ int main(int argc, char **argv)
     assert(fullWrites == 1);
     select(QMessageBox::Yes);
     restore->click();
-    assert(done() && fullWrites == 2 && full.reserved0 == 'A' && full.reserved7 == 1 && full.smoke == 300 && full.brightness == 7);
+    assert(done() && fullWrites == 2 && full.detector_count == 8 && full.smoke == 300 && full.brightness == 7 &&
+           strcmp(full.project_name, "WideTemp") == 0);
     dropWholeAck = true;
     select(QMessageBox::Yes);
     write->click();
@@ -360,8 +375,8 @@ int main(int argc, char **argv)
     // overwrite confirmation, so a 3-second timeout or disconnect while the
     // modal is open cannot finish the transaction underneath it.
     full = config_store_default;
-    full.reserved0 = 'B';
-    full.reserved7 = 2;
+    assert(config_store_set_project_name(&full, "Site-B"));
+    full.detector_count = 2;
     full.smoke = 350;
     read->click();
     assert(done() && write->isEnabled() && smoke->value() == 350);
@@ -420,12 +435,14 @@ int main(int argc, char **argv)
     read->click();
     assert(done() && write->isEnabled() && smoke->value() == 350);
     auto *count = view.findChild<QSpinBox *>("configInstalledCount");
-    assert(count && count->value() == 8);
-    count->setValue(7);
-    count->setValue(8);
+    auto *projEdit = view.findChild<QLineEdit *>("configProjectName");
+    assert(count && count->value() == 2);
+    assert(projEdit && projEdit->text() == QStringLiteral("Site-B"));
+    count->setValue(4);
+    projEdit->setText(QStringLiteral("Depot-1"));
     respondToModal(10000, [](QMessageBox *box) {
-        assert(!box->text().contains(QStringLiteral("8 → 8")));
-        assert(box->text().contains(QStringLiteral("显式保存为 8 路")));
+        assert(box->text().contains(QStringLiteral("项目名称：Site-B → Depot-1")));
+        assert(box->text().contains(QStringLiteral("安装探测器数量：2 → 4")));
         box->button(QMessageBox::Yes)->click();
         return true;
     });
@@ -440,26 +457,29 @@ int main(int argc, char **argv)
         });
     write->click();
     assert(done() && targetChanged && !write->isEnabled());
-    assert(full.reserved7 == DETECTOR_COUNT_TAG + 8);
+    assert(full.detector_count == 4 && strcmp(full.project_name, "Depot-1") == 0);
     assert(status->text().contains(QStringLiteral("原目标已写入并读回确认")));
     QObject::disconnect(targetChange);
     read->click();
     assert(done() && write->isEnabled());
+    assert(count->value() == 4 && full.detector_mask == 0);
+    assert(strcmp(full.project_name, "Depot-1") == 0);
     count->setValue(2);
     respondToModal(10000, [](QMessageBox *box) {
-        assert(box->text().contains(QStringLiteral("安装探测器数量：8 → 2")));
+        assert(box->text().contains(QStringLiteral("安装探测器数量：4 → 2")));
         assert(box->text().contains(QStringLiteral("范围外未安装探测器")));
         assert(box->text().contains(QStringLiteral("这些地址将停止监测")));
         box->button(QMessageBox::Yes)->click();
         return true;
     });
     write->click();
-    assert(done() && write->isEnabled() && full.reserved7 == DETECTOR_COUNT_TAG + 2);
-    assert(count->value() == 2 && full.mask_lo == 0);
+    assert(done() && write->isEnabled() && full.detector_count == 2 && count->value() == 2);
     count->setValue(8);
+    projEdit->setText(QStringLiteral("WideTemp"));
     select(QMessageBox::Yes);
     write->click();
-    assert(done() && full.reserved7 == DETECTOR_COUNT_TAG + 8 && count->value() == 8);
+    assert(done() && full.detector_count == 8 && count->value() == 8 &&
+           strcmp(full.project_name, "WideTemp") == 0);
 
     // P2-7: a failed write hides the editor but must retain the dirty draft,
     // and a later conflicting read must still ask before overwriting it.
@@ -486,10 +506,10 @@ int main(int argc, char **argv)
     read->click();
     assert(done() && smoke->value() == 333);
 
-    // Reserved words survive writes and restores without appearing in prompts.
+    // Detector count survives restore defaults while projectName resets to WideTemp.
     full = config_store_default;
-    full.reserved0 = 'B';
-    full.reserved7 = 2;
+    assert(config_store_set_project_name(&full, "Line-9"));
+    full.detector_count = 2;
     full.smoke = 300;
     read->click();
     assert(done() && write->isEnabled());
@@ -507,7 +527,7 @@ int main(int argc, char **argv)
     write->click();
     assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 2500));
     assert(fullWrites == beforeWrites + 1);
-    assert(full.reserved0 == 'B' && full.reserved7 == 2 && full.smoke == 310);
+    assert(strcmp(full.project_name, "Line-9") == 0 && full.detector_count == 2 && full.smoke == 310);
     assert(writePrompt.contains(QStringLiteral("立即生效")));
     assert(writePrompt.contains(QStringLiteral("亮度立即应用")));
     assert(writePrompt.contains(QStringLiteral("重启后保留")));
@@ -525,7 +545,7 @@ int main(int argc, char **argv)
     });
     beforeWrites = fullWrites;
     restore->click();
-    assert(fullWrites == beforeWrites && full.reserved0 == 'B' && full.reserved7 == 2);
+    assert(fullWrites == beforeWrites && strcmp(full.project_name, "Line-9") == 0 && full.detector_count == 2);
     assert(!restorePrompt.contains(QStringLiteral("隐藏")));
     assert(restorePrompt.contains(QStringLiteral("立即生效")));
     assert(restorePrompt.contains(QStringLiteral("重启后保留")));
@@ -540,7 +560,7 @@ int main(int argc, char **argv)
     restore->click();
     assert(QTest::qWaitFor([&] { return read->isEnabled(); }, 2500));
     assert(fullWrites == beforeWrites + 1);
-    assert(full.reserved0 == 'B' && full.reserved7 == 2 && full.smoke == 300);
+    assert(strcmp(full.project_name, "WideTemp") == 0 && full.detector_count == 2 && full.smoke == 300);
 
     // Imported drafts only change the six editable parameters.
     QTemporaryDir draftDir;
@@ -551,7 +571,13 @@ int main(int argc, char **argv)
         ~ScopedCwd() { QDir::setCurrent(previous); }
     };
     const QString draftPath = draftDir.filePath("loaded.wdcfg.json");
-    const DeviceConfigDraft::FullConfig loadedDraft{'B', 444, 90, 130, 0, 0, 0, 3, 12};
+    DeviceConfigDraft::FullConfig loadedDraft = DeviceConfigDraft::Defaults;
+    loadedDraft[DeviceConfigDraft::Smoke] = 444;
+    loadedDraft[DeviceConfigDraft::TempWarn] = 90;
+    loadedDraft[DeviceConfigDraft::TempAlarm] = 130;
+    loadedDraft[DeviceConfigDraft::DetectorCount] = 3;
+    loadedDraft[DeviceConfigDraft::Brightness] = 12;
+    assert(DeviceConfigDraft::setProjectName(loadedDraft, QStringLiteral("LoadedProj")));
     QString draftError;
     assert(DeviceConfigDraft::saveFull(draftPath, loadedDraft, draftError));
     auto *loadDraftButton = view.findChild<QPushButton *>("configLoadDraft");
@@ -609,8 +635,8 @@ int main(int argc, char **argv)
         assert(!hiddenPrompt.contains(QStringLiteral("电池柜编号")));
         assert(hiddenPrompt.contains(QStringLiteral("烟雾阈值：300 → 445")));
         assert(warning == 90 && alarm == 130); // Verified write readback.
-        assert(full.reserved0 == 'B' && full.reserved7 == 2 && full.smoke == 445
-               && full.brightness == 12);
+        assert(full.detector_count == 3 && full.smoke == 445 && full.brightness == 12 &&
+               strcmp(full.project_name, "LoadedProj") == 0);
 
         // Saving a draft clears the dirty state, so a
         // later changed device read replaces fields without an overwrite prompt.
@@ -669,8 +695,10 @@ int main(int argc, char **argv)
         assert(savedPicked);
         DeviceConfigDraft::FullConfig savedValues{};
         assert(DeviceConfigDraft::loadFull(savedPath, savedValues, draftError));
-        assert(savedValues[0] == 'A' && savedValues[1] == 444 && savedValues[7] == 1
-               && savedValues[8] == 12);
+        assert(savedValues[DeviceConfigDraft::Smoke] == 444 &&
+               savedValues[DeviceConfigDraft::DetectorCount] == 3 &&
+               savedValues[DeviceConfigDraft::Brightness] == 12 &&
+               DeviceConfigDraft::projectName(savedValues) == QStringLiteral("LoadedProj"));
     }
     bool savedMessage = false;
     for (auto *label : view.findChildren<QLabel *>())

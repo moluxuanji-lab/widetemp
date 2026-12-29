@@ -519,6 +519,7 @@ static void input(int argc, char **argv) {
                     return;
                 }
             }
+            LOG_W("MSH sim btn: %s", argv[2]);
             publish_btn_event(me, code);
             rt_kprintf("Sim btn: 0x%04X\n", code);
             return;

@@ -17,6 +17,7 @@
 #include "modbus_uptime_protocol.h"
 #include "status_logic.h"
 #include "paras_internal.h"
+#include "app.h"
 
 typedef char StatusValidBitMatch[(STATUS_MODBUS_VALID_BIT == MODBUS_CCU_SNAPSHOT_VALID) ? 1 : -1];
 typedef char StatusFireChMatch[(FIRE_CH_NUM == 2) ? 1 : -1];
@@ -192,7 +193,14 @@ static uint8_t status_eval_sys_fault(Status const *me) {
 static void status_update_modbus_snapshot(Status const *me) {
     StatusEvalInput in;
     status_build_eval_input(me, &in);
-    modbus_diagnostic_state = status_logic_pack_modbus_diag(&in);
+    uint32_t new_diag = status_logic_pack_modbus_diag(&in);
+    static uint32_t last_diag = 0U;
+    if (new_diag != last_diag) {
+        last_diag = new_diag;
+        LOG_I("diag: st=0x%04X flt=0x%04X",
+              (unsigned)(new_diag >> 16), (unsigned)(new_diag & 0xFFFFU));
+    }
+    modbus_diagnostic_state = new_diag;
 }
 
 /* 统一重算 + 去重发布 */
@@ -203,7 +211,11 @@ static void status_recalc(Status *me) {
     
     if (now) {
         Status_led_ctr(ERR_LED, 1000, 0);
-        LOG_W("System fault");
+        LOG_W("System fault (det=0x%X bus=0x%X bms=%u fire=%02X/%02X)",
+              (unsigned)(me->detector_fault & ~me->detector_masked_bits),
+              (unsigned)me->detector_bus_open_bits,
+              (unsigned)(me->bms_masked ? 0U : me->bms_offline),
+              (unsigned)me->fire_fault[0], (unsigned)me->fire_fault[1]);
     } else {
         Status_led_ctr(ERR_LED, 0, 1000);
         LOG_I("System fault cleared");
@@ -235,6 +247,7 @@ static QState Status_active(Status *me, QEvt const * const e) {
                 QACTIVE_POST(AO_Led, ledEvt, AO_Status);
             }
             LOG_W("System reset by button");
+            App_setRebootReason(APP_REBOOT_BTN);
             paras_start_reserved_reboot(100);
             return Q_HANDLED();
         }
@@ -269,12 +282,18 @@ static QState Status_active(Status *me, QEvt const * const e) {
         /* 按国内及欧洲轨交防火规范，火警状态与面板火警灯必须锁存至人工手动复位，
          * 不订阅 FIRE_CLEAR_SIG，不允许因现场探测信号回落自动消除火警。 */
         case FIRE_LEVEL1_SIG:
+            if (!me->alarm_l1) {
+                LOG_W("Alarm L1 latched");
+            }
             me->alarm_l1 = 1;
             Status_led_ctr(FIRE_LED, 1000, 0);
             status_update_modbus_snapshot(me);
             return Q_HANDLED();
         
         case FIRE_LEVEL2_SIG:
+            if (!me->alarm_l2) {
+                LOG_W("Alarm L2 latched");
+            }
             me->alarm_l2 = 1;
             Status_led_ctr(FIRE_LED, 1000, 0);
             status_update_modbus_snapshot(me);
@@ -288,6 +307,7 @@ static QState Status_active(Status *me, QEvt const * const e) {
             Status_led_ctr(ACT_LED, 1000, 0);
     
             if (old_bits == 0 && me->valve_on_bits != 0) {
+                LOG_I("Sys valve ON (ch=%u bits=0x%X)", (unsigned)evt->ch, (unsigned)me->valve_on_bits);
                 QEvt *sysEvt = Q_NEW(QEvt, SYS_VALVE_ON_SIG);
                 QACTIVE_PUBLISH(sysEvt, &me->super);
             }
@@ -300,6 +320,7 @@ static QState Status_active(Status *me, QEvt const * const e) {
             me->valve_on_bits &= ~(1U << evt->ch);
             
             if (me->valve_on_bits == 0) {
+                LOG_I("Sys valve OFF");
                 Status_led_ctr(ACT_LED, 0, 1000);
                 QEvt *sysEvt = Q_NEW(QEvt, SYS_VALVE_OFF_SIG);
                 QACTIVE_PUBLISH(sysEvt, &me->super);
@@ -348,7 +369,9 @@ static void Status_led_ctr(uint8_t chx, uint16_t onT, uint16_t offT) {
 }
 
 static void Status_sys_reset(Status *me) {
-    LOG_I("System reset");
+    LOG_I("System reset (l1=%u l2=%u flt=%u v=0x%X)",
+          (unsigned)me->alarm_l1, (unsigned)me->alarm_l2,
+          (unsigned)me->sys_fault, (unsigned)me->valve_on_bits);
     me->alarm_l1 = 0;
     me->alarm_l2 = 0;
     QEvt *evt = Q_NEW(QEvt, SYS_RESET_SIG);
@@ -371,6 +394,7 @@ static void status(int argc, char **argv){
             LOG_E("AO_Status not ready");
             return;
         }
+        LOG_W("MSH status reset requested");
         QEvt *evt = Q_NEW(QEvt, STATUS_RESET_REQ_SIG);
         QACTIVE_POST(AO_Status, evt, (void *)0);
         return;

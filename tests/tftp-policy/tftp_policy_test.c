@@ -114,6 +114,25 @@ static void test_write_whitelist(void)
     CHECK(!tftp_policy_is_log_index("/log/sys.log"));
 }
 
+static void test_log_flush_policy(void)
+{
+    CHECK(tftp_policy_requires_log_flush(false, "/log/index.txt"));
+    CHECK(tftp_policy_requires_log_flush(false, "/log/sys.log"));
+    CHECK(tftp_policy_requires_log_flush(false, "/log/sys_0.log"));
+    CHECK(tftp_policy_requires_log_flush(false, "/log/data.log"));
+    CHECK(tftp_policy_requires_log_flush(false, "/log/data_12.log"));
+
+    CHECK(!tftp_policy_requires_log_flush(true, "/log/sys.log"));
+    CHECK(!tftp_policy_requires_log_flush(true, "/log/index.txt"));
+    CHECK(!tftp_policy_requires_log_flush(false, NULL));
+    CHECK(!tftp_policy_requires_log_flush(false, ""));
+    CHECK(!tftp_policy_requires_log_flush(false, "/"));
+    CHECK(!tftp_policy_requires_log_flush(false, "/log"));
+    CHECK(!tftp_policy_requires_log_flush(false, "/logs/sys.log"));
+    CHECK(!tftp_policy_requires_log_flush(false, "/download/app.rbl"));
+    CHECK(!tftp_policy_requires_log_flush(false, "/config/device.cfg"));
+}
+
 static void test_write_tracker(void)
 {
     tftp_write_tracker_t t;
@@ -333,6 +352,7 @@ static void test_rbl_validation(void)
 int main(void)
 {
     test_write_whitelist();
+    test_log_flush_policy();
     test_write_tracker();
     test_crc32();
     test_rbl_validation();

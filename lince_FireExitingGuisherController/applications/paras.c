@@ -27,6 +27,10 @@ Q_DEFINE_THIS_FILE
 #include "boot_state.h"
 #include "tftp_policy.h"
 #include <rthw.h>
+#ifdef RT_USING_ULOG
+#include "app.h"
+#include "qf_monitor.h"
+#endif
 /* Startup selects SETTING_LEGACY, SETTING_PRODUCTION, or SETTING_RECOVERY;
  * a successful maintenance write switches to SETTING_PRODUCTION for live apply. */
 static enum { SETTING_LEGACY, SETTING_PRODUCTION, SETTING_RECOVERY } setting_source;
@@ -55,6 +59,7 @@ static void reboot_timeout(void *parameter)
     __real_rt_hw_cpu_reset();
 }
 static bool production_config_ready;
+static bool s_forced_reboot_timeout;
 /* Only a verified empty production domain may replace damaged legacy settings. */
 static bool allow_full_replacement;
 static ConfigStoreCache production_config_cache = { .result = CONFIG_STORE_IO_ERROR };
@@ -173,27 +178,26 @@ static rt_err_t fdb_write_verified(Paras *me, const char *key, const void *buf,
 
 static void setting_from_config_store(struct setting *dst, const ConfigStore *src)
 {
-    dst->reserved11    = (uint8_t)src->reserved0;
-    dst->smokepre      = src->smoke;
-    dst->tempWarn      = (uint8_t)src->warn;
-    dst->tempAlarm     = (uint8_t)src->alarm;
-    dst->detector_mask = ((uint32_t)src->mask_hi << 16) | (uint32_t)src->mask_lo;
-    dst->bms_mask      = (uint8_t)src->bms_mask;
-    dst->reserved9     = (uint8_t)src->reserved7;
-    dst->bright        = (uint8_t)src->brightness;
+    dst->smokepre       = src->smoke;
+    dst->tempWarn       = (uint8_t)src->warn;
+    dst->tempAlarm      = (uint8_t)src->alarm;
+    dst->detector_count = (uint8_t)src->detector_count;
+    dst->detector_mask  = src->detector_mask;
+    dst->bms_mask       = (uint8_t)src->bms_mask;
+    dst->bright         = (uint8_t)src->brightness;
+    memcpy(dst->project_name, src->project_name, sizeof(dst->project_name));
 }
 
 static void config_store_from_setting(ConfigStore *dst, const struct setting *src)
 {
-    dst->reserved0  = src->reserved11;
-    dst->smoke      = src->smokepre;
-    dst->warn       = src->tempWarn;
-    dst->alarm      = src->tempAlarm;
-    dst->mask_hi    = (uint16_t)(src->detector_mask >> 16);
-    dst->mask_lo    = (uint16_t)src->detector_mask;
-    dst->bms_mask   = src->bms_mask;
-    dst->reserved7  = src->reserved9;
-    dst->brightness = src->bright;
+    dst->smoke          = src->smokepre;
+    dst->warn           = src->tempWarn;
+    dst->alarm          = src->tempAlarm;
+    dst->detector_count = src->detector_count;
+    dst->detector_mask  = (uint16_t)src->detector_mask;
+    dst->bms_mask       = src->bms_mask;
+    dst->brightness     = src->bright;
+    memcpy(dst->project_name, src->project_name, sizeof(dst->project_name));
 }
 
 static void publish_config_locked(const ConfigStore *next, bool reset)
@@ -270,8 +274,17 @@ static ConfigStoreResult save_config_locked(const ConfigStore *next, bool reset)
         production_config_cache = replacement;
         allow_full_replacement = false;
     }
-    if (result != CONFIG_STORE_OK)
+    if (result != CONFIG_STORE_OK) {
+        LOG_W("cfg save fail=%d", (int)result);
         return result;
+    }
+    LOG_I("cfg save: sp=%u tw=%u ta=%u cnt=%u dm=0x%X bm=%u br=%u proj=%s",
+          (unsigned)next->smoke, (unsigned)next->warn, (unsigned)next->alarm,
+          (unsigned)next->detector_count, (unsigned)next->detector_mask,
+          (unsigned)next->bms_mask, (unsigned)next->brightness, next->project_name);
+#ifdef RT_USING_ULOG
+    App_ulogFlush(1000);
+#endif
     publish_config_locked(next, reset);
     return CONFIG_STORE_OK;
 }
@@ -577,6 +590,9 @@ static void paras_flash_thread_entry(void *parameter)
         if (reboot_pending && !retry) {
             if (timed_out && (recover_deferred || write_failed))
                 LOG_E("reboot: running statistics not persisted after retry");
+#ifdef RT_USING_ULOG
+            App_ulogFlush(1500);
+#endif
             if (reboot_if_idle()) {
                 reboot_pending = false;
             } else {
@@ -660,9 +676,11 @@ static uint16_t setting_diff(const struct setting *old_cfg, const struct setting
     if (old_cfg->smokepre != new_cfg->smokepre)         flags |= CFG_CHG_SMOKE_PRE;
     if (old_cfg->tempWarn != new_cfg->tempWarn)         flags |= CFG_CHG_TEMP_WARN;
     if (old_cfg->tempAlarm != new_cfg->tempAlarm)       flags |= CFG_CHG_TEMP_ALARM;
-    if (old_cfg->detector_mask != new_cfg->detector_mask || old_cfg->reserved9 != new_cfg->reserved9)
+    if (old_cfg->detector_mask != new_cfg->detector_mask || old_cfg->detector_count != new_cfg->detector_count)
         flags |= CFG_CHG_DET_MASK;
     if (old_cfg->bms_mask != new_cfg->bms_mask)         flags |= CFG_CHG_BMS_MASK;
+    if (memcmp(old_cfg->project_name, new_cfg->project_name, sizeof(old_cfg->project_name)) != 0)
+        flags |= CFG_CHG_PROJECT;
     if (old_cfg->bright != new_cfg->bright)             flags |= CFG_CHG_BRIGHT;
     
     return flags;
@@ -706,16 +724,31 @@ static uint16_t paras_apply_setting(struct setting *target, const struct setting
     }
     
     if (flags & CFG_CHG_DET_MASK) {
-        target->detector_mask = new_cfg->detector_mask;
-        target->reserved9 = new_cfg->reserved9;
-        applied |= CFG_CHG_DET_MASK;
-        LOG_I("detector_mask->0x%08X", (unsigned)new_cfg->detector_mask);
+        if (detector_count_valid(new_cfg->detector_count)) {
+            target->detector_mask = new_cfg->detector_mask;
+            target->detector_count = new_cfg->detector_count;
+            applied |= CFG_CHG_DET_MASK;
+            LOG_I("det_cnt->%u det_mask->0x%02X",
+                  (unsigned)new_cfg->detector_count, (unsigned)new_cfg->detector_mask);
+        } else {
+            LOG_W("detector_count %u out of range", (unsigned)new_cfg->detector_count);
+        }
     }
     
     if (flags & CFG_CHG_BMS_MASK) {
         target->bms_mask = new_cfg->bms_mask;
         applied |= CFG_CHG_BMS_MASK;
         LOG_I("bms_mask->0x%08X", (unsigned)new_cfg->bms_mask);
+    }
+
+    if (flags & CFG_CHG_PROJECT) {
+        if (config_store_project_name_valid(new_cfg->project_name)) {
+            memcpy(target->project_name, new_cfg->project_name, sizeof(target->project_name));
+            applied |= CFG_CHG_PROJECT;
+            LOG_I("project->%s", target->project_name);
+        } else {
+            LOG_W("project_name invalid");
+        }
     }
     
     if (flags & CFG_CHG_BRIGHT) {
@@ -744,7 +777,7 @@ static void paras_reset_default(Paras *me) {
     rt_memset(&me->setting, 0, sizeof(me->setting));
 
     rt_sprintf(me->record.name, "DianChiGuiFire");
-    rt_sprintf(me->record.local, "ChuangZang");
+    rt_sprintf(me->record.local, "WideTemp");
 
     me->running.run_time        = 0;
     me->running.fault_time      = 0;
@@ -774,6 +807,29 @@ static QState paras_initial(Paras *me, QEvt const * const e) {
 
     me->running.reboot_times++;
     paras_flash_post_running(me);
+
+    if (s_forced_reboot_timeout) {
+        s_forced_reboot_timeout = false;
+        LOG_W("forced reboot: storage sync deadline expired");
+    }
+    {
+        const char *src_str = (setting_source == SETTING_PRODUCTION) ? "PROD" :
+                              (setting_source == SETTING_RECOVERY)   ? "RECV" : "LEGACY";
+        const char *proj = config_store_project_name_valid(me->setting.project_name)
+                           ? me->setting.project_name : me->record.local;
+        LOG_I("cfg[%s] %s@%s rb=%u rt=%lu ft=%lu",
+              src_str, me->record.name, proj,
+              (unsigned)me->running.reboot_times,
+              (unsigned long)me->running.run_time,
+              (unsigned long)me->running.fault_time);
+        LOG_I("sp=%u tw=%u ta=%u cnt=%u dm=0x%02X bm=%u br=%u",
+              (unsigned)me->setting.smokepre, (unsigned)me->setting.tempWarn,
+              (unsigned)me->setting.tempAlarm, (unsigned)me->setting.detector_count,
+              (unsigned)me->setting.detector_mask, (unsigned)me->setting.bms_mask,
+              (unsigned)me->setting.bright);
+        if (setting_source == SETTING_RECOVERY)
+            LOG_W("cfg in RECOVERY mode (both slots invalid); using defaults");
+    }
 
     paras_pub_setting_change(me, CFG_CHG_ALL);
     LOG_D("initialized");
@@ -805,7 +861,7 @@ static QState paras_active(Paras *me, QEvt const * const e) {
                 /* Inferred changes depend on an unreadable baseline. Even an
                  * explicit full update must pass every existing field check. */
                 const uint16_t fields = CFG_CHG_SMOKE_PRE | CFG_CHG_TEMP_WARN | CFG_CHG_TEMP_ALARM |
-                    CFG_CHG_DET_MASK | CFG_CHG_BMS_MASK | CFG_CHG_BRIGHT;
+                    CFG_CHG_DET_MASK | CFG_CHG_BMS_MASK | CFG_CHG_PROJECT | CFG_CHG_BRIGHT;
                 if ((request_flags & fields) == fields) {
                     struct setting replacement;
                     setting_from_config_store(&replacement, &config_store_default);
@@ -827,6 +883,8 @@ static QState paras_active(Paras *me, QEvt const * const e) {
             }
             
             if (applied != CFG_CHG_NONE) {
+                if (applied & CFG_CHG_PROJECT)
+                    memcpy(me->record.local, me->setting.project_name, sizeof(me->record.local));
                 /* paras_production_config_write() switches to SETTING_PRODUCTION before posting,
                  * so production configs skip legacy Flash writes; keep guard for legacy safety. */
                 if (setting_source == SETTING_LEGACY)
@@ -850,13 +908,22 @@ static QState paras_active(Paras *me, QEvt const * const e) {
            return Q_HANDLED();
        }
 
-        case PARAS_TICK_SIG:
+        case PARAS_TICK_SIG: {
             if (paras_reboot_pending())
                 return Q_HANDLED();
             me->running.run_time++;
             if(me->fault) me->running.fault_time++;
             paras_flash_post_running(me);
+#ifdef RT_USING_ULOG
+            static uint16_t health_mins = 0U;
+            health_mins++;
+            rt_bool_t log_summary = (health_mins >= 360U) ? RT_TRUE : RT_FALSE;
+            if (log_summary)
+                health_mins = 0U;
+            qf_monitor_check_and_log(log_summary, me->running.run_time);
+#endif
             return Q_HANDLED();
+        }
 
         default:
             return Q_SUPER(&QHsm_top);
@@ -967,6 +1034,7 @@ int db_paras_init(void) {
     HAL_PWR_EnableBkUpAccess();
     if (RTC->BKP19R == REBOOT_TIMEOUT_TAG) {
         RTC->BKP19R = 0;
+        s_forced_reboot_timeout = true;
         LOG_W("forced reboot: storage sync deadline expired or timer unavailable");
     }
     
@@ -1007,6 +1075,7 @@ int db_paras_init(void) {
     if (status == CONFIG_STORE_OK && (present || both_invalid)) {
         setting_source = both_invalid ? SETTING_RECOVERY : SETTING_PRODUCTION;
         setting_from_config_store(&me->setting, &stored);
+        memcpy(me->record.local, me->setting.project_name, sizeof(me->record.local));
         if (both_invalid)
             LOG_W("both saved production configurations are invalid; using built-in defaults");
         else
@@ -1042,7 +1111,10 @@ bool paras_get_status_snapshot(ParasStatusSnapshot *out)
     const bool ready = wr_running_ready;
     rt_mutex_release(paras_wlock);
     rt_memcpy(out->name, paras_inst.record.name, sizeof(out->name));
-    rt_memcpy(out->local, paras_inst.record.local, sizeof(out->local));
+    if (config_store_project_name_valid(paras_inst.setting.project_name))
+        rt_memcpy(out->local, paras_inst.setting.project_name, sizeof(out->local));
+    else
+        rt_memcpy(out->local, paras_inst.record.local, sizeof(out->local));
     out->run_time = snapshot.run_time;
     out->fault_time = snapshot.fault_time;
     out->reboot_times = snapshot.reboot_times;
@@ -1052,7 +1124,7 @@ bool paras_get_status_snapshot(ParasStatusSnapshot *out)
     out->tempWarn = paras_inst.setting.tempWarn;
     out->tempAlarm = paras_inst.setting.tempAlarm;
     out->detector_mask = paras_inst.setting.detector_mask;
-    out->detector_count = installed_detectors(paras_inst.setting.reserved9);
+    out->detector_count = installed_detectors(paras_inst.setting.detector_count);
     out->bms_mask = paras_inst.setting.bms_mask;
     return true;
 }
@@ -1095,7 +1167,14 @@ void __wrap_rt_hw_cpu_reset(void)
 #ifdef RT_USING_FINSH
     if (rt_interrupt_get_nest() == 0 && rt_thread_self() &&
         rt_strcmp(rt_thread_self()->parent.name, FINSH_THREAD_NAME) == 0) {
-        paras_request_reboot(0);
+        if (paras_reserve_reboot()) {
+#ifdef RT_USING_ULOG
+            App_setRebootReason(APP_REBOOT_MSH);
+#endif
+            paras_start_reserved_reboot(0);
+        } else {
+            LOG_W("reboot busy: transfer or reset pending");
+        }
         return;
     }
 #endif

@@ -23,6 +23,7 @@
 #include <dirent.h>
 #include <fal.h>
 #include <dfs.h>
+#include "app.h"
 #include "config.h"
 #include "tftp.h"
 #include "tftp_policy.h"
@@ -524,6 +525,10 @@ _exit:
     }
 
     /* Always remove the staged temporary file (both on success and on invalid/failed image). */
+    if (ret != 0)
+    {
+        LOG_E("Firmware upgrade failed: %s", file_path);
+    }
     unlink(file_path);
     rt_free(upgrade);
 
@@ -535,13 +540,14 @@ _exit:
             LOG_I("APP firmware ready! Requesting storage sync and reboot in %u seconds...",
                   (unsigned int)(TFTP_AUTO_REBOOT_DELAY_MS / 1000U));
             LOG_I("========================================");
-
             rt_enter_critical();
             g_upgrade_in_progress = RT_FALSE;
             const bool reserved = paras_reserve_reboot();
             rt_exit_critical();
-            if (reserved)
+            if (reserved) {
+                App_setRebootReason(APP_REBOOT_OTA);
                 paras_start_reserved_reboot(TFTP_AUTO_REBOOT_DELAY_MS);
+            }
             return;
         }
         else
@@ -630,6 +636,7 @@ void *tftp_file_open(const char *fname, const char *mode, int is_write)
     norm_path = dfs_normalize_path(RT_NULL, fname);
     if (norm_path == RT_NULL)
     {
+        LOG_W("Normalize path failed: %s", fname);
         return RT_NULL;
     }
 
@@ -655,6 +662,16 @@ void *tftp_file_open(const char *fname, const char *mode, int is_write)
     session->path[sizeof(session->path) - 1U] = '\0';
     rt_free(norm_path);
     norm_path = RT_NULL;
+
+    /* Refresh every canonical log read before stat/open or virtual index
+     * generation. A failed barrier is a failed download, not a silently
+     * stale snapshot. The path has already been normalized above. */
+    if (tftp_policy_requires_log_flush(session->is_write != RT_FALSE, session->path) &&
+        App_ulogFlush(1000) != RT_EOK)
+    {
+        LOG_W("Log flush failed before read: %s", session->path);
+        goto _fail;
+    }
 
     /* TFTP client calls outside tftps thread bypass server whitelist / OTA / virtual index. */
     if (!session->is_server_session)
@@ -857,10 +874,16 @@ int tftp_file_read(void *handle, int pos, void *buff, int len)
 
     if (lseek(session->fd, (off_t)pos, SEEK_SET) != (off_t)pos)
     {
+        LOG_W("Read err %s pos=%d (seek)", session->path, pos);
         return -1;
     }
 
-    return read(session->fd, buff, (size_t)len);
+    int rlen = read(session->fd, buff, (size_t)len);
+    if (rlen < 0)
+    {
+        LOG_W("Read err %s pos=%d (io)", session->path, pos);
+    }
+    return rlen;
 }
 
 void tftp_file_close(void *handle)
@@ -929,7 +952,13 @@ void tftp_file_close(void *handle)
 
 static void tftp_server_thread(void *param)
 {
+    for (int wait_i = 0; wait_i < 250 && !App_isLogReady(); ++wait_i)
+    {
+        rt_thread_mdelay(20);
+    }
+    LOG_I("TFTP server started (UDP 69)");
     tftp_server_run((struct tftp_server *)param);
+    LOG_E("TFTP server thread exited unexpectedly");
     g_tftp_server = RT_NULL;
     g_tftp_server_thread = RT_NULL;
 }

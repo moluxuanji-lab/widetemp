@@ -195,7 +195,7 @@ size_t __wrap_fdb_blob_read(fdb_db_t db, fdb_blob_t blob)
         else if (injected == FUTURE || injected == PRIOR_GENERATION)
             ++record[5];
         else
-            record[9] ^= 1; /* Change smoke, leaving brightness identical. */
+            record[9] ^= 1; /* Change warn, leaving brightness identical. */
         update_record_crc(record);
         uint32_t generation;
         assert(config_store_record_generation(record, &generation));
@@ -227,12 +227,12 @@ static int test_commit_boundary(int slot, enum CommitFault fault)
     assert(set_calls == 1 && cache.verify_pending);
 
     struct fdb_kv kv = {0};
-    const char *key = slot == 0 ? "cfg_v1_0" : "cfg_v1_1";
+    const char *key = slot == 0 ? "cfg_v2_0" : "cfg_v2_1";
     assert(__real_fdb_kv_get_obj(&db, key, &kv));
     assert(kv.status == (fault == BEFORE_MARKER ? FDB_KV_PRE_WRITE : FDB_KV_WRITE));
     assert(kv.value_len == CONFIG_STORE_RECORD_SIZE && kv.crc_is_ok);
     bad_kv_crc = fault == BAD_KV_CRC ? key : NULL;
-    const char *prior_key = slot == 0 ? "cfg_v1_1" : "cfg_v1_0";
+    const char *prior_key = slot == 0 ? "cfg_v2_1" : "cfg_v2_0";
     struct fdb_kv old = {0};
     assert(__real_fdb_kv_get_obj(&db, prior_key, &old));
     bad_record_addr = fault == BAD_RECORD_CRC ? kv.addr.value : fault == PRIOR_CRC ? old.addr.value : 0;
@@ -295,10 +295,11 @@ static ConfigStoreResult guarded_write(const ConfigStore *next)
 }
 
 static const uint8_t fc16[] = {
-    0, 1, 0, 0, 0, 25, 1, 16, 1, 0x10, 0, 9, 18,
-    0, 'B', 1, 244, 0, 100, 0, 140, 0, 0, 0, 0x80, 0, 1, 0, 2, 0, 15
+    0, 1, 0, 0, 0, 37, 1, 16, 1, 0x10, 0, 15, 30,
+    1, 244, 0, 100, 0, 140, 0, 2, 0, 0x80, 0, 1, 0, 15,
+    'W', 'i', 'd', 'e', 'T', 'e', 'm', 'p', 0, 0, 0, 0, 0, 0, 0, 0
 };
-static const uint8_t fc03[] = {0, 2, 0, 0, 0, 6, 1, 3, 1, 0x10, 0, 9};
+static const uint8_t fc03[] = {0, 2, 0, 0, 0, 6, 1, 3, 1, 0x10, 0, 15};
 
 /* A missing lookup can hide the only record or make its predecessor
  * appear current. Neither boot snapshot is safe for maintenance. */
@@ -319,11 +320,11 @@ static void test_hidden_at_boot(unsigned slot, bool keep_other)
     prior.brightness = 9;
     assert(write_production(&prior) == CONFIG_STORE_OK);
     if (slot && !keep_other)
-        assert(fdb_kv_del(&db, "cfg_v1_0") == FDB_NO_ERR);
+        assert(fdb_kv_del(&db, "cfg_v2_0") == FDB_NO_ERR);
 
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
     open_db(&db, dir);
-    hidden_key = slot ? "cfg_v1_1" : "cfg_v1_0";
+    hidden_key = slot ? "cfg_v2_1" : "cfg_v2_0";
     out.brightness = 42;
     set_calls = 0;
     bool present = false, both_invalid = true;
@@ -362,8 +363,8 @@ static void test_reappearing_peer(bool delayed)
     assert(write_production(&prior) == CONFIG_STORE_OK);
     prior.brightness = 9;
     assert(write_production(&prior) == CONFIG_STORE_OK);
-    assert(fdb_kv_del(&db, "cfg_v1_0") == FDB_NO_ERR);
-    hidden_key = "cfg_v1_1";
+    assert(fdb_kv_del(&db, "cfg_v2_0") == FDB_NO_ERR);
+    hidden_key = "cfg_v2_1";
     config_store_cache_seed(&wire_cache, CONFIG_STORE_OK, false, NULL, &config_store_default);
     set_calls = 0;
     toggle_peer = hidden_key;
@@ -376,7 +377,7 @@ static void test_reappearing_peer(bool delayed)
     assert(config_store_reply(fc03, sizeof(fc03), guarded_read, guarded_write, reply) == 9);
     assert(reply[7] == 0x83 && reply[8] == 4 && wire_cache.peer_conflict);
     /* Hiding the conflicting key again must not unlock generation zero. */
-    hidden_key = "cfg_v1_1";
+    hidden_key = "cfg_v2_1";
     assert(config_store_reply(fc03, sizeof(fc03), guarded_read, guarded_write, reply) == 9);
     assert(reply[7] == 0x83 && reply[8] == 4);
     assert(config_store_reply(fc16, sizeof(fc16), guarded_read, guarded_write, reply) == 9);
@@ -392,7 +393,7 @@ static void test_reappearing_peer(bool delayed)
            delayed, (int)out.brightness, set_calls);
     assert(config_store_reply(fc16, sizeof(fc16), guarded_read, guarded_write, reply) == 12);
     assert(config_store_reply(fc03, sizeof(fc03), guarded_read, guarded_write, reply) == sizeof(reply));
-    assert(!memcmp(reply + 9, fc16 + 13, 18) && set_calls == 2);
+    assert(!memcmp(reply + 9, fc16 + 13, CONFIG_STORE_PAYLOAD_BYTES) && set_calls == 2);
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
     protocol_db = NULL;
     remove_db(dir);
@@ -416,7 +417,7 @@ static void test_missing_peer_after_write(unsigned slot)
     }
     set_calls = 0;
     next.brightness = 15;
-    toggle_peer = slot == 0 ? "cfg_v1_1" : "cfg_v1_0";
+    toggle_peer = slot == 0 ? "cfg_v2_1" : "cfg_v2_0";
     assert(config_store_flashdb_write_production(&db, &cache, &next) == CONFIG_STORE_IO_ERROR);
     assert(cache.verify_pending && cache.verify_mask == (1u << slot));
     assert(config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_IO_ERROR);
@@ -442,14 +443,14 @@ static void test_first_save_recheck(void)
     assert(config_store_reply(fc16, sizeof(fc16), guarded_read, guarded_write, reply) == 9);
     assert(reply[7] == 0x90 && reply[8] == 4 && wire_cache.verify_pending);
     assert(wire_cache.verify_mask == 1 && wire_cache.next_generation == 0);
-    hidden_key = "cfg_v1_0";
+    hidden_key = "cfg_v2_0";
     assert(config_store_reply(fc03, sizeof(fc03), guarded_read, guarded_write, reply) == 9);
     assert(reply[7] == 0x83 && reply[8] == 4 && wire_cache.verify_pending);
     assert(config_store_reply(fc16, sizeof(fc16), guarded_read, guarded_write, reply) == 9);
     assert(reply[7] == 0x90 && reply[8] == 4 && set_calls == 1);
     hidden_key = NULL;
     assert(config_store_reply(fc03, sizeof(fc03), guarded_read, guarded_write, reply) == sizeof(reply));
-    assert(!memcmp(reply + 9, fc16 + 13, 18) && !wire_cache.verify_pending && set_calls == 1);
+    assert(!memcmp(reply + 9, fc16 + 13, CONFIG_STORE_PAYLOAD_BYTES) && !wire_cache.verify_pending && set_calls == 1);
     protocol_db = NULL;
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
     remove_db(dir);
@@ -467,16 +468,16 @@ static void test_generation_wrap_recheck(void)
     assert(config_store_flashdb_write_production(&db, &cache, &next) == CONFIG_STORE_OK);
     uint8_t record[CONFIG_STORE_RECORD_SIZE];
     struct fdb_blob blob;
-    assert(fdb_kv_get_blob(&db, "cfg_v1_0", fdb_blob_make(&blob, record, sizeof(record))) == sizeof(record));
+    assert(fdb_kv_get_blob(&db, "cfg_v2_0", fdb_blob_make(&blob, record, sizeof(record))) == sizeof(record));
     memset(record + 2, 0xff, 4);
     update_record_crc(record);
-    assert(fdb_kv_set_blob(&db, "cfg_v1_0", fdb_blob_make(&blob, record, sizeof(record))) == FDB_NO_ERR);
+    assert(fdb_kv_set_blob(&db, "cfg_v2_0", fdb_blob_make(&blob, record, sizeof(record))) == FDB_NO_ERR);
     set_calls = 0;
     next.brightness = 15;
     fail_read = 1;
     assert(config_store_flashdb_write_production(&db, &cache, &next) == CONFIG_STORE_IO_ERROR);
     assert(cache.verify_pending && cache.verify_mask == 2 && cache.next_generation == 0);
-    hidden_key = "cfg_v1_0"; /* A wrapped generation zero still needs its predecessor. */
+    hidden_key = "cfg_v2_0"; /* A wrapped generation zero still needs its predecessor. */
     assert(config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_IO_ERROR);
     hidden_key = NULL;
     fail_read = 3;
@@ -513,7 +514,7 @@ static void test_production_io_faults(void)
 
     /* A=7 is stale. Missing B=9 must not allow a false successful no-op.
      * Residual Risk #6(a) & Gap #11: read must also fail while suspect. */
-    hidden_key = "cfg_v1_1";
+    hidden_key = "cfg_v2_1";
     assert(config_store_flashdb_write_production(&db, &cache, &a) == CONFIG_STORE_IO_ERROR);
     assert(!set_calls && !cache.verify_pending && cache.storage_suspect);
     assert(config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_IO_ERROR);
@@ -527,7 +528,7 @@ static void test_production_io_faults(void)
     fail_write = 1;
     assert(config_store_flashdb_write_production(&db, &cache, &next) == CONFIG_STORE_IO_ERROR);
     fail_write = 0;
-    hidden_key = "cfg_v1_1";
+    hidden_key = "cfg_v2_1";
     assert(config_store_flashdb_read_production(&db, &cache, &out) == CONFIG_STORE_IO_ERROR);
     assert(config_store_flashdb_write_production(&db, &cache, &a) == CONFIG_STORE_IO_ERROR);
     assert(cache.verify_pending && set_calls == 1);
@@ -580,7 +581,7 @@ static void test_startup_scan_ff_header(void)
     config_store_cache_seed(&cache, CONFIG_STORE_OK, false, NULL, &saved);
     assert(config_store_flashdb_write_production(&db, &cache, &saved) == CONFIG_STORE_OK);
     struct fdb_kv kv = {0};
-    assert(__real_fdb_kv_get_obj(&db, "cfg_v1_0", &kv));
+    assert(__real_fdb_kv_get_obj(&db, "cfg_v2_0", &kv));
     const uint32_t hdr_addr = kv.addr.start;
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
 
@@ -693,7 +694,7 @@ static void test_missing_slots_reduced_reads(void)
 
     struct fdb_kv kv = {0};
     flash_read_calls = 0;
-    assert(!fdb_kv_get_obj(&db, "cfg_v1_0", &kv));
+    assert(!fdb_kv_get_obj(&db, "cfg_v2_0", &kv));
     const unsigned single_miss = flash_read_calls;
     assert(single_miss > 0);
 
@@ -744,12 +745,12 @@ static void test_single_cached_early_return(void)
 
     struct fdb_kv kv = {0};
     flash_read_calls = 0;
-    assert(!__real_fdb_kv_get_obj(&db, "cfg_v1_1", &kv));
+    assert(!__real_fdb_kv_get_obj(&db, "cfg_v2_1", &kv));
     const unsigned single_miss = flash_read_calls;
     assert(single_miss > 0);
 
-    /* Warm cache for cfg_v1_0 only; cfg_v1_1 does not exist. */
-    assert(__real_fdb_kv_get_obj(&db, "cfg_v1_0", &kv));
+    /* Warm cache for cfg_v2_0 only; cfg_v2_1 does not exist. */
+    assert(__real_fdb_kv_get_obj(&db, "cfg_v2_0", &kv));
     bool present = false, both_invalid = true;
     flash_read_calls = 0;
     assert(config_store_flashdb_load_state(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out,
@@ -811,7 +812,7 @@ static void test_scan_uncached_bad_slots(void)
     open_db(&db, dir);
     uint8_t short_rec[12] = {0};
     struct fdb_blob blob;
-    assert(fdb_kv_set_blob(&db, "cfg_v1_0", fdb_blob_make(&blob, short_rec, sizeof(short_rec))) == FDB_NO_ERR);
+    assert(fdb_kv_set_blob(&db, "cfg_v2_0", fdb_blob_make(&blob, short_rec, sizeof(short_rec))) == FDB_NO_ERR);
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
     open_db(&db, dir);
 
@@ -822,7 +823,7 @@ static void test_scan_uncached_bad_slots(void)
                                            &present, &both_invalid) == CONFIG_STORE_OK);
     assert(!present && !both_invalid);
 
-    assert(fdb_kv_set_blob(&db, "cfg_v1_1", fdb_blob_make(&blob, short_rec, sizeof(short_rec))) == FDB_NO_ERR);
+    assert(fdb_kv_set_blob(&db, "cfg_v2_1", fdb_blob_make(&blob, short_rec, sizeof(short_rec))) == FDB_NO_ERR);
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
     open_db(&db, dir);
     assert(config_store_flashdb_load_state(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out,
@@ -847,7 +848,7 @@ static void test_scan_uncached_bad_slots(void)
     assert(config_store_flashdb_write_production(&db, &cache, &b) == CONFIG_STORE_IO_ERROR);
     /* With cache hot on the PRE_WRITE key, read_slot() must reject it. */
     struct fdb_kv pre_kv = {0};
-    assert(__real_fdb_kv_get_obj(&db, "cfg_v1_1", &pre_kv) && pre_kv.status == FDB_KV_PRE_WRITE);
+    assert(__real_fdb_kv_get_obj(&db, "cfg_v2_1", &pre_kv) && pre_kv.status == FDB_KV_PRE_WRITE);
     assert(config_store_flashdb_load_state(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &out,
                                            &present, &both_invalid) == CONFIG_STORE_IO_ERROR);
     /* Once cache is cleared, fdb_kv_iterate() skips PRE_WRITE and uncached
@@ -978,8 +979,8 @@ static void test_gc_spi_faults(void)
         ++pre2;
     }
     struct fdb_kv active_kv = {0};
-    assert(__real_fdb_kv_get_obj(&db, "cfg_v1_0", &active_kv) ||
-           __real_fdb_kv_get_obj(&db, "cfg_v1_1", &active_kv));
+    assert(__real_fdb_kv_get_obj(&db, "cfg_v2_0", &active_kv) ||
+           __real_fdb_kv_get_obj(&db, "cfg_v2_1", &active_kv));
     ff_hdr_addr = active_kv.addr.start;
     ff_hdr_hits = 1;
     ff_hdr_min_size = 16;
@@ -1032,7 +1033,7 @@ static void test_full_1mib_missing_and_pending_reads(void)
     struct fdb_kv kv = {0};
     flash_read_calls = 0;
     double t0 = monotonic_ms();
-    assert(!fdb_kv_get_obj(&db, "cfg_v1_0", &kv));
+    assert(!fdb_kv_get_obj(&db, "cfg_v2_0", &kv));
     const unsigned single_miss = flash_read_calls;
     const double single_miss_ms = monotonic_ms() - t0;
     assert(single_miss > 0);
@@ -1073,9 +1074,9 @@ static void test_full_1mib_missing_and_pending_reads(void)
     const double both_cached_ms = monotonic_ms() - t0;
     assert(present && out.brightness == 14 && both_cached < single_miss);
 
-    /* verify_pending with cfg_v1_0 actually deleted while cfg_v1_1 stays cached:
+    /* verify_pending with cfg_v2_0 actually deleted while cfg_v2_1 stays cached:
      * forces early return from scan_uncached_slots() and a real 256-sector scan. */
-    assert(fdb_kv_del(&db, "cfg_v1_0") == FDB_NO_ERR);
+    assert(fdb_kv_del(&db, "cfg_v2_0") == FDB_NO_ERR);
     ConfigStoreCache cache;
     config_store_cache_seed(&cache, CONFIG_STORE_OK, true, &b, NULL);
     config_store_cache_commit(&cache, CONFIG_STORE_IO_ERROR, &a);
@@ -1139,14 +1140,14 @@ static void test_status_double_read_faults(void)
     config_store_cache_seed(&cache, CONFIG_STORE_OK, false, NULL, &a);
     assert(config_store_flashdb_write_production(&db, &cache, &a) == CONFIG_STORE_OK);
     struct fdb_kv kv = {0};
-    assert(__real_fdb_kv_get_obj(&db, "cfg_v1_0", &kv));
+    assert(__real_fdb_kv_get_obj(&db, "cfg_v2_0", &kv));
     const uint32_t hdr_addr = kv.addr.start;
 
-    /* Leave a genuine PRE_WRITE record on cfg_v1_1 so recovery calls kv_status_is_pre_write(). */
+    /* Leave a genuine PRE_WRITE record on cfg_v2_1 so recovery calls kv_status_is_pre_write(). */
     fail_marker = 1;
     assert(config_store_flashdb_write_production(&db, &cache, &next) == CONFIG_STORE_IO_ERROR);
     struct fdb_kv pre = {0};
-    assert(__real_fdb_kv_get_obj(&db, "cfg_v1_1", &pre));
+    assert(__real_fdb_kv_get_obj(&db, "cfg_v2_1", &pre));
     assert(pre.status == FDB_KV_PRE_WRITE);
     const uint32_t pre_addr = pre.addr.start;
     assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
@@ -1197,7 +1198,7 @@ static void test_double_all_ff_payload_read(void)
     assert(config_store_flashdb_save_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &a) == CONFIG_STORE_OK);
     assert(config_store_flashdb_save_domain(&db, CONFIG_STORE_FLASHDB_PRODUCTION, &b) == CONFIG_STORE_OK);
     struct fdb_kv kv = {0};
-    assert(__real_fdb_kv_get_obj(&db, "cfg_v1_1", &kv));
+    assert(__real_fdb_kv_get_obj(&db, "cfg_v2_1", &kv));
 
     all_ff_payload_addr = kv.addr.value;
     out.brightness = 42;

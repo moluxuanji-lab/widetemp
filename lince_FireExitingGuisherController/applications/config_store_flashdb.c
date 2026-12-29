@@ -73,8 +73,8 @@ fdb_err_t __wrap__fdb_write_status(fdb_db_t db, uint32_t addr, uint8_t *table,
 }
 #endif
 
-static const char *const bench_keys[2] = { "bench_cfg_v1_0", "bench_cfg_v1_1" };
-static const char *const production_keys[2] = { "cfg_v1_0", "cfg_v1_1" };
+static const char *const bench_keys[2] = { "bench_cfg_v2_0", "bench_cfg_v2_1" };
+static const char *const production_keys[2] = { "cfg_v2_0", "cfg_v2_1" };
 
 typedef struct {
     uint32_t meta_addr;

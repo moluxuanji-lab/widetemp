@@ -7,17 +7,27 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Versioned whole-configuration codec and storage transaction. */
+/* Versioned whole-configuration codec and storage transaction (SCHEMA=2). */
 enum {
-    CONFIG_STORE_FIELDS = 9,
-    CONFIG_STORE_FC16_WRITE_SIZE = 31,
+    CONFIG_STORE_PROJECT_NAME_SIZE = 16,
+    CONFIG_STORE_PROJECT_NAME_MAX = 15,
+    CONFIG_STORE_PROJECT_WORDS = 8,
+    CONFIG_STORE_FIELDS = 15,
+    CONFIG_STORE_PAYLOAD_BYTES = 30,
+    CONFIG_STORE_FC16_WRITE_SIZE = 43,
     CONFIG_STORE_FC16_FIRST = 0x0110,
-    CONFIG_STORE_RECORD_SIZE = 28
+    CONFIG_STORE_RECORD_SIZE = 40
 };
 
 typedef struct {
-    /* Word 0 is opaque. Word 7 holds a legacy value or tagged detector count. */
-    uint16_t reserved0, smoke, warn, alarm, mask_hi, mask_lo, bms_mask, reserved7, brightness;
+    uint16_t smoke;
+    uint16_t warn;
+    uint16_t alarm;
+    uint16_t detector_count;
+    uint16_t detector_mask;
+    uint16_t bms_mask;
+    uint16_t brightness;
+    char project_name[CONFIG_STORE_PROJECT_NAME_SIZE];
 } ConfigStore;
 
 typedef struct {
@@ -32,6 +42,8 @@ typedef struct {
 typedef enum { CONFIG_STORE_OK, CONFIG_STORE_INVALID, CONFIG_STORE_IO_ERROR, CONFIG_STORE_BUSY } ConfigStoreResult;
 
 extern const ConfigStore config_store_default;
+bool config_store_project_name_valid(const char name[CONFIG_STORE_PROJECT_NAME_SIZE]);
+bool config_store_set_project_name(ConfigStore *config, const char *text);
 bool config_store_valid(const ConfigStore *config);
 bool config_store_decode_fc16(const uint8_t *frame, size_t length, ConfigStore *config);
 ConfigStoreResult config_store_load(const ConfigStoreSlots *slots, ConfigStore *active);
@@ -39,7 +51,7 @@ ConfigStoreResult config_store_save(const ConfigStoreSlots *slots, const ConfigS
 /* Whole-configuration Modbus service: FC16 stages a complete configuration; FC03 reads it back. */
 typedef ConfigStoreResult (*ConfigStoreRead)(ConfigStore *);
 typedef ConfigStoreResult (*ConfigStoreWrite)(const ConfigStore *);
-#define CONFIG_STORE_REPLY_CAPACITY 27
+#define CONFIG_STORE_REPLY_CAPACITY 39
 size_t config_store_reply(const uint8_t *frame, size_t length, ConfigStoreRead read,
                           ConfigStoreWrite write, uint8_t response[CONFIG_STORE_REPLY_CAPACITY]);
 /* both_invalid is true only when both records were found and failed validation. */

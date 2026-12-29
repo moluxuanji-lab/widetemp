@@ -68,7 +68,8 @@ cansenderwidget::cansenderwidget(QWidget *parent)
     });
     connect(temperatureEdit, &QLineEdit::textChanged, this, &cansenderwidget::syncControls);
     applyPreset(0);
-    setAlarmThresholds(DeviceConfigDraft::Defaults[2], DeviceConfigDraft::Defaults[3]);
+    setAlarmThresholds(DeviceConfigDraft::Defaults[DeviceConfigDraft::TempWarn],
+                       DeviceConfigDraft::Defaults[DeviceConfigDraft::TempAlarm]);
     config->addWidget(ui->lblTimePreview);
 
     auto *buttons = new QHBoxLayout;

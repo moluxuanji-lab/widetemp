@@ -116,6 +116,9 @@ bool tftp_storage_busy(void);
 /* Check whether a canonicalized absolute DFS path refers to /log/index.txt. */
 bool tftp_policy_is_log_index(const char *norm_path);
 
+/* Check whether a canonicalized transfer requires flushing async logs first. */
+bool tftp_policy_requires_log_flush(bool is_write, const char *norm_path);
+
 /* Strict RFC 1350 512-byte write-transfer completeness tracker. */
 void tftp_write_tracker_init(tftp_write_tracker_t *tracker, uint32_t max_bytes);
 bool tftp_write_tracker_can_accept(const tftp_write_tracker_t *tracker, int pos, int len);

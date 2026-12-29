@@ -30,6 +30,8 @@ typedef struct {
     rt_uint32_t rx_cnt;             /* 接收计数 */
     rt_uint32_t tx_cnt;             /* 发送计数 */
     rt_uint32_t err_cnt;            /* 错误计数 */
+    rt_uint16_t tx_fail_streak;     /* 连续发送失败计数 */
+    rt_uint8_t  tx_failing;         /* 是否处于发送异常告警态 */
 } CanPortState;
 
 typedef char CanRxMaskMustFit[(CAN_PORT_NUM <= 8) ? 1 : -1];
@@ -85,7 +87,7 @@ static rt_err_t canbus_rx_callback(rt_device_t dev, rt_size_t size);
 static inline rt_uint8_t is_entry_matched(CanSigEntry *entry, rt_uint32_t id, CanPort port);
 static void process_recv(Canbus *me, CanPort port);
 static void process_pending_rx(Canbus *me, CanPort notified_port);
-static inline ml_bool send_one_port(CanPortState *p, struct rt_can_msg const *msg);
+static inline ml_bool send_one_port(CanPortState *p, int port_idx, struct rt_can_msg const *msg);
 static void process_send(Canbus *me, CanTxEvt const * const e);
 static void process_register(Canbus *me, CanRegEvt const * const e);
 static void process_unregister(Canbus *me, CanUnRegEvt const * const e);
@@ -120,6 +122,24 @@ void Canbus_start(QPrioSpec const prioSpec,
     }
 }
 
+void Canbus_getPortStats(uint8_t port,
+    rt_uint32_t *rx,
+    rt_uint32_t *tx,
+    rt_uint32_t *err)
+{
+    if (port >= CAN_PORT_NUM) {
+        if (rx) *rx = 0U;
+        if (tx) *tx = 0U;
+        if (err) *err = 0U;
+        return;
+    }
+    rt_base_t level = rt_hw_interrupt_disable();
+    if (rx) *rx = Canbus_inst.ports[port].rx_cnt;
+    if (tx) *tx = Canbus_inst.ports[port].tx_cnt;
+    if (err) *err = Canbus_inst.ports[port].err_cnt;
+    rt_hw_interrupt_enable(level);
+}
+
 /*==========================================================================*/
 /* 初始状态 */
 /*==========================================================================*/
@@ -131,6 +151,8 @@ static QState Canbus_initial(Canbus *me, QEvt const * const e) {
         me->ports[i].rx_cnt = 0;
         me->ports[i].tx_cnt = 0;
         me->ports[i].err_cnt = 0;
+        me->ports[i].tx_fail_streak = 0;
+        me->ports[i].tx_failing = 0;
     }
     
     me->rx_pending = 0;
@@ -272,24 +294,38 @@ static void process_pending_rx(Canbus *me, CanPort notified_port)
     }
 }
 
-static inline ml_bool send_one_port(CanPortState *p, struct rt_can_msg const *msg) {
+static inline ml_bool send_one_port(CanPortState *p, int port_idx, struct rt_can_msg const *msg) {
     if (p->dev == RT_NULL) return RT_FALSE;
     
     if (rt_device_write(p->dev, 0, msg, sizeof(*msg)) == sizeof(*msg)) {
         p->tx_cnt++;
+        if (p->tx_failing) {
+            p->tx_failing = 0;
+            p->tx_fail_streak = 0;
+            LOG_I("CAN%d tx recovered (err=%lu)", port_idx + 1, (unsigned long)p->err_cnt);
+        } else {
+            p->tx_fail_streak = 0;
+        }
         return RT_TRUE;
     }
     p->err_cnt++;
+    if (p->tx_fail_streak < 0xFFFFU) {
+        p->tx_fail_streak++;
+    }
+    if (!p->tx_failing && p->tx_fail_streak >= 10U) {
+        p->tx_failing = 1;
+        LOG_W("CAN%d tx failing (err=%lu)", port_idx + 1, (unsigned long)p->err_cnt);
+    }
     return RT_FALSE;
 }
 
 static void process_send(Canbus *me, CanTxEvt const * const e) {
     if (e->port == CAN_PORT_ALL) {
         for (int i = 0; i < CAN_PORT_NUM; i++) {
-            send_one_port(&me->ports[i], &e->msg);
+            send_one_port(&me->ports[i], i, &e->msg);
         }
     } else if (e->port < CAN_PORT_NUM) {
-        if (!send_one_port(&me->ports[e->port], &e->msg)) {
+        if (!send_one_port(&me->ports[e->port], (int)e->port, &e->msg)) {
             LOG_D("CAN%d tx failed", e->port + 1);
         }
     }
@@ -314,7 +350,10 @@ static void process_register(Canbus *me, CanRegEvt const * const e) {
     }
     
     CanSigEntry * entry = (CanSigEntry *)rt_malloc(sizeof(CanSigEntry));
-    if (entry == RT_NULL) return;
+    if (entry == RT_NULL) {
+        LOG_E("reg OOM id=0x%X", (unsigned)e->id);
+        return;
+    }
 
     entry->act = e->act;
     entry->sig = e->sig;
@@ -415,9 +454,13 @@ static void process_cfg_baud(Canbus *me, CanCfgBaudReqEvt const * const e){
             res = rt_device_control(p->dev, RT_CAN_CMD_SET_BAUD, (void *)e->baud);
             if (res != RT_EOK) {
                 p->err_cnt++;
+                LOG_E("CAN%d baud %lu fail=%d", (int)e->port + 1, (unsigned long)e->baud, (int)res);
+            } else {
+                LOG_I("CAN%d baud=%lu", (int)e->port + 1, (unsigned long)e->baud);
             }
         } else {
             res = -RT_ENOSYS;
+            LOG_E("CAN%d baud fail: not open", (int)e->port + 1);
         }
     }
 
@@ -441,9 +484,13 @@ static void process_cfg_mode(Canbus *me, CanCfgModeReqEvt const * const e){
             res = rt_device_control(p->dev, RT_CAN_CMD_SET_MODE, (void *)e->mode);
             if (res != RT_EOK) {
                 p->err_cnt++;
+                LOG_E("CAN%d mode %lu fail=%d", (int)e->port + 1, (unsigned long)e->mode, (int)res);
+            } else {
+                LOG_I("CAN%d mode=%lu", (int)e->port + 1, (unsigned long)e->mode);
             }
         } else {
             res = -RT_ENOSYS;
+            LOG_E("CAN%d mode fail: not open", (int)e->port + 1);
         }
     }
 

@@ -19,8 +19,9 @@ static bool large, recording, payload_written;
 static const char running_key[] = "kv_blob_running";
 static bool interrupt_running;
 static const uint8_t write_request[] = {
-    0, 1, 0, 0, 0, 25, 1, 16, 1, 0x10, 0, 9, 18,
-    0, 'B', 1, 244, 0, 100, 0, 140, 0, 0, 0, 0x80, 0, 1, 0, 2, 0, 15
+    0, 1, 0, 0, 0, 37, 1, 16, 1, 0x10, 0, 15, 30,
+    1, 244, 0, 100, 0, 140, 0, 2, 0, 0x80, 0, 1, 0, 15,
+    'W', 'i', 'd', 'e', 'T', 'e', 'm', 'p', 0, 0, 0, 0, 0, 0, 0, 0
 };
 
 static void boundary(void)
@@ -121,7 +122,7 @@ static void verify(bool persisted, const uint8_t *expected)
             &saved, &present, &both_invalid) == CONFIG_STORE_OK);
     assert(!both_invalid && present == persisted);
     config_store_cache_seed(&cache, CONFIG_STORE_OK, present, &saved, &fallback);
-    const uint8_t read[] = {0, 2, 0, 0, 0, 6, 1, 3, 1, 0x10, 0, 9};
+    const uint8_t read[] = {0, 2, 0, 0, 0, 6, 1, 3, 1, 0x10, 0, 15};
     uint8_t reply[CONFIG_STORE_REPLY_CAPACITY];
     assert(config_store_reply(read, sizeof(read), read_config, write_config, reply) == sizeof(reply));
     assert(!memcmp(reply + 9, expected, 2 * CONFIG_STORE_FIELDS));
@@ -142,7 +143,10 @@ int main(int argc, char **argv)
     assert(argc == 4 || large);
     const unsigned count = (unsigned)atoi(argv[2]);
     const unsigned arg = (unsigned)atoi(argv[3]);
-    const uint8_t old[] = {0, 'A', 1, 44, 0, 80, 0, 120, 0, 0, 0, 0, 0, 0, 0, 1, 0, 13};
+    const uint8_t old[] = {
+        1, 44, 0, 80, 0, 120, 0, 8, 0, 0, 0, 0, 0, 13,
+        'W', 'i', 'd', 'e', 'T', 'e', 'm', 'p', 0, 0, 0, 0, 0, 0, 0, 0
+    };
     uint8_t reply[CONFIG_STORE_REPLY_CAPACITY];
     open_db();
     if (!strcmp(argv[1], "running-cut") || !strcmp(argv[1], "running-check")) {
@@ -193,7 +197,7 @@ int main(int argc, char **argv)
         verify(arg || count, arg ? write_request + 13 : old);
         uint8_t next[sizeof(write_request)];
         memcpy(next, write_request, sizeof(next));
-        next[sizeof(next) - 1] = 42;
+        next[26] = 42;
         assert(config_store_reply(next, sizeof(next), read_config, write_config, reply) == 12);
         assert(fdb_kvdb_deinit(&db) == FDB_NO_ERR);
         open_db();

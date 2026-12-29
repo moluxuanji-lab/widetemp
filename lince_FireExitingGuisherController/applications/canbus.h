@@ -33,4 +33,9 @@ void Canbus_start(QPrioSpec const prioSpec,
     uint_fast16_t const stkSize,
     void const * const name);
 
+void Canbus_getPortStats(uint8_t port,
+    rt_uint32_t *rx,
+    rt_uint32_t *tx,
+    rt_uint32_t *err);
+
 #endif /* __CANBUS_H */

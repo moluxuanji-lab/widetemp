@@ -338,6 +338,7 @@ typedef enum {
     CFG_CHG_TEMP_ALARM  = (1u << 2),        /* L2 火警温度阈值 */
     CFG_CHG_DET_MASK    = (1u << 3),        /* 探测器屏蔽位图 */
     CFG_CHG_BMS_MASK    = (1u << 4),        /* BMS 屏蔽位图 */
+    CFG_CHG_PROJECT     = (1u << 5),        /* 项目名称 */
     CFG_CHG_BRIGHT      = (1u << 6),        /* LED亮度 */
     CFG_CHG_ALL         = 0xFFFF,           /* 全量更新 */
 } CfgChangeFlags;
@@ -350,11 +351,11 @@ struct setting {
     uint16_t    smokepre;                   /* 烟感预警阈值 */
     uint8_t     tempWarn;                   /* L1 火警温度阈值（℃）*/
     uint8_t     tempAlarm;                  /* L2 火警温度阈值（℃）*/
-    uint32_t    detector_mask;              /* 探测器屏蔽位图：bit[i]=1 表示探测器 i+1 被屏蔽 */
+    uint8_t     detector_count;             /* 安装探测器数量 (1-8) */
     uint8_t     bms_mask;                   /* BMS 屏蔽位图：bit0=1 表示BMS 被屏蔽 */
-    uint8_t     reserved9;                  /* Legacy Flash blob offset 9 */
     uint8_t     bright;                     /* LED灯板亮度 (0-100%) */
-    uint8_t     reserved11;                 /* Legacy Flash blob offset 11 */
+    uint32_t    detector_mask;              /* 探测器屏蔽位图：bit[i]=1 表示探测器 i+1 被屏蔽 */
+    char        project_name[16];           /* 项目名称 (1..15 ASCII + '\0') */
 };
 
 /**
