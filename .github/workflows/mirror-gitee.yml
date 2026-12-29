@@ -8,6 +8,12 @@ on:
     - cron: '17 3 * * *'
       timezone: Asia/Singapore
   workflow_dispatch:
+    inputs:
+      force:
+        description: 'Force push to repair diverged Gitee history (one-time)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -35,6 +41,7 @@ jobs:
           GIT_TERMINAL_PROMPT: '0'
         run: |
           set -Eeuo pipefail
+          force="${{ github.event_name == 'workflow_dispatch' && inputs.force == true }}"
           if [[ -z "${GITEE_TOKEN:-}" ]]; then
             echo "::error::GITEE_TOKEN is unavailable for this repository"
             exit 1
@@ -58,6 +65,11 @@ jobs:
                         -c http.postBuffer=134217728
                         -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=60)
           echo "Checking the Gitee push endpoint (no changes)"
-          timeout --kill-after=10s 45s "${git_http[@]}" push --dry-run --porcelain --tags "$target" HEAD:refs/heads/main
-          echo "Pushing main and tags without force"
-          timeout --kill-after=10s 5m "${git_http[@]}" push --progress --porcelain --tags "$target" HEAD:refs/heads/main
+          if [[ "$force" == "true" ]]; then
+            echo "Force repair push (workflow_dispatch with force=true)"
+            timeout --kill-after=10s 5m "${git_http[@]}" push --force --progress --porcelain --tags "$target" HEAD:refs/heads/main
+          else
+            timeout --kill-after=10s 45s "${git_http[@]}" push --dry-run --porcelain --tags "$target" HEAD:refs/heads/main
+            echo "Pushing main and tags without force"
+            timeout --kill-after=10s 5m "${git_http[@]}" push --progress --porcelain --tags "$target" HEAD:refs/heads/main
+          fi
