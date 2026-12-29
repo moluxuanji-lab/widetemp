@@ -7,6 +7,11 @@
 #include "maintenanceendpoint.h"
 #include "modbusuptimewidget.h"
 #include "canreceiverwidget.h"
+#include "terminalconsole.h"
+#include "terminalwidget.h"
+#include <QTabBar>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QStackedWidget>
 
 #include <QComboBox>
@@ -140,7 +145,8 @@ private slots:
         for (const auto &id : QStringList{
                  QStringLiteral("canGateway"), QStringLiteral("canReceive"), QStringLiteral("canSend"),
                  QStringLiteral("canEncode"), QStringLiteral("maintenanceModbus"),
-                 QStringLiteral("maintenanceFiles"), QStringLiteral("maintenanceFlasher")}) {
+                 QStringLiteral("maintenanceFiles"), QStringLiteral("maintenanceFlasher"),
+                 QStringLiteral("maintenanceTerminal")}) {
             auto *icon = window.findChild<QLabel *>(id + QStringLiteral("Icon"));
             QVERIFY2(icon, qPrintable(id));
             QVERIFY(!icon->pixmap().isNull());
@@ -158,6 +164,7 @@ private slots:
                  int(FluentUI::IconDeviceConnection));
         QCOMPARE(iconIds.value(QStringLiteral("maintenanceFiles")), int(FluentUI::IconFileTransfer));
         QCOMPARE(iconIds.value(QStringLiteral("maintenanceFlasher")), int(FluentUI::IconFlasher));
+        QCOMPARE(iconIds.value(QStringLiteral("maintenanceTerminal")), int(FluentUI::IconTerminal));
 
         const QSet<int> uniqueIds(iconIds.cbegin(), iconIds.cend());
         QCOMPARE(uniqueIds.size(), iconIds.size());
@@ -188,6 +195,149 @@ private slots:
         const QImage gearImage = sameColorGear.pixmap(24, 24).toImage();
         for (const QImage &image : rendered)
             QVERIFY(image != gearImage);
+    }
+
+    void terminalNavigationAndSerial()
+    {
+        MainWindow window;
+        window.resize(1120, 760);
+        window.show();
+        auto *entry = window.findChild<QPushButton *>("maintenanceTerminalEntry");
+        auto *back = window.findChild<QPushButton *>("maintenanceTerminalBack");
+        auto *terminal = window.findChild<TerminalWidget *>();
+        QVERIFY(entry && back && terminal);
+        QCOMPARE(entry->accessibleName(), tr("终端调试"));
+        entry->click();
+        QVERIFY(terminal->isVisible());
+        auto *port = terminal->findChild<QComboBox *>("terminalPort");
+        auto *baud = terminal->findChild<QComboBox *>("terminalBaud");
+        auto *action = terminal->findChild<QPushButton *>("terminalConnect");
+        auto *error = terminal->findChild<QLabel *>("terminalError");
+        QVERIFY(port && baud && action && error);
+        QCOMPARE(baud->currentData().toInt(), 115200);
+        window.resize(480, 560);
+        QTRY_VERIFY(terminal->visibleRegion().contains(action->mapTo(terminal, action->rect().center())));
+        auto *more = terminal->findChild<QPushButton *>("terminalMore");
+        auto *mode = terminal->findChild<QTabBar *>("terminalMode");
+        auto *host = terminal->findChild<QLineEdit *>("terminalHost");
+        QVERIFY(more && mode && host);
+        more->click();
+        QVERIFY(hasLabelText(*terminal, tr("停止位")));
+        QTRY_VERIFY(terminal->width() <= terminal->parentWidget()->width());
+        mode->setCurrentIndex(1);
+        QVERIFY(host->isVisible() && !port->isVisible());
+        QVERIFY(!hasLabelText(*terminal, tr("明文传输")));
+        for (auto *label : terminal->findChildren<QLabel *>())
+            if (label->text() == tr("停止位")) QVERIFY(!label->isVisible());
+        mode->setCurrentIndex(0);
+        QVERIFY(more->isChecked() && port->isVisible());
+        more->click();
+        port->clear();
+        QVERIFY(!action->isEnabled());
+        port->addItem("Missing", "WidetempMissingPort");
+        port->setCurrentIndex(0);
+        action->click();
+        QVERIFY(error->isVisible());
+        QVERIFY(baud->isEnabled());
+        QVERIFY(!terminal->findChild<QPushButton *>("terminalSend")->isEnabled());
+        back->click();
+        QVERIFY(entry->isVisible());
+    }
+
+    void telnetProtocol()
+    {
+        TelnetCodec codec;
+        QByteArray text, replies;
+        const auto data = QByteArray::fromHex(
+            "fffb01 fffb01 fffb03 fffd03 fffd18 fffb20 61 fffa18 01 ffff 02 fff0 62 ffff 0d00 63");
+        for (char byte : data) {
+            const auto input = codec.receive(QByteArray(1, byte));
+            text += input.text;
+            replies += input.reply;
+        }
+        QCOMPARE(replies, QByteArray::fromHex("fffd01 fffd03 fffb03 fffc18 fffe20"));
+        QCOMPARE(text, QByteArray::fromHex("6162ff0d63"));
+        QCOMPARE(TelnetCodec::encode(text), QByteArray::fromHex("6162ffff0d0063"));
+        QCOMPARE(codec.receive(QByteArray::fromHex("fffc01 fffc01 fffb01")).reply,
+                 QByteArray::fromHex("fffe01 fffd01"));
+    }
+
+    void terminalDisplay()
+    {
+        TerminalConsole console(nullptr);
+        auto text = QStringLiteral("设备").toUtf8();
+        console.display(text.left(1));
+        console.display(text.mid(1) + "\r\nmsh />foo\b \b");
+        console.display("d\x1b[");
+        console.display("32m!\x1b[0m");
+        QCOMPARE(console.toPlainText(), QStringLiteral("设备\nmsh />fod!"));
+        console.display("\x1b[2K\rmsh />help");
+        QCOMPARE(console.toPlainText(), QStringLiteral("设备\nmsh />help"));
+        console.display("\r\n10%\r90%\n");
+        QVERIFY(console.toPlainText().endsWith("90%\n"));
+        console.resetScreen();
+        console.display(QByteArray(5100, '\n'));
+        QCOMPARE(console.blockCount(), 5000);
+    }
+
+    void telnetLoopback()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        QVERIFY(WidetempMaintenance::saveAddress("127.0.0.1").isEmpty());
+        MainWindow window;
+        window.resize(1120, 760);
+        window.show();
+        window.findChild<QPushButton *>("maintenanceTerminalEntry")->click();
+        auto *terminal = window.findChild<TerminalWidget *>();
+        auto *mode = terminal->findChild<QTabBar *>("terminalMode");
+        auto *host = terminal->findChild<QLineEdit *>("terminalHost");
+        auto *port = terminal->findChild<QSpinBox *>("terminalTcpPort");
+        auto *action = terminal->findChild<QPushButton *>("terminalConnect");
+        auto *send = terminal->findChild<QPushButton *>("terminalSend");
+        auto *cmd = terminal->findChild<QLineEdit *>("terminalCommand");
+        auto *console = terminal->findChild<TerminalConsole *>();
+        QVERIFY(mode && host && port && action && send && cmd && console);
+        mode->setCurrentIndex(1);
+        QCOMPARE(host->text(), "127.0.0.1");
+        QCOMPARE(port->value(), 23);
+        port->setValue(server.serverPort());
+        action->click();
+        QVERIFY(!mode->isTabEnabled(0));
+        QTRY_VERIFY(server.hasPendingConnections() && send->isEnabled());
+        auto *peer = server.nextPendingConnection();
+        peer->write(QByteArray::fromHex("fffb01") + "\x1b[32mRT-Thread\x1b[0m\r\nmsh />");
+        QTRY_COMPARE(peer->bytesAvailable(), 3);
+        QCOMPARE(peer->readAll(), QByteArray::fromHex("fffd01"));
+        QTRY_COMPARE(console->toPlainText(), "RT-Thread\nmsh />");
+        QVERIFY(!mode->usesScrollButtons());
+        cmd->setText("version");
+        QTest::keyClick(cmd, Qt::Key_Return);
+        QTest::keyClick(console, Qt::Key_Up);
+        QTest::keyClick(console, Qt::Key_Tab);
+        QTest::keyClick(console, Qt::Key_C, Qt::ControlModifier);
+        QTest::keyClick(console, Qt::Key_Return);
+        const QByteArray expected("version\r\n\x1b[A\t\x03\r\n");
+        QTRY_COMPARE(peer->bytesAvailable(), expected.size());
+        QCOMPARE(peer->readAll(), expected);
+        peer->disconnectFromHost();
+        QTRY_VERIFY(host->isEnabled() && !send->isEnabled() && mode->isTabEnabled(0));
+        action->click();
+        QTRY_VERIFY(server.hasPendingConnections() && send->isEnabled());
+        peer = server.nextPendingConnection();
+        QVERIFY(console->toPlainText().isEmpty());
+        QVERIFY(WidetempMaintenance::saveAddress("192.0.2.2").isEmpty());
+        terminal->refreshMaintenanceTarget();
+        QTRY_COMPARE(peer->state(), QAbstractSocket::UnconnectedState);
+        QCOMPARE(host->text(), "192.0.2.2");
+        QVERIFY(!send->isEnabled());
+        host->setText("127.0.0.1");
+        action->click();
+        action->click();
+        QVERIFY(host->isEnabled() && !send->isEnabled());
+        QVERIFY(WidetempMaintenance::saveAddress("192.0.2.3").isEmpty());
+        terminal->refreshMaintenanceTarget();
+        QCOMPARE(host->text(), "127.0.0.1");
     }
 
     void narrowMaintenanceAndAccessibleNames()

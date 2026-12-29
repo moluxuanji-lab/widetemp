@@ -321,7 +321,7 @@ class FirmwareArtifacts(unittest.TestCase):
                 elif args[0] == root / "qt/bin/windeployqt.exe":
                     self.assertIn("--compiler-runtime", args)
                     self.assertIn("--translations", args)
-                    for name in ("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll",
+                    for name in ("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll", "Qt6SerialPort.dll",
                                  "platforms/qwindows.dll",
                                  "libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll"):
                         path = args[-1].parent / name
@@ -390,7 +390,7 @@ class FirmwareArtifacts(unittest.TestCase):
 
     def test_release_desktop_missing_dll_without_source_archive(self):
         required_dlls = (
-            "Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll",
+            "Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll", "Qt6SerialPort.dll",
             "platforms/qwindows.dll",
             "libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll",
         )
@@ -451,7 +451,7 @@ class FirmwareArtifacts(unittest.TestCase):
                         if args[0] == work / "qt/bin/windeployqt.exe":
                             out_dir = args[-1].parent
                             for name in ("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll",
-                                         "Qt6Network.dll",
+                                         "Qt6Network.dll", "Qt6SerialPort.dll",
                                          "platforms/qwindows.dll",
                                          "libstdc++-6.dll", "libgcc_s_seh-1.dll",
                                          "libwinpthread-1.dll"):
@@ -599,7 +599,7 @@ class FirmwareArtifacts(unittest.TestCase):
             for name in ("qtbase_zh_CN.qm", "qt_zh_CN.qm"):
                 (qt_trans / name).write_bytes(b"qm")
             deps = (
-                "Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll",
+                "Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll", "Qt6SerialPort.dll",
                 "platforms/qwindows.dll",
                 "libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll",
             )
