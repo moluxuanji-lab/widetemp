@@ -11,6 +11,7 @@
 #include <functional>
 #include <QLabel>
 #include <QPainter>
+#include <QPainterPath>
 #include <QProxyStyle>
 #include <QPushButton>
 #include <QSpinBox>
@@ -141,7 +142,6 @@ inline QWidget *numberBox(QSpinBox *input, const QString &lessName, const QStrin
     if (edit->objectName().isEmpty() && !controlPrefix.isEmpty())
         edit->setObjectName(controlPrefix);
     box->setFocusProxy(edit);
-    row->addWidget(edit,1);
     const auto stepButton = [box, row, &controlPrefix](const QString &sign,
                                                       const QString &name, const QString &suffix) {
         auto *button = new QPushButton(sign, box);
@@ -150,11 +150,15 @@ inline QWidget *numberBox(QSpinBox *input, const QString &lessName, const QStrin
         button->setToolTip(name);
         button->setMinimumSize(32, 32);
         button->setMaximumWidth(36);
-        row->addWidget(button);
         return button;
     };
     auto *less = stepButton(QStringLiteral("−"), lessName, QStringLiteral("Decrease"));
     auto *more = stepButton(QStringLiteral("+"), moreName, QStringLiteral("Increase"));
+    row->addWidget(less);
+    row->addWidget(edit, 1);
+    row->addWidget(more);
+    QWidget::setTabOrder(less, edit);
+    QWidget::setTabOrder(edit, more);
     QObject::connect(less, &QPushButton::clicked, input, &QSpinBox::stepDown);
     QObject::connect(more, &QPushButton::clicked, input, &QSpinBox::stepUp);
     edit->setStepButtons(less, more);
@@ -238,38 +242,101 @@ inline QIcon gear(const QColor &color)
     }
     return QIcon(pixmap);
 }
+
+enum PageIconId : int {
+    IconMonitor = 0,
+    IconCanCommunication = 1,
+    IconCanSend = 2,
+    IconWarning = 3,
+    IconFileTransfer = 4,
+    IconCanGateway = 5,
+    IconClock = 6,
+    IconDeviceConnection = 7,
+    IconSliders = 8,
+    IconFlasher = 9,
+    IconMaintenance = 10,
+    IconCanReceive = 11,
+    IconDetectorEncoding = 12,
+};
+
 inline QIcon pageIcon(int page, const QColor &color)
 {
-    QPixmap pixmap(36,36);
-    pixmap.setDevicePixelRatio(2);
+    QPixmap pixmap(72,72);
+    pixmap.setDevicePixelRatio(4);
     pixmap.fill(Qt::transparent);
     QPainter p(&pixmap);
     p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(QPen(color,1.3,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+    p.setPen(QPen(color,1.45,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+    p.setBrush(Qt::NoBrush);
     switch(page) {
-        case 0:
+        case IconMonitor:
             p.drawRoundedRect(QRectF(2.5,3,13,10),1.5,1.5);
             p.drawLine(9,13,9,15); p.drawLine(6,15,12,15); break;
-        case 1: case 2: {
-            const int tip=page==1 ? 12 : 3, sides=page==1 ? 8 : 7;
-            p.drawLine(9,3,9,12);p.drawLine(5,sides,9,tip);p.drawLine(9,tip,13,sides);p.drawLine(3,15,15,15);break;
+        case IconCanCommunication: // Distributed nodes on a shared CAN bus.
+            p.drawLine(QPointF(2.4,5.1),QPointF(15.6,5.1));
+            for (const qreal x : {4.1,9.0,13.9}) {
+                p.drawLine(QPointF(x,5.1),QPointF(x,8.9));
+                p.drawEllipse(QPointF(x,10.65),1.65,1.65);
+            }
+            break;
+        case IconCanSend: { // Paper plane: send telemetry away from the host.
+            p.drawPolygon(QPolygonF({QPointF(2.5,8.9),QPointF(15.4,3.0),QPointF(11.3,15.0),
+                                     QPointF(8.3,10.2)}));
+            p.drawLine(QPointF(8.3,10.2),QPointF(15.4,3.0));
+            break;
         }
-        case 3:
+        case IconWarning:
             p.drawPolygon(QPolygonF({QPointF(9,2.5),QPointF(16,15),QPointF(2,15)}));
             p.drawLine(9,7,9,10);p.drawPoint(9,12.5);break;
-        case 4:
-            p.drawPolygon(QPolygonF({QPointF(2.5,4),QPointF(7,4),QPointF(9,6),QPointF(15.5,6),QPointF(15.5,14),QPointF(2.5,14)}));break;
-        case 5:
-            p.drawRoundedRect(QRectF(3,4,12,9),1.5,1.5);
-            for(int x : {6,9,12}) p.drawLine(x,10,x,13);
+        case IconFileTransfer: { // Folder carrying files in both directions.
+            QPainterPath folder;
+            folder.moveTo(2.4,4.8);
+            folder.lineTo(6.8,4.8);
+            folder.lineTo(8.4,6.4);
+            folder.lineTo(15.6,6.4);
+            folder.lineTo(15.6,15.0);
+            folder.lineTo(2.4,15.0);
+            folder.closeSubpath();
+            p.drawPath(folder);
+            p.drawLine(QPointF(5.6,8.9),QPointF(12.1,8.9));
+            p.drawPolyline(QPolygonF({QPointF(10.4,7.8),QPointF(12.2,8.9),QPointF(10.4,10.0)}));
+            p.drawLine(QPointF(12.4,12.8),QPointF(5.9,12.8));
+            p.drawPolyline(QPolygonF({QPointF(7.6,11.7),QPointF(5.8,12.8),QPointF(7.6,13.9)}));
             break;
-        case 6:
+        }
+        case IconCanGateway: { // Router with two antennas and status LEDs.
+            p.drawRoundedRect(QRectF(2.5,8.1,13,6.6),1.5,1.5);
+            p.drawLine(QPointF(5.1,8.1),QPointF(3.6,4.2));
+            p.drawLine(QPointF(12.9,8.1),QPointF(14.4,4.2));
+            p.drawEllipse(QPointF(3.6,4.2),0.75,0.75);
+            p.drawEllipse(QPointF(14.4,4.2),0.75,0.75);
+            p.drawLine(QPointF(5.2,11.5),QPointF(6.7,11.5));
+            p.drawLine(QPointF(8.25,11.5),QPointF(9.75,11.5));
+            p.drawLine(QPointF(11.3,11.5),QPointF(12.8,11.5));
+            break;
+        }
+        case IconClock:
             p.drawEllipse(QRectF(2.5,2.5,13,13));
             p.drawLine(9,6,9,9);p.drawLine(QPointF(9,9),QPointF(11.5,10.5));break;
-        case 7:
-            p.drawRoundedRect(QRectF(2.5,3,13,12),2,2);
-            p.drawPolyline(QPolygonF({QPointF(4.5,9),QPointF(7,9),QPointF(8,6.5),QPointF(10,11),QPointF(11,9),QPointF(13.5,9)}));break;
-        case 8: // Device configuration (separate from the application settings gear).
+        case IconDeviceConnection: { // Interlocking chain links: connect to the controller.
+            p.save();
+            p.translate(9.0,9.0);
+            p.rotate(-45.0);
+            QPainterPath rear;
+            rear.addRoundedRect(QRectF(-6.3,-2.6,7.25,5.2),2.6,2.6);
+            QPainterPath front;
+            front.addRoundedRect(QRectF(-0.95,-2.6,7.25,5.2),2.6,2.6);
+            p.drawPath(rear);
+            p.save();
+            p.setCompositionMode(QPainter::CompositionMode_Clear);
+            p.setPen(QPen(Qt::transparent,3.25,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+            p.drawPath(front);
+            p.restore();
+            p.drawPath(front);
+            p.restore();
+            break;
+        }
+        case IconSliders: // Device configuration (separate from the application settings gear).
             p.drawLine(QPointF(3,5), QPointF(7,5));
             p.drawLine(QPointF(10,5), QPointF(15,5));
             p.drawEllipse(QPointF(8.5,5), 1.5, 1.5);
@@ -280,7 +347,7 @@ inline QIcon pageIcon(int page, const QColor &color)
             p.drawLine(QPointF(8,13), QPointF(15,13));
             p.drawEllipse(QPointF(6.5,13), 1.5, 1.5);
             break;
-        case 9: // J-Link program flasher (microcontroller chip with flash bolt).
+        case IconFlasher: // J-Link program flasher (microcontroller chip with flash bolt).
             p.drawRoundedRect(QRectF(4.5,4.5,9,9), 1.4, 1.4);
             for (qreal x : {7.0, 11.0}) {
                 p.drawLine(QPointF(x,2.0), QPointF(x,4.5));
@@ -293,6 +360,33 @@ inline QIcon pageIcon(int page, const QColor &color)
             p.drawPolyline(QPolygonF({QPointF(9.6,6.7), QPointF(7.6,9.6), QPointF(9.2,9.6),
                                       QPointF(8.4,11.4), QPointF(10.5,8.6), QPointF(8.9,8.6)}));
             break;
+        case IconMaintenance: { // Toolbox for the maintenance workbench.
+            p.drawRoundedRect(QRectF(2.4,6.0,13.2,9.3),1.6,1.6);
+            QPainterPath handle;
+            handle.moveTo(6.0,6.0);
+            handle.lineTo(6.0,4.7);
+            handle.quadTo(6.0,3.6,7.1,3.6);
+            handle.lineTo(10.9,3.6);
+            handle.quadTo(12.0,3.6,12.0,4.7);
+            handle.lineTo(12.0,6.0);
+            p.drawPath(handle);
+            p.drawRoundedRect(QRectF(7.35,8.65,3.3,2.55),0.75,0.75);
+            break;
+        }
+        case IconCanReceive: // Incoming telemetry settling into the local tray.
+            p.drawLine(QPointF(9.0,2.4),QPointF(9.0,11.2));
+            p.drawPolyline(QPolygonF({QPointF(5.7,8.0),QPointF(9.0,11.3),QPointF(12.3,8.0)}));
+            p.drawPolyline(QPolygonF({QPointF(3.0,10.7),QPointF(3.0,14.4),QPointF(15.0,14.4),
+                                      QPointF(15.0,10.7)}));
+            break;
+        case IconDetectorEncoding: { // Address tag and its identification mark.
+            p.drawPolygon(QPolygonF({QPointF(2.3,9.0),QPointF(6.2,5.1),QPointF(15.6,5.1),
+                                     QPointF(15.6,12.9),QPointF(6.2,12.9)}));
+            p.drawEllipse(QPointF(6.15,9.0),1.15,1.15);
+            p.drawLine(QPointF(9.6,8.15),QPointF(13.2,8.15));
+            p.drawLine(QPointF(9.6,10.35),QPointF(12.1,10.35));
+            break;
+        }
         default: break;
     }
     return QIcon(pixmap);

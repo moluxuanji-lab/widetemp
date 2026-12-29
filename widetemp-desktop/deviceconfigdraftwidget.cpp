@@ -171,10 +171,11 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         auto *check = new QCheckBox(cell);
         check->setObjectName(QStringLiteral("maskDetector%1").arg(i + 1));
         check->setAccessibleName(tr("屏蔽探测器 %1").arg(i + 1));
+        check->setFixedWidth(23);
         number->setBuddy(check);
         cellLayout->addWidget(number, 0, Qt::AlignHCenter);
         cellLayout->addWidget(check, 0, Qt::AlignHCenter);
-        maskGrid->addWidget(cell, i / 4, i % 4);
+        maskGrid->addWidget(cell, 0, i);
         const int bit = 1 << i;
         connect(check, &QCheckBox::toggled, mask, [mask, bit](bool on) {
             mask->setValue(on ? mask->value() | bit : mask->value() & ~bit);
@@ -190,7 +191,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
             number->setToolTip(tip);
         });
     }
-    maskGrid->setColumnStretch(4, 1);
+    maskGrid->setColumnStretch(DETECTOR_CAPACITY, 1);
     FluentUI::addFormRow(forms[1], tr("屏蔽探测器"), maskPanel);
     auto *bms = new QCheckBox(full);
     bms->setAccessibleName(tr("屏蔽 BMS"));

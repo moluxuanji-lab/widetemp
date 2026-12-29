@@ -156,9 +156,12 @@ MainWindow::MainWindow(QWidget *parent)
         scroll->setWidget(widget);
         return scroll;
     };
-    addCan(tr("CAN 网关"), tr("通道、波特率"), "canGateway", 5, scrollTool(canGateway(m_controller->bus)));
-    addCan(tr("CAN 接收"), tr("探测器、设备状态"), "canReceive", 1, scrollTool(canRxWidget));
-    addCan(tr("CAN 发送"), tr("温度、时间"), "canSend", 2, scrollTool(canTxWidget));
+    addCan(tr("CAN 网关"), tr("通道、波特率"), "canGateway", FluentUI::IconCanGateway,
+           scrollTool(canGateway(m_controller->bus)));
+    addCan(tr("CAN 接收"), tr("探测器、设备状态"), "canReceive", FluentUI::IconCanReceive,
+           scrollTool(canRxWidget));
+    addCan(tr("CAN 发送"), tr("温度、时间"), "canSend", FluentUI::IconCanSend,
+           scrollTool(canTxWidget));
 
     auto *encoding = new QWidget;
     auto *layout = new QVBoxLayout(encoding);
@@ -207,13 +210,16 @@ MainWindow::MainWindow(QWidget *parent)
         if (!bus->pending() && !number->isEnabled()) finishEncoding(false);
     });
     refreshEncoding();
-    addCan(tr("探测器编码"), tr("设置探测器编号"), "canEncode", 2, scrollTool(encoding));
-    addTool(tr("设备连接"), tr("运行状态、版本信息、设备配置"), QStringLiteral("maintenanceModbus"), 7, modbus);
+    addCan(tr("探测器编码"), tr("设置探测器编号"), "canEncode", FluentUI::IconDetectorEncoding,
+           scrollTool(encoding));
+    addTool(tr("设备连接"), tr("运行状态、版本信息、设备配置"), QStringLiteral("maintenanceModbus"),
+            FluentUI::IconDeviceConnection, modbus);
     auto *files = scrollTool(new TftpClientWidget);
-    addTool(tr("文件传输"), tr("固件上传、日志下载"), QStringLiteral("maintenanceFiles"), 4, files);
+    addTool(tr("文件传输"), tr("固件上传、日志下载"), QStringLiteral("maintenanceFiles"),
+            FluentUI::IconFileTransfer, files);
     auto *flasher = scrollTool(new JLinkFlasherWidget);
     addTool(tr("程序烧录"), tr("烧录Bootloader、应用固件"),
-            QStringLiteral("maintenanceFlasher"), 9, flasher);
+            QStringLiteral("maintenanceFlasher"), FluentUI::IconFlasher, flasher);
 
     struct NavPage {
         QWidget *widget;
@@ -221,8 +227,8 @@ MainWindow::MainWindow(QWidget *parent)
         int iconId;
     };
     const QVector<NavPage> navPages = {
-        {maintenance, tr("设备维护"), 7},
-        {can, tr("CAN 通信"), 1},
+        {maintenance, tr("设备维护"), FluentUI::IconMaintenance},
+        {can, tr("CAN 通信"), FluentUI::IconCanCommunication},
     };
     for (const auto &entry : navPages)
         ui->tabWidget->addTab(entry.widget, entry.title);
@@ -356,8 +362,8 @@ MainWindow::MainWindow(QWidget *parent)
     settings->addWidget(about->parentWidget());
     settings->addStretch();
 
-    QWidget::setTabOrder(canTimeoutBox->focusProxy(), canTimeoutBox->findChild<QPushButton *>(QStringLiteral("localCanTimeoutDecrease")));
-    QWidget::setTabOrder(canTimeoutBox->findChild<QPushButton *>(QStringLiteral("localCanTimeoutDecrease")), canTimeoutBox->findChild<QPushButton *>(QStringLiteral("localCanTimeoutIncrease")));
+    QWidget::setTabOrder(canTimeoutBox->findChild<QPushButton *>(QStringLiteral("localCanTimeoutDecrease")), canTimeoutBox->focusProxy());
+    QWidget::setTabOrder(canTimeoutBox->focusProxy(), canTimeoutBox->findChild<QPushButton *>(QStringLiteral("localCanTimeoutIncrease")));
     QWidget::setTabOrder(saveSettings, resetDefaults);
 
     auto *settingsScroll = new QScrollArea;

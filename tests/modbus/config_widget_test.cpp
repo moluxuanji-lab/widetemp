@@ -312,6 +312,23 @@ int main(int argc, char **argv)
     assert(secondLabel->parentWidget() == second->parentWidget());
     assert(secondLabel->y() + secondLabel->height() <= second->y());
     assert(qAbs(secondLabel->geometry().center().x() - second->geometry().center().x()) <= 1);
+    assert(second->width() == 23);
+    auto *countEdit = view.findChild<QLineEdit *>("configInstalledCount");
+    auto *countDecrease = view.findChild<QPushButton *>("configInstalledDecrease");
+    auto *countIncrease = view.findChild<QPushButton *>("configInstalledIncrease");
+    assert(countEdit && countDecrease && countIncrease);
+    assert(countDecrease->geometry().right() < countEdit->geometry().left());
+    assert(countEdit->geometry().right() < countIncrease->geometry().left());
+    assert(countEdit->alignment().testFlag(Qt::AlignHCenter));
+    const auto *firstCell = view.findChild<QWidget *>("maskDetectorCell1");
+    assert(firstCell && firstCell->geometry().top() == secondLabel->parentWidget()->geometry().top());
+    QRect previousCell = firstCell->geometry();
+    for (int i = 2; i <= 8; ++i) {
+        const auto *cell = view.findChild<QWidget *>(QStringLiteral("maskDetectorCell%1").arg(i));
+        assert(cell && cell->geometry().top() == firstCell->geometry().top());
+        assert(cell->geometry().left() > previousCell.right());
+        previousCell = cell->geometry();
+    }
     const auto labels = view.findChildren<QLabel *>();
     const auto hasText = [&](const QString &text) {
         return std::any_of(labels.cbegin(), labels.cend(), [&](QLabel *label) { return label->text() == text; });
