@@ -20,6 +20,8 @@ static HCD_HandleTypeDef stm32_hhcd_fs;
 static struct rt_completion urb_completion;
 static volatile rt_bool_t first_reset;
 static volatile rt_bool_t connect_status = RT_FALSE;
+static volatile rt_bool_t skip_initial_bot_reset = RT_FALSE;
+static volatile rt_bool_t skip_bot_reset_status = RT_FALSE;
 
 void HAL_HCD_Connect_Callback(HCD_HandleTypeDef *hhcd)
 {
@@ -28,6 +30,8 @@ void HAL_HCD_Connect_Callback(HCD_HandleTypeDef *hhcd)
     {
         first_reset = RT_TRUE;
         connect_status = RT_TRUE;
+        skip_initial_bot_reset = RT_FALSE;
+        skip_bot_reset_status = RT_FALSE;
         LOG_D("usb connected");
         rt_usbh_root_hub_connect_handler(hcd, OTG_FS_PORT, RT_FALSE);
     }
@@ -39,6 +43,8 @@ void HAL_HCD_Disconnect_Callback(HCD_HandleTypeDef *hhcd)
     if (connect_status)
     {
         connect_status = RT_FALSE;
+        skip_initial_bot_reset = RT_FALSE;
+        skip_bot_reset_status = RT_FALSE;
         rt_completion_done(&urb_completion);
         LOG_D("usb disconnnect");
         rt_usbh_root_hub_disconnect_handler(hcd, OTG_FS_PORT);
@@ -75,6 +81,7 @@ void OTG_FS_IRQHandler(void)
      * Convert both to HC_HALTED right after the triggering IRQ so HAL finishes
      * CHH without CHENA reactivation and drv_pipe_xfer() resubmits cleanly
      * (refilling HCTSIZ and the Tx FIFO). */
+    uintptr_t USBx_BASE = (uintptr_t)stm32_hhcd_fs.Instance;
     for (uint32_t ch = 0U; ch < stm32_hhcd_fs.Init.Host_channels; ch++)
     {
         if (stm32_hhcd_fs.hc[ch].ep_is_in)
@@ -113,6 +120,14 @@ void OTG_FS_IRQHandler(void)
                 }
             }
         }
+        /* DWC2 can re-latch HCINT.CHH after CHHM is masked; stock HAL checks
+         * HCINT.CHH without checking HCINTMSK.CHHM and before NAK, causing a
+         * spurious URB_IDLE callback on the next IN NAK retry. */
+        if (!(USBx_HC(ch)->HCINTMSK & USB_OTG_HCINTMSK_CHHM) &&
+            (USBx_HC(ch)->HCINT & USB_OTG_HCINT_CHH))
+        {
+            USBx_HC(ch)->HCINT = USB_OTG_HCINT_CHH;
+        }
     }
     rt_interrupt_leave();
 }
@@ -120,6 +135,8 @@ void OTG_FS_IRQHandler(void)
 static rt_err_t drv_reset_port(rt_uint8_t port)
 {
     LOG_D("reset port");
+    skip_initial_bot_reset = RT_FALSE;
+    skip_bot_reset_status = RT_FALSE;
     /* Some disks keep NAKing the first descriptor after a single reset.
      * Prime the port only on attachment, before the first SETUP. */
     if (first_reset)
@@ -169,6 +186,72 @@ static void abort_channel(upipe_t pipe)
 
 static int drv_pipe_xfer(upipe_t pipe, rt_uint8_t token, void *buffer, int nbytes, int timeouts)
 {
+    if (!connect_status)
+    {
+        pipe->status = UPIPE_STATUS_ERROR;
+        return -1;
+    }
+
+    /* RT-Thread udisk.c sends an unsolicited BULK_ONLY_MASS_STORAGE_RESET
+     * (0xFF) right after SET_CONFIGURATION on normal attach (without paired
+     * CLEAR_FEATURE(HALT)), unlike Linux/Windows/Zephyr/CherryUSB which
+     * reserve 0xFF for BOT error recovery. Drives such as SanDisk 0781:5567
+     * wedge their write path (STALLing WRITE_10 CSW) after an attach-time
+     * 0xFF. Suppress only the single attach-time 0xFF between a successful
+     * SET_CONFIGURATION(non-zero) and the first non-EP0 transfer. */
+    rt_uint8_t ep_num = (rt_uint8_t)(pipe->ep.bEndpointAddress & 0x7FU);
+    rt_uint8_t ep_in = (rt_uint8_t)((pipe->ep.bEndpointAddress & 0x80U) != 0U);
+    rt_bool_t is_set_config = RT_FALSE;
+
+    if (ep_num != 0U)
+    {
+        skip_initial_bot_reset = RT_FALSE;
+        skip_bot_reset_status = RT_FALSE;
+    }
+    else if (pipe->ep.bmAttributes == EP_TYPE_CTRL)
+    {
+        if (!ep_in && token == USBH_PID_SETUP && nbytes == 8 && buffer != RT_NULL)
+        {
+            const rt_uint8_t *req = (const rt_uint8_t *)buffer;
+            skip_bot_reset_status = RT_FALSE;
+            if (skip_initial_bot_reset &&
+                req[0] == 0x21U && req[1] == 0xFFU &&
+                req[2] == 0x00U && req[3] == 0x00U &&
+                req[6] == 0x00U && req[7] == 0x00U)
+            {
+                skip_initial_bot_reset = RT_FALSE;
+                skip_bot_reset_status = RT_TRUE;
+                pipe->status = UPIPE_STATUS_OK;
+                if (pipe->callback != RT_NULL)
+                {
+                    pipe->callback(pipe);
+                }
+                return 8;
+            }
+            if (req[0] == 0x00U && req[1] == 0x09U &&
+                (req[2] != 0x00U || req[3] != 0x00U) &&
+                req[4] == 0x00U && req[5] == 0x00U &&
+                req[6] == 0x00U && req[7] == 0x00U)
+            {
+                is_set_config = RT_TRUE;
+            }
+        }
+        else if (ep_in && token != USBH_PID_SETUP && nbytes == 0 && skip_bot_reset_status)
+        {
+            skip_bot_reset_status = RT_FALSE;
+            pipe->status = UPIPE_STATUS_OK;
+            if (pipe->callback != RT_NULL)
+            {
+                pipe->callback(pipe);
+            }
+            return 0;
+        }
+        else
+        {
+            skip_bot_reset_status = RT_FALSE;
+        }
+    }
+
     rt_tick_t start = rt_tick_get();
     uintptr_t USBx_BASE = (uintptr_t)stm32_hhcd_fs.Instance;
     stm32_hhcd_fs.hc[pipe->pipe_index].ErrCnt = 0U;
@@ -183,6 +266,7 @@ static int drv_pipe_xfer(upipe_t pipe, rt_uint8_t token, void *buffer, int nbyte
             return -1;
         }
         int timeout = timeouts < 0 ? RT_WAITING_FOREVER : timeouts - (int)elapsed;
+        USBx_HC(pipe->pipe_index)->HCINT = 0xFFFFFFFFU;
         rt_completion_init(&urb_completion);
         HAL_HCD_HC_SubmitRequest(&stm32_hhcd_fs,
                                  pipe->pipe_index,
@@ -221,6 +305,10 @@ static int drv_pipe_xfer(upipe_t pipe, rt_uint8_t token, void *buffer, int nbyte
         }
         else if (URB_DONE == HAL_HCD_HC_GetURBState(&stm32_hhcd_fs, pipe->pipe_index))
         {
+            if (is_set_config)
+            {
+                skip_initial_bot_reset = RT_TRUE;
+            }
             LOG_D("ok");
             pipe->status = UPIPE_STATUS_OK;
             if (pipe->callback != RT_NULL)
