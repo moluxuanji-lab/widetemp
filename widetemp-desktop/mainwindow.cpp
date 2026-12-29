@@ -9,6 +9,7 @@
 #include "cansenderwidget.h"
 #include "tftpclientwidget.h"
 #include "jlinkflasherwidget.h"
+#include "terminalwidget.h"
 #include "cangateway.h"
 #include "modbusuptimewidget.h"
 #include <QTimer>
@@ -220,6 +221,17 @@ MainWindow::MainWindow(QWidget *parent)
     auto *flasher = scrollTool(new JLinkFlasherWidget);
     addTool(tr("程序烧录"), tr("烧录Bootloader、应用固件"),
             QStringLiteral("maintenanceFlasher"), FluentUI::IconFlasher, flasher);
+    auto *terminal = new TerminalWidget;
+    addTool(tr("终端调试"), tr("串口终端、Telnet 终端"),
+            QStringLiteral("maintenanceTerminal"), FluentUI::IconTerminal, scrollTool(terminal));
+    auto *terminalState = new QLabel(this);
+    terminalState->setTextFormat(Qt::PlainText);
+    statusBar()->addPermanentWidget(terminalState);
+    terminalState->hide();
+    connect(terminal, &TerminalWidget::sessionChanged, terminalState, [terminalState](const QString &endpoint) {
+        terminalState->setText(tr("终端已连接  %1").arg(endpoint));
+        terminalState->setVisible(!endpoint.isEmpty());
+    });
 
     struct NavPage {
         QWidget *widget;
@@ -682,6 +694,7 @@ MainWindow::MainWindow(QWidget *parent)
         setIpInvalid(false);
         targetIp->setAccessibleDescription({});
         modbus->refreshMaintenanceTarget();
+        terminal->refreshMaintenanceTarget();
         ConfigManager::instance()->loadSettings();
         m_controller->m_canReceiver->setCanTimeoutSec(nextTimeout);
         applyUnits(units);

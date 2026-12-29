@@ -9,7 +9,7 @@ set(CMAKE_AUTORCC ON)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Network SerialPort)
 
 include_directories(
 ${PROJECT_SOURCE_DIR}
@@ -55,6 +55,9 @@ qt_add_executable(Widetemp
     firmwareimage.h firmwareimage.cpp
     jlinkdriver.h jlinkdriver.cpp
     jlinkflasherwidget.h jlinkflasherwidget.cpp
+    terminalwidget.h terminalwidget.cpp terminalstyle.h
+    terminalconsole.h terminalconsole.cpp
+    telnetcodec.h telnetcodec.cpp
 )
 
 if(WIN32)
@@ -63,7 +66,7 @@ endif()
 
 target_compile_definitions(Widetemp PRIVATE WIDETEMP_DESKTOP_VERSION="${PROJECT_VERSION}")
 
-target_link_libraries(Widetemp PRIVATE Qt6::Widgets Qt6::Network)
+target_link_libraries(Widetemp PRIVATE Qt6::Widgets Qt6::Network Qt6::SerialPort)
 
 find_package(CURL 8.14 REQUIRED)
 target_link_libraries(Widetemp PRIVATE CURL::libcurl)

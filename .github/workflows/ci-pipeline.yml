@@ -136,6 +136,7 @@ jobs:
         with:
           version: '6.12.0'
           arch: win64_mingw
+          modules: 'qtserialport'
           tools: 'tools_mingw1510,qt.tools.win64_mingw1510'
           # Qt 6.12 uses an archive layout added after aqtinstall 3.3.0.
           aqtsource: git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4
@@ -197,7 +198,7 @@ jobs:
             }
             Copy-Item -LiteralPath $source -Destination (Join-Path $translationDest $catalog) -Force
           }
-          foreach ($file in 'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'Qt6Network.dll', 'platforms/qwindows.dll', 'libstdc++-6.dll', 'libgcc_s_seh-1.dll', 'libwinpthread-1.dll', 'translations/qtbase_zh_CN.qm', 'translations/qt_zh_CN.qm') {
+          foreach ($file in 'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'Qt6Network.dll', 'Qt6SerialPort.dll', 'platforms/qwindows.dll', 'libstdc++-6.dll', 'libgcc_s_seh-1.dll', 'libwinpthread-1.dll', 'translations/qtbase_zh_CN.qm', 'translations/qt_zh_CN.qm') {
             $fullPath = Join-Path $package.FullName $file
             if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf) -or (Get-Item -LiteralPath $fullPath).Length -eq 0) {
               throw "Missing or empty runtime file $file"

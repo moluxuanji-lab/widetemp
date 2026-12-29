@@ -110,7 +110,7 @@ def desktop(work, tools, env):
         if not source.is_file() or not source.stat().st_size:
             raise RuntimeError(f"Missing Qt Chinese translation: {name}")
         shutil.copyfile(source, translation_dest / name)
-    for name in ("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll",
+    for name in ("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Network.dll", "Qt6SerialPort.dll",
                  "platforms/qwindows.dll",
                  "libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll",
                  "translations/qtbase_zh_CN.qm", "translations/qt_zh_CN.qm"):

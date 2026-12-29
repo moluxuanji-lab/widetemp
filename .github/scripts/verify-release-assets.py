@@ -52,6 +52,7 @@ REQUIRED_ZIP_ENTRIES = (
     "Qt6Gui.dll",
     "Qt6Widgets.dll",
     "Qt6Network.dll",
+    "Qt6SerialPort.dll",
     "platforms/qwindows.dll",
     "libstdc++-6.dll",
     "libgcc_s_seh-1.dll",

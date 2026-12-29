@@ -257,6 +257,7 @@ enum PageIconId : int {
     IconMaintenance = 10,
     IconCanReceive = 11,
     IconDetectorEncoding = 12,
+    IconTerminal = 13,
 };
 
 inline QIcon pageIcon(int page, const QColor &color)
@@ -387,6 +388,11 @@ inline QIcon pageIcon(int page, const QColor &color)
             p.drawLine(QPointF(9.6,10.35),QPointF(12.1,10.35));
             break;
         }
+        case IconTerminal:
+            p.drawRoundedRect(QRectF(1.5,3,15,12), 1.5, 1.5);
+            p.drawPolyline(QPolygonF({QPointF(5,6.5), QPointF(7.5,9), QPointF(5,11.5)}));
+            p.drawLine(QPointF(9.5,11.5), QPointF(13,11.5));
+            break;
         default: break;
     }
     return QIcon(pixmap);
