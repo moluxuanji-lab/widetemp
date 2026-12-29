@@ -203,6 +203,10 @@ jobs:
               throw "Missing or empty runtime file $file"
             }
           }
+          $sdkSource = "$env:RUNNER_TEMP/zlg-source.zip"
+          Invoke-WebRequest -Uri 'https://github.com/moluxuanji-lab/widetemp/releases/download/v0.1.0/widetemp-windows-x64-v0.1.0.zip' -OutFile $sdkSource
+          python -m tools.package_zlg $sdkSource --install-to "$($package.FullName)"
+          if ($LASTEXITCODE -ne 0) { throw 'ZLG runtime installation failed' }
           Compress-Archive -Path "$($package.FullName)/*" -DestinationPath "$env:RUNNER_TEMP/widetemp-windows-x64.zip"
 
       - name: Run Modbus protocol and Qt loopback tests
@@ -276,5 +280,6 @@ jobs:
           python -W error .github/scripts/verify-release-assets.py "$release" \
             --expected-version "$version" \
             --boot-config lince_FireExitingGuisherController-bootloader/rtconfig.h
+          python -m tools.package_zlg "$release/widetemp-windows-x64.zip"
           python -W error tools/attach.py pair application "$release/application.elf" "$release/application.bin"
           python -W error tools/attach.py pair bootloader "$release/bootloader.elf" "$release/bootloader.bin"

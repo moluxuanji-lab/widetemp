@@ -25,7 +25,9 @@ git push origin v0.1.0
 ## USB CAN 通信
 
 Windows x64 上位机使用周立功 USBCAN-2E-U。安装设备驱动和 Microsoft Visual C++ 2013 x64 运行库。
-将周立功 x64 SDK 的 `zlgcan.dll` 和完整的 `kerneldlls` 文件夹放在 `Widetemp.exe` 同级目录。
+GitHub Release 上位机 ZIP 已包含周立功 x64 SDK，请完整解压后运行。自行编译时，将周立功 x64 SDK 的 `zlgcan.dll` 和完整的 `kerneldlls` 文件夹放在 `Widetemp.exe` 同级目录。
+GitHub Actions 从 v0.1.0 上位机发行包提取 SDK，请保留该附件。更新 SDK 时同步修改下载地址和 `tools/package_zlg.py` 中的 SDK 文件集合 SHA-256。打包时检查 x64 DLL 和配置，发布前逐文件比对 SDK 内容。
+
 使用 `tools/release.py` 打包时必须将环境变量 `ZLGCAN_SDK_ROOT` 指向包含这两项的 SDK 目录。确需产生不含 CAN 运行库的包时，显式设置 `WIDETEMP_ALLOW_MISSING_ZLGCAN=1`，工具会输出警告；该归档不能直接使用 USB CAN。
 
 在「CAN 通信 → CAN 网关」选择设备索引并点击「打开设备」。打开成功后显示 CAN0、CAN1。
