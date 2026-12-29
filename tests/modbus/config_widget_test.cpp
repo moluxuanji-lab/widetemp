@@ -23,6 +23,7 @@ extern "C" {
 #include <QTcpSocket>
 #include <QTest>
 #include <QSpinBox>
+#include <QSlider>
 #include <QSettings>
 #include <QTimer>
 #include <QPointer>
@@ -290,13 +291,13 @@ int main(int argc, char **argv)
     assert(status->text() == QStringLiteral("已读取当前整组配置，尚未验证是否已保存。"));
     assert(warning == 80 && alarm == 120);
     auto *smoke = view.findChild<QSpinBox *>("configField0");
-    auto *brightness = view.findChild<QSpinBox *>("configField5");
+    auto *brightness = view.findChild<QSlider *>("configBrightness");
     assert(smoke && smoke->value() == 300 && smoke->parentWidget()->maximumWidth() <= 160);
-    assert(brightness && brightness->value() == 7 && brightness->parentWidget()->maximumWidth() <= 160);
+    assert(brightness && brightness->value() == 7 && brightness->minimum() == 0 && brightness->maximum() == 100);
     for (int i = 0; i < 6; ++i) {
         auto *field = view.findChild<QSpinBox *>(QStringLiteral("configField%1").arg(i));
         assert(field);
-        if (i == 3 || i == 4) assert(field->isHidden());
+        if (i >= 3) assert(field->isHidden());
         else assert(field->parentWidget()->maximumWidth() <= 160);
     }
     auto *mask = view.findChild<QSpinBox *>("configField3");

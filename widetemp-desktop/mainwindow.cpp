@@ -212,7 +212,7 @@ MainWindow::MainWindow(QWidget *parent)
     auto *files = scrollTool(new TftpClientWidget);
     addTool(tr("文件传输"), tr("固件上传、日志下载"), QStringLiteral("maintenanceFiles"), 4, files);
     auto *flasher = scrollTool(new JLinkFlasherWidget);
-    addTool(tr("程序烧录"), tr("J-Link 烧录 Bootloader 与应用固件、擦除与校验"),
+    addTool(tr("程序烧录"), tr("烧录Bootloader、应用固件"),
             QStringLiteral("maintenanceFlasher"), 9, flasher);
 
     struct NavPage {

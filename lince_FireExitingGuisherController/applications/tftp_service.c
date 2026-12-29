@@ -202,13 +202,17 @@ static rt_err_t log_index_generate(char **out_buf, rt_size_t *out_size)
         if (stat(filepath, &st) == 0 && S_ISREG(st.st_mode))
         {
             rt_size_t remain = buf_size - offset;
-            if (remain <= 2U)
+            /* Keep the plain name for legacy clients. The following
+             * comment carries its snapshot length in decimal bytes.
+             * Reserve space for a 32-bit length, both LFs and NUL. */
+            if (remain < rt_strlen(entry->d_name) + sizeof("\n#size 4294967295\n"))
             {
                 LOG_W("Index buffer full, truncated");
                 break;
             }
 
-            written = rt_snprintf(buf + offset, remain, "%s\n", entry->d_name);
+            written = rt_snprintf(buf + offset, remain, "%s\n#size %lu\n",
+                                  entry->d_name, (unsigned long)st.st_size);
             if (written < 0 || (rt_size_t)written >= remain)
             {
                 buf[offset] = '\0';

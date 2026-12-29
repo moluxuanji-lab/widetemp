@@ -114,8 +114,8 @@ private slots:
         auto *read = page.findChild<QPushButton *>("configReadDevice");
         QVERIFY(snapshot && read);
         QVERIFY(snapshot->mapTo(&page, QPoint()).y() < read->mapTo(&page, QPoint()).y());
-        QCOMPARE(page.findChild<QPushButton *>("configLoadDraft")->text(), QStringLiteral("导入配置"));
-        QCOMPARE(page.findChild<QPushButton *>("configSaveDraft")->text(), QStringLiteral("导出配置"));
+        QCOMPARE(page.findChild<QPushButton *>("configLoadDraft")->text(), QStringLiteral("导入"));
+        QCOMPARE(page.findChild<QPushButton *>("configSaveDraft")->text(), QStringLiteral("导出"));
         QCOMPARE(state->text(), QStringLiteral("未连接"));
         QVERIFY(connectButton->isEnabled());
         QVERIFY(!disconnectButton->isEnabled());

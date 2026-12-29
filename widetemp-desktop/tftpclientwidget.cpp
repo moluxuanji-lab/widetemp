@@ -267,6 +267,11 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
         if (!m_transferActive || m_lastKind != UiTransferKind::DownloadLog) return;
         const QString step = m_downloadingIndex ? tr("索引") :
             tr("文件 %1/%2").arg(m_downloadIndex + 1).arg(m_selectedLogFileNames.size());
+        if (!m_downloadingIndex && m_totalBytes > 0) {
+            // An active log can grow after the index was read. Reserve 100% for commit.
+            const auto received = m_completedBytes + qMin(bytes, m_logSizes.value(m_selectedLogFileNames.at(m_downloadIndex)));
+            ui->progressBar->setValue(qMin(99, int(100.0 * received / m_totalBytes)));
+        }
         ui->label_6->setText(tr("%1 · 已接收 %2").arg(step, QLocale().formattedDataSize(bytes, 1)));
     });
     connect(m_worker, &TftpClientWorker::progressChanged, this, &TftpClientWidget::onProgressChanged);
@@ -489,7 +494,7 @@ void TftpClientWidget::setTransferActive(bool active)
         m_resultTimer.stop();
         ui->label_result->hide();
         ui->progressBar->setValue(0);
-        if (m_lastKind == UiTransferKind::DownloadLog)
+        if (m_lastKind == UiTransferKind::DownloadLog && (m_downloadingIndex || !m_totalBytes))
             ui->progressBar->setRange(0, 0);
     }
 }
@@ -563,6 +568,17 @@ void TftpClientWidget::on_btnDownloadSelectedLog_clicked()
         updateDownloadLocation();
         return;
     }
+    m_totalBytes = m_completedBytes = 0;
+    for (int i = 0; i < m_selectedLogFileNames.size(); ++i) {
+        const auto size = m_logSizes.value(m_selectedLogFileNames.at(i), -1);
+        if (size < 0) {
+            m_totalBytes = 0; // Legacy index: show received bytes and file count.
+            break;
+        }
+        m_totalBytes += size;
+        if (i < m_downloadIndex)
+            m_completedBytes += size;
+    }
     m_lastKind = UiTransferKind::DownloadLog;
     setTransferActive(true);
     onLogMessage(tr("开始下载(%1/%2)：%3 -> %4")
@@ -609,8 +625,12 @@ void TftpClientWidget::onLogMessage(const QString &msg)
 void TftpClientWidget::onProgressChanged(int percent)
 {
     if (m_lastKind == UiTransferKind::DownloadLog) {
-        if (!m_downloadingIndex && !m_selectedLogFileNames.isEmpty())
-            percent = int(100LL * (m_downloadIndex + 1) / m_selectedLogFileNames.size());
+        if (!m_downloadingIndex && !m_selectedLogFileNames.isEmpty()) {
+            m_completedBytes += m_logSizes.value(m_selectedLogFileNames.at(m_downloadIndex));
+            if (m_downloadIndex + 1 < m_selectedLogFileNames.size())
+                percent = m_totalBytes > 0 ? qMin(99, int(100.0 * m_completedBytes / m_totalBytes))
+                                           : int(100LL * (m_downloadIndex + 1) / m_selectedLogFileNames.size());
+        }
         ui->progressBar->setRange(0, 100);
     }
     ui->progressBar->setValue(percent);
@@ -649,14 +669,26 @@ void TftpClientWidget::onTransferFinished(bool ok, const QString &reason)
                 return;
             }
             QStringList allNames;
+            QString previousName;
+            m_logSizes.clear();
             while (!f.atEnd()) {
                 const QString line = QString::fromUtf8(f.readLine()).trimmed();
+                if (line.startsWith(QLatin1String("#size "))) {
+                    bool ok = false;
+                    const auto size = line.mid(6).toLongLong(&ok);
+                    if (!previousName.isEmpty() && ok && size >= 0 && size <= MAX_DOWNLOAD_BYTES)
+                        m_logSizes.insert(previousName, size);
+                    previousName.clear();
+                    continue;
+                }
+                previousName.clear();
                 if (line.isEmpty())
                     continue;
                 if (!TftpLogFilePolicy::isSafeName(line)) {
                     onLogMessage(tr("index.txt 内文件名不合法（跳过）：") + line);
                     continue;
                 }
+                previousName = line;
                 allNames.append(line);
             }
             f.close();

@@ -1104,7 +1104,7 @@ private:
         picker.start(10);
         const QByteArray data = QByteArray::fromHex("00030001");
         const QByteArray ack = QByteArray::fromHex("00040001");
-        QVERIFY(server.writeDatagram(data + "A.log\nB.log\n", local, port) > 0);
+        QVERIFY(server.writeDatagram(data + "A.log\n#size 6\nB.log\n#size 1024\n", local, port) > 0);
         QTRY_VERIFY(server.hasPendingDatagrams());
         QCOMPARE(take(server), ack);
         if (mode == Download::BlockDialog) {
@@ -1131,6 +1131,10 @@ private:
                     QVERIFY(transfer.writeDatagram(data + QByteArray(512, 'x'), local, port) > 0);
                     QTRY_VERIFY(transfer.hasPendingDatagrams());
                     QCOMPARE(take(transfer), ack);
+                    auto *progress = widget.findChild<QProgressBar *>("progressBar");
+                    QVERIFY(progress);
+                    QCOMPARE(progress->maximum(), 100);
+                    QCOMPARE(progress->value(), 50); // (6 + 512) / (6 + 1024)
                     if (mode == Download::CancelSecond) {
                         stop->click();
                         QCOMPARE(result->text(), QStringLiteral("■ 已取消传输"));
