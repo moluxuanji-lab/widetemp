@@ -4,7 +4,7 @@
 
 typedef uint32_t rt_tick_t;
 typedef uint8_t rt_uint8_t;
-typedef int rt_err_t, HCD_URBStateTypeDef;
+typedef int rt_bool_t, rt_err_t, HCD_URBStateTypeDef;
 typedef void *uhcd_t;
 enum { RT_WAITING_FOREVER = -1, RT_FALSE, RT_TRUE, RT_EOK = 0 };
 enum { EP_TYPE_CTRL, EP_TYPE_BULK, USB_EP_ATTR_INT };
@@ -33,6 +33,8 @@ static USB_OTG_GlobalTypeDef usb_global;
 static HCD_HandleTypeDef stm32_hhcd_fs = { .Instance = &usb_global, .Init = { 1 } };
 static struct { uint32_t HCCHAR, HCINTMSK, HCINT; } channel = {0, 1, 0};
 static int first_reset, connect_status, resets, notified, irq = 1, halts, inits;
+static int skip_initial_bot_reset, skip_bot_reset_status;
+static uint32_t last_submit_hcint;
 static int hal_irq_calls, hal_irq_mode;
 static int submits, waits[10], naks, urb, stuck, timeout, retry_live;
 static rt_tick_t now;
@@ -53,6 +55,10 @@ static rt_tick_t now;
 #define NVIC_DisableIRQ(n) (irq = 0)
 #define USB_OTG_HCCHAR_EPDIR (1U << 15)
 #define USB_OTG_HCCHAR_CHENA (1U << 31)
+#define USBH_PID_SETUP 0U
+#define USBH_PID_DATA  1U
+#define USB_OTG_HCINT_CHH (1U << 1)
+#define USB_OTG_HCINTMSK_CHHM (1U << 1)
 #define USB_OTG_HCINT_NAK (1U << 4)
 #define HC_PID_DATA0 0U
 #define HC_PID_SETUP 3U
@@ -88,6 +94,7 @@ static void mock_hal_irq_handler(HCD_HandleTypeDef *hhcd)
 #define HAL_HCD_HC_GetURBState(h, ch) urb
 #define HAL_HCD_HC_GetXferCount(h, ch) 3
 #define HAL_HCD_HC_SubmitRequest(h, ch, dir, type, token, buf, len, ping) do { \
+    last_submit_hcint = channel.HCINT; \
     (h)->hc[ch].xfer_buff = (buf); (h)->hc[ch].xfer_len = (len); \
     channel.HCCHAR = USB_OTG_HCCHAR_CHENA | ((dir) ? USB_OTG_HCCHAR_EPDIR : 0U); \
 } while (0)
@@ -134,7 +141,7 @@ static void reset_irq_state(int type, int state, int ep_is_in)
 int main(void)
 {
     struct pipe_stub pipe = {0};
-    char buffer[8];
+    char buffer[8] = {0};
     HCD_HandleTypeDef *h = &stm32_hhcd_fs;
     assert(drv_pipe_xfer(&pipe, 0, buffer, 8, 4) == -1);
     assert(pipe.status == UPIPE_STATUS_ERROR && !submits);
@@ -323,4 +330,102 @@ int main(void)
     assert(drv_pipe_xfer(&pipe, 0, buffer, 8, 10) == -1);
     assert(halts == 1 && inits == 0 && submits == 1 && !channel.HCINTMSK);
     assert(pipe.status == UPIPE_STATUS_ERROR);
+
+    /* 1. OTG_FS_IRQHandler clears masked stale HCINT.CHH, preserves unmasked CHH. */
+    reset_irq_state(EP_TYPE_BULK, HC_IDLE, 1);
+    channel.HCINTMSK = 1U; /* CHHM masked */
+    channel.HCINT = USB_OTG_HCINT_CHH | USB_OTG_HCINT_NAK;
+    OTG_FS_IRQHandler();
+    assert(channel.HCINT == USB_OTG_HCINT_CHH); /* w1c write of CHH performed */
+
+    reset_irq_state(EP_TYPE_BULK, HC_IDLE, 1);
+    channel.HCINTMSK = USB_OTG_HCINTMSK_CHHM; /* CHHM unmasked */
+    channel.HCINT = USB_OTG_HCINT_CHH | USB_OTG_HCINT_NAK;
+    OTG_FS_IRQHandler();
+    assert(channel.HCINT == (USB_OTG_HCINT_CHH | USB_OTG_HCINT_NAK));
+
+    /* 2. drv_pipe_xfer clears HCINT (0xFFFFFFFFU) before SubmitRequest. */
+    stuck = 0;
+    timeout = 0;
+    retry_live = 0;
+    naks = 0;
+    submits = 0;
+    last_submit_hcint = 0U;
+    channel.HCINTMSK = 1U;
+    channel.HCINT = USB_OTG_HCINT_CHH;
+    h->hc[0].ep_type = pipe.ep.bmAttributes = EP_TYPE_CTRL;
+    pipe.ep.bEndpointAddress = 0x00;
+    assert(drv_pipe_xfer(&pipe, USBH_PID_DATA, buffer, 8, 10) == 8);
+    assert(last_submit_hcint == 0xFFFFFFFFU);
+
+    /* 3. Successful SET_CONFIGURATION(1) arms skip_initial_bot_reset; immediate
+     * attach-time 0x21 0xFF SETUP + EP0-IN ZLP are suppressed; next 0x21 0xFF passes. */
+    uint8_t set_cfg[8] = { 0x00, 0x09, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    uint8_t bot_rst[8] = { 0x21, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    submits = 0;
+    naks = 0;
+    timeout = 0;
+    pipe.ep.bEndpointAddress = 0x00;
+    pipe.ep.bmAttributes = EP_TYPE_CTRL;
+    assert(drv_pipe_xfer(&pipe, USBH_PID_SETUP, set_cfg, 8, 10) == 8);
+    assert(submits == 1 && skip_initial_bot_reset && !skip_bot_reset_status);
+    assert(drv_pipe_xfer(&pipe, USBH_PID_SETUP, bot_rst, 8, 10) == 8);
+    assert(submits == 1 && !skip_initial_bot_reset && skip_bot_reset_status);
+    assert(pipe.status == UPIPE_STATUS_OK);
+    pipe.ep.bEndpointAddress = 0x80;
+    assert(drv_pipe_xfer(&pipe, USBH_PID_DATA, RT_NULL, 0, 10) == 0);
+    assert(submits == 1 && !skip_bot_reset_status && pipe.status == UPIPE_STATUS_OK);
+    /* Subsequent recovery 0x21 0xFF passes through to hardware. */
+    pipe.ep.bEndpointAddress = 0x00;
+    assert(drv_pipe_xfer(&pipe, USBH_PID_SETUP, bot_rst, 8, 10) == 8);
+    assert(submits == 2);
+
+    /* 4. Non-EP0 bulk transfer disarms skip_initial_bot_reset. */
+    submits = 0;
+    assert(drv_pipe_xfer(&pipe, USBH_PID_SETUP, set_cfg, 8, 10) == 8);
+    assert(submits == 1 && skip_initial_bot_reset);
+    pipe.ep.bEndpointAddress = 0x81;
+    pipe.ep.bmAttributes = EP_TYPE_BULK;
+    assert(drv_pipe_xfer(&pipe, USBH_PID_DATA, buffer, 8, 10) == 3);
+    assert(submits == 2 && !skip_initial_bot_reset);
+    pipe.ep.bEndpointAddress = 0x00;
+    pipe.ep.bmAttributes = EP_TYPE_CTRL;
+    assert(drv_pipe_xfer(&pipe, USBH_PID_SETUP, bot_rst, 8, 10) == 8);
+    assert(submits == 3);
+
+    /* 5. Failed SET_CONFIGURATION(1) (timeout) does NOT arm skip_initial_bot_reset. */
+    submits = 0;
+    timeout = 1;
+    skip_initial_bot_reset = 0;
+    skip_bot_reset_status = 0;
+    halts = 0;
+    inits = 0;
+    assert(drv_pipe_xfer(&pipe, USBH_PID_SETUP, set_cfg, 8, 10) == -1);
+    assert(!skip_initial_bot_reset && !skip_bot_reset_status);
+    timeout = 0;
+
+    /* 6. Disconnect and drv_reset_port clear both flags; 0x21 0xFF while disconnected fails. */
+    skip_initial_bot_reset = 1;
+    skip_bot_reset_status = 1;
+    drv_reset_port(1);
+    assert(!skip_initial_bot_reset && !skip_bot_reset_status);
+    skip_initial_bot_reset = 1;
+    skip_bot_reset_status = 1;
+    HAL_HCD_Disconnect_Callback(h);
+    assert(!skip_initial_bot_reset && !skip_bot_reset_status);
+    assert(drv_pipe_xfer(&pipe, USBH_PID_SETUP, bot_rst, 8, 10) == -1);
+    assert(pipe.status == UPIPE_STATUS_ERROR);
+    HAL_HCD_Connect_Callback(h);
+
+    /* 7. Unexpected SETUP while skip_bot_reset_status is set clears it and submits normally. */
+    uint8_t get_desc[8] = { 0x80, 0x06, 0x00, 0x01, 0x00, 0x00, 0x12, 0x00 };
+    skip_initial_bot_reset = 0;
+    skip_bot_reset_status = 1;
+    submits = 0;
+    naks = 0;
+    channel.HCINTMSK = 1U;
+    pipe.ep.bEndpointAddress = 0x00;
+    pipe.ep.bmAttributes = EP_TYPE_CTRL;
+    assert(drv_pipe_xfer(&pipe, USBH_PID_SETUP, get_desc, 8, 10) == 8);
+    assert(submits == 1 && !skip_bot_reset_status);
 }
