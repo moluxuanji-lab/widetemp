@@ -11,6 +11,8 @@
 
 #include <QComboBox>
 #include <QFocusFrame>
+#include <QHash>
+#include <QImage>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -18,6 +20,7 @@
 #include <QAccessible>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSet>
 #include <QTextEdit>
 #include <array>
 #include <QTemporaryDir>
@@ -64,9 +67,37 @@ private slots:
         FluentUI::applyTheme(false);
     }
 
-    void maintenanceAndSettingsLabels()
+    void canRowsFollowLiveCount()
     {
         MainWindow window;
+        auto *rx = window.findChild<canreceiverwidget *>();
+        auto *monitor = window.findChild<ModbusUptimeWidget *>();
+        QVERIFY(rx && monitor);
+        auto *third = rx->findChild<QLabel *>("canRowNumber3");
+        auto *last = rx->findChild<QLabel *>("lblTemp_8");
+        QVERIFY(third && last);
+        emit monitor->detectorCountChanged(2);
+        QVERIFY(third->isHidden() && last->isHidden());
+        CanMonitorSnapshot sample;
+        sample.receivedMask = 0xff;
+        sample.packet.probeFire[7] = true;
+        rx->updateUi(sample);
+        QVERIFY(!last->isHidden());
+        sample.packet.probeFire[7] = false;
+        rx->updateUi(sample);
+        QVERIFY(last->isHidden());
+        emit monitor->detectorCountChanged(0);
+        QVERIFY(!third->isHidden() && !last->isHidden());
+    }
+
+    void maintenanceAndSettingsLabels()
+    {
+        QCOMPARE(LocalPreferences::themeChoice(), 2);
+        MainWindow window;
+        auto *theme = window.findChild<QComboBox *>(QStringLiteral("workbenchTheme"));
+        QVERIFY(theme);
+        QCOMPARE(theme->currentIndex(), 2);
+        QCOMPARE(theme->currentText(), QStringLiteral("跟随系统"));
         QVERIFY(hasLabelText(window, QStringLiteral("设备维护")));
         QVERIFY(!hasLabelText(window, QStringLiteral("不改控制器或网卡")));
         QVERIFY(!hasLabelText(window, QStringLiteral("Modbus 显示 ")));
@@ -91,6 +122,72 @@ private slots:
         QCOMPARE(maintenanceStack->currentWidget(), flasherPage);
         flasherBack->click();
         QVERIFY(maintenanceStack->currentWidget() != flasherPage);
+    }
+
+    void menuAndSubmenuIconsAreDistinct()
+    {
+        MainWindow window;
+        auto *nav = window.findChild<QListWidget *>(QStringLiteral("primaryNav"));
+        auto *gear = window.findChild<QPushButton *>(QStringLiteral("settingsNav"));
+        QVERIFY(nav && gear);
+        QCOMPARE(nav->count(), 2);
+        for (int row = 0; row < nav->count(); ++row)
+            QVERIFY(!nav->item(row)->icon().isNull());
+
+        QHash<QString, int> iconIds;
+        iconIds.insert(QStringLiteral("设备维护"), nav->item(0)->data(Qt::UserRole).toInt());
+        iconIds.insert(QStringLiteral("CAN 通信"), nav->item(1)->data(Qt::UserRole).toInt());
+        for (const auto &id : QStringList{
+                 QStringLiteral("canGateway"), QStringLiteral("canReceive"), QStringLiteral("canSend"),
+                 QStringLiteral("canEncode"), QStringLiteral("maintenanceModbus"),
+                 QStringLiteral("maintenanceFiles"), QStringLiteral("maintenanceFlasher")}) {
+            auto *icon = window.findChild<QLabel *>(id + QStringLiteral("Icon"));
+            QVERIFY2(icon, qPrintable(id));
+            QVERIFY(!icon->pixmap().isNull());
+            QVERIFY(icon->property("maintenanceIcon").isValid());
+            iconIds.insert(id, icon->property("maintenanceIcon").toInt());
+        }
+
+        QCOMPARE(iconIds.value(QStringLiteral("设备维护")), int(FluentUI::IconMaintenance));
+        QCOMPARE(iconIds.value(QStringLiteral("CAN 通信")), int(FluentUI::IconCanCommunication));
+        QCOMPARE(iconIds.value(QStringLiteral("canGateway")), int(FluentUI::IconCanGateway));
+        QCOMPARE(iconIds.value(QStringLiteral("canReceive")), int(FluentUI::IconCanReceive));
+        QCOMPARE(iconIds.value(QStringLiteral("canSend")), int(FluentUI::IconCanSend));
+        QCOMPARE(iconIds.value(QStringLiteral("canEncode")), int(FluentUI::IconDetectorEncoding));
+        QCOMPARE(iconIds.value(QStringLiteral("maintenanceModbus")),
+                 int(FluentUI::IconDeviceConnection));
+        QCOMPARE(iconIds.value(QStringLiteral("maintenanceFiles")), int(FluentUI::IconFileTransfer));
+        QCOMPARE(iconIds.value(QStringLiteral("maintenanceFlasher")), int(FluentUI::IconFlasher));
+
+        const QSet<int> uniqueIds(iconIds.cbegin(), iconIds.cend());
+        QCOMPARE(uniqueIds.size(), iconIds.size());
+        const QColor iconColor(QStringLiteral("#2563eb"));
+        QHash<int, QImage> rendered;
+        for (const int id : uniqueIds) {
+            const QIcon icon = FluentUI::pageIcon(id, iconColor);
+            QVERIFY(!icon.isNull());
+            const QImage image = icon.pixmap(24, 24).toImage();
+            QVERIFY(!image.isNull());
+            bool hasInk = false;
+            for (int y = 0; y < image.height() && !hasInk; ++y) {
+                for (int x = 0; x < image.width(); ++x) {
+                    if (qAlpha(image.pixel(x, y)) != 0) {
+                        hasInk = true;
+                        break;
+                    }
+                }
+            }
+            QVERIFY2(hasInk, qPrintable(QStringLiteral("Icon %1 is blank").arg(id)));
+            for (auto it = rendered.cbegin(); it != rendered.cend(); ++it)
+                QVERIFY2(image != it.value(), qPrintable(QStringLiteral("Icons %1 and %2 are identical")
+                                                          .arg(id).arg(it.key())));
+            rendered.insert(id, image);
+        }
+        const QIcon sameColorGear = FluentUI::gear(iconColor);
+        QVERIFY(!sameColorGear.isNull());
+        const QImage gearImage = sameColorGear.pixmap(24, 24).toImage();
+        for (const QImage &image : rendered)
+            QVERIFY(image != gearImage);
     }
 
     void narrowMaintenanceAndAccessibleNames()
@@ -359,6 +456,11 @@ private slots:
                 }
             }
         }
+        rx->setDetectorCount(2);
+        rx->initCanStatusUi();
+        QCoreApplication::processEvents();
+        QTRY_COMPARE(first->mapTo(rx,QPoint()).y(), rx->findChild<QLabel *>("lblTemp_1")->mapTo(rx,QPoint()).y());
+        rx->setDetectorCount(0);
         view->setFocus(Qt::TabFocusReason);
         bar->setValue(0);
         QTest::keyClick(view,Qt::Key_Right);
@@ -429,11 +531,12 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(&window));
         window.findChild<QPushButton *>("settingsNav")->click();
         auto *timeoutEdit=window.findChild<QLineEdit *>("localCanTimeout");
+        auto *timeoutDecrease=window.findChild<QPushButton *>("localCanTimeoutDecrease");
         auto *saveSettings=window.findChild<QPushButton *>("saveSettings");
-        QVERIFY(timeoutEdit && saveSettings);
-        timeoutEdit->setFocus(Qt::TabFocusReason);
+        QVERIFY(timeoutEdit && timeoutDecrease && saveSettings);
+        timeoutDecrease->setFocus(Qt::TabFocusReason);
         QStringList actual;
-        QWidget *cursor=timeoutEdit;
+        QWidget *cursor=timeoutDecrease;
         for (int i=0;i<3 && cursor;++i) {
             actual.append(cursor->objectName().isEmpty() ? QString::fromLatin1(cursor->metaObject()->className()) : cursor->objectName());
             QTest::keyClick(cursor,Qt::Key_Tab);
@@ -441,8 +544,8 @@ private slots:
         }
         qInfo() << "Tab chain" << actual;
         const QStringList expected{
-            QStringLiteral("localCanTimeout"),
             QStringLiteral("localCanTimeoutDecrease"),
+            QStringLiteral("localCanTimeout"),
             QStringLiteral("localCanTimeoutIncrease")
         };
         QCOMPARE(actual, expected);

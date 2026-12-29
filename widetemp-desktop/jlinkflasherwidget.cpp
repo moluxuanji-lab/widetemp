@@ -1428,6 +1428,15 @@ void JLinkFlasherWidget::refreshConnectionUi()
         m_infoTargetState->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     }
 
+    // Disabling a focused button advances focus to the firmware editor below
+    // and QScrollArea scrolls it into view. Keep focus in the connection row.
+    if (busy && (m_connectBtn->hasFocus() || m_disconnectBtn->hasFocus()))
+        m_connectBtn->parentWidget()->setFocus(Qt::OtherFocusReason);
+    if (!busy && m_connectBtn->parentWidget()->hasFocus()) {
+        auto *next = m_target.connected ? m_disconnectBtn : m_connectBtn;
+        next->setEnabled(true);
+        next->setFocus(Qt::OtherFocusReason);
+    }
     m_connectBtn->setEnabled(!busy && !m_target.connected);
     m_disconnectBtn->setEnabled(!busy && m_target.connected);
     m_goBtn->setEnabled(!busy && m_target.connected);

@@ -165,6 +165,10 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
         summary->setSpacing(wide ? 12 : 7);
         summary->setStretch(0, wide ? 3 : 0);
         summary->setStretch(1, wide ? 2 : 0);
+        if ((*connectionLabels)[2] && (*versionLabels)[1]) {
+            (*connectionLabels)[2]->setMinimumWidth(wide ? (*connectionLabels)[1]->sizeHint().width() : 0);
+            (*connectionLabels)[3]->setMinimumWidth(wide ? (*versionLabels)[1]->sizeHint().width() : 0);
+        }
         int maxLabelWidth = 0;
         if (!wide) {
             for (auto *label : *connectionLabels) {
@@ -246,16 +250,22 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
         new QLabel(tr("板卡状态"), connectionCard),
         new QLabel(tr("板卡故障"), connectionCard),
     };
+    for (auto *label : *connectionLabels)
+        label->setProperty("tone", "muted");
+    for (auto *value : {m_targetState, m_value, m_appVersion, m_bootVersion, m_boardStatus, m_boardFaults})
+        value->setProperty("connectionValue", true);
+    connection->setVerticalSpacing(8);
+    versions->setVerticalSpacing(8);
     connection->addRow((*connectionLabels)[0], m_targetState);
     connection->addRow((*connectionLabels)[1], m_value);
-    auto *board = new QGridLayout;
-    board->setHorizontalSpacing(12);
-    board->addWidget((*connectionLabels)[2], 0, 0, Qt::AlignTop);
-    board->addWidget(m_boardStatus, 0, 1, Qt::AlignTop);
-    board->addWidget((*connectionLabels)[3], 0, 2, Qt::AlignTop);
-    board->addWidget(m_boardFaults, 0, 3, Qt::AlignTop);
-    board->setColumnStretch(1, 3);
-    board->setColumnStretch(3, 2);
+    auto *board = new QHBoxLayout;
+    board->setSpacing(12);
+    auto *statusRows = detailRows();
+    auto *faultRows = detailRows();
+    statusRows->addRow((*connectionLabels)[2], m_boardStatus);
+    faultRows->addRow((*connectionLabels)[3], m_boardFaults);
+    board->addLayout(statusRows, 3);
+    board->addLayout(faultRows, 2);
     connectionLayout->addLayout(board);
     connectionLayout->addWidget(new MaintenanceCommands(
         {m_connectButton, m_disconnectButton, restartButton, factoryRestoreButton},
@@ -266,6 +276,8 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
         new QLabel(tr("应用固件"), connectionCard),
         new QLabel(tr("Bootloader"), connectionCard),
     };
+    for (auto *label : *versionLabels)
+        label->setProperty("tone", "muted");
     versions->addRow((*versionLabels)[0], m_appVersion);
     m_bootVersion->setObjectName(QStringLiteral("modbusBootVersion"));
     versions->addRow((*versionLabels)[1], m_bootVersion);
@@ -289,9 +301,25 @@ void ModbusUptimeWidget::bindClient()
             &m_client, &Client::requestFactoryRestore);
     connect(&m_client, &Client::configurationFinished, this, &ModbusUptimeWidget::configurationFinished);
     connect(&m_client, &Client::configurationReady, m_configPanel, &DeviceConfigDraftWidget::setConnected);
+    connect(&m_client, &Client::configurationEndpoint, m_configPanel, &DeviceConfigDraftWidget::setEndpoint);
+    connect(m_configPanel, &DeviceConfigDraftWidget::detectorCountChanged, this, [this](int count) {
+        m_detectorPanel->showDetectors(count ? count : DetectorTelemetry::MaxDetectors);
+        emit detectorCountChanged(count);
+    });
+    connect(&m_client, &Client::detectorsUpdated, this, [this](const DetectorTelemetry::Snapshot &data) {
+        emit detectorCountChanged(data.detectorCount);
+    });
+    const auto restoreCount = [this] {
+        m_detectorPanel->showDetectors(cachedDetectorCount());
+        emit detectorCountChanged(cachedDetectorCount());
+    };
     connect(&m_client, &Client::resetDetectorCache, m_detectorPanel, &DetectorPanel::resetReadoutCache);
+    connect(&m_client, &Client::resetDetectorCache, this, restoreCount);
     connect(&m_client, &Client::detectorsUpdated, m_detectorPanel, &DetectorPanel::present);
     connect(&m_client, &Client::detectorsUnavailable, m_detectorPanel, &DetectorPanel::setUnavailable);
+    connect(&m_client, &Client::detectorsUnavailable, this, [restoreCount](const QString &, bool disconnected) {
+        if (disconnected) restoreCount();
+    });
     connect(&m_client, &Client::restartFinished, m_restartButton, &DeviceRestartButton::finishRestartRequest);
     connect(&m_client, &Client::factoryRestoreFinished, m_factoryRestoreButton,
             &DeviceFactoryRestoreButton::finishFactoryRestoreRequest);
@@ -327,8 +355,26 @@ void ModbusUptimeWidget::bindClient()
     connect(&m_client, &Client::targetChanged, m_targetState, &QLabel::setText);
     connect(&m_client, &Client::applicationVersionChanged, m_appVersion, &QLabel::setText);
     connect(&m_client, &Client::bootVersionChanged, m_bootVersion, &QLabel::setText);
-    connect(&m_client, &Client::boardStatusChanged, m_boardStatus, &QLabel::setText);
-    connect(&m_client, &Client::boardFaultsChanged, m_boardFaults, &QLabel::setText);
+    const auto presentState = [](QLabel *label, const QString &text, Client::Indicator state) {
+        label->setText(text);
+        const QString tone = state == Client::Indicator::Unknown ? QStringLiteral("muted") :
+            state == Client::Indicator::Normal ? QStringLiteral("ok") : QStringLiteral("danger");
+        if (label->property("tone").toString() == tone) return;
+        label->setProperty("tone", tone);
+        label->style()->unpolish(label);
+        label->style()->polish(label);
+    };
+    connect(&m_client, &Client::boardStatusChanged, this, [=](const QString &text, Client::Indicator state) {
+        presentState(m_boardStatus, text, state);
+    });
+    connect(&m_client, &Client::boardFaultsChanged, this, [=](const QString &text, Client::Indicator state) {
+        presentState(m_boardFaults, text, state);
+    });
+}
+
+int ModbusUptimeWidget::cachedDetectorCount() const
+{
+    return m_configPanel->cachedCount();
 }
 
 void ModbusUptimeWidget::refreshMaintenanceTarget()

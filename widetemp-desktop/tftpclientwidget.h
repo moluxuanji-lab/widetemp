@@ -2,6 +2,7 @@
 #define TFTPCLIENTWIDGET_H
 
 #include <QWidget>
+#include <QHash>
 #include <QLabel>
 #include "tftpclientworker.h"
 
@@ -50,6 +51,9 @@ private:
     bool updateDownloadLocation(qsizetype count = 0);
     int m_logLineNo = 0;
     QStringList m_selectedLogFileNames; //文件名列表
+    QHash<QString, qint64> m_logSizes;
+    qint64 m_totalBytes = 0;
+    qint64 m_completedBytes = 0;
     QHostAddress m_logSelectionTarget;
     int m_downloadIndex = 0;            //当前下载到第几个
 

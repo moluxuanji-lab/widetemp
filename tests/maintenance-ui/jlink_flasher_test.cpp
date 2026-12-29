@@ -20,6 +20,8 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSettings>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSignalSpy>
 #include <QTabWidget>
 #include <QTemporaryDir>
@@ -914,6 +916,32 @@ private slots:
         QVERIFY(opSpy.takeFirst().at(1).toBool());
         QVERIFY(!targetSpy.isEmpty());
         QVERIFY(targetSpy.last().at(0).value<JLinkTargetInfo>().halted);
+    }
+
+    void connectingKeepsScrollPosition()
+    {
+        QScrollArea page;
+        page.setWidgetResizable(true);
+        auto *widget = new JLinkFlasherWidget(nullptr, std::make_unique<FakeJLinkDriver>());
+        page.setWidget(widget);
+        page.resize(1080, 580);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        auto *connectButton = widget->findChild<QPushButton *>("jlinkConnectButton");
+        auto *disconnectButton = widget->findChild<QPushButton *>("jlinkDisconnectButton");
+        QVERIFY(connectButton && disconnectButton);
+        QTRY_VERIFY(connectButton->isEnabled());
+        auto *bar = page.verticalScrollBar();
+        QVERIFY(bar->maximum() > 0);
+        bar->setValue(0);
+        connectButton->setFocus();
+        QTRY_VERIFY(connectButton->hasFocus());
+        const int before = bar->value();
+        QSignalSpy moved(bar, &QScrollBar::valueChanged);
+        QTest::mouseClick(connectButton, Qt::LeftButton);
+        QTRY_VERIFY(disconnectButton->isEnabled());
+        QCOMPARE(bar->value(), before);
+        QVERIFY(moved.isEmpty());
     }
 
     void widgetWorkflowAndNoDemoControls()

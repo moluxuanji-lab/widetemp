@@ -146,7 +146,16 @@ private slots:
         replyConfigRead(peer);
         QTRY_VERIFY(write->isEnabled() && restore->isEnabled());
         for (auto *button:{write,restore}) {
+            // The confirmation dialog runs a nested event loop. A poll can
+            // already be in flight when the user confirms. Force that ordering
+            // so the fixture never waits for FC16 while withholding a reply.
+            QTRY_COMPARE(peer->bytesAvailable(), qint64(12));
+            const auto uptime = peer->readAll();
+            QCOMPARE(uptime.mid(2).toHex(), QByteArray("00000006010300400004"));
             confirmConfig(button);
+            QVERIFY(!button->isEnabled());
+            QCOMPARE(peer->bytesAvailable(), qint64(0));
+            peer->write(reply(uptime, 778));
             QTRY_COMPARE(peer->bytesAvailable(),qint64(CONFIG_STORE_FC16_WRITE_SIZE));
             const auto sent=peer->readAll();
             QCOMPARE(sent.at(7),char(16));

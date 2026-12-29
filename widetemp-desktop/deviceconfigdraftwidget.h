@@ -11,8 +11,11 @@ class DeviceConfigDraftWidget final : public QWidget {
 public:
     explicit DeviceConfigDraftWidget(ModbusMonitor &connection, QWidget *parent = nullptr);
     void setConnected(bool online);
+    void setEndpoint(const QString &endpoint);
+    int cachedCount() const { return m_cachedCount; }
 
 signals:
+    void detectorCountChanged(int count);
     void alarmThresholdsChanged(int warning, int alarm);
 
 private:
@@ -20,5 +23,8 @@ private:
     bool m_busy = false;
     bool m_verified = false;
     quint64 m_epoch = 0;
+    QString m_cacheKey;
+    int m_cachedCount = 0;
+    std::function<void()> loadCache;
     std::function<void()> syncControls;
 };

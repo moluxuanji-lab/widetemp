@@ -12,7 +12,8 @@ constexpr int StartupWindowMs = 15000;
 constexpr int StartupRetryMs = 1000;
 constexpr int ConnectTimeoutMs = 3000;
 constexpr int ReadTimeoutMs = 1500;
-constexpr int PollIntervalMs = 1000;
+// Alternate board and telemetry reads, giving each a one-second cycle.
+constexpr int PollIntervalMs = 500;
 constexpr std::array RetryDelayMs = {1000, 2000, 4000, 8000, 10000};
 namespace Tags = ModbusReadTags;
 constexpr Tags::Block DetectorBlock{DetectorTelemetry::Address, DetectorTelemetry::RegisterCount};
@@ -58,6 +59,7 @@ ModbusMaintenanceClient::ModbusMaintenanceClient(QHostAddress address, quint16 p
     : m_fixedAddress(address), m_port(port)
 {
     m_socket.setReadBufferSize(MaxResponseSize + 1);
+    m_pollTimer.setTimerType(Qt::PreciseTimer);
     m_pollTimer.setInterval(PollIntervalMs);
     m_deadline.setSingleShot(true);
     m_startupDeadline.setSingleShot(true);
@@ -444,13 +446,17 @@ void ModbusMaintenanceClient::receiveRead()
         } else {
             const quint16 status = word(m_response, Tags::BoardStatus.responseIndex(block));
             const quint16 faults = word(m_response, Tags::BoardFaults.responseIndex(block));
+            const auto indicator = [](quint16 flags, quint16 mask) {
+                if (!(flags & SnapshotValid)) return Indicator::Unknown;
+                return flags & mask ? Indicator::Alert : Indicator::Normal;
+            };
             emit boardStatusChanged(status & SnapshotValid
                 ? summary(status, {tr("一级报警"), tr("二级报警"), tr("阀门开启")}, tr("未报告报警或开阀"))
-                : tr("未知（尚无快照）"));
+                : tr("未知（尚无快照）"), indicator(status, 0x07));
             emit boardFaultsChanged(faults & SnapshotValid
                 ? summary(faults, {tr("总线开路"), tr("BMS 通信故障"), tr("压力故障"), tr("动作故障"),
                                   tr("反馈故障")}, tr("未报告故障"))
-                : tr("未知（尚无快照）"));
+                : tr("未知（尚无快照）"), indicator(faults, 0x1f));
         }
         m_startupDeadline.stop();
         m_sessionReady = true;
@@ -543,6 +549,7 @@ void ModbusMaintenanceClient::refreshMaintenanceTarget()
         m_sessionAddress.clear();
     }
     const bool matches=active && m_sessionAddress==target;
+    emit configurationEndpoint(QStringLiteral("%1:%2").arg((active ? m_sessionAddress : target).toString()).arg(m_port));
     emit configurationReady(matches && m_sessionReady);
     if (active && !matches) {
         emit targetChanged(tr("%1（当前会话）。请断开后连接 %2，才能重启。")

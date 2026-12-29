@@ -3,6 +3,7 @@
 #include "deviceconfigdraft.h"
 #include "dialoghelper.h"
 #include "fluentui.h"
+#include "localpreferences.h"
 
 #include <QByteArray>
 #include <QCoreApplication>
@@ -20,6 +21,10 @@
 #include <QTcpSocket>
 #include <QTimer>
 #include <QSpinBox>
+#include <QSlider>
+#include <QCheckBox>
+#include <QSignalBlocker>
+#include <QGridLayout>
 #include <array>
 #include <memory>
 #include <optional>
@@ -65,18 +70,32 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
     auto *deviceLayout = FluentUI::card(tr("设备配置"), this);
     auto *device = deviceLayout->parentWidget();
     layout->addWidget(device);
+    auto *heading = deviceLayout->itemAt(0)->widget();
+    deviceLayout->removeWidget(heading);
+    auto *header = new QHBoxLayout;
+    header->addWidget(heading);
+    header->addSpacing(4);
+    deviceLayout->addLayout(header);
     auto *full = new QWidget(device);
     auto *columns = new QBoxLayout(QBoxLayout::TopToBottom, full);
     columns->setContentsMargins(0,0,0,0);
     columns->setSpacing(12);
     std::array<QFormLayout *,2> forms{new QFormLayout, new QFormLayout};
-    for (auto *form : forms) {
+    for (size_t i = 0; i < forms.size(); ++i) {
+        auto *form = forms[i];
+        auto *panel = new QFrame(full);
+        panel->setProperty("card", true);
+        auto *group = new QVBoxLayout(panel);
+        group->setContentsMargins(12, 12, 12, 12);
+        group->addLayout(form);
+        group->addStretch();
+        form->setHorizontalSpacing(16);
         form->setRowWrapPolicy(QFormLayout::WrapLongRows);
         form->setVerticalSpacing(8);
-        columns->addLayout(form,1);
+        columns->addWidget(panel, 1);
     }
     const std::array<QString, 6> names{tr("烟雾阈值"), tr("一级温度阈值"), tr("二级温度阈值"),
-        tr("探测器屏蔽位图"), tr("BMS 屏蔽"), tr("亮度")};
+        tr("探测器屏蔽"), tr("BMS 屏蔽"), tr("亮度")};
     const std::array<int, 6> lo{1, 1, 1, 0, 0, 0}, hi{520, 200, 200, 255, 1, 100};
     const std::array<size_t, 6> offsets{
         DeviceConfigDraft::Smoke, DeviceConfigDraft::TempWarn,
@@ -91,6 +110,32 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         fields[i] = new QSpinBox(full);
         fields[i]->setRange(lo[i], hi[i]);
         fields[i]->setObjectName(QStringLiteral("configField%1").arg(static_cast<int>(i)));
+        if (offsets[i] == DeviceConfigDraft::Brightness) {
+            auto *value = fields[i];
+            value->hide();
+            auto *row = new QWidget(full);
+            row->setMaximumWidth(200);
+            auto *line = new QHBoxLayout(row);
+            line->setContentsMargins(0, 0, 0, 0);
+            auto *slider = new QSlider(Qt::Horizontal, row);
+            slider->setRange(lo[i], hi[i]);
+            slider->setObjectName(prefixes[i]);
+            slider->setAccessibleName(names[i]);
+            auto *level = new QLabel(QString::number(value->value()), row);
+            level->setMinimumWidth(level->fontMetrics().horizontalAdvance(QStringLiteral("100")));
+            level->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            line->addWidget(slider, 1);
+            line->addWidget(level);
+            connect(slider, &QSlider::valueChanged, value, &QSpinBox::setValue);
+            connect(value, &QSpinBox::valueChanged, slider, &QSlider::setValue);
+            connect(value, &QSpinBox::valueChanged, level, qOverload<int>(&QLabel::setNum));
+            FluentUI::addFormRow(forms[1], names[i], row)->setBuddy(slider);
+            continue;
+        }
+        if (offsets[i] == DeviceConfigDraft::DetectorMask || offsets[i] == DeviceConfigDraft::BmsMask) {
+            fields[i]->hide(); // The draft stores a bit field, the editor exposes individual addresses.
+            continue;
+        }
         auto *box = FluentUI::numberBox(
             fields[i], tr("减小%1").arg(names[i]), tr("增大%1").arg(names[i]), prefixes[i]);
         box->focusProxy()->setAccessibleName(names[i]);
@@ -101,13 +146,59 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
     count->setObjectName(QStringLiteral("configInstalledCount"));
     count->setRange(1, DETECTOR_CAPACITY);
     count->setValue(DETECTOR_CAPACITY);
-    const auto countLabel = tr("安装探测器数量");
-    auto *countBox = FluentUI::numberBox(count, tr("减少安装数量"), tr("增加安装数量"),
+    const auto countLabel = tr("探测器数量");
+    auto *countBox = FluentUI::numberBox(count, tr("减少探测器数量"), tr("增加探测器数量"),
                                          QStringLiteral("configInstalled"));
     countBox->focusProxy()->setAccessibleName(countLabel);
     countBox->setMaximumWidth(160);
     countBox->setToolTip(tr("按地址 1 至 N 轮询，保留手动屏蔽位。"));
     FluentUI::addFormRow(forms[1], countLabel, countBox)->setBuddy(countBox->focusProxy());
+
+    auto *maskPanel = new QWidget(full);
+    auto *maskGrid = new QGridLayout(maskPanel);
+    maskGrid->setContentsMargins(0, 3, 0, 3);
+    maskGrid->setSpacing(8);
+    auto *mask = fields[3];
+    for (int i = 0; i < DETECTOR_CAPACITY; ++i) {
+        auto *cell = new QWidget(maskPanel);
+        cell->setObjectName(QStringLiteral("maskDetectorCell%1").arg(i + 1));
+        auto *cellLayout = new QVBoxLayout(cell);
+        cellLayout->setContentsMargins(0, 0, 0, 0);
+        cellLayout->setSpacing(2);
+        auto *number = new QLabel(QString::number(i + 1).rightJustified(2, '0'), cell);
+        number->setObjectName(QStringLiteral("maskDetectorLabel%1").arg(i + 1));
+        number->setAlignment(Qt::AlignHCenter);
+        auto *check = new QCheckBox(cell);
+        check->setObjectName(QStringLiteral("maskDetector%1").arg(i + 1));
+        check->setAccessibleName(tr("屏蔽探测器 %1").arg(i + 1));
+        check->setFixedWidth(23);
+        number->setBuddy(check);
+        cellLayout->addWidget(number, 0, Qt::AlignHCenter);
+        cellLayout->addWidget(check, 0, Qt::AlignHCenter);
+        maskGrid->addWidget(cell, 0, i);
+        const int bit = 1 << i;
+        connect(check, &QCheckBox::toggled, mask, [mask, bit](bool on) {
+            mask->setValue(on ? mask->value() | bit : mask->value() & ~bit);
+        });
+        connect(mask, &QSpinBox::valueChanged, check, [check, bit](int value) {
+            const QSignalBlocker guard(check);
+            check->setChecked(value & bit);
+        });
+        connect(count, &QSpinBox::valueChanged, cell, [cell, number, i](int n) {
+            cell->setEnabled(i < n);
+            const auto tip = i < n ? tr("勾选后屏蔽此探测器") : tr("未安装，保留原屏蔽设置");
+            cell->setToolTip(tip);
+            number->setToolTip(tip);
+        });
+    }
+    maskGrid->setColumnStretch(DETECTOR_CAPACITY, 1);
+    FluentUI::addFormRow(forms[1], tr("屏蔽探测器"), maskPanel);
+    auto *bms = new QCheckBox(full);
+    bms->setAccessibleName(tr("屏蔽 BMS"));
+    bms->setObjectName(QStringLiteral("maskBms"));
+    connect(bms, &QCheckBox::toggled, fields[4], &QSpinBox::setValue);
+    connect(fields[4], &QSpinBox::valueChanged, bms, &QCheckBox::setChecked);
+    FluentUI::addFormRow(forms[1], tr("屏蔽 BMS"), bms)->setBuddy(bms);
 
     auto *projectNameEdit = new QLineEdit(full);
     projectNameEdit->setObjectName(QStringLiteral("configProjectName"));
@@ -133,39 +224,34 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         button->setMinimumHeight(32);
         buttons->addWidget(button);
     }
-    buttons->addStretch();
+    read->setProperty("primary", true);
     write->setEnabled(false);
     restore->setEnabled(false);
-    auto *actions = new QBoxLayout(QBoxLayout::TopToBottom);
-    actions->setSpacing(12);
-    actions->addLayout(buttons,3);
+    buttons->addStretch();
+    deviceLayout->addLayout(buttons);
     auto *snapshot = new QLabel(tr("尚未读取设备"), device);
     snapshot->setObjectName(QStringLiteral("configDeviceSnapshot"));
     snapshot->setWordWrap(true);
-    deviceLayout->addWidget(snapshot);
-    auto *load = new QPushButton(tr("导入配置"), device);
-    auto *save = new QPushButton(tr("导出配置"), device);
+    snapshot->setProperty("tone", "muted");
+    header->addWidget(snapshot, 1);
+    auto *load = new QPushButton(tr("导入"), device);
+    auto *save = new QPushButton(tr("导出"), device);
     load->setObjectName(QStringLiteral("configLoadDraft"));
     save->setObjectName(QStringLiteral("configSaveDraft"));
     save->setEnabled(false);
-    auto *fileActions = new QHBoxLayout;
-    fileActions->setSpacing(8);
     for (auto *button : {load, save}) {
-        button->setMinimumSize(104, 32);
+        button->setMinimumHeight(32);
         button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-        fileActions->addWidget(button);
+        header->addWidget(button);
     }
-    fileActions->addStretch();
-    actions->addLayout(fileActions,2);
-    deviceLayout->addLayout(actions);
+
     auto *status = new QLabel(device);
     status->setWordWrap(true);
     status->hide();
     deviceLayout->addWidget(status);
     deviceLayout->addWidget(full);
-    new FluentUI::ResizeObserver(this, [this, actions, columns] {
+    new FluentUI::ResizeObserver(this, [this, columns] {
         const auto direction = width() >= 720 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
-        actions->setDirection(direction);
         columns->setDirection(direction);
     });
 
@@ -192,6 +278,36 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         if (ok)
             *ok = nameOk;
         return values;
+    };
+    const auto displayValues = [=](const Batch &values) {
+        *loadingValues = true;
+        for (size_t i = 0; i < fields.size(); ++i)
+            fields[i]->setValue(values[offsets[i]]);
+        count->setValue(values[DeviceConfigDraft::DetectorCount]);
+        projectNameEdit->setText(DeviceConfigDraft::projectName(values));
+        *loadingValues = false;
+    };
+    loadCache = [=] {
+        lastDeviceValues->reset();
+        const auto bytes = LocalPreferences::readValue(m_cacheKey).toByteArray();
+        Batch values{};
+        if (bytes.size() == ConfigPayloadBytes) {
+            for (size_t i = 0; i < values.size(); ++i)
+                values[i] = word(bytes, int(2 * i));
+        }
+        const bool available = bytes.size() == ConfigPayloadBytes && valid(values);
+        m_cachedCount = available ? values[DeviceConfigDraft::DetectorCount] : 0;
+        emit detectorCountChanged(m_cachedCount);
+        if (!*draftDirty) {
+            status->hide();
+            displayValues(available ? values : DeviceConfigDraft::Defaults);
+            full->setVisible(available);
+            full->setEnabled(!m_busy);
+            snapshot->setText(available ? QString() : tr("尚未读取设备"));
+        } else {
+            snapshot->setText(tr("目标已切换，保留当前草稿。"));
+        }
+        syncControls();
     };
     const auto showBusy = [snapshot] {
         snapshot->setText(tr("维护连接正在建立或执行其他操作，请稍后重试。"));
@@ -243,6 +359,18 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
                 lastDeviceValues->reset();
             const auto &actual = m_verified && *lastDeviceValues
                 ? **lastDeviceValues : DeviceConfigDraft::Defaults;
+            if (m_verified && *lastDeviceValues) {
+                m_cachedCount = actual[DeviceConfigDraft::DetectorCount];
+                emit detectorCountChanged(m_cachedCount);
+                // Persist only the validated FC03 response, even when the user
+                // elects to keep a different draft in the editor.
+                QByteArray payload;
+                for (const auto value : actual) appendWord(payload, value);
+                if (!m_cacheKey.isEmpty() && !LocalPreferences::saveValues({{m_cacheKey, payload}})) {
+                    status->setText(tr("本机配置保存失败。"));
+                    status->show();
+                }
+            }
             emit alarmThresholdsChanged(actual[DeviceConfigDraft::TempWarn],
                                         actual[DeviceConfigDraft::TempAlarm]);
             full->setVisible(supported);
@@ -393,12 +521,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
                     return;
                 *lastDeviceValues = info;
                 if (overwriteFields) {
-                    *loadingValues = true;
-                    for (size_t i = 0; i < fields.size(); ++i)
-                        fields[i]->setValue(info[offsets[i]]);
-                    count->setValue(info[DeviceConfigDraft::DetectorCount]);
-                    projectNameEdit->setText(DeviceConfigDraft::projectName(info));
-                    *loadingValues = false;
+                    displayValues(info);
                     *draftDirty = false;
                 }
                 finish(writing ? tr("整组配置已保存并读回确认。")
@@ -454,7 +577,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
     connect(count, qOverload<int>(&QSpinBox::valueChanged), this, [=](int) {
         if (!*loadingValues) {
             *draftDirty = true;
-            status->setText(tr("安装数量已修改，尚未写入。请核对实际接线和屏蔽位。"));
+            status->setText(tr("安装数量已修改，尚未写入。请核对实际接线和勾选的屏蔽项。"));
             status->show();
         }
     });
@@ -493,12 +616,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         }
         full->show();
         full->setEnabled(true);
-        *loadingValues = true;
-        for (size_t i = 0; i < fields.size(); ++i)
-            fields[i]->setValue(values[offsets[i]]);
-        count->setValue(values[DeviceConfigDraft::DetectorCount]);
-        projectNameEdit->setText(DeviceConfigDraft::projectName(values));
-        *loadingValues = false;
+        displayValues(values);
         *draftDirty = true;
         syncControls();
         status->setText(tr("已导入配置，未写入设备。"));
@@ -533,6 +651,16 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         status->setText(tr("配置已导出。"));
         status->show();
     });
+}
+
+void DeviceConfigDraftWidget::setEndpoint(const QString &endpoint)
+{
+    const auto key = QStringLiteral("deviceConfig/v2/") + endpoint;
+    if (key == m_cacheKey) return;
+    m_cacheKey = key;
+    ++m_epoch;
+    m_verified = false;
+    loadCache();
 }
 
 void DeviceConfigDraftWidget::setConnected(bool online)

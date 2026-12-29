@@ -15,6 +15,7 @@
 
 - **TFTP 服务与 OTA 搬运**（原在 `packages/netutils-latest/tftp/tftp_port.c`）：
   - `applications/tftp_service.c`：使用强符号覆盖 `tftp_file_open/read/write/close`，仅对 `tftps` 服务线程作用域启用每会话独立句柄、并发虚拟文件 `/log/index.txt`、低优先级 `tftps`（优先级 27）、写入并发互斥、残包清理以及擦写 Flash 前的完整 QBoot RBL 校验。
+  - `/log/index.txt` 每个文件占两行，第一行是文件名，第二行是 `#size 1234` 形式的十进制字节数。大小取自生成索引时的文件状态，下载期间日志仍可增长。上位机以本地保存成功确认完成。旧版只含文件名的索引仍可读取。
   - `applications/tftp_policy.c` / `applications/tftp_policy.h`：写权限白名单（仅允许 `/download/<name>.rbl` 与 `/factory/<name>.rbl`）、写传输完整性跟踪与 QuickLZ RBL 头校验纯逻辑（支持主机端单元测试）。
   - `applications/config.h`：集中定义 `TFTP_SERVER_*`、`TFTP_FW_COPY_*` 及 `TFTP_RBL_PRODUCT_CODE` 配置宏。
   - `packages/netutils-latest/tftp/tftp_port.c` 已恢复为最小 `RT_WEAK` 默认实现。

@@ -23,11 +23,13 @@ public:
     void requestRestart(quint64 id);
     void requestFactoryRestore(quint64 id);
 
+    enum class Indicator { Unknown, Normal, Alert };
 signals:
     void activeChanged(bool active);
     void sessionStarted(const QString &address);
     void statusChanged(const QString &status, const QString &detail);
     void configurationReady(bool ready);
+    void configurationEndpoint(const QString &endpoint);
     void configurationFinished();
     void restartAvailable(bool available);
     void factoryRestoreAvailable(bool available);
@@ -40,8 +42,8 @@ signals:
     void targetChanged(const QString &text);
     void applicationVersionChanged(const QString &text);
     void bootVersionChanged(const QString &text);
-    void boardStatusChanged(const QString &text);
-    void boardFaultsChanged(const QString &text);
+    void boardStatusChanged(const QString &text, Indicator state = Indicator::Unknown);
+    void boardFaultsChanged(const QString &text, Indicator state = Indicator::Unknown);
 
 private:
     enum class ConnectionState { Idle, Connecting, Connected, RetryWait };
