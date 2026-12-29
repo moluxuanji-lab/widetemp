@@ -42,6 +42,7 @@ public:
 
 signals:
     void progressChanged(int percent);
+    void downloadBytesChanged(qint64 bytes);
     void logMessage(const QString& msg);
     void transferFinished(bool ok, const QString &reason = QString());
 

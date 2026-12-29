@@ -25,8 +25,10 @@ public:
                                 quint16 port = 502);
     void setReadoutUnits(const DetectorReadoutStyle::Units &units);
     void refreshMaintenanceTarget();
+    int cachedDetectorCount() const;
 
 signals:
+    void detectorCountChanged(int count);
     void alarmThresholdsChanged(int warning, int alarm);
     void configurationFinished();
 

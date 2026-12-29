@@ -19,6 +19,7 @@
 #include <QMessageBox>
 #include <QNetworkProxy>
 #include <QPushButton>
+#include <QProgressBar>
 #include <QRegularExpression>
 #include <QScopeGuard>
 #include <stdexcept>
@@ -1040,8 +1041,15 @@ private:
         QVERIFY(server.writeDatagram(first, QHostAddress::LocalHost, port) > 0);
         QTRY_VERIFY(server.hasPendingDatagrams());
         QCOMPARE(take(server, &port), QByteArray::fromHex("00040001"));
+        auto *progress = widget.findChild<QProgressBar *>("progressBar");
+        auto *detail = widget.findChild<QLabel *>("label_6");
+        QVERIFY(progress && detail);
+        QCOMPARE(progress->maximum(), 0);
+        QVERIFY(detail->text().contains("512"));
 
         stop->click();
+        QCOMPARE(progress->maximum(), 100);
+        QCOMPARE(progress->value(), 0);
         QVERIFY(!stop->isEnabled());
         QVERIFY(choose->isEnabled());
         QVERIFY(download->isEnabled());

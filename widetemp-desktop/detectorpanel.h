@@ -21,6 +21,7 @@ public:
     void present(const DetectorTelemetry::Snapshot &snapshot);
     void setUnavailable(const QString &reason, bool disconnected = false);
     void resetReadoutCache();
+    void showDetectors(int count);
 
 private:
     struct Memory {
@@ -34,7 +35,6 @@ private:
     std::array<Memory, DetectorTelemetry::MaxDetectors> m_lastKnown{};
     DetectorCards::Grid *m_grid;
     int m_displayCount = DetectorTelemetry::MaxDetectors;
-    void showDetectors(int count);
     QLabel *m_state;
 };
 

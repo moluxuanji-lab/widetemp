@@ -64,6 +64,29 @@ private slots:
         FluentUI::applyTheme(false);
     }
 
+    void canRowsFollowLiveCount()
+    {
+        MainWindow window;
+        auto *rx = window.findChild<canreceiverwidget *>();
+        auto *monitor = window.findChild<ModbusUptimeWidget *>();
+        QVERIFY(rx && monitor);
+        auto *third = rx->findChild<QLabel *>("canRowNumber3");
+        auto *last = rx->findChild<QLabel *>("lblTemp_8");
+        QVERIFY(third && last);
+        emit monitor->detectorCountChanged(2);
+        QVERIFY(third->isHidden() && last->isHidden());
+        CanMonitorSnapshot sample;
+        sample.receivedMask = 0xff;
+        sample.packet.probeFire[7] = true;
+        rx->updateUi(sample);
+        QVERIFY(!last->isHidden());
+        sample.packet.probeFire[7] = false;
+        rx->updateUi(sample);
+        QVERIFY(last->isHidden());
+        emit monitor->detectorCountChanged(0);
+        QVERIFY(!third->isHidden() && !last->isHidden());
+    }
+
     void maintenanceAndSettingsLabels()
     {
         MainWindow window;
@@ -359,6 +382,11 @@ private slots:
                 }
             }
         }
+        rx->setDetectorCount(2);
+        rx->initCanStatusUi();
+        QCoreApplication::processEvents();
+        QTRY_COMPARE(first->mapTo(rx,QPoint()).y(), rx->findChild<QLabel *>("lblTemp_1")->mapTo(rx,QPoint()).y());
+        rx->setDetectorCount(0);
         view->setFocus(Qt::TabFocusReason);
         bar->setValue(0);
         QTest::keyClick(view,Qt::Key_Right);

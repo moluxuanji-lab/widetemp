@@ -530,8 +530,16 @@ QLabel[tone="danger"] { color:%9; font-weight:600; }
 QLabel[tone="ok"] { color:%10; font-weight:600; }
 QLabel[tone="warning"] { color:%11; font-weight:600; }
 QLabel[tone="accent"] { color:%7; font-weight:600; }
-QLabel[detectorHeading="true"] { background:%2; font-weight:600; padding:5px; }
-QLabel[detectorRow="true"] { padding-left:5px; border-bottom:1px solid %6; }
+QLabel[connectionValue="true"] { background:%2; border-radius:5px; padding:5px 9px; font-weight:600; }
+QLabel#modbusUptimeValue { color:%7; }
+QFrame[canGroup="true"] { background:%2; border:1px solid %6; border-radius:7px; }
+QLabel[canReading="true"] { padding:3px 6px; font-weight:600; }
+QLabel[detectorHeading="true"] { background:%2; color:%5; font-weight:600; padding:4px; }
+QLabel[detectorRow="true"] { border-bottom:1px solid %6; }
+QLabel[channelId="true"] { color:%7; background:%2; font-weight:600; }
+QLabel[measurement="true"] { font-weight:600; }
+QLabel[detectorRow="true"][measurement="false"][tone="normal"],
+QLabel[canReading="true"][tone="normal"][healthy="true"] { color:%10; }
 QFrame[canStatusRow="true"] { border-bottom:1px solid %6; }
 QLabel#modbusUptimeState,QLabel#modbusDetectorState { background:%2; color:%5; border-radius:5px; padding:4px 8px; }
 QLabel#label_status { padding:4px 8px; }

@@ -260,11 +260,21 @@ private slots:
         btnStart->click();
         QVERIFY(!temp->isEnabled());
         QTRY_VERIFY_WITH_TIMEOUT(status1->text().contains("42"), 1800);
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+            QMutexLocker lock(&fake->mutex);
+            return fake->outgoing.size() >= 4;
+        })(), 2400);
         btnStop->click();
         QVERIFY(temp->isEnabled());
         {
             QMutexLocker lock(&fake->mutex);
-            QCOMPARE(fake->outgoing.size(), 1);
+            for (int i = 0; i < 4; ++i)
+                QCOMPARE(fake->outgoing.at(i).first, i % 2 ? 0x10ff0000u : 0x10fe0000u);
+            for (int i = 0; i < 2; ++i) {
+                const auto interval = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    fake->sentAt.at(i + 2) - fake->sentAt.at(i)).count();
+                QVERIFY(interval >= 750 && interval <= 1400);
+            }
             QCOMPARE(quint8(fake->outgoing.first().second.at(3)), quint8(42 + 40));
             fake->outgoing.clear();
         }

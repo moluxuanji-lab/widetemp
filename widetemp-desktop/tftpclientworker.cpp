@@ -87,6 +87,7 @@ struct TftpClientWorker::CurlTransfer {
     qint64 supplied = 0;
     qint64 acked = 0;
     int emittedPercent = 0;
+    qint64 reportedBytes = 0;
 };
 
 TftpClientWorker::TftpClientWorker(QObject *parent)
@@ -315,6 +316,12 @@ void TftpClientWorker::driveCurlTransfer()
         finishCurlTransfer(false, tr("libcurl TFTP 执行失败：%1")
                                .arg(QString::fromLatin1(curl_multi_strerror(code))));
         return;
+    }
+    // RRQ has no tsize. Coalesce received blocks per event-loop tick.
+    if (m_currentJob.op == TftpOperation::ReadFile && t.reportedBytes != m_downloadedBytes) {
+        t.reportedBytes = m_downloadedBytes;
+        emit downloadBytesChanged(m_downloadedBytes);
+        if (m_curl.get() != &t) return;
     }
     int pending = 0;
     while (auto *message = curl_multi_info_read(t.multi, &pending)) {

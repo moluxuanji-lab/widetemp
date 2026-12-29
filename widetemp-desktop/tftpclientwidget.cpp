@@ -217,9 +217,16 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
     state->addWidget(ui->label_result);
     outer->addWidget(state->parentWidget());
 
-    auto *logs = FluentUI::card(tr("传输日志"), this);
-    logs->addWidget(ui->btnStop_2, 0, Qt::AlignRight);
-    ui->logText->setAccessibleName(tr("传输日志"));
+    auto *logs = FluentUI::card(tr("日志"), this);
+    auto *header = new QHBoxLayout;
+    auto *title = logs->takeAt(0);
+    header->addWidget(title->widget());
+    delete title;
+    header->addStretch();
+    ui->btnStop_2->setFixedSize(68, 36);
+    header->addWidget(ui->btnStop_2);
+    logs->insertLayout(0, header);
+    ui->logText->setAccessibleName(tr("日志"));
     ui->logText->setMinimumHeight(100);
     ui->logText->setMaximumHeight(220);
     ui->logText->setAcceptRichText(false);
@@ -245,7 +252,8 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
     ui->btnSelectFile_2->setText(tr("选择日志列表"));
     ui->btnDownloadSelectedLog->setText(tr("下载选中日志"));
     ui->btnStop->setText(tr("取消传输"));
-    ui->btnStop_2->setText(tr("清空日志"));
+    ui->btnStop_2->setText(tr("清空"));
+    ui->btnStop_2->setAccessibleName(tr("清空日志"));
     ui->label_6->setText(tr("传输进度"));
 
     QFont f = QFontDatabase::systemFont(QFontDatabase::FixedFont);
@@ -255,6 +263,12 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
 
     // 连接 worker 信号
     connect(m_worker, &TftpClientWorker::logMessage, this, &TftpClientWidget::onLogMessage);
+    connect(m_worker, &TftpClientWorker::downloadBytesChanged, this, [this](qint64 bytes) {
+        if (!m_transferActive || m_lastKind != UiTransferKind::DownloadLog) return;
+        const QString step = m_downloadingIndex ? tr("索引") :
+            tr("文件 %1/%2").arg(m_downloadIndex + 1).arg(m_selectedLogFileNames.size());
+        ui->label_6->setText(tr("%1 · 已接收 %2").arg(step, QLocale().formattedDataSize(bytes, 1)));
+    });
     connect(m_worker, &TftpClientWorker::progressChanged, this, &TftpClientWidget::onProgressChanged);
     connect(m_worker, &TftpClientWorker::transferFinished, this, &TftpClientWidget::onTransferFinished);
 
@@ -464,6 +478,8 @@ void TftpClientWidget::on_btnSend_clicked()
 void TftpClientWidget::setTransferActive(bool active)
 {
     m_transferActive = active;
+    ui->progressBar->setRange(0, 100);
+    if (active) ui->label_6->setText(tr("传输进度"));
     ui->btnStop->setEnabled(active);
     ui->btnSend->setEnabled(!active);
     ui->btnSelectFile->setEnabled(!active);
@@ -473,6 +489,8 @@ void TftpClientWidget::setTransferActive(bool active)
         m_resultTimer.stop();
         ui->label_result->hide();
         ui->progressBar->setValue(0);
+        if (m_lastKind == UiTransferKind::DownloadLog)
+            ui->progressBar->setRange(0, 0);
     }
 }
 
@@ -499,8 +517,9 @@ void TftpClientWidget::on_btnStop_clicked()
     m_lastUploadTypeText.clear();
     m_lastUploadType.clear();
     updateDownloadLocation();
-    ui->progressBar->setValue(0);
     setTransferActive(false);
+    ui->label_6->setText(tr("传输进度"));
+    ui->progressBar->setValue(0);
     onLogMessage(tr("已取消传输"));
     showResultTip(tr("已取消传输"), false, true);
 }
@@ -589,6 +608,11 @@ void TftpClientWidget::onLogMessage(const QString &msg)
 
 void TftpClientWidget::onProgressChanged(int percent)
 {
+    if (m_lastKind == UiTransferKind::DownloadLog) {
+        if (!m_downloadingIndex && !m_selectedLogFileNames.isEmpty())
+            percent = int(100LL * (m_downloadIndex + 1) / m_selectedLogFileNames.size());
+        ui->progressBar->setRange(0, 100);
+    }
     ui->progressBar->setValue(percent);
 }
 
@@ -678,6 +702,8 @@ void TftpClientWidget::onTransferFinished(bool ok, const QString &reason)
                 updateDownloadLocation();
                 return;
             }
+            ui->label_6->setText(tr("文件 %1/%2 · 等待数据").arg(m_downloadIndex + 1)
+                                     .arg(m_selectedLogFileNames.size()));
             m_worker->startDownload(remote, local);
             onLogMessage(tr("继续下载(%1/%2)：%3 -> %4")
                              .arg(m_downloadIndex + 1)

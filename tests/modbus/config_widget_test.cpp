@@ -11,6 +11,7 @@ extern "C" {
 #include <QTemporaryDir>
 #include <QFile>
 #include <QComboBox>
+#include <QCheckBox>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFileDialog>
@@ -85,6 +86,9 @@ int main(int argc, char **argv)
     qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
     QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication app(argc, argv);
+    QTemporaryDir settings;
+    assert(settings.isValid());
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings.path());
     // Fail-safe: a modal dialog that is not answered by a test responder must
     // never block a headless CI runner indefinitely.
     QTimer modalWatchdog;
@@ -291,8 +295,27 @@ int main(int argc, char **argv)
     assert(brightness && brightness->value() == 7 && brightness->parentWidget()->maximumWidth() <= 160);
     for (int i = 0; i < 6; ++i) {
         auto *field = view.findChild<QSpinBox *>(QStringLiteral("configField%1").arg(i));
-        assert(field && field->parentWidget()->maximumWidth() <= 160);
+        assert(field);
+        if (i == 3 || i == 4) assert(field->isHidden());
+        else assert(field->parentWidget()->maximumWidth() <= 160);
     }
+    auto *mask = view.findChild<QSpinBox *>("configField3");
+    auto *second = view.findChild<QCheckBox *>("maskDetector2");
+    auto *eighth = view.findChild<QCheckBox *>("maskDetector8");
+    auto *bms = view.findChild<QCheckBox *>("maskBms");
+    auto *installed = view.findChild<QSpinBox *>("configInstalledCount");
+    assert(second && eighth && bms && installed);
+    mask->setValue(128);
+    assert(eighth->isChecked());
+    installed->setValue(2);
+    assert(!eighth->isEnabled() && second->isEnabled());
+    second->click();
+    assert(mask->value() == 130);
+    bms->click();
+    assert(view.findChild<QSpinBox *>("configField4")->value() == 1);
+    bms->click();
+    installed->setValue(8);
+    mask->setValue(0);
     smoke->setValue(520);
     brightness->setValue(45);
     // Cancel write confirmation -> no FC16 sent.
@@ -367,6 +390,10 @@ int main(int argc, char **argv)
     read->click();
     assert(done() && handled && smoke->value() == 410);
     assert(status->text().contains(QStringLiteral("保留当前草稿")));
+    {
+        ModbusUptimeWidget reopened(nullptr, QHostAddress::LocalHost, server.serverPort());
+        assert(reopened.findChild<QSpinBox *>("configField0")->value() == full.smoke);
+    }
     select(QMessageBox::Yes); // 覆盖为设备值
     read->click();
     assert(done() && smoke->value() == 333);
@@ -491,6 +518,17 @@ int main(int argc, char **argv)
     write->click();
     assert(done() && fullWrites == beforeWrites + 1 && !write->isEnabled() && !restore->isEnabled());
     assert(!smoke->parentWidget()->isVisible());
+    {
+        // A failed write must not replace the last verified device response.
+        ModbusUptimeWidget reopened(nullptr, QHostAddress::LocalHost, server.serverPort());
+        assert(reopened.cachedDetectorCount() == 8);
+        assert(reopened.findChild<QSpinBox *>("configField0")->value() == 300);
+        assert(!reopened.findChild<QPushButton *>("configWriteDevice")->isEnabled());
+        assert(!reopened.findChild<QPushButton *>("configRestoreDevice")->isEnabled());
+        ModbusUptimeWidget other(nullptr, QHostAddress("127.0.0.2"), server.serverPort());
+        assert(other.cachedDetectorCount() == 0);
+        assert(!other.findChild<QPushButton *>("configSaveDraft")->isEnabled());
+    }
     fullWriteResult = CONFIG_STORE_OK;
     full.smoke = 333;
     select(QMessageBox::Cancel);

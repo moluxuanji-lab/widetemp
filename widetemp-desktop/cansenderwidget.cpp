@@ -220,7 +220,9 @@ void cansenderwidget::on_btnStartSend_clicked()
     }
     m_sending = true;
     emit sendingChanged(true);
-    m_sendTimer->start(1000);
+    // Alternate temperature and time, one frame of each type per second.
+    m_sendTimer->setTimerType(Qt::PreciseTimer);
+    m_sendTimer->start(500);
     StyleHelper::setLabelTextColor(ui->lblSendStatus, tr("● 正在发送"), QStringLiteral("green"));
     syncControls();
 }

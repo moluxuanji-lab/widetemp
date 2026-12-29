@@ -73,6 +73,7 @@ private slots:
         QVERIFY(listener.bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
         QVERIFY(server.bind(QHostAddress(QHostAddress::LocalHost), quint16(0)));
         TftpClientWorker worker;
+        QSignalSpy bytes(&worker, &TftpClientWorker::downloadBytesChanged);
         QSignalSpy finished(&worker, &TftpClientWorker::transferFinished);
         worker.setServer(QHostAddress::LocalHost, listener.localPort());
         worker.startDownload("log/test.txt", target);
@@ -85,6 +86,8 @@ private slots:
         QCOMPARE(take(server), packet(4, 1));
         QCOMPARE(readFile(target), QByteArray("previous contents"));
         QCOMPARE(finished.count(), 0);
+        QVERIFY(!bytes.isEmpty());
+        QCOMPARE(bytes.last().first().toLongLong(), 512LL);
         QVERIFY(server.writeDatagram(packet(3, 2, tail), QHostAddress::LocalHost, clientPort) > 0);
         QTRY_VERIFY(server.hasPendingDatagrams());
         QCOMPARE(take(server), packet(4, 2));

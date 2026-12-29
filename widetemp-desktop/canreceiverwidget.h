@@ -5,6 +5,8 @@
 #include "devicemodel.h"
 #include "maincontroller.h"
 
+class QLabel;
+
 namespace Ui {
 class canreceiverwidget;
 }
@@ -18,6 +20,7 @@ public:
     ~canreceiverwidget();
 
 public slots:
+    void setDetectorCount(int count);
     void updateUi(const CanMonitorSnapshot &snapshot);
     void initCanStatusUi();
 
@@ -30,6 +33,15 @@ private slots:
 
 private:
     void syncMonitorButtons();
+    void updateRows();
+    int m_installed = 0;
+    int m_reported = 0;
+    int m_visibleRows = 8;
+    QLabel *m_detectorTitle = nullptr;
+    int m_headerHeight = 0;
+    int m_scrollSpace = 0;
+    int m_rowStride = 0;
+    QList<QList<QWidget *>> m_rows;
 
     Ui::canreceiverwidget *ui;
     MainController &m_controller;

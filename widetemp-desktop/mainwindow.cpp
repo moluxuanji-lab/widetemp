@@ -61,6 +61,9 @@ MainWindow::MainWindow(QWidget *parent)
     can->setObjectName("canStack");
     can->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
     auto *modbus = new ModbusUptimeWidget(this);
+    canRxWidget->setDetectorCount(modbus->cachedDetectorCount());
+    connect(modbus, &ModbusUptimeWidget::detectorCountChanged,
+            canRxWidget, &canreceiverwidget::setDetectorCount);
     connect(modbus, &ModbusUptimeWidget::alarmThresholdsChanged,
             canTxWidget, &cansenderwidget::setAlarmThresholds);
     const auto toolMenu = [](QStackedWidget *stack, QString title, QString prefix) {
