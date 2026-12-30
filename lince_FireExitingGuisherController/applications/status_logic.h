@@ -30,6 +30,11 @@ uint8_t status_logic_detector_is_fault(uint8_t masked,
                                        uint8_t bus_broken,
                                        uint8_t sensor_fault);
 
+/* port_ok_mask: bit0=Port1 有效, bit1=Port2 有效。双路冗余恰好一路存活才算
+ * 总线开路；两路都在（3）或都没有数据（0）都不算。调用方每次发布都应重新
+ * 求值并直接覆盖存储值，避免未安装/被屏蔽槽位残留旧的开路标志。 */
+uint8_t status_logic_bus_broken(uint8_t port_ok_mask);
+
 uint8_t status_logic_bms_effective_fault(uint8_t bms_offline,
                                          uint8_t bms_checksum_err,
                                          uint8_t bms_masked);

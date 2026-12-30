@@ -609,6 +609,18 @@ static void test_bms_installation_change(void)
     CHECK(slot.isFire);
 }
 
+static void test_detector_bus_state(void)
+{
+    /* Regression for the phantom "总线开路": the derive function must never
+     * report broken with no port alive, and the AO stores the recomputed
+     * value unconditionally so masked/unwired slots cannot keep a stale 1. */
+    CHECK(status_logic_bus_broken(0U) == 0U);   /* never seen any port */
+    CHECK(status_logic_bus_broken(3U) == 0U);   /* both redundant ports alive */
+    CHECK(status_logic_bus_broken(1U) == 1U);   /* only Port1 alive */
+    CHECK(status_logic_bus_broken(2U) == 1U);   /* only Port2 alive */
+    CHECK(status_logic_bus_broken(0x80U) == 0U);/* stray bits are not a port */
+}
+
 int main(void)
 {
     test_bms_installation_change();
@@ -616,6 +628,7 @@ int main(void)
     test_fire_logic();
     test_status_logic();
     test_bms_codec_and_versions();
+    test_detector_bus_state();
     printf("firmware_core_test: ALL PASSED\n");
     return 0;
 }

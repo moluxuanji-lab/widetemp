@@ -17,6 +17,11 @@ uint8_t status_logic_detector_is_fault(uint8_t masked,
     return 0U;
 }
 
+uint8_t status_logic_bus_broken(uint8_t port_ok_mask)
+{
+    return (port_ok_mask == 1U || port_ok_mask == 2U) ? 1U : 0U;
+}
+
 uint8_t status_logic_bms_effective_fault(uint8_t bms_offline,
                                          uint8_t bms_checksum_err,
                                          uint8_t bms_masked)

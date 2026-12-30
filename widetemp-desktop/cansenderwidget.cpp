@@ -159,7 +159,10 @@ void cansenderwidget::setSender(CanSender *sender)
         syncControls();
     };
     connect(bus,&CanBus::changed,this,refresh);
-    connect(bus,&CanBus::transmitted,this,[this](bool ok) {
+    connect(bus,&CanBus::transmitted,this,[this](CanBus::TxKind kind, bool ok) {
+        // An encode submission shares the bus; its result belongs to the
+        // encoding page, not to the continuous heartbeat.
+        if (kind != CanBus::TxKind::Heartbeat) return;
         if (!m_sending) { syncControls(); return; }
         if (!ok) {
             on_btnstopsend_clicked();
@@ -196,6 +199,9 @@ void cansenderwidget::sendTick()
         return;
     }
     if (m_sender->bus->pending()) return;
+    // A detector encode waits on the detector inside the same TX queue; the
+    // heartbeat frame simply skips this tick and resumes on the next one.
+    if (m_sender->bus->encodeActive()) return;
     bool queued;
     if (m_sendTempFirst) {
         const int temperature = selectedTemperature();
@@ -255,7 +261,10 @@ void cansenderwidget::on_btnstopsend_clicked()
     if (!m_sending)
         return;
     m_sending = false;
-    m_sender->bus->cancelPending();
+    // Stopping the heartbeat must not kill an encode script running on the
+    // same queue; that submitter owns its cancellation.
+    if (!m_sender->bus->encodeActive())
+        m_sender->bus->cancelPending();
     ui->lblSendStatus1->clear();
     emit sendingChanged(false);
     StyleHelper::setLabelTextColor(ui->lblSendStatus, tr("■ 已停止发送"), QStringLiteral("gray"));

@@ -16,6 +16,7 @@
 #include "signals.h"
 #include "events.h"
 #include "fire_alarm_eval.h"
+#include "status_logic.h"
 
 typedef char DetectorAlarmEnumMatch[
     (FIRE_ALARM_NORM == ALARM_NORM && FIRE_ALARM_L1 == ALARM_L1 && FIRE_ALARM_L2 == ALARM_L2) ? 1 : -1];
@@ -78,7 +79,7 @@ typedef struct {
    uint8_t  sensorFault        : 5;     /* 探头上报的传感器故障字节 */
    
    /* 状态标志 */
-   uint8_t  isBusBroken        : 1;     /* 总线开路 */
+   uint8_t  isBusBroken        : 1;     /* 总线开路：每次发布由端口活跃度重算覆盖 */
    uint8_t  res                : 2;     /* 保留 */
    
    uint8_t isOnline            : 1;     /* 在线状态 (任一端口有效即在线) */
@@ -235,7 +236,7 @@ static QState Detector_initial(Detector * const me, QEvt const * const e){
        d->pendingL2        = 0U;
        d->nextTxPort       = 0U;
        d->smokeHigh        = 0U;
-       d->isBusBroken      = 1U;
+       d->isBusBroken      = 0U;   /* 未观测到任何端口之前不算总线开路 */
    }
    
    QActive_subscribe(&me->super, PARAS_SETTING_SIG);
@@ -747,7 +748,7 @@ static void Detector_publishStatusIfChanged(Detector * const me, uint8_t idx){
    
    uint8_t portOkMask = Detector_calcPortOkMask(d, now);
    uint8_t online    = (portOkMask != 0U) ? RT_TRUE : RT_FALSE;
-   uint8_t busBroken = (portOkMask == 1U || portOkMask == 2U) ? RT_TRUE : RT_FALSE;
+   uint8_t busBroken = status_logic_bus_broken(portOkMask);
 
    /* 在线/断路判定 */
    if(online != d->isOnline){
@@ -773,7 +774,6 @@ static void Detector_publishStatusIfChanged(Detector * const me, uint8_t idx){
            d->smokeHigh = 0U;
        }
        d->isOnline = online;
-       d->isBusBroken = busBroken;
    }
    else if(online && busBroken != d->isBusBroken){
        if(busBroken){
@@ -781,8 +781,9 @@ static void Detector_publishStatusIfChanged(Detector * const me, uint8_t idx){
        } else {
            LOG_I("[%d]bus restored", (int)(idx + 1));
        }
-       d->isBusBroken = busBroken;
    }
+   /* 断路标志始终跟随端口观测重算，屏蔽/离线槽位不会被旧值污染 */
+   d->isBusBroken = busBroken;
 
    uint32_t packed = Detector_packStatus(d->isMasked, online, d->alarmLevel, d->sensorFault, busBroken);
    if(packed == d->lastPublishedStatus) return;
@@ -793,7 +794,7 @@ static void Detector_publishStatusIfChanged(Detector * const me, uint8_t idx){
    evt->id         = (uint8_t)(idx + 1U);
    evt->online     = d->isOnline;
    evt->masked     = d->isMasked;
-   evt->busBroken  = d->isBusBroken;
+   evt->busBroken  = busBroken;
    evt->fault      = d->sensorFault;
    evt->alarmLevel = d->alarmLevel;
    QACTIVE_PUBLISH(&evt->super, &me->super);
