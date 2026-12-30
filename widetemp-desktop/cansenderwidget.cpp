@@ -178,8 +178,14 @@ void cansenderwidget::syncControls()
     for (auto *button : presets->buttons())
         button->setEnabled(!confirming);
     temperatureEdit->setEnabled(!confirming);
-    ui->btnStartSend->setEnabled(ready && !confirming && !m_sending && selectedTemperature() >= 0);
+    const bool valid = selectedTemperature() >= 0;
+    ui->btnStartSend->setEnabled(ready && !confirming && !m_sending && valid);
     ui->btnstopsend->setEnabled(m_sending);
+    if (m_sending) {
+        StyleHelper::setLabelTextColor(ui->lblSendStatus,
+            valid ? tr("● 正在发送") : tr("仅校时，等待有效温度"),
+            valid ? QStringLiteral("green") : QStringLiteral("orange"));
+    }
 }
 
 void cansenderwidget::sendTick()
@@ -195,7 +201,6 @@ void cansenderwidget::sendTick()
         const int temperature = selectedTemperature();
         if (temperature < 0) {
             m_sendTempFirst = false;
-            ui->lblSendStatus1->setText(tr("温度无效，已跳过本次温度发送"));
             return;
         }
         pendingText=tr("发送温度：%1 ℃").arg(temperature);
@@ -207,7 +212,10 @@ void cansenderwidget::sendTick()
         pendingText=tr("发送时间：%1").arg(now.toString("yyyy-MM-dd HH:mm:ss"));
         queued=m_sender->sendTime(date.year(),date.month(),date.day(),time.hour(),time.minute(),time.second());
     }
-    if (!queued) on_btnstopsend_clicked();
+    if (!queued) {
+        on_btnstopsend_clicked();
+        return;
+    }
     m_sendTempFirst=!m_sendTempFirst;
 }
 
@@ -237,7 +245,6 @@ void cansenderwidget::on_btnStartSend_clicked()
     // Alternate temperature and time, one frame of each type per second.
     m_sendTimer->setTimerType(Qt::PreciseTimer);
     m_sendTimer->start(500);
-    StyleHelper::setLabelTextColor(ui->lblSendStatus, tr("● 正在发送"), QStringLiteral("green"));
     syncControls();
 }
 

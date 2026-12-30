@@ -1182,12 +1182,12 @@ static void fire_show_status(void) {
                me->recheckType == RECHECK_IMMEDIATE ? "IMM" : "3min");
     
     rt_kprintf("\n[Channels]\n");
-    rt_kprintf(" CH | State    | Prio     | Cmd | Spray | 10s\n");
-    rt_kprintf("----+----------+----------+-----+-------+---------\n");
+    rt_kprintf(" CH | State    | Prio      | Cmd | Spray | 10s\n");
+    rt_kprintf("----+----------+-----------+-----+-------+---------\n");
     
     FireChannel *ch = me->ch;
     for (uint8_t i = 0; i < FIRE_CH_NUM; i++, ch++) {
-        rt_kprintf(" %d  | %-8s | %-8s |  %d  | %2ds   | %d/%d/%d/%d\n",
+        rt_kprintf(" %d  | %-8s | %-9s |  %d  | %2ds   | %d/%d/%d/%d\n",
                    i + 1,
                    fire_cylStateStr(ch->state),
                    fire_cylPrioStr(fire_getCylPriority(ch)),
@@ -1232,7 +1232,16 @@ static void fire_set_feedback(uint8_t ch, uint8_t valveFb, uint8_t cylLowPrs) {
         Fire_inst.ch[ch].valveFb = valveFb;
         Fire_inst.ch[ch].cylLowPrs = cylLowPrs;
         LOG_W("MSH set CH%d fb=%u prs=%u", (int)ch + 1, (unsigned)valveFb, (unsigned)cylLowPrs);
+        rt_kprintf("SET: CH%d fb=%u prs=%u\n", ch + 1, (unsigned)valveFb, (unsigned)cylLowPrs);
     }
+}
+
+static int fire_parse_ch(const char *arg) {
+    if (arg[0] < '1' || arg[0] > '9' || arg[1] != '\0' || arg[0] - '1' >= FIRE_CH_NUM) {
+        rt_kprintf("Invalid channel (1-%d)\n", FIRE_CH_NUM);
+        return -1;
+    }
+    return arg[0] - '1';
 }
 
 static void fire_cmd_help(void) {
@@ -1260,11 +1269,8 @@ static void fire(int argc, char **argv) {
             rt_kprintf("Usage: fire cyl <1|2> <n|a|p|e>\n");
             return;
         }
-        if (rt_strcmp(argv[2], "1") && rt_strcmp(argv[2], "2")) {
-            rt_kprintf("Invalid channel (1 or 2)\n");
-            return;
-        }
-        int ch = argv[2][0] - '1';
+        int ch = fire_parse_ch(argv[2]);
+        if (ch < 0) return;
         char c = argv[3][0] | 0x20;
         CylState s;
         switch (c) {
@@ -1285,11 +1291,8 @@ static void fire(int argc, char **argv) {
             rt_kprintf("Usage: fire fb <1|2> <fb> <prs>\n");
             return;
         }
-        if (rt_strcmp(argv[2], "1") && rt_strcmp(argv[2], "2")) {
-            rt_kprintf("Invalid channel (1 or 2)\n");
-            return;
-        }
-        int ch = argv[2][0] - '1';
+        int ch = fire_parse_ch(argv[2]);
+        if (ch < 0) return;
         fire_set_feedback(ch, atoi(argv[3]), atoi(argv[4]));
         return;
     }
