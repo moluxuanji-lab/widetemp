@@ -34,6 +34,9 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
     outer->addWidget(FluentUI::title(tr("CAN 接收"),"page",this));
     auto *controls=FluentUI::card(tr("运行状态"),this);
     auto *actions=new QBoxLayout(QBoxLayout::LeftToRight);
+    auto *heading = controls->takeAt(0);
+    auto *toolbar = new QBoxLayout(QBoxLayout::LeftToRight);
+    toolbar->addItem(heading);
     actions->setSpacing(12);
     ui->pushButton_startMonitor->show();
     ui->label_status->setMinimumSize(0, 0);
@@ -43,9 +46,11 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
     actions->addWidget(ui->pushButton_startMonitor, 0, Qt::AlignLeft | Qt::AlignVCenter);
     actions->addWidget(ui->label_status, 0, Qt::AlignLeft | Qt::AlignVCenter);
     actions->addStretch(1);
-    controls->addLayout(actions);
+    toolbar->addLayout(actions, 1);
+    toolbar->setSpacing(16);
+    controls->addLayout(toolbar);
     auto *groups=new QBoxLayout(QBoxLayout::LeftToRight);
-    groups->setSpacing(16);
+    groups->setSpacing(12);
     controls->addLayout(groups);
     QList<QBoxLayout *> statusRows;
     const auto addGroup=[this,groups,&statusRows](const QString &heading,
@@ -53,8 +58,8 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
         auto *panel = new QFrame;
         panel->setProperty("canGroup", true);
         auto *group = new QVBoxLayout(panel);
-        group->setContentsMargins(12, 6, 12, 10);
-        group->setSpacing(3);
+        group->setContentsMargins(12, 6, 12, 8);
+        group->setSpacing(2);
         groups->addWidget(panel,1);
         group->addWidget(FluentUI::title(heading,"section",this));
         for (const auto &entry : fields) {
@@ -62,7 +67,7 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
             row->setProperty("canStatusRow",true);
             auto *line = new QBoxLayout(QBoxLayout::LeftToRight,row);
             statusRows.append(line);
-            line->setContentsMargins(0,3,0,3);
+            line->setContentsMargins(0,1,0,1);
             line->setSpacing(12);
             auto *caption = new QLabel(entry.first,row);
             caption->setProperty("tone", "muted");
@@ -106,23 +111,25 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
     // A second, page-level horizontal scrollbar would also move the pinned IDs.
     new FluentUI::ResizeObserver(this, [=] {
         groups->setDirection(width()>=840 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
-        actions->setDirection(width()>=600 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+        toolbar->setDirection(width()>=680 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+        toolbar->setSpacing(width()>=680 ? 16 : 8);
+        actions->setDirection(width()>=440 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
         const bool narrow = width()<360;
         const auto flow = narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
         for (auto *line : statusRows) {
             line->setDirection(flow);
             line->setSpacing(narrow ? 2 : 12);
         }
-        const int edge = narrow ? 4 : 24;
-        outer->setContentsMargins(edge,20,edge,edge);
+        const int edge = narrow ? 4 : width()<600 ? 16 : 24;
+        outer->setContentsMargins(edge,12,edge,edge);
         const int inset = narrow ? 4 : 16;
         for (auto *layout : {controls,detectors})
-            layout->setContentsMargins(inset,16,inset,16);
+            layout->setContentsMargins(inset,12,inset,12);
     });
 
     constexpr int gap = 3;
     constexpr int columnCount = 7;
-    const int rowHeight = qMax(36, fontMetrics().height()+12);
+    const int rowHeight = qMax(30, fontMetrics().height()+10);
     m_rowStride = rowHeight + gap;
     const int headerHeight = qMax(30, fontMetrics().height()+12);
     const QStringList headers={tr("温度 (℃)"),tr("CO (ppm)"),tr("火警"),tr("离线"),tr("温度故障"),tr("烟雾故障"),tr("CO 故障")};
@@ -193,6 +200,7 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
             label->setFixedHeight(rowHeight);
             label->setProperty("detectorRow", true);
             label->setProperty("measurement", i < 2);
+            label->setProperty("alternate", n%2 == 0);
             label->setAlignment(Qt::AlignCenter);
             m_rows.last().append(label);
             label->setAccessibleDescription(tr("探测器 %1，%2").arg(number->text(), headers.at(i)));

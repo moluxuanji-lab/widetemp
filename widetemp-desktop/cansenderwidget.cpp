@@ -21,15 +21,17 @@ cansenderwidget::cansenderwidget(QWidget *parent)
     ui->setupUi(this);
     setMaximumWidth(984);
     auto *outer = new QVBoxLayout(this);
-    outer->setContentsMargins(24, 20, 24, 24);
+    outer->setContentsMargins(24, 12, 24, 24);
     outer->setSpacing(12);
     outer->addWidget(FluentUI::title(tr("CAN 发送"), "page", this));
 
-    auto *config = new QVBoxLayout;
-    outer->addLayout(config);
+    auto *config = FluentUI::card(tr("温度与校时"), this);
+    config->parentWidget()->setMaximumWidth(760);
+    outer->addWidget(config->parentWidget());
     config->setSpacing(12);
     presets = new QButtonGroup(this);
-    auto *row = new QHBoxLayout;
+    auto *row = new QBoxLayout(QBoxLayout::LeftToRight);
+    row->setSpacing(8);
     for (int level = 0; level < 3; ++level) {
         auto *button = new QPushButton(this);
         button->setObjectName(QStringLiteral("temperatureLevel%1").arg(level));
@@ -43,7 +45,10 @@ cansenderwidget::cansenderwidget(QWidget *parent)
     presets->button(0)->setProperty("degrees", 25);
     config->addLayout(row);
 
-    auto *temperatureRow = new QHBoxLayout;
+    auto *parameters = new QFormLayout;
+    parameters->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    parameters->setHorizontalSpacing(16);
+    parameters->setVerticalSpacing(12);
     auto *label = new QLabel(tr("温度（℃）"), this);
     temperatureEdit = new QLineEdit(this);
     temperatureEdit->setObjectName(QStringLiteral("canTemperature"));
@@ -53,10 +58,9 @@ cansenderwidget::cansenderwidget(QWidget *parent)
     temperatureEdit->setToolTip(tr("请输入 0–200 的整数"));
     temperatureEdit->setValidator(new QIntValidator(0, 200, temperatureEdit));
     label->setBuddy(temperatureEdit);
-    temperatureRow->addWidget(label);
-    temperatureRow->addWidget(temperatureEdit);
-    temperatureRow->addStretch();
-    config->addLayout(temperatureRow);
+    FluentUI::addFormRow(parameters, label, temperatureEdit);
+    parameters->addRow(tr("校时时间"), ui->lblTimePreview);
+    config->addLayout(parameters);
 
     connect(presets, &QButtonGroup::idClicked, this, &cansenderwidget::applyPreset);
     connect(temperatureEdit, &QLineEdit::textEdited, this, [this] {
@@ -70,9 +74,11 @@ cansenderwidget::cansenderwidget(QWidget *parent)
     applyPreset(0);
     setAlarmThresholds(DeviceConfigDraft::Defaults[DeviceConfigDraft::TempWarn],
                        DeviceConfigDraft::Defaults[DeviceConfigDraft::TempAlarm]);
-    config->addWidget(ui->lblTimePreview);
+    auto *transport = FluentUI::card(tr("发送状态"), this);
+    transport->parentWidget()->setMaximumWidth(760);
+    outer->addWidget(transport->parentWidget());
 
-    auto *buttons = new QHBoxLayout;
+    auto *buttons = new QBoxLayout(QBoxLayout::LeftToRight);
     buttons->setSpacing(8);
     ui->btnStartSend->setMinimumSize(92, 32);
     ui->btnStartSend->setProperty("primary", true);
@@ -80,10 +86,18 @@ cansenderwidget::cansenderwidget(QWidget *parent)
     buttons->addWidget(ui->btnStartSend);
     buttons->addWidget(ui->btnstopsend);
     buttons->addWidget(ui->lblSendStatus, 1);
-    config->addLayout(buttons);
+    transport->addLayout(buttons);
+    new FluentUI::ResizeObserver(this, [this, outer, row, buttons] {
+        const int edge = width()<600 ? 16 : 24;
+        outer->setContentsMargins(edge,12,edge,edge);
+        const bool stacked = width() < 360;
+        row->setDirection(stacked ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+        buttons->setDirection(stacked ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    });
     ui->lblSendStatus->setWordWrap(true);
     ui->lblSendStatus1->setWordWrap(true);
-    config->addWidget(ui->lblSendStatus1);
+    ui->lblSendStatus1->setProperty("tone","muted");
+    transport->addWidget(ui->lblSendStatus1);
     outer->addStretch();
 
     // 定时刷新预览时间标签

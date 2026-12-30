@@ -57,10 +57,10 @@ inline QString comboStyleSheet()
     const auto restArrow = c.highContrast ? arrowTone(c.surface) : normalArrow;
     const auto hoverArrow = c.highContrast ? arrowTone(c.hover) : normalArrow;
     return QStringLiteral(R"(
-QComboBox { color:%1; padding:5px 28px 5px 8px; border:1px solid %2; border-radius:4px; background:%3; min-height:24px; }
+QComboBox { color:%1; padding:4px 28px 4px 8px; border:1px solid %10; border-bottom-color:%2; border-radius:4px; background:%3; min-height:22px; }
 QComboBox:enabled:hover { background:%4; color:%5; }
-QComboBox:enabled:on,QComboBox:enabled:focus { border:2px solid %6; padding:4px 27px 4px 7px; }
-QComboBox:disabled { color:%9; }
+QComboBox:enabled:on,QComboBox:enabled:focus { border:2px solid %6; padding:3px 27px 3px 7px; }
+QComboBox:disabled { color:%9; background:%4; border-color:%10; }
 QComboBox::drop-down { subcontrol-origin:padding; subcontrol-position:top right; width:26px; border:0; background:transparent; }
 QComboBox::down-arrow { image:url(:/fluent/fluent-icons/arrow-%7.xpm); width:12px; height:8px; }
 QComboBox::down-arrow:on { image:url(:/fluent/fluent-icons/arrow-up-%7.xpm); }
@@ -255,7 +255,7 @@ protected:
         m_forwarding = true;
         for (QWidget *target = m_combo->parentWidget(); target; target = target->parentWidget()) {
             QWheelEvent forwarded(
-                QPointF(target->mapFrom(m_combo, wheel->position().toPoint())),
+                m_combo->mapTo(target, wheel->position()),
                 wheel->globalPosition(),
                 wheel->pixelDelta(),
                 wheel->angleDelta(),

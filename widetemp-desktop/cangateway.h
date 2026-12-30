@@ -14,13 +14,16 @@ inline QWidget *canGateway(CanBus *bus)
     auto *page=new QWidget;
     page->setMaximumWidth(984);
     auto *layout=new QVBoxLayout(page);
-    layout->setContentsMargins(24,20,24,24);
+    layout->setContentsMargins(24,12,24,24);
     layout->setSpacing(12);
     layout->addWidget(FluentUI::title(QObject::tr("CAN 网关"),"page",page));
     const auto key=QStringLiteral("can/usb");
     const auto saved=LocalPreferences::readValue(key).toMap();
     auto *card=FluentUI::card(QObject::tr("设备管理"),page);
     auto *form=new QFormLayout;
+    form->setVerticalSpacing(12);
+    form->setHorizontalSpacing(16);
+    card->setSpacing(12);
     form->setRowWrapPolicy(QFormLayout::WrapLongRows);
     const auto choice=[](QFormLayout *rows,QString id,QString label) {
         auto *combo=new QComboBox;
@@ -46,6 +49,10 @@ inline QWidget *canGateway(CanBus *bus)
     auto *list=channels->parentWidget();
     list->setObjectName("canChannelList");
     layout->addWidget(list);
+    new FluentUI::ResizeObserver(page, [page, layout] {
+        const int edge = page->width() < 600 ? 16 : 24;
+        layout->setContentsMargins(edge,12,edge,edge);
+    });
     auto *problem=FluentUI::title({}, "body", page);
     problem->setObjectName(QStringLiteral("canGatewayError"));
     problem->setProperty("tone","danger");

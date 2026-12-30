@@ -27,6 +27,7 @@
 #include <QToolButton>
 #include <QStyleHints>
 #include "fluentui.h"
+#include "workbenchui.h"
 #include "localpreferences.h"
 #include "maintenanceendpoint.h"
 #include "detectorreadoutstyle.h"
@@ -67,24 +68,44 @@ MainWindow::MainWindow(QWidget *parent)
             canRxWidget, &canreceiverwidget::setDetectorCount);
     connect(modbus, &ModbusUptimeWidget::alarmThresholdsChanged,
             canTxWidget, &cansenderwidget::setAlarmThresholds);
-    const auto toolMenu = [](QStackedWidget *stack, QString title, QString prefix) {
+    const auto toolMenu = [this](QStackedWidget *stack, const QString &title, const QString &prefix) {
         auto *menu = new QWidget(stack);
         menu->setObjectName(prefix + QStringLiteral("Menu"));
         auto *menuLayout = new QVBoxLayout(menu);
-        menuLayout->setContentsMargins(24, 20, 24, 24);
-        menuLayout->setSpacing(8);
-        menuLayout->addWidget(FluentUI::title(title, "page", menu));
-        auto *list = new QWidget(menu);
-        list->setMaximumWidth(760);
-        auto *rows = new QVBoxLayout(list);
-        rows->setContentsMargins(0, 0, 0, 0);
-        rows->setSpacing(8);
-        auto *rowLine = new QHBoxLayout;
-        rowLine->setContentsMargins(0, 0, 0, 0);
-        rowLine->addWidget(list, 1);
-        rowLine->addStretch(0);
-        menuLayout->addLayout(rowLine);
-        menuLayout->addStretch();
+        menuLayout->setContentsMargins(24, 16, 24, 24);
+        menuLayout->setSpacing(16);
+        auto *head = new QHBoxLayout;
+        auto *identity = new QVBoxLayout;
+        identity->setSpacing(8);
+        identity->addWidget(FluentUI::title(title, "page", menu));
+        auto *context = FluentUI::title({}, "bodyQuiet", menu);
+        context->setTextFormat(Qt::PlainText);
+        if (prefix == "maintenance") {
+            context->setObjectName("maintenanceAddress");
+            context->setText(tr("控制器维护口  %1").arg(WidetempMaintenance::savedAddress().toString()));
+        } else {
+            auto *bus = m_controller->bus;
+            const auto refresh = [context, bus] {
+                context->setText(bus->status().isEmpty() ? tr("USBCAN-2E-U") : bus->status());
+            };
+            connect(bus, &CanBus::changed, context, refresh);
+            refresh();
+        }
+        identity->addWidget(context);
+        head->addLayout(identity, 1);
+        head->setAlignment(identity, Qt::AlignVCenter);
+        auto *art = new WorkbenchUi::EquipmentArt(prefix == "can", menu);
+        art->hide();
+        head->addWidget(art);
+        menuLayout->addLayout(head);
+        auto *list = new WorkbenchUi::ToolGrid(menu);
+        menuLayout->addWidget(list);
+        menuLayout->addStretch(1);
+        new FluentUI::ResizeObserver(menu, [menu, menuLayout, art] {
+            const int margin = menu->width() < 600 ? 16 : 24;
+            menuLayout->setContentsMargins(margin, 16, margin, margin);
+            art->setVisible(menu->width() >= 700 && !FluentUI::highContrast());
+        });
         auto *overview = new QScrollArea(stack);
         overview->setObjectName(prefix + "MenuScroll");
         overview->setFrameShape(QFrame::NoFrame);
@@ -100,8 +121,10 @@ MainWindow::MainWindow(QWidget *parent)
             layout->setSpacing(0);
             auto *bar = new QWidget(panel);
             auto *barLayout = new QHBoxLayout(bar);
-            barLayout->setContentsMargins(24, 12, 24, 4);
-            auto *back = new QPushButton((prefix=="can" ? tr("‹ 返回 CAN 通信") : tr("‹ 返回设备维护")), bar);
+            barLayout->setContentsMargins(12, 8, 12, 0);
+            auto *back = new QPushButton(prefix == "can" ? tr("返回 CAN 通信") : tr("返回设备维护"), bar);
+            back->setProperty("navigationBack", true);
+            back->setIcon(FluentUI::pageIcon(FluentUI::IconBack, qApp->palette().windowText().color()));
             back->setObjectName(id + QStringLiteral("Back"));
             back->setAccessibleName((prefix=="can" ? tr("返回 CAN 通信菜单") : tr("返回设备维护菜单")));
             barLayout->addWidget(back);
@@ -109,40 +132,36 @@ MainWindow::MainWindow(QWidget *parent)
             layout->addWidget(bar);
             layout->addWidget(tool, 1);
             stack->addWidget(panel);
-            auto *button = new QPushButton(list);
+            auto *button = new WorkbenchUi::ToolEntry(list);
             button->setObjectName(id + QStringLiteral("Entry"));
             button->setAccessibleName(label);
             button->setAccessibleDescription(hint);
             button->setToolTip(hint);
-            button->setProperty("maintenanceEntry", true);
             auto *row = new QHBoxLayout(button);
-            row->setContentsMargins(12, 4, 12, 4);
+            row->setContentsMargins(16, 8, 40, 8);
             row->setSpacing(12);
             auto *icon = new QLabel(button);
             icon->setObjectName(id + QStringLiteral("Icon"));
             icon->setProperty("maintenanceIcon", iconId);
             icon->setAttribute(Qt::WA_TransparentForMouseEvents);
-            icon->setPixmap(FluentUI::pageIcon(iconId, qApp->palette().color(QPalette::Highlight)).pixmap(24, 24));
+            icon->setFixedSize(44, 44);
+            icon->setAlignment(Qt::AlignCenter);
+            icon->setPixmap(FluentUI::pageIcon(iconId, qApp->palette().highlight().color())
+                                .pixmap(QSize(26,26), button->devicePixelRatioF()));
             row->addWidget(icon);
-            auto *name = new QLabel(label, button);
+            auto *name = FluentUI::title(label, "card", button);
             name->setAttribute(Qt::WA_TransparentForMouseEvents);
-            name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            name->setWordWrap(false);
             auto *description = new QVBoxLayout;
-            description->setSpacing(2);
-            auto font = name->font();
-            font.setWeight(QFont::DemiBold);
-            name->setFont(font);
+            description->setSpacing(4);
+            description->addStretch();
             description->addWidget(name);
             auto *detail = FluentUI::title(hint, "bodyQuiet", button);
             detail->setAttribute(Qt::WA_TransparentForMouseEvents);
             description->addWidget(detail);
+            description->addStretch();
             row->addLayout(description, 1);
-            button->setMinimumHeight(qMax(68, name->fontMetrics().height()*2+24));
-            auto *arrow = new QLabel(QStringLiteral("›"), button);
-            arrow->setAttribute(Qt::WA_TransparentForMouseEvents);
-            arrow->setProperty("tone", "muted");
-            row->addWidget(arrow);
-            rows->addWidget(button);
+            list->append(button);
             connect(button, &QPushButton::clicked, panel, [=] { stack->setCurrentWidget(panel); back->setFocus(); });
             connect(back, &QPushButton::clicked, menu, [=] { stack->setCurrentWidget(overview); button->setFocus(); });
         };
@@ -166,7 +185,16 @@ MainWindow::MainWindow(QWidget *parent)
 
     auto *encoding = new QWidget;
     auto *layout = new QVBoxLayout(encoding);
-    layout->setContentsMargins(24, 20, 24, 24);
+    layout->setContentsMargins(24, 12, 24, 24);
+    layout->setSpacing(12);
+    layout->addWidget(FluentUI::title(tr("探测器编码"), "page", encoding));
+    new FluentUI::ResizeObserver(encoding, [encoding, layout] {
+        const int edge = encoding->width()<600 ? 16 : 24;
+        layout->setContentsMargins(edge,12,edge,edge);
+    });
+    auto *address = FluentUI::card(tr("编号设置"), encoding);
+    address->parentWidget()->setMaximumWidth(640);
+    layout->addWidget(address->parentWidget());
     auto *number = new QComboBox(encoding);
     number->setObjectName("detectorNumber");
     number->setEditable(true);
@@ -176,12 +204,14 @@ MainWindow::MainWindow(QWidget *parent)
     for (int i = 1; i <= 8; ++i) number->addItem(QString::number(i));
     number->setMaximumWidth(200);
     auto *form = new QFormLayout;
-    FluentUI::addFormRow(form, tr("探测器编号"), number);
-    layout->addLayout(form);
+    number->setAccessibleName(tr("探测器编号"));
+    FluentUI::addFormRow(form, tr("探测器编号"), number)->setBuddy(number);
+    address->addLayout(form);
+    address->addWidget(FluentUI::title(tr("选择或输入 1–254 的编号，在 CAN 网关开启可发送的通道后编码。"), "bodyQuiet", encoding));
     auto *encode = new QPushButton(tr("编码"), encoding);
     encode->setObjectName("encodeDetector");
     encode->setProperty("primary", true);
-    layout->addWidget(encode, 0, Qt::AlignLeft);
+    address->addWidget(encode, 0, Qt::AlignLeft);
     layout->addStretch();
     auto *bus = m_controller->bus;
     const auto refreshEncoding = [=] {
@@ -219,7 +249,7 @@ MainWindow::MainWindow(QWidget *parent)
     addTool(tr("文件传输"), tr("固件上传、日志下载"), QStringLiteral("maintenanceFiles"),
             FluentUI::IconFileTransfer, files);
     auto *flasher = scrollTool(new JLinkFlasherWidget);
-    addTool(tr("程序烧录"), tr("烧录Bootloader、应用固件"),
+    addTool(tr("程序烧录"), tr("烧录 Bootloader、应用固件"),
             QStringLiteral("maintenanceFlasher"), FluentUI::IconFlasher, flasher);
     auto *terminal = new TerminalWidget;
     addTool(tr("终端调试"), tr("串口终端、Telnet 终端"),
@@ -259,7 +289,7 @@ MainWindow::MainWindow(QWidget *parent)
     applyUnits(DetectorReadoutStyle::saved());
 
     auto *settingsPage = new QWidget;
-    settingsPage->setMaximumWidth(984);
+    settingsPage->setMaximumWidth(1104);
     auto *settings = new QVBoxLayout(settingsPage);
     settings->setContentsMargins(24, 20, 24, 24);
     settings->setSpacing(12);
@@ -303,7 +333,9 @@ MainWindow::MainWindow(QWidget *parent)
     FluentUI::addFormRow(generalForm, canTimeoutLabel, canTimeoutBox);
 
     generalCard->addLayout(generalForm);
-    settings->addWidget(generalCard->parentWidget());
+    auto *settingsColumns = new QBoxLayout(QBoxLayout::TopToBottom);
+    settingsColumns->setSpacing(12);
+    settingsColumns->addWidget(generalCard->parentWidget(), 1);
 
     // Card 2: 探测器显示 (Unit Labels)
     namespace Readout = DetectorReadoutStyle;
@@ -348,14 +380,38 @@ MainWindow::MainWindow(QWidget *parent)
         FluentUI::addFormRow(detectorForm, caption, controls, combo);
     }
     detectorCard->addLayout(detectorForm);
-    settings->addWidget(detectorCard->parentWidget());
+    detectorCard->addStretch(1);
+    settingsColumns->addWidget(detectorCard->parentWidget(), 1);
+    settings->addLayout(settingsColumns);
+    for (auto *form : {generalForm,detectorForm}) {
+        form->setVerticalSpacing(12);
+        form->setHorizontalSpacing(16);
+        form->setFormAlignment(Qt::AlignTop);
+        for (int i=0; i<form->rowCount(); ++i)
+            form->itemAt(i, QFormLayout::LabelRole)->widget()->setMinimumWidth(canTimeoutLabel->sizeHint().width());
+    }
+    new FluentUI::ResizeObserver(settingsPage, [=] {
+        const int edge = settingsPage->width() < 600 ? 16 : 24;
+        settings->setContentsMargins(edge, 20, edge, edge);
+        const int labelWidth = canTimeoutLabel->sizeHint().width();
+        const int ipWidth = targetIp->fontMetrics().horizontalAdvance(QStringLiteral("255.255.255.255")) + 28;
+        const bool compact = settingsPage->width() < labelWidth + ipWidth + edge*2 + 50;
+        for (auto *form : {generalForm, detectorForm}) {
+            form->setRowWrapPolicy(compact ? QFormLayout::WrapAllRows : QFormLayout::WrapLongRows);
+            form->setVerticalSpacing(compact ? 4 : 12);
+        }
+        const int cardWidth = labelWidth + 50 + qMax(ipWidth,216);
+        settingsColumns->setDirection(settingsPage->width() >= cardWidth*2+2*edge+12
+                                     ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+    });
 
     // Unified feedback + Save / Restore Defaults row
     auto *settingsMessage = FluentUI::title(QString(), "body", settingsPage);
     settingsMessage->setObjectName(QStringLiteral("settingsSaveMessage"));
     settingsMessage->setWordWrap(true);
     settingsMessage->hide();
-    settings->addWidget(settingsMessage);
+    generalCard->addWidget(settingsMessage);
+    generalCard->addStretch(1);
 
     auto *settingsActions = new QHBoxLayout;
     settingsActions->setSpacing(10);
@@ -372,7 +428,7 @@ MainWindow::MainWindow(QWidget *parent)
     auto *about = FluentUI::card(tr("关于"), settingsPage);
     about->addWidget(new QLabel(tr("宽温灭火上位机 · 版本 %1").arg(QCoreApplication::applicationVersion()), settingsPage));
     settings->addWidget(about->parentWidget());
-    settings->addStretch();
+    settings->addStretch(1);
 
     QWidget::setTabOrder(canTimeoutBox->findChild<QPushButton *>(QStringLiteral("localCanTimeoutDecrease")), canTimeoutBox->focusProxy());
     QWidget::setTabOrder(canTimeoutBox->focusProxy(), canTimeoutBox->findChild<QPushButton *>(QStringLiteral("localCanTimeoutIncrease")));
@@ -393,7 +449,8 @@ MainWindow::MainWindow(QWidget *parent)
     auto *railHead = new QHBoxLayout;
     auto *toggle = new QToolButton(rail);
     toggle->setObjectName(QStringLiteral("navigationToggle"));
-    toggle->setText(QStringLiteral("☰"));
+    toggle->setIcon(FluentUI::pageIcon(FluentUI::IconMenu, qApp->palette().windowText().color()));
+    toggle->setIconSize(QSize(18,18));
     toggle->setToolTip(tr("折叠或展开导航"));
     toggle->setAccessibleName(toggle->toolTip());
     toggle->setAutoRaise(true);
@@ -422,6 +479,7 @@ MainWindow::MainWindow(QWidget *parent)
     gear->setAccessibleName(tr("设置"));
     gear->setToolTip(gear->accessibleName());
     gear->setCheckable(true);
+    gear->setIconSize(QSize(18,18));
     gear->setMinimumHeight(36);
     railLayout->addWidget(gear);
     ui->gridLayout_5->setContentsMargins(0, 0, 0, 0);
@@ -518,13 +576,17 @@ MainWindow::MainWindow(QWidget *parent)
     });
     applyRail(initiallyCompact);
 
-    const auto updateTheme = [this, gear, nav](int index) {
+    const auto updateTheme = [this, gear, nav, toggle](int index) {
         FluentUI::requestNativeScheme(index);
         const bool dark = FluentUI::useDark(index);
         FluentUI::applyTheme(dark);
         FluentUI::applyNativeTitleBar(*this, dark);
         const auto color = qApp->palette().windowText().color();
         gear->setIcon(FluentUI::gear(color));
+        toggle->setIcon(FluentUI::pageIcon(FluentUI::IconMenu, color));
+        for (auto *back : ui->tabWidget->findChildren<QPushButton *>())
+            if (back->property("navigationBack").toBool())
+                back->setIcon(FluentUI::pageIcon(FluentUI::IconBack, color));
         for (int i = 0; i < nav->count(); ++i) {
             auto *item = nav->item(i);
             item->setIcon(FluentUI::pageIcon(item->data(Qt::UserRole).toInt(), color));
@@ -533,7 +595,7 @@ MainWindow::MainWindow(QWidget *parent)
         for (auto *label : ui->tabWidget->findChildren<QLabel *>()) {
             const auto icon = label->property("maintenanceIcon");
             if (icon.isValid())
-                label->setPixmap(FluentUI::pageIcon(icon.toInt(), accent).pixmap(24, 24));
+                label->setPixmap(FluentUI::pageIcon(icon.toInt(), accent).pixmap(QSize(26,26), label->devicePixelRatioF()));
         }
     };
 
@@ -544,7 +606,17 @@ MainWindow::MainWindow(QWidget *parent)
         targetIp->style()->polish(targetIp);
         targetIp->update();
     };
-    const auto showSettingsMessage = [settingsMessage](const QString &text, const char *tone = nullptr) {
+    // The two forms stack on narrow windows. Keep errors with their form and
+    // show the result of a save next to the action that triggered it.
+    const auto showSettingsMessage = [=](const QString &text, const char *tone = nullptr,
+                                         QVBoxLayout *form = nullptr) {
+        auto *destination = form ? form : tone ? settings : generalCard;
+        if (destination->indexOf(settingsMessage) < 0) {
+            settingsMessage->parentWidget()->layout()->removeWidget(settingsMessage);
+            const int position = destination == settings ? settings->indexOf(settingsActions)
+                                                         : destination->count() - 1; // before the stretch
+            destination->insertWidget(position, settingsMessage);
+        }
         if (text.isEmpty()) {
             settingsMessage->hide();
             settingsMessage->clear();
@@ -556,6 +628,15 @@ MainWindow::MainWindow(QWidget *parent)
         }
         settingsMessage->style()->unpolish(settingsMessage);
         settingsMessage->style()->polish(settingsMessage);
+        if (tone) {
+            QTimer::singleShot(0, settingsMessage, [settingsScroll, settingsMessage, form] {
+                if (!settingsMessage->isVisible() || !settingsMessage->property("tone").isValid())
+                    return;
+                if (form)
+                    settingsScroll->ensureWidgetVisible(form->parentWidget(), 0, 8);
+                settingsScroll->ensureWidgetVisible(settingsMessage, 0, 8);
+            });
+        }
     };
 
     struct SavedSettingsState {
@@ -648,7 +729,7 @@ MainWindow::MainWindow(QWidget *parent)
         if (parsedIp.isNull()) {
             const QString msg = tr("⚠ 请输入有效的 IPv4 单播地址。");
             setIpInvalid(true);
-            showSettingsMessage(msg, "danger");
+            showSettingsMessage(msg, "danger", generalCard);
             targetIp->setAccessibleDescription(msg);
             targetIp->setFocus(Qt::OtherFocusReason);
             return;
@@ -660,7 +741,7 @@ MainWindow::MainWindow(QWidget *parent)
             if (units[i].selection == int(Readout::presets(metric).size())) {
                 const auto error = Readout::validateCustom(metric, units[i].custom);
                 if (!error.isEmpty()) {
-                    showSettingsMessage(tr("⚠ %1：%2").arg(names[i], error), "danger");
+                    showSettingsMessage(tr("⚠ %1：%2").arg(names[i], error), "danger", detectorCard);
                     custom[i]->setFocus(Qt::OtherFocusReason);
                     return;
                 }
@@ -695,6 +776,8 @@ MainWindow::MainWindow(QWidget *parent)
         targetIp->setAccessibleDescription({});
         modbus->refreshMaintenanceTarget();
         terminal->refreshMaintenanceTarget();
+        findChild<QLabel *>("maintenanceAddress")->setText(
+            tr("控制器维护口  %1").arg(WidetempMaintenance::savedAddress().toString()));
         ConfigManager::instance()->loadSettings();
         m_controller->m_canReceiver->setCanTimeoutSec(nextTimeout);
         applyUnits(units);

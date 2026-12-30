@@ -18,6 +18,21 @@
 #include <QTimer>
 
 namespace {
+// A wrapped serial form should not reserve an empty row in Telnet mode.
+class ConnectionPages final : public QStackedWidget
+{
+public:
+    using QStackedWidget::QStackedWidget;
+    QSize sizeHint() const override
+    {
+        return currentWidget() ? currentWidget()->sizeHint() : QSize();
+    }
+    QSize minimumSizeHint() const override
+    {
+        return currentWidget() ? currentWidget()->minimumSizeHint() : QSize();
+    }
+};
+
 // Keep the port number visible when the device description cannot fit.
 class PortComboBox final : public QComboBox
 {
@@ -57,18 +72,21 @@ void addField(QHBoxLayout *row, const QString &label, QWidget *control, int stre
 
 TerminalWidget::TerminalWidget(QWidget *parent) : QWidget(parent)
 {
+    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(24, 10, 24, 20);
     layout->setSpacing(14);
     auto *heading = new QHBoxLayout;
+    auto *titleRow = new QHBoxLayout;
     heading->setSpacing(12);
     auto *title = FluentUI::title(tr("终端调试"), "page", this);
     title->setWordWrap(false);
-    heading->addWidget(title);
+    titleRow->addWidget(title);
     m_status = new QLabel(this);
     m_status->setObjectName("terminalStatus");
-    heading->addWidget(m_status, 0, Qt::AlignVCenter);
-    heading->addStretch();
+    titleRow->addWidget(m_status, 0, Qt::AlignVCenter);
+    titleRow->addStretch();
+    heading->addLayout(titleRow, 1);
     auto *selector = new QFrame(this);
     selector->setObjectName("terminalSwitch");
     auto *switchLayout = new QHBoxLayout(selector);
@@ -94,7 +112,8 @@ TerminalWidget::TerminalWidget(QWidget *parent) : QWidget(parent)
     settings->setSpacing(12);
     auto *connection = new QBoxLayout(QBoxLayout::LeftToRight);
     connection->setSpacing(12);
-    auto *pages = new QStackedWidget(card);
+    auto *pages = new ConnectionPages(card);
+    connect(pages, &QStackedWidget::currentChanged, pages, [pages] { pages->updateGeometry(); });
     m_settings = pages;
     m_extra = new QWidget(card);
     pages->addWidget(serialSettings());
@@ -195,7 +214,14 @@ TerminalWidget::TerminalWidget(QWidget *parent) : QWidget(parent)
 
     new FluentUI::ResizeObserver(this, [=] {
         const bool compact = width() < qMax(660, fontMetrics().height() * 36);
+        const bool stacked = width() < qMax(400, fontMetrics().height() * 22);
         const int margin = compact ? 8 : 24;
+        heading->setDirection(stacked ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+        heading->setAlignment(selector, stacked ? Qt::AlignLeft : Qt::AlignRight);
+        tools->setSpacing(stacked ? 2 : 10);
+        divider->setVisible(!stacked);
+        prompt->setVisible(!stacked);
+        m_send->setMinimumWidth(stacked ? 56 : 86);
         layout->setContentsMargins(margin, 10, margin, compact ? 8 : 20);
         layout->setSpacing(compact ? 6 : 14);
         heading->setSpacing(compact ? 5 : 12);
@@ -208,7 +234,7 @@ TerminalWidget::TerminalWidget(QWidget *parent) : QWidget(parent)
         toolbar->setDirection(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
         toolbar->setContentsMargins(compact ? 10 : 16, compact ? 5 : 7, 10, compact ? 5 : 7);
         m_console->setMinimumHeight(compact ? 120 : 160);
-        const bool iconsOnly = width() < 410 || (!compact && width() < 720);
+        const bool iconsOnly = width() < qMax(410,fontMetrics().height()*22) || (!compact && width() < 720);
         for (auto *button : {save, clear})
             button->setText(iconsOnly ? QString{} : button->accessibleName());
         m_command->setPlaceholderText(compact ? tr("输入命令") : tr("输入命令，按 Enter 发送"));
@@ -297,38 +323,54 @@ QWidget *TerminalWidget::serialSettings()
     m_refresh->setFixedSize(controlHeight(page), controlHeight(page));
     row->addWidget(m_refresh, 0, Qt::AlignBottom);
     connect(m_refresh, &QPushButton::clicked, this, &TerminalWidget::refreshPorts);
+    auto *serialValues = new QHBoxLayout;
+    serialValues->setSpacing(8);
+    layout->addLayout(serialValues);
+    serialValues->addLayout(row, 2);
+    auto *baudRow = new QHBoxLayout;
+    baudRow->setSpacing(8);
+    serialValues->addLayout(baudRow, 2);
     m_baud = new QComboBox(page);
     m_baud->setObjectName("terminalBaud");
     for (int rate : {1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600})
         m_baud->addItem(QString::number(rate), rate);
     m_baud->setCurrentText("115200");
-    addField(row, tr("波特率"), m_baud, 1);
+    addField(baudRow, tr("波特率"), m_baud, 1);
     auto *more = new QPushButton(page);
     more->setObjectName("terminalMore");
     more->setFixedHeight(controlHeight(page));
     more->setCheckable(true);
-    row->addWidget(more, 0, Qt::AlignBottom);
-    layout->addLayout(row);
+    baudRow->addWidget(more, 0, Qt::AlignBottom);
     auto *options = new QHBoxLayout(m_extra);
     options->setContentsMargins(0, 0, 0, 0);
     options->setSpacing(8);
+    auto *first = new QHBoxLayout;
+    auto *last = new QHBoxLayout;
+    options->addLayout(first, 5);
+    options->addLayout(last, 6);
+    new FluentUI::ResizeObserver(this, [this, serialValues, options] {
+        const auto direction = width() < qMax(398, fontMetrics().height()*22)
+                ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
+        serialValues->setDirection(direction);
+        options->setDirection(direction);
+    });
     m_bits = new QComboBox(m_extra);
     for (int bits : {8, 7, 6, 5}) m_bits->addItem(QString::number(bits), bits);
-    addField(options, tr("数据位"), m_bits, 2);
+    addField(first, tr("数据位"), m_bits, 2);
     m_parity = new QComboBox(m_extra);
     m_parity->addItem(tr("无"), QSerialPort::NoParity);
     m_parity->addItem(tr("奇校验"), QSerialPort::OddParity);
     m_parity->addItem(tr("偶校验"), QSerialPort::EvenParity);
-    addField(options, tr("校验"), m_parity, 3);
+    addField(first, tr("校验"), m_parity, 3);
     m_stop = new QComboBox(m_extra);
     m_stop->addItem("1", QSerialPort::OneStop);
     m_stop->addItem("2", QSerialPort::TwoStop);
-    addField(options, tr("停止位"), m_stop, 2);
+    addField(last, tr("停止位"), m_stop, 2);
     m_flow = new QComboBox(m_extra);
     m_flow->addItem(tr("无"), QSerialPort::NoFlowControl);
     m_flow->addItem("RTS/CTS", QSerialPort::HardwareControl);
     m_flow->addItem("XON/XOFF", QSerialPort::SoftwareControl);
-    addField(options, tr("流控"), m_flow, 4);
+    addField(last, tr("流控"), m_flow, 4);
     for (auto *combo : {m_bits, m_parity, m_stop, m_flow})
         combo->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     m_extra->hide();

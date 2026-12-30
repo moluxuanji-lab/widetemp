@@ -38,8 +38,9 @@ inline Colors colors(const QPalette &pal, bool contrast, Link link, Alarm alarm)
     Colors c{base,text,pal.color(QPalette::PlaceholderText),pal.color(QPalette::Mid),
              pal.color(QPalette::Highlight),warn,{},pal.color(QPalette::AlternateBase),{}};
     if (offline) {
-        c.bg=QColor(dark?"#252525":"#e8e9eb"); c.ink=c.muted=QColor(dark?"#b7b7b7":"#4f535a");
-        c.border=QColor(dark?"#555555":"#c3c6cb"); c.pill=QColor(dark?"#333333":"#dce0e4");
+        c.bg=pal.color(QPalette::AlternateBase);
+        c.ink=c.muted;
+        c.pill=base;
     } else if (online) {
         c.pill=status.successFill;
         if (red) { c.bg=status.alertFill; c.border=QColor(dark?"#91606a":"#d1949a"); }
@@ -181,7 +182,7 @@ class Card : public QWidget
 {
 public:
     // Complete long built-in units on the narrowest supported card.
-    static constexpr int MinWidth=280, Height=140, RowHeight=184, RowThreshold=386;
+    static constexpr int MinWidth=280, Height=132, RowHeight=176, RowThreshold=386;
     Card(int number,QWidget *parent) : QWidget(parent)
     {
         setObjectName(QStringLiteral("detectorCard%1").arg(number));
@@ -305,14 +306,20 @@ private:
         m_colors=col; m_ready=true;
         const auto style=QStringLiteral("background:%1;").arg(col.border.name());
         for (auto *line:m_lines) if (line->styleSheet()!=style) { line->setAttribute(Qt::WA_StyledBackground); line->setStyleSheet(style); }
-        m_icon->setInk(col.muted); ink(m_title,col.ink); ink(m_alarm,col.alarm); ink(m_stale,col.warn);
+        m_icon->setInk(m_state.link==Link::Online ? col.accent : col.muted); ink(m_title,col.ink); ink(m_alarm,col.alarm); ink(m_stale,col.warn);
         const auto badge=QStringLiteral("background:%1;color:%2;border:%3;border-radius:10px;")
             .arg(col.pill.name(),col.pillInk.name(),contrast?QStringLiteral("1px solid %1").arg(col.border.name()):QStringLiteral("0"));
         if (m_link->styleSheet()!=badge) m_link->setStyleSheet(badge);
         m_link->showDot(col.pillInk);
         for (int i=0;i<3;++i) {
             m_glyph[i]->setInk(col.accent); ink(m_captions[i],col.muted);
-            ink(m_fault[i],m_state.faults[i].value_or(false)?col.warn:col.muted); m_readout[i]->setColors(col);
+            const bool fault=m_state.faults[i].value_or(false);
+            const auto fill=FluentUI::statusColors(qGray(col.bg.rgb()) < 128).warningFill;
+            const QString marker = fault && !contrast
+                ? QStringLiteral("background:%1; border-radius:3px;").arg(fill.name()) : QString();
+            if (m_fault[i]->styleSheet()!=marker) m_fault[i]->setStyleSheet(marker);
+            ink(m_fault[i],fault ? col.warn : col.muted);
+            m_readout[i]->setColors(col);
         }
     }
     State m_state;

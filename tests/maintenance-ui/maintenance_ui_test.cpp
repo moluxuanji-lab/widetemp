@@ -109,7 +109,13 @@ private slots:
         auto *board = page.findChild<QLabel *>("modbusBoardStatus");
         auto *faults = page.findChild<QLabel *>("modbusBoardFaults");
         QVERIFY(board && faults);
-        QCOMPARE(board->mapTo(&page, QPoint()).y(), faults->mapTo(&page, QPoint()).y());
+        if (width >= 896) {
+            QCOMPARE(board->mapTo(&page, QPoint()).y(), faults->mapTo(&page, QPoint()).y());
+        } else {
+            QCOMPARE(board->mapTo(&page, QPoint()).x(), faults->mapTo(&page, QPoint()).x());
+            QVERIFY(faults->mapTo(&page, QPoint()).y() > board->mapTo(&page, board->rect().bottomLeft()).y());
+            QVERIFY(faults->width() >= board->width());
+        }
         auto *snapshot = page.findChild<QLabel *>("configDeviceSnapshot");
         auto *read = page.findChild<QPushButton *>("configReadDevice");
         QVERIFY(snapshot && read);
@@ -281,7 +287,8 @@ private slots:
         QCOMPARE(alarm->text(),QStringLiteral("二级火警")); // Injected display state, not an actual Modbus reading.
         QVERIFY(stale->isVisible());
         const auto offline=colors(QApplication::palette(),false,mock.link,mock.alarm);
-        QCOMPARE(offline.bg,QColor(dark?"#252525":"#e8e9eb"));
+        QCOMPARE(offline.bg,QApplication::palette().color(QPalette::AlternateBase));
+        QVERIFY(offline.bg != QApplication::palette().color(QPalette::Base));
         QVERIFY(contrast(offline.alarm,offline.bg)>=4.5);
         const auto neutral=card->grab();
         QCOMPARE(neutral.toImage().pixelColor(qRound(9*neutral.devicePixelRatio()),qRound(66*neutral.devicePixelRatio())),offline.bg);

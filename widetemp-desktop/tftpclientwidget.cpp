@@ -156,7 +156,7 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
 {
     ui->setupUi(this);
     auto *outer = new QVBoxLayout(this);
-    outer->setContentsMargins(24, 20, 24, 24);
+    outer->setContentsMargins(24, 12, 24, 24);
     outer->setSpacing(12);
     outer->addWidget(FluentUI::title(tr("文件传输"), "page", this));
 
@@ -165,7 +165,8 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
     auto *uploadForm = new QFormLayout;
     uploadForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
     FluentUI::addFormRow(uploadForm, tr("程序类型"), ui->cmbProgramType);
-    uploadForm->addRow(tr("已选文件"), ui->lblFilePath);
+    m_fileCaption = new QLabel(tr("未选固件"), this);
+    uploadForm->addRow(m_fileCaption, ui->lblFilePath);
     ui->lblFilePath->setWordWrap(true);
     ui->lblFilePath->setTextFormat(Qt::PlainText);
     ui->lblFilePath->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
@@ -193,17 +194,26 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
     };
     new FluentUI::ResizeObserver(ui->cmbProgramType, syncHint);
     connect(ui->cmbProgramType, &QComboBox::currentTextChanged, programHint, syncHint);
-    outer->addWidget(upload->parentWidget());
+    auto *transfers = new QBoxLayout(QBoxLayout::TopToBottom);
+    transfers->setSpacing(12);
+    transfers->addWidget(upload->parentWidget(), 1);
+    outer->addLayout(transfers);
 
     auto *download = FluentUI::card(tr("日志下载"), this);
     download->addWidget(ui->label_5);
+    download->addStretch();
     ui->label_5->setWordWrap(true);
     auto *downActions = new QHBoxLayout;
     downActions->addWidget(ui->btnSelectFile_2);
     downActions->addWidget(ui->btnDownloadSelectedLog);
     downActions->addStretch();
     download->addLayout(downActions);
-    outer->addWidget(download->parentWidget());
+    transfers->addWidget(download->parentWidget(), 1);
+    new FluentUI::ResizeObserver(this, [this, transfers, outer] {
+        const int edge = width()<340 ? 8 : width()<600 ? 16 : 24;
+        outer->setContentsMargins(edge,12,edge,edge);
+        transfers->setDirection(width() >= 800 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+    });
 
     ui->groupBox->hide();
     ui->groupBox_2->hide();
@@ -228,11 +238,10 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
     logs->insertLayout(0, header);
     ui->logText->setAccessibleName(tr("日志"));
     ui->logText->setMinimumHeight(100);
-    ui->logText->setMaximumHeight(220);
+    ui->logText->setPlaceholderText(tr("传输记录将在这里显示"));
     ui->logText->setAcceptRichText(false);
     logs->addWidget(ui->logText);
-    outer->addWidget(logs->parentWidget());
-    outer->addStretch();
+    outer->addWidget(logs->parentWidget(), 1);
 
     ui->progressBar->reset();
     ui->label_result->setTextFormat(Qt::PlainText);
@@ -301,7 +310,11 @@ static QStringList showLogPickDialog(QWidget *parent, const QStringList &items)
     dlg.setWindowTitle(QObject::tr("选择要下载的日志（可多选）"));
     dlg.resize(500, 400);
     auto *layout = new QVBoxLayout(&dlg);
-    auto *list = new QListWidget;
+    layout->setContentsMargins(20, 16, 20, 16);
+    layout->setSpacing(12);
+    auto *list = new QListWidget(&dlg);
+    list->setAccessibleName(QObject::tr("可下载的日志"));
+    layout->addWidget(FluentUI::title(QObject::tr("选择日志文件（可多选）"), "card", &dlg));
     list->setSelectionMode(QAbstractItemView::MultiSelection);
     list->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     const int maxShow = 200;
@@ -313,12 +326,13 @@ static QStringList showLogPickDialog(QWidget *parent, const QStringList &items)
         list->addItem(QObject::tr("... 共 %1 个文件，仅显示前 %2 个").arg(items.size()).arg(maxShow));
         list->item(list->count() - 1)->setFlags(Qt::NoItemFlags);
     }
-    auto *scroll = new QScrollArea(&dlg);
-    scroll->setWidgetResizable(true);
-    scroll->setWidget(list);
-    layout->addWidget(scroll);
+    layout->addWidget(list, 1);
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
     UiDialogs::localizeButtonBox(bb);
+    auto *ok = bb->button(QDialogButtonBox::Ok);
+    ok->setProperty("primary", true);
+    ok->style()->unpolish(ok);
+    ok->style()->polish(ok);
     layout->addWidget(bb);
     QObject::connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     QObject::connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
@@ -376,6 +390,7 @@ void TftpClientWidget::on_btnSelectFile_clicked()
         tr("RBL 固件文件 (*.rbl)"));
     if (fn.isEmpty())
         return;
+    m_fileCaption->setText(tr("已选文件"));
     ui->lblFilePath->setText(fn);
     m_uploadError->hide();
     ui->btnSelectFile->setAccessibleDescription({});
