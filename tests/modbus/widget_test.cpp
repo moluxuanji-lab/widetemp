@@ -846,7 +846,12 @@ private slots:
         elapsed.start();
         start->click();
         QVERIFY(state->toolTip().contains(QStringLiteral("等待板卡上线")));
-        QTest::qWait(11000);
+        // Keep the board offline late into the 15 s startup window. On Windows
+        // a fixed 11 s delay can race the timeout of an in-flight connect:
+        // the server accepts a socket the client is already aborting. Listen
+        // during retry backoff so the next attempt starts with a fresh socket.
+        QTest::qWait(10000);
+        QTRY_VERIFY_WITH_TIMEOUT(state->text().contains(QStringLiteral("秒后重试")), 3500);
         QVERIFY(!start->isEnabled() && stop->isEnabled());
         QCOMPARE(value->text(), QStringLiteral("–"));
         QVERIFY(ModbusSession::busy(QHostAddress::LocalHost, port));
