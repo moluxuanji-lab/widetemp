@@ -46,7 +46,6 @@ private:
     void applyPreset(int level);
     int selectedTemperature() const;
     quint64 sendRevision = 0;
-    int confirmedTemperature = -1;
     bool confirming = false;
 };
 

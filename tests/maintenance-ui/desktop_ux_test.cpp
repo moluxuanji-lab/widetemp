@@ -404,7 +404,7 @@ private slots:
         QCOMPARE(temp->text(), QStringLiteral("42"));
         clickModal(QMessageBox::Yes);
         btnStart->click();
-        QVERIFY(!temp->isEnabled());
+        QVERIFY(temp->isEnabled());
         QTRY_VERIFY_WITH_TIMEOUT(status1->text().contains("42"), 1800);
         QTRY_VERIFY_WITH_TIMEOUT(([&] {
             QMutexLocker lock(&fake->mutex);
@@ -450,6 +450,24 @@ private slots:
             QCOMPARE(fake->outgoing.size(), 1);
             QCOMPARE(quint8(fake->outgoing.first().second.at(3)), quint8(110 + 40));
         }
+        QVERIFY(temp->isEnabled() && normal->isEnabled() && first->isEnabled() && second->isEnabled());
+        temp->selectAll();
+        QTest::keyClicks(temp, "3");
+        QTRY_VERIFY_WITH_TIMEOUT(status1->text().contains("发送温度：3 ℃"), 1800);
+        QTest::keyClicks(temp, "6");
+        QTRY_VERIFY_WITH_TIMEOUT(status1->text().contains("发送温度：36 ℃"), 1800);
+        {
+            QMutexLocker lock(&fake->mutex);
+            QCOMPARE(quint8(fake->outgoing.at(2).second.at(3)), quint8(3 + 40));
+            QCOMPARE(quint8(fake->outgoing.at(4).second.at(3)), quint8(36 + 40));
+        }
+        normal->click();
+        QTRY_VERIFY_WITH_TIMEOUT(status1->text().contains("发送温度：25"), 1800);
+        first->click();
+        QTRY_VERIFY_WITH_TIMEOUT(status1->text().contains("发送温度：75"), 1800);
+        second->click();
+        QTRY_VERIFY_WITH_TIMEOUT(status1->text().contains("发送温度：110"), 1800);
+        QVERIFY(widget.isSending());
         widget.setAlarmThresholds(80, 120);
         QVERIFY(!btnStop->isEnabled());
         QVERIFY(btnStart->isEnabled());
@@ -467,7 +485,7 @@ private slots:
         QVERIFY(!btnStop->isEnabled());
         clickModal(QMessageBox::Yes);
         btnStart->click();
-        QVERIFY(!second->isEnabled());
+        QVERIFY(second->isEnabled());
         QVERIFY(!btnStart->isEnabled());
         QVERIFY(btnStop->isEnabled());
         QCOMPARE(status->text(), QStringLiteral("● 正在发送"));
