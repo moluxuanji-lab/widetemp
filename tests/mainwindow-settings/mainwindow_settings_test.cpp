@@ -399,14 +399,24 @@ private slots:
         auto *pick = flashPage->findChild<QPushButton *>("jlinkBootPickButton");
         auto *go = flashPage->findChild<QPushButton *>("jlinkGoButton");
         QVERIFY(viewport && file && pick && go);
+        QTRY_VERIFY(!window.findChild<QWidget *>("fluentTransitionOverlay"));
+        QTRY_VERIFY(pick->isEnabled());
         QTRY_COMPARE(viewport->horizontalScrollBar()->maximum(), 0);
-        viewport->ensureWidgetVisible(file, 0, 12);
-        QCoreApplication::processEvents();
-        QTRY_VERIFY(!file->visibleRegion().isEmpty());
+        QTRY_VERIFY2([&] {
+            viewport->ensureWidgetVisible(file, 0, 12);
+            QCoreApplication::processEvents();
+            return !file->visibleRegion().isEmpty()
+                && viewport->viewport()->rect().contains(
+                       QRect(file->mapTo(viewport->viewport(), QPoint()), file->size()));
+        }(),
+                     qPrintable(QStringLiteral("file=%1 mapped=%2 vis=%3 vp=%4 vbar=%5/%6")
+                                    .arg(QDebug::toString(file->geometry()),
+                                         QDebug::toString(QRect(file->mapTo(viewport->viewport(), QPoint()), file->size())),
+                                         QDebug::toString(file->visibleRegion().boundingRect()),
+                                         QDebug::toString(viewport->viewport()->rect()))
+                                    .arg(viewport->verticalScrollBar()->value())
+                                    .arg(viewport->verticalScrollBar()->maximum())));
         QTRY_VERIFY(file->width() >= file->fontMetrics().horizontalAdvance(file->text()));
-        QTRY_VERIFY2(viewport->viewport()->rect().contains(
-                         QRect(file->mapTo(viewport->viewport(), QPoint()), file->size())),
-                     qPrintable(QDebug::toString(qMakePair(file->geometry(), viewport->viewport()->rect()))));
         QTRY_VERIFY2(go->parentWidget()->rect().contains(go->geometry()),
                      qPrintable(QDebug::toString(qMakePair(go->geometry(), go->parentWidget()->rect()))));
         QVERIFY(file->mapTo(flashPage, file->rect().bottomLeft()).y() < pick->mapTo(flashPage, QPoint()).y());
