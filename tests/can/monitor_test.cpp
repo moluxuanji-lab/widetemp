@@ -243,6 +243,19 @@ void CanMonitorTest::widgetPartialTimeoutAndTones()
     QVERIFY(hint && !hint->isHidden());
     QVERIFY(hint->text().contains("通道已打开"));
 
+    // Only the graded alarm field belongs in the status panel.
+    QVERIFY(!page.findChild<QLabel *>("lblSysAlarmState1"));
+    auto *alarmValue = page.findChild<QLabel *>("lblSysAlarmState2");
+    QVERIFY(alarmValue && !alarmValue->isHidden());
+    QStringList captions;
+    for (const auto *label : page.findChildren<QLabel *>()) {
+        if (label->text().startsWith(QStringLiteral("系统报警"))) {
+            QCOMPARE(label->parentWidget(), alarmValue->parentWidget());
+            captions.append(label->text());
+        }
+    }
+    QCOMPARE(captions, QStringList{QStringLiteral("系统报警")});
+
     // Initial unmonitored state and tones.
     QVERIFY(!page.findChild<QLabel *>("label_CANtoUDP"));
     QCOMPARE(labelText(page, "label_status"), QStringLiteral("■ 尚未开始监听"));
@@ -297,8 +310,8 @@ void CanMonitorTest::widgetPartialTimeoutAndTones()
     QCOMPARE(labelTone(page, "lblTemp_1"), QStringLiteral("normal"));
     QCOMPARE(labelText(page, "lblCO_1"), QStringLiteral("50"));
     QVERIFY(hint->isHidden());
-    QCOMPARE(labelText(page, "lblSysAlarmState1"), QStringLiteral("火警（未收齐）"));
-    QCOMPARE(labelTone(page, "lblSysAlarmState1"), QStringLiteral("danger"));
+    QCOMPARE(labelText(page, "lblSysAlarmState2"), QStringLiteral("2级火警（未收齐）"));
+    QCOMPARE(labelTone(page, "lblSysAlarmState2"), QStringLiteral("danger"));
     QCOMPARE(labelText(page, "lblAgentLeak"), QStringLiteral("未收齐"));
     QCOMPARE(labelTone(page, "lblAgentLeak"), QStringLiteral("warning"));
     QCOMPARE(labelText(page, "label_status"), QStringLiteral("已接收，公共状态未收齐"));
@@ -376,19 +389,18 @@ void CanMonitorTest::commonBooleanFieldsTable()
     struct FieldCase {
         const char *labelName;
         const char *alarmText;
-        const char *siblingName;
         int byteOffset;
         quint8 mask;
     };
     const FieldCase cases[] = {
-        {"lblAgentLeak",             "泄漏", "lblSysAlarmState1", 1,  0x20},
-        {"lblDiverterValve",         "启动", "lblSysAlarmState1", 1,  0x10},
-        {"lblTempSensorFaultCommon", "故障", "lblSysAlarmState1", 1,  0x08},
-        {"lblCoSensorFaultCommon",   "故障", "lblSysAlarmState1", 1,  0x04},
-        {"lblSmokeSensorFaultCommon","故障", "lblSysAlarmState1", 1,  0x02},
-        {"lblProbeOfflineCommon",    "离线", "lblSysAlarmState1", 2,  0x20},
-        {"lblValveStartedCommon",    "启动", "lblSysAlarmState1", 2,  0x04},
-        {"lblBmsOffline",            "离线", "lblSysAlarmState1", 7, 0x01},
+        {"lblAgentLeak",             "泄漏", 1,  0x20},
+        {"lblDiverterValve",         "启动", 1,  0x10},
+        {"lblTempSensorFaultCommon", "故障", 1,  0x08},
+        {"lblCoSensorFaultCommon",   "故障", 1,  0x04},
+        {"lblSmokeSensorFaultCommon","故障", 1,  0x02},
+        {"lblProbeOfflineCommon",    "离线", 2,  0x20},
+        {"lblValveStartedCommon",    "启动", 2,  0x04},
+        {"lblBmsOffline",            "离线", 7, 0x01},
     };
 
     for (const auto &c : cases) {
@@ -407,8 +419,8 @@ void CanMonitorTest::commonBooleanFieldsTable()
         QCOMPARE(labelText(page, QString::fromLatin1(c.labelName)),
                  QStringLiteral("%1（待一致）").arg(QString::fromUtf8(c.alarmText)));
         QCOMPARE(labelTone(page, QString::fromLatin1(c.labelName)), QStringLiteral("danger"));
-        QCOMPARE(labelText(page, QString::fromLatin1(c.siblingName)), QStringLiteral("待一致"));
-        QCOMPARE(labelTone(page, QString::fromLatin1(c.siblingName)), QStringLiteral("warning"));
+        QCOMPARE(labelText(page, "lblSysAlarmState2"), QStringLiteral("待一致"));
+        QCOMPARE(labelTone(page, "lblSysAlarmState2"), QStringLiteral("warning"));
 
         // All 8 frames set -> confirmed alarm + confirmed normal sibling.
         for (int i = 1; i <= 7; ++i) {
@@ -419,8 +431,8 @@ void CanMonitorTest::commonBooleanFieldsTable()
         QCOMPARE(labelText(page, QString::fromLatin1(c.labelName)),
                  QString::fromUtf8(c.alarmText));
         QCOMPARE(labelTone(page, QString::fromLatin1(c.labelName)), QStringLiteral("danger"));
-        QCOMPARE(labelText(page, QString::fromLatin1(c.siblingName)), QStringLiteral("正常"));
-        QCOMPARE(labelTone(page, QString::fromLatin1(c.siblingName)), QStringLiteral("normal"));
+        QCOMPARE(labelText(page, "lblSysAlarmState2"), QStringLiteral("正常"));
+        QCOMPARE(labelTone(page, "lblSysAlarmState2"), QStringLiteral("normal"));
     }
 }
 
@@ -464,8 +476,8 @@ void CanMonitorTest::confirmedOfflinePreservesFaults()
     rx->handleFrame(makeOfflineFrame(2, 0x20, true), src);
     QCOMPARE(labelText(page, "lblProbeOfflineCommon"), QStringLiteral("离线（未收齐）"));
     QCOMPARE(labelTone(page, "lblProbeOfflineCommon"), QStringLiteral("danger"));
-    QCOMPARE(labelText(page, "lblSysAlarmState1"), QStringLiteral("未收齐"));
-    QCOMPARE(labelTone(page, "lblSysAlarmState1"), QStringLiteral("warning"));
+    QCOMPARE(labelText(page, "lblSysAlarmState2"), QStringLiteral("未收齐"));
+    QCOMPARE(labelTone(page, "lblSysAlarmState2"), QStringLiteral("warning"));
     assertProbe2OfflinePreservesFaults();
 
     // Unconfirmed disagree (8/8 待一致): probe 8 disagrees on probeOfflineCommon.
@@ -474,16 +486,16 @@ void CanMonitorTest::confirmedOfflinePreservesFaults()
     rx->handleFrame(makeOfflineFrame(8, 0x00, false), src);
     QCOMPARE(labelText(page, "lblProbeOfflineCommon"), QStringLiteral("离线（待一致）"));
     QCOMPARE(labelTone(page, "lblProbeOfflineCommon"), QStringLiteral("danger"));
-    QCOMPARE(labelText(page, "lblSysAlarmState1"), QStringLiteral("待一致"));
-    QCOMPARE(labelTone(page, "lblSysAlarmState1"), QStringLiteral("warning"));
+    QCOMPARE(labelText(page, "lblSysAlarmState2"), QStringLiteral("待一致"));
+    QCOMPARE(labelTone(page, "lblSysAlarmState2"), QStringLiteral("warning"));
     assertProbe2OfflinePreservesFaults();
 
     // Confirmed (8/8 consistent): probeOfflineCommon agrees across all 8 frames.
     rx->handleFrame(makeOfflineFrame(8, 0x20, false), src);
     QCOMPARE(labelText(page, "lblProbeOfflineCommon"), QStringLiteral("离线"));
     QCOMPARE(labelTone(page, "lblProbeOfflineCommon"), QStringLiteral("danger"));
-    QCOMPARE(labelText(page, "lblSysAlarmState1"), QStringLiteral("正常"));
-    QCOMPARE(labelTone(page, "lblSysAlarmState1"), QStringLiteral("normal"));
+    QCOMPARE(labelText(page, "lblSysAlarmState2"), QStringLiteral("正常"));
+    QCOMPARE(labelTone(page, "lblSysAlarmState2"), QStringLiteral("normal"));
     QCOMPARE(labelText(page, "lblProbeOffline_1"), QStringLiteral("正常"));
     QCOMPARE(labelText(page, "lblTemp_1"), QStringLiteral("0"));
     assertProbe2OfflinePreservesFaults();
@@ -494,6 +506,10 @@ void CanMonitorTest::sysAlarmConfirmedAndPrecedence()
     MainController controller;
     canreceiverwidget page(controller);
     auto *rx = controller.m_canReceiver;
+
+    CanMonitorSnapshot snapshot;
+    connect(rx, &CanReceiver::signalUpdateCanUi, &page,
+            [&](const CanMonitorSnapshot &s) { snapshot = s; });
 
     // Order A: L1 first, then L2, then remaining L1 -> L2 must win regardless of arrival order.
     const QString srcA = QStringLiteral("192.0.2.3");
@@ -537,8 +553,7 @@ void CanMonitorTest::sysAlarmConfirmedAndPrecedence()
         f[2] = 0x40;
         rx->handleFrame(f, srcB);
     }
-    QCOMPARE(labelText(page, "lblSysAlarmState1"), QStringLiteral("火警"));
-    QCOMPARE(labelTone(page, "lblSysAlarmState1"), QStringLiteral("danger"));
+    QCOMPARE(snapshot.packet.sysAlarmState1, 1);
     QCOMPARE(labelText(page, "lblSysAlarmState2"), QStringLiteral("1级火警"));
     QCOMPARE(labelTone(page, "lblSysAlarmState2"), QStringLiteral("danger"));
 
@@ -549,8 +564,7 @@ void CanMonitorTest::sysAlarmConfirmedAndPrecedence()
         f[2] = char(0x80);
         rx->handleFrame(f, srcB);
     }
-    QCOMPARE(labelText(page, "lblSysAlarmState1"), QStringLiteral("正常"));
-    QCOMPARE(labelTone(page, "lblSysAlarmState1"), QStringLiteral("normal"));
+    QCOMPARE(snapshot.packet.sysAlarmState1, 0);
     QCOMPARE(labelText(page, "lblSysAlarmState2"), QStringLiteral("2级火警"));
     QCOMPARE(labelTone(page, "lblSysAlarmState2"), QStringLiteral("danger"));
 }

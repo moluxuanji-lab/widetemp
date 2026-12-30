@@ -98,8 +98,7 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
         {tr("软件版本"),ui->lblSwVersion},
     });
     addGroup(tr("报警与设备"),{
-        {tr("系统报警 1"),ui->lblSysAlarmState1},
-        {tr("系统报警 2"),ui->lblSysAlarmState2},
+        {tr("系统报警"),ui->lblSysAlarmState2},
         {tr("电磁阀"),ui->lblValveStartedCommon},
         {tr("探测器离线"),ui->lblProbeOfflineCommon},
         {tr("灭火剂泄漏"),ui->lblAgentLeak},
@@ -366,7 +365,6 @@ void canreceiverwidget::initCanStatusUi()
     StyleHelper::setLabelTextColor(ui->lblSwVersion, "——", QString("gray"));
     StyleHelper::setLabelTextColor(ui->label_lifesignal, "——", QString("gray"));
 
-    StyleHelper::setLabelTextColor(ui->lblSysAlarmState1, "——", QString("gray"));
     StyleHelper::setLabelTextColor(ui->lblSysAlarmState2, "——", QString("gray"));
 
     StyleHelper::setLabelTextColor(ui->lblBmsOffline, "——", QString("gray"));
@@ -460,13 +458,7 @@ void canreceiverwidget::updateUi(const CanMonitorSnapshot &snapshot)
             StyleHelper::setLabelTextColor(lblC, QString::number(co), QString("white"));
         }
     }
-    //系统报警状态1（Byte1 bit7-6）
-    QString txtS1 = "——", colorS1 = "gray";
-    if (pkt.sysAlarmState1 == 0) { txtS1 = "正常";          colorS1 = "white"; }
-    else if (pkt.sysAlarmState1 == 1) { txtS1 = "火警"; colorS1 = "red";   }
-    showCommon(ui->lblSysAlarmState1, txtS1, colorS1, pkt.sysAlarmState1 == 1);
-
-    //系统报警状态2（Byte2 bit7-6）
+    // 系统报警显示报文中的分级状态（Byte2 bit7-6）。
     QString txtS2 = "——", colorS2 = "gray";
     if (pkt.sysAlarmState2 == 0) { txtS2 = "正常";          colorS2 = "white"; }
     else if (pkt.sysAlarmState2 == 1) { txtS2 = "1级火警"; colorS2 = "red";   }
