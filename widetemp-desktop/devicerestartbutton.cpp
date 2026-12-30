@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "devicerestartbutton.h"
+#include "dialoghelper.h"
 
 #include <QEvent>
 #include <QIcon>
@@ -85,6 +86,7 @@ void DeviceRestartButton::confirmRestart()
     dialog->button(QMessageBox::Cancel)->setText(tr("取消"));
     dialog->setDefaultButton(QMessageBox::Cancel);
     dialog->setEscapeButton(QMessageBox::Cancel);
+    UiDialogs::applyDialogChrome(*dialog, QMessageBox::Information);
     connect(dialog, &QMessageBox::finished, this, [this, dialog](int result) {
         const bool confirmed = result == QMessageBox::Ok &&
                                dialog->clickedButton() == dialog->button(QMessageBox::Ok);

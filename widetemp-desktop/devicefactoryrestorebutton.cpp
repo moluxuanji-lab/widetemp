@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "devicefactoryrestorebutton.h"
+#include "dialoghelper.h"
+#include <QStyle>
 
 #include <QMessageBox>
 
@@ -49,10 +51,16 @@ void DeviceFactoryRestoreButton::confirmFactoryRestore()
     m_confirmation = dialog;
     dialog->setObjectName(QStringLiteral("deviceFactoryRestoreConfirmation"));
     dialog->setWindowModality(Qt::WindowModal);
-    dialog->button(QMessageBox::Ok)->setText(tr("恢复出厂固件"));
+    if (auto *ok = dialog->button(QMessageBox::Ok)) {
+        ok->setText(tr("恢复出厂固件"));
+        ok->setProperty("destructivePrimary", true);
+        ok->style()->unpolish(ok);
+        ok->style()->polish(ok);
+    }
     dialog->button(QMessageBox::Cancel)->setText(tr("取消"));
     dialog->setDefaultButton(QMessageBox::Cancel);
     dialog->setEscapeButton(QMessageBox::Cancel);
+    UiDialogs::applyDialogChrome(*dialog, QMessageBox::Warning);
     connect(dialog, &QMessageBox::finished, this, [this, dialog](int result) {
         const bool confirmed = result == QMessageBox::Ok &&
                                dialog->clickedButton() == dialog->button(QMessageBox::Ok);

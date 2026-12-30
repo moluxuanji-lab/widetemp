@@ -1,5 +1,6 @@
 #pragma once
 #include "canbus.h"
+#include "fluentmotion.h"
 #include "fluentui.h"
 #include "localpreferences.h"
 #include <QComboBox>
@@ -12,15 +13,18 @@
 inline QWidget *canGateway(CanBus *bus)
 {
     auto *page=new QWidget;
-    page->setMaximumWidth(984);
+    page->setMaximumWidth(FluentUI::NarrowPageMaxWidth);
     auto *layout=new QVBoxLayout(page);
-    layout->setContentsMargins(24,20,24,24);
+    layout->setContentsMargins(24,12,24,24);
     layout->setSpacing(12);
     layout->addWidget(FluentUI::title(QObject::tr("CAN 网关"),"page",page));
     const auto key=QStringLiteral("can/usb");
     const auto saved=LocalPreferences::readValue(key).toMap();
     auto *card=FluentUI::card(QObject::tr("设备管理"),page);
     auto *form=new QFormLayout;
+    form->setVerticalSpacing(12);
+    form->setHorizontalSpacing(16);
+    card->setSpacing(12);
     form->setRowWrapPolicy(QFormLayout::WrapLongRows);
     const auto choice=[](QFormLayout *rows,QString id,QString label) {
         auto *combo=new QComboBox;
@@ -46,6 +50,15 @@ inline QWidget *canGateway(CanBus *bus)
     auto *list=channels->parentWidget();
     list->setObjectName("canChannelList");
     layout->addWidget(list);
+    auto *emptyHint=new QLabel(QObject::tr("打开设备后可配置 CAN0 / CAN1 波特率与工作模式。"), page);
+    emptyHint->setObjectName(QStringLiteral("canGatewayEmptyHint"));
+    emptyHint->setProperty("emptyHint", true);
+    emptyHint->setWordWrap(true);
+    layout->addWidget(emptyHint);
+    new FluentUI::ResizeObserver(page, [page, layout] {
+        const int edge = page->width() < 600 ? 16 : 24;
+        layout->setContentsMargins(edge,12,edge,edge);
+    });
     auto *problem=FluentUI::title({}, "body", page);
     problem->setObjectName(QStringLiteral("canGatewayError"));
     problem->setProperty("tone","danger");
@@ -85,6 +98,7 @@ inline QWidget *canGateway(CanBus *bus)
         QObject::connect(ok,&QPushButton::clicked,&dialog,&QDialog::accept);
         QObject::connect(cancel,&QPushButton::clicked,&dialog,&QDialog::reject);
         QObject::connect(bus,&CanBus::changed,&dialog,&QDialog::reject);
+        FluentMotion::attachModalMotion(&dialog);
         if (dialog.exec()!=QDialog::Accepted) return;
         CanSettings cfg{mask==2 ? 1 : 0,rate->currentData().toInt(),mode->currentIndex()==1};
         if (mask==3) bus->startAll(cfg);
@@ -131,6 +145,7 @@ inline QWidget *canGateway(CanBus *bus)
         device->setText(opened ? QObject::tr("关闭设备") : QObject::tr("打开设备"));
         list->setVisible(opened);
         list->setEnabled(idle && opened);
+        emptyHint->setVisible(!opened);
         const int mask=bus->runningMask();
         start[2]->setEnabled(!mask);
         stop[2]->setEnabled(mask!=0);

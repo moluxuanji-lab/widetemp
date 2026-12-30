@@ -43,6 +43,7 @@ private:
     const QString m_applicationDirectory;
     Ui::TftpClientWidget *ui;
     QLabel *m_uploadError;
+    QLabel *m_fileCaption;
     TftpClientWorker *m_worker;
     const quint16 m_serverPort;
 

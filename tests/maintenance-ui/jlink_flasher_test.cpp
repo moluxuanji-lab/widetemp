@@ -1062,15 +1062,16 @@ private slots:
 
         // Verify pixel-level height & right-edge alignment consistency across all 3 rows.
         QCoreApplication::processEvents();
-        QCOMPARE(dllCombo->height(), 36);
-        QCOMPARE(probeCombo->height(), 36);
-        QCOMPARE(speedCombo->height(), 36);
-        QCOMPARE(goBtn->height(), 36);
-        QCOMPARE(dllConfigBtn->size(), QSize(76, 36));
+        QCOMPARE(dllCombo->height(), FluentUI::ControlHeight);
+        QCOMPARE(probeCombo->height(), FluentUI::ControlHeight);
+        QCOMPARE(speedCombo->height(), FluentUI::ControlHeight);
+        QCOMPARE(goBtn->height(), FluentUI::ControlHeight);
+        QCOMPARE(dllConfigBtn->size(), QSize(76, FluentUI::ControlHeight));
         QCOMPARE(refreshProbesBtn->size(), dllConfigBtn->size());
         QCOMPARE(connectBtn->size(), dllConfigBtn->size());
         QCOMPARE(disconnectBtn->size(), dllConfigBtn->size());
         QCOMPARE(goBtn->size(), dllConfigBtn->size());
+        QCOMPARE(widget.findChild<QLabel *>(QStringLiteral("jlinkInfoState"))->text(), QStringLiteral("—"));
         const int cfgRight = dllConfigBtn->mapTo(&widget, QPoint(dllConfigBtn->width(), 0)).x();
         const int refRight = refreshProbesBtn->mapTo(&widget, QPoint(refreshProbesBtn->width(), 0)).x();
         const int goRight = goBtn->mapTo(&widget, QPoint(goBtn->width(), 0)).x();
@@ -1135,6 +1136,14 @@ private slots:
         const QString appPath = m_tmp.filePath(QStringLiteral("app.hex"));
         QFile f1(blPath); QVERIFY(f1.open(QIODevice::WriteOnly)); f1.write(blBin); f1.close();
         QFile f2(appPath); QVERIFY(f2.open(QIODevice::WriteOnly)); f2.write(makeIntelHex(FirmwareImage::AppBase, appBin)); f2.close();
+
+        const QString longPath = m_tmp.filePath(QStringLiteral("boot-") + QString(100, 'W') + QStringLiteral("-release.bin"));
+        QVERIFY(QFile::copy(blPath, longPath));
+        QVERIFY(widget.loadFirmwareFile(FirmwareImage::Slot::Bootloader, longPath));
+        auto *bootLabel = widget.findChild<QLabel *>("jlinkBootFileLabel");
+        QVERIFY(bootLabel && bootLabel->text().contains(QChar(0x2026)));
+        QVERIFY(bootLabel->text().startsWith("boot") && bootLabel->text().endsWith(".bin"));
+        QVERIFY(bootLabel->toolTip().contains(QDir::toNativeSeparators(longPath)));
 
         QVERIFY(widget.loadFirmwareFile(FirmwareImage::Slot::Bootloader, blPath));
         QVERIFY(widget.loadFirmwareFile(FirmwareImage::Slot::Application, appPath));

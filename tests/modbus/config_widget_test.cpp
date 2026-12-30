@@ -673,6 +673,10 @@ int main(int argc, char **argv)
         picker.start();
         loadDraftButton->click();
         picker.stop();
+        // Finish work posted by the non-native file dialog before opening the
+        // write confirmation dialog, matching the cleanup below.
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCoreApplication::processEvents(QEventLoop::AllEvents);
         assert(pickedDraft);
         assert(warning == 80 && alarm == 120); // A draft cannot change CAN presets.
         assert(smoke->value() == 444 && brightness->value() == 12);

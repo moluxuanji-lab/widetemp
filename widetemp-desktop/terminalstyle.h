@@ -71,27 +71,26 @@ inline QString connectionStyle()
         QFrame#terminalSettings QPushButton { border-radius:6px; }
         QFrame#terminalSettings QComboBox { padding-right:8px; }
         QFrame#terminalSettings QComboBox:focus, QFrame#terminalSettings QComboBox:on { padding-right:7px; }
-        QFrame#terminalSettings QPushButton { min-height:28px; }
-        QSpinBox#terminalTcpPort { min-height:26px; }
         QFrame#terminalSettings QPushButton:checked { background:palette(alternate-base); color:palette(highlight); }
         QPushButton#terminalConnect { font-weight:600; }
     )");
 }
 
-// Keep the screen, toolbar and command line on the same dark surface in both app themes.
-inline QString panelStyle()
+// Cohesive slate terminal canvas that sits harmoniously inside both light and dark themes.
+inline QString panelStyle(bool dark = true)
 {
+    const QString outerBorder = dark ? QStringLiteral("#394352") : QStringLiteral("#8a97a8");
     return QStringLiteral(R"(
-        QFrame#terminalPanel { background:#101825; border:1px solid #2c3b51; border-radius:10px; }
+        QFrame#terminalPanel { background:#1c2128; border:1px solid %1; border-radius:10px; }
         QFrame#terminalTools {
-            background:#1b2738; border-top-left-radius:9px; border-top-right-radius:9px;
-            border-bottom:1px solid #304055;
+            background:#252c35; border-top-left-radius:9px; border-top-right-radius:9px;
+            border-bottom:1px solid #374151;
         }
         QLabel#terminalCounters { color:#d6e1ee; }
-        QFrame#terminalDivider { background:#415166; border:0; }
+        QFrame#terminalDivider { background:#4b5563; border:0; }
         QFrame#terminalTools QCheckBox { color:#d6e1ee; spacing:6px; }
         QFrame#terminalTools QCheckBox:focus { border-color:#7fc6ff; }
-        QFrame#terminalTools QCheckBox::indicator { width:14px; height:14px; background:#111b29; border:1px solid #7d91a9; }
+        QFrame#terminalTools QCheckBox::indicator { width:14px; height:14px; background:#1c2128; border:1px solid #7d91a9; }
         QFrame#terminalTools QCheckBox::indicator:checked {
             background:#1976d2; border-color:#499af1; image:url(:/fluent/fluent-icons/check-paper.xpm);
         }
@@ -100,18 +99,18 @@ inline QString panelStyle()
             color:#d6e1ee; background:transparent; border:1px solid transparent;
             border-radius:5px; padding:2px 7px;
         }
-        QFrame#terminalTools QPushButton:hover { background:#30425a; color:white; }
-        QFrame#terminalTools QPushButton:pressed { background:#3c506b; }
+        QFrame#terminalTools QPushButton:hover { background:#333c47; color:white; }
+        QFrame#terminalTools QPushButton:pressed { background:#3f4a57; }
         QFrame#terminalTools QPushButton:focus { border-color:#7fc6ff; }
         QPlainTextEdit#terminalConsole {
-            background:#101825; color:#e1eaf6; border:0; border-left:2px solid transparent;
+            background:#1c2128; color:#e6edf3; border:0; border-left:2px solid transparent;
             border-radius:0; padding:12px; selection-background-color:#31587c; selection-color:white;
             placeholder-text-color:#9badc3;
         }
         QPlainTextEdit#terminalConsole:focus { border-left-color:#60b9ff; }
-        QPlainTextEdit#terminalConsole QScrollBar::handle:vertical { background:#526784; }
+        QPlainTextEdit#terminalConsole QScrollBar::handle:vertical { background:#526072; }
         QFrame#terminalInput {
-            background:#162232; border-top:1px solid #304055;
+            background:#202730; border-top:1px solid #374151;
             border-bottom-left-radius:9px; border-bottom-right-radius:9px;
         }
         QLabel#terminalPrompt { color:#72c8ff; font-weight:600; }
@@ -121,7 +120,7 @@ inline QString panelStyle()
         }
         QLineEdit#terminalCommand:focus { border-bottom-color:#72c8ff; }
         QComboBox#terminalEnding {
-            color:#deebfa; background:#1f3045; border:1px solid #415570; border-radius:6px;
+            color:#deebfa; background:#2b333e; border:1px solid #475569; border-radius:6px;
         }
         QComboBox#terminalEnding:focus, QComboBox#terminalEnding:hover { border-color:#72c8ff; }
         QComboBox#terminalEnding::down-arrow { image:url(:/fluent/fluent-icons/arrow-paper.xpm); }
@@ -131,7 +130,7 @@ inline QString panelStyle()
         QPushButton#terminalSend:enabled:hover { background:#237be0; }
         QPushButton#terminalSend:enabled:pressed { background:#0c5bb1; }
         QPushButton#terminalSend:focus { border-color:#96d6ff; }
-        QPushButton#terminalSend:disabled { background:#27374c; border-color:#32475f; color:#9fb1c9; }
-    )");
+        QPushButton#terminalSend:disabled { background:#2b333e; border-color:#3a4554; color:#9fb1c9; }
+    )").arg(outerBorder);
 }
 }

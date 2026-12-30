@@ -26,14 +26,19 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
             this, &canreceiverwidget::onCanRouteChanged);
     connect(&controller, &MainController::signalCanStopped,
             this, &canreceiverwidget::onCanStopped);
+    connect(controller.bus, &CanBus::changed, this, &canreceiverwidget::updateEmptyHint);
     delete ui->gridLayout_5;
     for(auto *old : findChildren<QWidget *>(QString(),Qt::FindDirectChildrenOnly)) old->hide();
     auto *outer=new QVBoxLayout(this);
+    setMaximumWidth(FluentUI::WidePageMaxWidth);
     outer->setContentsMargins(24,20,24,24);
     outer->setSpacing(12);
     outer->addWidget(FluentUI::title(tr("CAN 接收"),"page",this));
     auto *controls=FluentUI::card(tr("运行状态"),this);
     auto *actions=new QBoxLayout(QBoxLayout::LeftToRight);
+    auto *heading = controls->takeAt(0);
+    auto *toolbar = new QBoxLayout(QBoxLayout::LeftToRight);
+    toolbar->addItem(heading);
     actions->setSpacing(12);
     ui->pushButton_startMonitor->show();
     ui->label_status->setMinimumSize(0, 0);
@@ -43,9 +48,11 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
     actions->addWidget(ui->pushButton_startMonitor, 0, Qt::AlignLeft | Qt::AlignVCenter);
     actions->addWidget(ui->label_status, 0, Qt::AlignLeft | Qt::AlignVCenter);
     actions->addStretch(1);
-    controls->addLayout(actions);
+    toolbar->addLayout(actions, 1);
+    toolbar->setSpacing(16);
+    controls->addLayout(toolbar);
     auto *groups=new QBoxLayout(QBoxLayout::LeftToRight);
-    groups->setSpacing(16);
+    groups->setSpacing(12);
     controls->addLayout(groups);
     QList<QBoxLayout *> statusRows;
     const auto addGroup=[this,groups,&statusRows](const QString &heading,
@@ -53,8 +60,8 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
         auto *panel = new QFrame;
         panel->setProperty("canGroup", true);
         auto *group = new QVBoxLayout(panel);
-        group->setContentsMargins(12, 6, 12, 10);
-        group->setSpacing(3);
+        group->setContentsMargins(12, 6, 12, 8);
+        group->setSpacing(2);
         groups->addWidget(panel,1);
         group->addWidget(FluentUI::title(heading,"section",this));
         for (const auto &entry : fields) {
@@ -62,21 +69,24 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
             row->setProperty("canStatusRow",true);
             auto *line = new QBoxLayout(QBoxLayout::LeftToRight,row);
             statusRows.append(line);
-            line->setContentsMargins(0,3,0,3);
+            line->setContentsMargins(0,1,0,1);
             line->setSpacing(12);
             auto *caption = new QLabel(entry.first,row);
             caption->setProperty("tone", "muted");
-            caption->setFixedWidth(qMax(96, caption->fontMetrics().horizontalAdvance(tr("温度传感器"))+8));
-            caption->setWordWrap(true);
+            caption->setWordWrap(false);
             line->addWidget(caption);
             auto *value=entry.second;
             value->setMinimumSize(0,0);
+            value->setMinimumWidth(72);
+            value->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
             value->setProperty("canReading", true);
             value->setProperty("healthy", value != ui->lblCanSource && value != ui->label_lifesignal &&
-                               value != ui->lblSwVersion);
-            value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-            value->setWordWrap(true);
-            line->addWidget(value,1);
+                               value != ui->lblSwVersion && value != ui->lblValveStartedCommon &&
+                               value != ui->lblDiverterValve);
+            value->setAlignment(Qt::AlignCenter);
+            value->setWordWrap(false);
+            line->addStretch(1);
+            line->addWidget(value, 0, Qt::AlignRight | Qt::AlignVCenter);
             value->show();
             group->addWidget(row);
         }
@@ -88,8 +98,7 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
         {tr("软件版本"),ui->lblSwVersion},
     });
     addGroup(tr("报警与设备"),{
-        {tr("系统报警 1"),ui->lblSysAlarmState1},
-        {tr("系统报警 2"),ui->lblSysAlarmState2},
+        {tr("系统报警"),ui->lblSysAlarmState2},
         {tr("电磁阀"),ui->lblValveStartedCommon},
         {tr("探测器离线"),ui->lblProbeOfflineCommon},
         {tr("灭火剂泄漏"),ui->lblAgentLeak},
@@ -103,26 +112,37 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
 
     auto *detectors=FluentUI::card(tr("探测器数据"),this);
     m_detectorTitle = qobject_cast<QLabel *>(detectors->itemAt(0)->widget());
+    m_emptyHint = new QLabel(this);
+    m_emptyHint->setObjectName(QStringLiteral("canEmptyHint"));
+    m_emptyHint->setProperty("emptyHint", true);
+    m_emptyHint->setWordWrap(true);
+    detectors->addWidget(m_emptyHint);
     // A second, page-level horizontal scrollbar would also move the pinned IDs.
     new FluentUI::ResizeObserver(this, [=] {
-        groups->setDirection(width()>=840 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
-        actions->setDirection(width()>=600 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+        // Reserve the longest pending alarm as well as the caption. Include
+        // row spacing, badge padding and group insets before choosing columns.
+        const int groupWidth = fontMetrics().horizontalAdvance(tr("温度传感器"))
+                             + fontMetrics().horizontalAdvance(tr("2级火警（未收齐）")) + 64;
+        groups->setDirection(width() >= 3 * groupWidth + 110 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+        toolbar->setDirection(width()>=680 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+        toolbar->setSpacing(width()>=680 ? 16 : 8);
+        actions->setDirection(width()>=440 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
         const bool narrow = width()<360;
         const auto flow = narrow ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
         for (auto *line : statusRows) {
             line->setDirection(flow);
             line->setSpacing(narrow ? 2 : 12);
         }
-        const int edge = narrow ? 4 : 24;
-        outer->setContentsMargins(edge,20,edge,edge);
+        const int edge = narrow ? 4 : width()<600 ? 16 : 24;
+        outer->setContentsMargins(edge,12,edge,edge);
         const int inset = narrow ? 4 : 16;
         for (auto *layout : {controls,detectors})
-            layout->setContentsMargins(inset,16,inset,16);
+            layout->setContentsMargins(inset,12,inset,12);
     });
 
     constexpr int gap = 3;
     constexpr int columnCount = 7;
-    const int rowHeight = qMax(36, fontMetrics().height()+12);
+    const int rowHeight = qMax(30, fontMetrics().height()+10);
     m_rowStride = rowHeight + gap;
     const int headerHeight = qMax(30, fontMetrics().height()+12);
     const QStringList headers={tr("温度 (℃)"),tr("CO (ppm)"),tr("火警"),tr("离线"),tr("温度故障"),tr("烟雾故障"),tr("CO 故障")};
@@ -193,6 +213,7 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
             label->setFixedHeight(rowHeight);
             label->setProperty("detectorRow", true);
             label->setProperty("measurement", i < 2);
+            label->setProperty("alternate", n%2 == 0);
             label->setAlignment(Qt::AlignCenter);
             m_rows.last().append(label);
             label->setAccessibleDescription(tr("探测器 %1，%2").arg(number->text(), headers.at(i)));
@@ -324,15 +345,26 @@ void canreceiverwidget::updateRows()
     m_visibleRows = count;
 }
 
+void canreceiverwidget::updateEmptyHint()
+{
+    if (m_monitoring)
+        m_emptyHint->setText(tr("正在监听，等待 CAN 数据。"));
+    else if (m_controller.bus->ready())
+        m_emptyHint->setText(tr("通道已打开，点击「开始监听」接收 CAN 数据。"));
+    else
+        m_emptyHint->setText(tr("请先在「CAN 网关」打开通道，再点击「开始监听」。"));
+}
+
 void canreceiverwidget::initCanStatusUi()
 {
     m_reported = 0;
     updateRows();
+    updateEmptyHint();
+    m_emptyHint->show();
     //公共字段
     StyleHelper::setLabelTextColor(ui->lblSwVersion, "——", QString("gray"));
     StyleHelper::setLabelTextColor(ui->label_lifesignal, "——", QString("gray"));
 
-    StyleHelper::setLabelTextColor(ui->lblSysAlarmState1, "——", QString("gray"));
     StyleHelper::setLabelTextColor(ui->lblSysAlarmState2, "——", QString("gray"));
 
     StyleHelper::setLabelTextColor(ui->lblBmsOffline, "——", QString("gray"));
@@ -376,6 +408,7 @@ void canreceiverwidget::initCanStatusUi()
 void canreceiverwidget::updateUi(const CanMonitorSnapshot &snapshot)
 {
     const CanProbePacket &pkt = snapshot.packet;
+    m_emptyHint->hide();
     m_reported = 0;
     for (int i = 0; i < 8; ++i) {
         if (snapshot.hasProbe(i) && (pkt.probeFire[i] || pkt.probeOffline[i] ||
@@ -425,17 +458,11 @@ void canreceiverwidget::updateUi(const CanMonitorSnapshot &snapshot)
             StyleHelper::setLabelTextColor(lblC, QString::number(co), QString("white"));
         }
     }
-    //系统报警状态1（Byte1 bit7-6）
-    QString txtS1 = "——", colorS1 = "gray";
-    if (pkt.sysAlarmState1 == 0) { txtS1 = "正常";          colorS1 = "white"; }
-    else if (pkt.sysAlarmState1 == 1) { txtS1 = "▲ 火警"; colorS1 = "red";   }
-    showCommon(ui->lblSysAlarmState1, txtS1, colorS1, pkt.sysAlarmState1 == 1);
-
-    //系统报警状态2（Byte2 bit7-6）
+    // 系统报警显示报文中的分级状态（Byte2 bit7-6）。
     QString txtS2 = "——", colorS2 = "gray";
     if (pkt.sysAlarmState2 == 0) { txtS2 = "正常";          colorS2 = "white"; }
-    else if (pkt.sysAlarmState2 == 1) { txtS2 = "▲ 1级火警"; colorS2 = "red";   }
-    else if (pkt.sysAlarmState2 == 2) { txtS2 = "▲ 2级火警"; colorS2 = "red";   }
+    else if (pkt.sysAlarmState2 == 1) { txtS2 = "1级火警"; colorS2 = "red";   }
+    else if (pkt.sysAlarmState2 == 2) { txtS2 = "2级火警"; colorS2 = "red";   }
     showCommon(ui->lblSysAlarmState2, txtS2, colorS2,
                pkt.sysAlarmState2 == 1 || pkt.sysAlarmState2 == 2);
 
@@ -443,7 +470,7 @@ void canreceiverwidget::updateUi(const CanMonitorSnapshot &snapshot)
     auto setFlag01Gray = [&](QLabel* lbl, bool val, const QString& txt0, const QString& txt1){
         QString color = "gray", txt = "——";
         if (!val) { color = "white"; txt = txt0; }
-        else { color = "red"; txt = QStringLiteral("▲ ") + txt1; }
+        else { color = "red"; txt = txt1; }
         showCommon(lbl, txt, color, val);
     };
     setFlag01Gray(ui->lblBmsOffline, pkt.bmsOffline, "正常", "离线");
@@ -456,7 +483,7 @@ void canreceiverwidget::updateUi(const CanMonitorSnapshot &snapshot)
     auto setFault = [&](QLabel* lbl, bool fault){
         QString color = "gray", txt = "——";
         if (!fault) { txt = "正常"; color = "white"; }
-        else { txt = "▲ 故障"; color = "red"; }
+        else { txt = "故障"; color = "red"; }
         showCommon(lbl, txt, color, fault);
     };
     setFault(ui->lblTempSensorFaultCommon, pkt.tempSensorFaultCommon);
@@ -469,7 +496,7 @@ void canreceiverwidget::updateUi(const CanMonitorSnapshot &snapshot)
     {
         QString color = "gray", txt = "——";
         if (!flag) { txt = txt0; color = "white"; }
-        else { txt = QStringLiteral("▲ ") + txt1; color = "red"; }
+        else { txt = txt1; color = "red"; }
         StyleHelper::setLabelTextColor(lbl, txt, QString(color));
     };
 
@@ -501,7 +528,7 @@ void canreceiverwidget::updateUi(const CanMonitorSnapshot &snapshot)
     if (m_monitoring)
     {
         StyleHelper::setLabelTextColor(ui->label_status,
-                                       commonConfirmed ? tr("● 已接收 CAN 数据") : tr("▲ 已接收，公共状态%1").arg(pending),
+                                       commonConfirmed ? tr("● 已接收 CAN 数据") : tr("已接收，公共状态%1").arg(pending),
                                        commonConfirmed ? QStringLiteral("green") : QStringLiteral("orange"));
     }
 }
@@ -521,7 +548,7 @@ void canreceiverwidget::on_pushButton_startMonitor_clicked()
     initCanStatusUi();
     syncMonitorButtons();
     if (!m_monitoring) {
-        StyleHelper::setLabelTextColor(ui->label_status, tr("▲ 请先在 CAN 网关打开通道"), QStringLiteral("red"));
+        StyleHelper::setLabelTextColor(ui->label_status, tr("请先在 CAN 网关打开通道"), QStringLiteral("red"));
         return;
     }
 }
@@ -531,7 +558,7 @@ void canreceiverwidget::onCanListenError(const QString &reason)
     m_monitoring = false;
     initCanStatusUi();
     syncMonitorButtons();
-    StyleHelper::setLabelTextColor(ui->label_status, tr("▲ %1").arg(reason), QStringLiteral("red"));
+    StyleHelper::setLabelTextColor(ui->label_status, reason, QStringLiteral("red"));
 }
 
 void canreceiverwidget::onCanRouteChanged()

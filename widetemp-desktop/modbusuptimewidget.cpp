@@ -24,29 +24,13 @@
 #include <initializer_list>
 
 namespace {
-// View layout only. Keep the system palette and native controls, including
-// their focus, disabled and high-contrast states.
-QLabel *heading(const QString &text, int extraPoints, QWidget *parent)
-{
-    auto *label = new QLabel(text, parent);
-    QFont font = label->font();
-    if (font.pointSizeF() > 0)
-        font.setPointSizeF(font.pointSizeF() + extraPoints);
-    else if (font.pixelSize() > 0)
-        font.setPixelSize(font.pixelSize() + extraPoints);
-    font.setWeight(QFont::DemiBold);
-    label->setFont(font);
-    label->setWordWrap(true);
-    return label;
-}
-
 QFormLayout *detailRows()
 {
     auto *rows = new QFormLayout;
     rows->setContentsMargins(0, 0, 0, 0);
     rows->setRowWrapPolicy(QFormLayout::WrapLongRows);
     rows->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    rows->setLabelAlignment(Qt::AlignLeft | Qt::AlignTop);
+    rows->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     rows->setVerticalSpacing(7);
     rows->setHorizontalSpacing(14);
     return rows;
@@ -134,6 +118,7 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     scroll->setWidgetResizable(true);
     auto *page = new QWidget(scroll);
     page->setObjectName(QStringLiteral("maintenanceOverviewPage"));
+    page->setMaximumWidth(FluentUI::WidePageMaxWidth);
     auto *panels = new QVBoxLayout(page);
     panels->setContentsMargins(20, 16, 20, 20);
     panels->setSpacing(12);
@@ -155,19 +140,33 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     summary->addLayout(versions);
     connectionLayout->addLayout(summary);
     panels->addWidget(connectionCard);
+    auto *board = new QBoxLayout(QBoxLayout::TopToBottom);
     auto connectionLabels = std::make_shared<std::array<QLabel *, 4>>();
     auto versionLabels = std::make_shared<std::array<QLabel *, 2>>();
-    const auto updateSummaryLayout = [page, panels, summary, connectionLabels, versionLabels] {
-        const int edge = page->width()<600 ? 16 : page->width()<896 ? 20 : 24;
+    const auto updateSummaryLayout = [page, panels, summary, board, connection, versions, connectionLabels, versionLabels] {
+        const int edge = page->width()<330 ? 6 : page->width()<600 ? 16 : page->width()<896 ? 20 : 24;
         panels->setContentsMargins(edge, 12, edge, edge);
         const bool wide = page->width()-2*edge >= 720;
-        summary->setDirection(wide ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+        const auto direction = wide ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
+        // Leave room for a full IPv4 address and port even on the smallest viewport.
+        const bool compact = page->width() - 2*edge < page->fontMetrics().horizontalAdvance(
+            tr("运行时间（秒）255.255.255.255:65535")) + 64;
+        for (auto *rows : {connection, versions}) {
+            rows->setRowWrapPolicy(compact ? QFormLayout::WrapAllRows : QFormLayout::WrapLongRows);
+            rows->setVerticalSpacing(compact ? 3 : 8);
+        }
+        summary->setDirection(direction);
+        board->setDirection(direction);
+        board->setSpacing(wide ? 12 : 8);
+        board->setStretch(0, wide ? 3 : 0);
+        board->setStretch(1, wide ? 2 : 0);
         summary->setSpacing(wide ? 12 : 7);
         summary->setStretch(0, wide ? 3 : 0);
         summary->setStretch(1, wide ? 2 : 0);
         if ((*connectionLabels)[2] && (*versionLabels)[1]) {
-            (*connectionLabels)[2]->setMinimumWidth(wide ? (*connectionLabels)[1]->sizeHint().width() : 0);
-            (*connectionLabels)[3]->setMinimumWidth(wide ? (*versionLabels)[1]->sizeHint().width() : 0);
+            (*connectionLabels)[2]->setMinimumWidth((*connectionLabels)[1]->sizeHint().width());
+            (*connectionLabels)[3]->setMinimumWidth(wide ? (*versionLabels)[1]->sizeHint().width()
+                                                        : (*connectionLabels)[1]->sizeHint().width());
         }
         int maxLabelWidth = 0;
         if (!wide) {
@@ -190,11 +189,12 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     auto *restartButton = new DeviceRestartButton(this);
     auto *factoryRestoreButton = new DeviceFactoryRestoreButton(this);
     m_connectButton->setProperty("primary", true);
+    factoryRestoreButton->setProperty("destructive", true);
     const int buttonWidth=qMax(96, qMax(restartButton->sizeHint().width()+12,
                                         factoryRestoreButton->sizeHint().width()+12));
     for(auto *button : {m_connectButton,m_disconnectButton,static_cast<QPushButton *>(restartButton),
                         static_cast<QPushButton *>(factoryRestoreButton)}) {
-        button->setMinimumSize(buttonWidth,34);
+        button->setMinimumSize(buttonWidth,FluentUI::ControlHeight);
         button->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Preferred);
     }
     m_restartButton = restartButton;
@@ -239,7 +239,7 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     status->addWidget(m_state);
     status->addStretch();
     m_state->setAccessibleDescription(tr("通信状态"));
-    status->insertWidget(0, heading(tr("连接"), 2, connectionCard));
+    status->insertWidget(0, FluentUI::title(tr("连接"), "card", connectionCard));
     connectionLayout->insertLayout(0, status);
     m_targetState->setObjectName(QStringLiteral("modbusMaintenanceTarget"));
     m_targetState->setTextFormat(Qt::PlainText);
@@ -252,14 +252,12 @@ ModbusUptimeWidget::ModbusUptimeWidget(QWidget *parent, QHostAddress address, qu
     };
     for (auto *label : *connectionLabels)
         label->setProperty("tone", "muted");
-    for (auto *value : {m_targetState, m_value, m_appVersion, m_bootVersion, m_boardStatus, m_boardFaults})
+    for (auto *value : {m_targetState, m_value, m_appVersion, m_bootVersion, m_boardStatus, m_boardFaults}) {
         value->setProperty("connectionValue", true);
-    connection->setVerticalSpacing(8);
-    versions->setVerticalSpacing(8);
+        value->setProperty("tone", "muted");
+    }
     connection->addRow((*connectionLabels)[0], m_targetState);
     connection->addRow((*connectionLabels)[1], m_value);
-    auto *board = new QHBoxLayout;
-    board->setSpacing(12);
     auto *statusRows = detailRows();
     auto *faultRows = detailRows();
     statusRows->addRow((*connectionLabels)[2], m_boardStatus);
@@ -313,6 +311,7 @@ void ModbusUptimeWidget::bindClient()
         m_detectorPanel->showDetectors(cachedDetectorCount());
         emit detectorCountChanged(cachedDetectorCount());
     };
+    connect(&m_client, &Client::activeChanged, m_detectorPanel, &DetectorPanel::setSessionActive);
     connect(&m_client, &Client::resetDetectorCache, m_detectorPanel, &DetectorPanel::resetReadoutCache);
     connect(&m_client, &Client::resetDetectorCache, this, restoreCount);
     connect(&m_client, &Client::detectorsUpdated, m_detectorPanel, &DetectorPanel::present);
@@ -348,13 +347,39 @@ void ModbusUptimeWidget::bindClient()
     });
     connect(&m_client, &Client::statusChanged, this, [this](const QString &status, const QString &detail) {
         m_state->setText(status);
+        const bool online = status == Client::tr("在线");
+        if ((m_state->property("tone") == QStringLiteral("ok")) != online) {
+            m_state->setProperty("tone", online ? QStringLiteral("ok") : QStringLiteral("muted"));
+            m_state->style()->unpolish(m_state);
+            m_state->style()->polish(m_state);
+        }
         m_state->setToolTip(detail);
         m_state->setAccessibleDescription(detail.isEmpty() ? tr("通信状态") : detail);
     });
-    connect(&m_client, &Client::uptimeChanged, m_value, &QLabel::setText);
-    connect(&m_client, &Client::targetChanged, m_targetState, &QLabel::setText);
-    connect(&m_client, &Client::applicationVersionChanged, m_appVersion, &QLabel::setText);
-    connect(&m_client, &Client::bootVersionChanged, m_bootVersion, &QLabel::setText);
+    const auto setReadingTone = [](QLabel *label, const QString &text) {
+        const QString tone = (text.isEmpty() || text == QStringLiteral("–") || text == QStringLiteral("—"))
+            ? QStringLiteral("muted") : QStringLiteral("normal");
+        if (label->property("tone").toString() == tone) return;
+        label->setProperty("tone", tone);
+        label->style()->unpolish(label);
+        label->style()->polish(label);
+    };
+    connect(&m_client, &Client::uptimeChanged, m_value, [this, setReadingTone](const QString &text) {
+        m_value->setText(text);
+        setReadingTone(m_value, text);
+    });
+    connect(&m_client, &Client::targetChanged, m_targetState, [this, setReadingTone](const QString &text) {
+        m_targetState->setText(text);
+        setReadingTone(m_targetState, text);
+    });
+    connect(&m_client, &Client::applicationVersionChanged, m_appVersion, [this, setReadingTone](const QString &text) {
+        m_appVersion->setText(text);
+        setReadingTone(m_appVersion, text);
+    });
+    connect(&m_client, &Client::bootVersionChanged, m_bootVersion, [this, setReadingTone](const QString &text) {
+        m_bootVersion->setText(text);
+        setReadingTone(m_bootVersion, text);
+    });
     const auto presentState = [](QLabel *label, const QString &text, Client::Indicator state) {
         label->setText(text);
         const QString tone = state == Client::Indicator::Unknown ? QStringLiteral("muted") :

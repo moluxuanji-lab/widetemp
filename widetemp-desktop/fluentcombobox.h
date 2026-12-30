@@ -21,6 +21,8 @@ struct ComboColors
     // On Windows high contrast these are the real system roles. Ordinary hover
     // must not swap the foreground to HighlightedText.
     QColor hoverInk;
+    // Dedicated disabled background so high-contrast Highlight is never reused behind WindowText.
+    QColor disabledBg;
     bool highContrast = false;
 };
 
@@ -31,10 +33,13 @@ inline void setComboColors(const QPalette &palette, const QColor &controlBorder,
         palette.color(QPalette::PlaceholderText), palette.color(QPalette::AlternateBase),
         palette.color(QPalette::Window), palette.color(QPalette::Highlight),
         palette.color(QPalette::Highlight), controlBorder, palette.color(QPalette::Mid),
-        palette.color(QPalette::Text), highContrast};
+        palette.color(QPalette::Text),
+        highContrast ? palette.color(QPalette::Base) : palette.color(QPalette::AlternateBase),
+        highContrast};
     if (highContrast) {
         colors.hover = colors.chosen = palette.color(QPalette::Highlight);
         colors.hoverInk = palette.color(QPalette::HighlightedText);
+        colors.disabledBg = palette.color(QPalette::Base);
     }
     comboColors = colors;
 }
@@ -52,23 +57,28 @@ inline QString comboStyleSheet()
                        + .0722 * linear(bg.blueF());
         return y > .21 ? QStringLiteral("ink") : QStringLiteral("paper");
     };
-    const auto normalArrow = c.ink.lightness() > 128 ? QStringLiteral("accent-dark")
-                                                    : QStringLiteral("accent-light");
-    const auto restArrow = c.highContrast ? arrowTone(c.surface) : normalArrow;
-    const auto hoverArrow = c.highContrast ? arrowTone(c.hover) : normalArrow;
-    return QStringLiteral(R"(
-QComboBox { color:%1; padding:5px 28px 5px 8px; border:1px solid %2; border-radius:4px; background:%3; min-height:24px; }
+    const auto neutralArrow = c.ink.lightness() > 128 ? QStringLiteral("paper")
+                                                      : QStringLiteral("ink");
+    const auto accentArrow = c.ink.lightness() > 128 ? QStringLiteral("accent-dark")
+                                                     : QStringLiteral("accent-light");
+    const auto restArrow = c.highContrast ? arrowTone(c.surface) : neutralArrow;
+    const auto hoverArrow = c.highContrast ? arrowTone(c.hover) : accentArrow;
+    QString css = QStringLiteral(R"(
+QComboBox { color:%1; padding:4px 28px 4px 8px; border:1px solid %2; border-radius:4px; background:%3; min-height:22px; }
 QComboBox:enabled:hover { background:%4; color:%5; }
-QComboBox:enabled:on,QComboBox:enabled:focus { border:2px solid %6; padding:4px 27px 4px 7px; }
-QComboBox:disabled { color:%9; }
+QComboBox:enabled:on,QComboBox:enabled:focus { border:2px solid %6; padding:3px 27px 3px 7px; }
+QComboBox:disabled { color:%9; background:%11; border-color:%10; }
 QComboBox::drop-down { subcontrol-origin:padding; subcontrol-position:top right; width:26px; border:0; background:transparent; }
 QComboBox::down-arrow { image:url(:/fluent/fluent-icons/arrow-%7.xpm); width:12px; height:8px; }
-QComboBox::down-arrow:on { image:url(:/fluent/fluent-icons/arrow-up-%7.xpm); }
+QComboBox::down-arrow:on { image:url(:/fluent/fluent-icons/arrow-up-%8.xpm); }
 QComboBox[fluentComboHover="true"]::down-arrow { image:url(:/fluent/fluent-icons/arrow-%8.xpm); }
 QComboBox[fluentComboHover="true"]::down-arrow:on { image:url(:/fluent/fluent-icons/arrow-up-%8.xpm); }
 QComboBox QAbstractItemView { color:%1; background:%3; border:1px solid %10; border-radius:8px; padding:3px; outline:0; }
 )").arg(c.ink.name(), c.edge.name(), c.surface.name(), c.hover.name(), c.hoverInk.name(),
-         c.focus.name(), restArrow, hoverArrow, c.muted.name()).arg(c.divider.name());
+        c.focus.name(), restArrow, hoverArrow, c.muted.name()).arg(c.divider.name(), c.disabledBg.name());
+    if (c.highContrast)
+        css += QStringLiteral("QComboBox:disabled { border-style:dashed; }\n");
+    return css;
 }
 
 class ComboPopupItems final : public QStyledItemDelegate
@@ -172,18 +182,16 @@ protected:
     {
         const bool showing = m_popup && m_popup->isVisible();
         // Qt's :hover on a subcontrol is true only when that subcontrol
-        // itself is under the pointer. The contrast specification inverts
-        // the whole trigger, so the arrow must also follow its parent.
+        // itself is under the pointer. Update the dynamic property on enter/leave
+        // so both normal (neutral -> accent) and high-contrast arrows follow their parent.
         if (m_owner && object == m_owner.data()
             && (event->type() == QEvent::Enter || event->type() == QEvent::Leave)) {
             const bool hovered = event->type() == QEvent::Enter && m_owner->isEnabled();
             if (m_owner->property("fluentComboHover").toBool() != hovered) {
                 m_owner->setProperty("fluentComboHover", hovered);
-                if (comboColors.highContrast) {
-                    m_owner->style()->unpolish(m_owner);
-                    m_owner->style()->polish(m_owner);
-                    m_owner->update();
-                }
+                m_owner->style()->unpolish(m_owner);
+                m_owner->style()->polish(m_owner);
+                m_owner->update();
             }
         }
         switch (event->type()) {
@@ -255,7 +263,7 @@ protected:
         m_forwarding = true;
         for (QWidget *target = m_combo->parentWidget(); target; target = target->parentWidget()) {
             QWheelEvent forwarded(
-                QPointF(target->mapFrom(m_combo, wheel->position().toPoint())),
+                m_combo->mapTo(target, wheel->position()),
                 wheel->globalPosition(),
                 wheel->pixelDelta(),
                 wheel->angleDelta(),

@@ -38,8 +38,9 @@ inline Colors colors(const QPalette &pal, bool contrast, Link link, Alarm alarm)
     Colors c{base,text,pal.color(QPalette::PlaceholderText),pal.color(QPalette::Mid),
              pal.color(QPalette::Highlight),warn,{},pal.color(QPalette::AlternateBase),{}};
     if (offline) {
-        c.bg=QColor(dark?"#252525":"#e8e9eb"); c.ink=c.muted=QColor(dark?"#b7b7b7":"#4f535a");
-        c.border=QColor(dark?"#555555":"#c3c6cb"); c.pill=QColor(dark?"#333333":"#dce0e4");
+        c.bg=pal.color(QPalette::AlternateBase);
+        c.ink=c.muted;
+        c.pill=base;
     } else if (online) {
         c.pill=status.successFill;
         if (red) { c.bg=status.alertFill; c.border=QColor(dark?"#91606a":"#d1949a"); }
@@ -181,7 +182,7 @@ class Card : public QWidget
 {
 public:
     // Complete long built-in units on the narrowest supported card.
-    static constexpr int MinWidth=280, Height=140, RowHeight=184, RowThreshold=386;
+    static constexpr int MinWidth=280, Height=132, RowHeight=176, RowThreshold=386;
     Card(int number,QWidget *parent) : QWidget(parent)
     {
         setObjectName(QStringLiteral("detectorCard%1").arg(number));
@@ -205,6 +206,11 @@ public:
         m_alarm=text(this,{},13,QFont::DemiBold); m_alarm->setObjectName(id(QStringLiteral("Alarm")));
         m_alarm->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
         m_alarm->setFixedWidth(qMax(54,QFontMetrics(m_alarm->font()).horizontalAdvance(tr("火警未知"))+4));
+        {
+            auto sp=m_alarm->sizePolicy();
+            sp.setRetainSizeWhenHidden(true);
+            m_alarm->setSizePolicy(sp);
+        }
         head->addWidget(m_alarm); body->addLayout(head);
         m_lines[0]=new QWidget(this); m_lines[0]->setFixedHeight(1); body->addWidget(m_lines[0]);
         auto *metrics=m_metrics=new QGridLayout; metrics->setHorizontalSpacing(6); metrics->setContentsMargins(0,0,0,0);
@@ -218,7 +224,13 @@ public:
             m_captions[i]=text(column,names[i],13,QFont::Medium); cap->addWidget(m_captions[i],1); v->addLayout(cap);
             m_readout[i]=new Readout(id(fields[i]),column); v->addWidget(m_readout[i],1);
             m_fault[i]=text(column,{},13,QFont::Medium); m_fault[i]->setFixedHeight(20);
-            m_fault[i]->setObjectName(id(fields[i]+QStringLiteral("Fault"))); v->addWidget(m_fault[i]);
+            m_fault[i]->setObjectName(id(fields[i]+QStringLiteral("Fault")));
+            {
+                auto sp=m_fault[i]->sizePolicy();
+                sp.setRetainSizeWhenHidden(true);
+                m_fault[i]->setSizePolicy(sp);
+            }
+            v->addWidget(m_fault[i]);
             metrics->addWidget(column,0,i*2); metrics->setColumnStretch(i*2,1);
             if (i<2) { m_lines[i+1]=new QWidget(this); m_lines[i+1]->setFixedWidth(1); metrics->addWidget(m_lines[i+1],0,i*2+1); }
         }
@@ -243,9 +255,15 @@ public:
         m_link->setToolTip(state.link==Link::Online&&!state.current ? tr("在线，暂无有效帧")
                             : state.link==Link::Offline ? tr("离线，已有读数不是实时数据") : QString{});
         m_alarm->setText(alarms.at(static_cast<int>(state.alarm)));
+        m_alarm->setVisible(state.alarm!=Alarm::Unknown);
+        m_link->setAccessibleDescription(state.alarm == Alarm::Unknown ? m_alarm->text() : QString{});
         for (int i=0;i<3;++i) {
             m_readout[i]->showValue(state.values[i]);
+            const bool fault=state.faults[i].has_value() && *state.faults[i];
             m_fault[i]->setText(state.faults[i].has_value() ? (*state.faults[i] ? m_faultNames[i] : QString{}) : tr("故障未知"));
+            m_fault[i]->setVisible(fault);
+            m_captions[i]->setAccessibleDescription(state.faults[i].has_value()
+                ? (fault ? QString{} : tr("无故障")) : tr("故障未知"));
         }
         repaintTheme();
     }
@@ -305,14 +323,25 @@ private:
         m_colors=col; m_ready=true;
         const auto style=QStringLiteral("background:%1;").arg(col.border.name());
         for (auto *line:m_lines) if (line->styleSheet()!=style) { line->setAttribute(Qt::WA_StyledBackground); line->setStyleSheet(style); }
-        m_icon->setInk(col.muted); ink(m_title,col.ink); ink(m_alarm,col.alarm); ink(m_stale,col.warn);
+        m_icon->setInk(m_state.link==Link::Online ? col.accent : col.muted); ink(m_title,col.ink); ink(m_alarm,col.alarm); ink(m_stale,col.warn);
         const auto badge=QStringLiteral("background:%1;color:%2;border:%3;border-radius:10px;")
             .arg(col.pill.name(),col.pillInk.name(),contrast?QStringLiteral("1px solid %1").arg(col.border.name()):QStringLiteral("0"));
         if (m_link->styleSheet()!=badge) m_link->setStyleSheet(badge);
         m_link->showDot(col.pillInk);
         for (int i=0;i<3;++i) {
             m_glyph[i]->setInk(col.accent); ink(m_captions[i],col.muted);
-            ink(m_fault[i],m_state.faults[i].value_or(false)?col.warn:col.muted); m_readout[i]->setColors(col);
+            const bool fault=m_state.faults[i].value_or(false);
+            const bool dark=qGray(col.bg.rgb()) < 128;
+            const auto fill=FluentUI::statusColors(dark).warningFill;
+            const QColor badgeBg = (fill == col.bg) ? QApplication::palette().color(QPalette::Base) : fill;
+            const QColor badgeBorder = col.warn;
+            const QString marker = fault && !contrast
+                ? QStringLiteral("background:%1; border:1px solid %2; border-radius:4px; padding:0 2px;")
+                      .arg(badgeBg.name(), badgeBorder.name())
+                : QString();
+            if (m_fault[i]->styleSheet()!=marker) m_fault[i]->setStyleSheet(marker);
+            ink(m_fault[i],fault ? col.warn : col.muted);
+            m_readout[i]->setColors(col);
         }
     }
     State m_state;

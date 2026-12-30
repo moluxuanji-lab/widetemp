@@ -3,11 +3,13 @@
 #include <QTimer>
 #include "ui_tftpclientwidget.h"
 #include "dialoghelper.h"
+#include "fluentmotion.h"
 #include "fluentui.h"
 #include "maintenanceendpoint.h"
 #include "stylehelper.h"
 
 #include <QCoreApplication>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -19,11 +21,13 @@
 #include <QHBoxLayout>
 #include <QHostAddress>
 #include <QListWidget>
+#include <QPainter>
 #include <QScrollArea>
 #include <QSizePolicy>
 #include <QTextCharFormat>
 #include <QTextCursor>
 #include <QTextStream>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QtEndian>
 #include <limits>
@@ -147,6 +151,35 @@ static QString transferDirectory(const QString &directory)
     return path;
 }
 
+// Visually elides long filesystem paths in the middle while keeping label->text()
+// intact for accessibility, copying, tooltips, and assertions.
+class PathElideFilter final : public QObject
+{
+public:
+    explicit PathElideFilter(QLabel *label) : QObject(label), m_label(label)
+    {
+        label->installEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (watched == m_label && event->type() == QEvent::Paint) {
+            QPainter p(m_label);
+            const QRect cr = m_label->contentsRect();
+            const QString elided = m_label->fontMetrics().elidedText(
+                m_label->text(), Qt::ElideMiddle, qMax(0, cr.width()));
+            p.setPen(m_label->palette().color(QPalette::WindowText));
+            p.drawText(cr, Qt::AlignLeft | Qt::AlignVCenter, elided);
+            return true;
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QLabel *m_label;
+};
+
 TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QString &applicationDirectory)
     : QWidget(parent)
     , m_applicationDirectory(transferDirectory(applicationDirectory))
@@ -156,7 +189,7 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
 {
     ui->setupUi(this);
     auto *outer = new QVBoxLayout(this);
-    outer->setContentsMargins(24, 20, 24, 24);
+    outer->setContentsMargins(24, 12, 24, 24);
     outer->setSpacing(12);
     outer->addWidget(FluentUI::title(tr("文件传输"), "page", this));
 
@@ -165,7 +198,8 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
     auto *uploadForm = new QFormLayout;
     uploadForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
     FluentUI::addFormRow(uploadForm, tr("程序类型"), ui->cmbProgramType);
-    uploadForm->addRow(tr("已选文件"), ui->lblFilePath);
+    m_fileCaption = new QLabel(tr("未选固件"), this);
+    uploadForm->addRow(m_fileCaption, ui->lblFilePath);
     ui->lblFilePath->setWordWrap(true);
     ui->lblFilePath->setTextFormat(Qt::PlainText);
     ui->lblFilePath->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
@@ -193,17 +227,44 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
     };
     new FluentUI::ResizeObserver(ui->cmbProgramType, syncHint);
     connect(ui->cmbProgramType, &QComboBox::currentTextChanged, programHint, syncHint);
-    outer->addWidget(upload->parentWidget());
+    auto *transfers = new QBoxLayout(QBoxLayout::TopToBottom);
+    transfers->setSpacing(12);
+    transfers->addWidget(upload->parentWidget(), 1);
+    outer->addLayout(transfers);
 
     auto *download = FluentUI::card(tr("日志下载"), this);
     download->addWidget(ui->label_5);
-    ui->label_5->setWordWrap(true);
+    download->addStretch();
+    ui->label_5->setWordWrap(false);
+    ui->label_5->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    ui->label_5->setProperty("tone", "muted");
+    new PathElideFilter(ui->label_5);
     auto *downActions = new QHBoxLayout;
     downActions->addWidget(ui->btnSelectFile_2);
     downActions->addWidget(ui->btnDownloadSelectedLog);
+    auto *openDirBtn = new QPushButton(tr("打开目录"), this);
+    openDirBtn->setObjectName(QStringLiteral("btnOpenLogDir"));
+    connect(openDirBtn, &QPushButton::clicked, this, [this] {
+        const auto dir = downloadDir();
+        QString error;
+        if (!QDir().mkpath(dir))
+            error = tr("无法创建日志目录：%1").arg(dir);
+        else if (!QDesktopServices::openUrl(QUrl::fromLocalFile(dir)))
+            error = tr("无法打开日志目录：%1").arg(dir);
+        if (!error.isEmpty()) {
+            onLogMessage(error);
+            showResultTip(error, false);
+        }
+    });
+    downActions->addWidget(openDirBtn);
     downActions->addStretch();
     download->addLayout(downActions);
-    outer->addWidget(download->parentWidget());
+    transfers->addWidget(download->parentWidget(), 1);
+    new FluentUI::ResizeObserver(this, [this, transfers, outer] {
+        const int edge = width()<340 ? 8 : width()<600 ? 16 : 24;
+        outer->setContentsMargins(edge,12,edge,edge);
+        transfers->setDirection(width() >= 800 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+    });
 
     ui->groupBox->hide();
     ui->groupBox_2->hide();
@@ -223,16 +284,17 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
     header->addWidget(title->widget());
     delete title;
     header->addStretch();
-    ui->btnStop_2->setFixedSize(68, 36);
+    ui->btnStop_2->setFixedSize(68, FluentUI::ControlHeight);
     header->addWidget(ui->btnStop_2);
     logs->insertLayout(0, header);
     ui->logText->setAccessibleName(tr("日志"));
-    ui->logText->setMinimumHeight(100);
-    ui->logText->setMaximumHeight(220);
+    ui->logText->setMinimumHeight(140);
+    ui->logText->setMaximumHeight(320);
+    ui->logText->setPlaceholderText(tr("暂无传输记录。选择固件上传或下载设备日志后，过程与结果会显示在这里。"));
     ui->logText->setAcceptRichText(false);
     logs->addWidget(ui->logText);
     outer->addWidget(logs->parentWidget());
-    outer->addStretch();
+    outer->addStretch(1);
 
     ui->progressBar->reset();
     ui->label_result->setTextFormat(Qt::PlainText);
@@ -298,36 +360,71 @@ void TftpClientWidget::setLogRotationLimit(qint64 maxBytes, int maxBackups)
 static QStringList showLogPickDialog(QWidget *parent, const QStringList &items)
 {
     QDialog dlg(parent);
-    dlg.setWindowTitle(QObject::tr("选择要下载的日志（可多选）"));
+    dlg.setWindowTitle(QObject::tr("选择日志文件"));
     dlg.resize(500, 400);
     auto *layout = new QVBoxLayout(&dlg);
-    auto *list = new QListWidget;
+    layout->setContentsMargins(20, 16, 20, 16);
+    layout->setSpacing(12);
+    auto *hint = FluentUI::title(QObject::tr("勾选需要下载的日志文件（共 %1 个）").arg(items.size()), "bodyQuiet", &dlg);
+    layout->addWidget(hint);
+    auto *list = new QListWidget(&dlg);
+    list->setAccessibleName(QObject::tr("可下载的日志"));
     list->setSelectionMode(QAbstractItemView::MultiSelection);
     list->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     const int maxShow = 200;
     const int n = qMin(items.size(), maxShow);
-    for (int i = 0; i < n; ++i)
-        list->addItem(items[i]);
+    for (int i = 0; i < n; ++i) {
+        auto *item = new QListWidgetItem(items[i], list);
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(Qt::Unchecked);
+    }
 
     if (items.size() > maxShow) {
         list->addItem(QObject::tr("... 共 %1 个文件，仅显示前 %2 个").arg(items.size()).arg(maxShow));
         list->item(list->count() - 1)->setFlags(Qt::NoItemFlags);
     }
-    auto *scroll = new QScrollArea(&dlg);
-    scroll->setWidgetResizable(true);
-    scroll->setWidget(list);
-    layout->addWidget(scroll);
+    // Keep checkmarks and row selection bidirectionally synchronized.
+    auto syncing = std::make_shared<bool>(false);
+    QObject::connect(list, &QListWidget::itemSelectionChanged, list, [list, syncing] {
+        if (*syncing) return;
+        *syncing = true;
+        for (int i = 0; i < list->count(); ++i) {
+            auto *it = list->item(i);
+            if (!(it->flags() & Qt::ItemIsUserCheckable)) continue;
+            const auto target = it->isSelected() ? Qt::Checked : Qt::Unchecked;
+            if (it->checkState() != target)
+                it->setCheckState(target);
+        }
+        *syncing = false;
+    });
+    QObject::connect(list, &QListWidget::itemChanged, list, [syncing](QListWidgetItem *it) {
+        if (*syncing || !(it->flags() & Qt::ItemIsUserCheckable)) return;
+        *syncing = true;
+        const bool checked = it->checkState() == Qt::Checked;
+        if (it->isSelected() != checked)
+            it->setSelected(checked);
+        *syncing = false;
+    });
+    layout->addWidget(list, 1);
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
     UiDialogs::localizeButtonBox(bb);
+    auto *ok = bb->button(QDialogButtonBox::Ok);
+    ok->setProperty("primary", true);
+    ok->style()->unpolish(ok);
+    ok->style()->polish(ok);
     layout->addWidget(bb);
     QObject::connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     QObject::connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    FluentMotion::attachModalMotion(&dlg);
 
     if (dlg.exec() != QDialog::Accepted)
         return {};
     QStringList selected;
-    for (auto *it : list->selectedItems())
-        selected << it->text();
+    for (int i = 0; i < list->count(); ++i) {
+        auto *it = list->item(i);
+        if ((it->flags() & Qt::ItemIsUserCheckable) && (it->checkState() == Qt::Checked || it->isSelected()))
+            selected << it->text();
+    }
     selected.removeDuplicates();
     return selected;
 }
@@ -341,10 +438,9 @@ void TftpClientWidget::showResultTip(const QString &text, bool ok, bool cancelle
 {
     const QString prefix = cancelled ? QStringLiteral("■ ")
                          : ok ? QStringLiteral("● ")
-                              : QStringLiteral("▲ ");
+                              : QString();
     const QString display = text.startsWith(QStringLiteral("● "))
         || text.startsWith(QStringLiteral("■ "))
-        || text.startsWith(QStringLiteral("▲ "))
         ? text : (prefix + text);
     ui->label_result->setVisible(true);
     StyleHelper::setLabelTextColor(
@@ -376,6 +472,7 @@ void TftpClientWidget::on_btnSelectFile_clicked()
         tr("RBL 固件文件 (*.rbl)"));
     if (fn.isEmpty())
         return;
+    m_fileCaption->setText(tr("已选文件"));
     ui->lblFilePath->setText(fn);
     m_uploadError->hide();
     ui->btnSelectFile->setAccessibleDescription({});
@@ -506,6 +603,14 @@ bool TftpClientWidget::updateDownloadLocation(qsizetype count)
     ui->label_5->setText(ready
         ? tr("%1 个文件，保存到目录：%2").arg(count).arg(directory)
         : tr("无法创建日志目录：%1").arg(directory));
+    ui->label_5->setToolTip(directory);
+    const QString tone = ready ? QStringLiteral("muted") : QStringLiteral("danger");
+    if (ui->label_5->property("tone").toString() != tone) {
+        ui->label_5->setProperty("tone", tone);
+        ui->label_5->style()->unpolish(ui->label_5);
+        ui->label_5->style()->polish(ui->label_5);
+    }
+    ui->label_5->update();
     return ready;
 }
 

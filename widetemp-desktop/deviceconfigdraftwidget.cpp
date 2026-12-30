@@ -84,7 +84,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
     for (size_t i = 0; i < forms.size(); ++i) {
         auto *form = forms[i];
         auto *panel = new QFrame(full);
-        panel->setProperty("card", true);
+        panel->setProperty("formGroup", true);
         auto *group = new QVBoxLayout(panel);
         group->setContentsMargins(12, 12, 12, 12);
         group->addLayout(form);
@@ -157,7 +157,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
     auto *maskPanel = new QWidget(full);
     auto *maskGrid = new QGridLayout(maskPanel);
     maskGrid->setContentsMargins(0, 3, 0, 3);
-    maskGrid->setSpacing(8);
+    maskGrid->setSpacing(6);
     auto *mask = fields[3];
     for (int i = 0; i < DETECTOR_CAPACITY; ++i) {
         auto *cell = new QWidget(maskPanel);
@@ -225,8 +225,10 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         buttons->addWidget(button);
     }
     read->setProperty("primary", true);
+    restore->setProperty("destructive", true);
     write->setEnabled(false);
     restore->setEnabled(false);
+    buttons->setSpacing(8);
     buttons->addStretch();
     deviceLayout->addLayout(buttons);
     auto *snapshot = new QLabel(tr("尚未读取设备"), device);
@@ -250,7 +252,10 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
     status->hide();
     deviceLayout->addWidget(status);
     deviceLayout->addWidget(full);
-    new FluentUI::ResizeObserver(this, [this, columns] {
+    new FluentUI::ResizeObserver(this, [this, columns, maskGrid, deviceLayout] {
+        const int edge = width()<320 ? 8 : 16;
+        deviceLayout->setContentsMargins(edge, 12, edge, 16);
+        maskGrid->setHorizontalSpacing(width()<320 ? 4 : 6);
         const auto direction = width() >= 720 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
         columns->setDirection(direction);
     });
@@ -565,7 +570,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         if (UiDialogs::confirm(
                 this, tr("恢复默认"),
                 tr("请确认是否将当前设备参数恢复为默认值？"),
-                tr("恢复默认"), tr("取消"), QMessageBox::Question)) {
+                tr("恢复默认"), tr("取消"), QMessageBox::Warning, {}, QMessageBox::Yes, true)) {
             auto defaults = DeviceConfigDraft::Defaults;
             if (*lastDeviceValues)
                 defaults[DeviceConfigDraft::DetectorCount] =

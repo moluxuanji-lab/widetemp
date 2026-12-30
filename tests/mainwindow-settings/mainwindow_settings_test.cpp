@@ -2,6 +2,7 @@
 #include "configmanager.h"
 #include "detectorreadoutstyle.h"
 #include "fluentui.h"
+#include "fluentmotion.h"
 #include "localpreferences.h"
 #include "mainwindow.h"
 #include "maintenanceendpoint.h"
@@ -168,9 +169,13 @@ private slots:
 
         const QSet<int> uniqueIds(iconIds.cbegin(), iconIds.cend());
         QCOMPARE(uniqueIds.size(), iconIds.size());
+        QSet<int> checkIds = uniqueIds;
+        checkIds.insert(int(FluentUI::IconMenu));
+        checkIds.insert(int(FluentUI::IconBack));
+        QCOMPARE(checkIds.size(), iconIds.size() + 2);
         const QColor iconColor(QStringLiteral("#2563eb"));
         QHash<int, QImage> rendered;
-        for (const int id : uniqueIds) {
+        for (const int id : checkIds) {
             const QIcon icon = FluentUI::pageIcon(id, iconColor);
             QVERIFY(!icon.isNull());
             const QImage image = icon.pixmap(24, 24).toImage();
@@ -340,6 +345,141 @@ private slots:
         QCOMPARE(host->text(), "127.0.0.1");
     }
 
+    void responsiveWorkbench_data()
+    {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+
+    void responsiveWorkbench()
+    {
+        QFETCH(bool, dark);
+        MainWindow window;
+        window.resize(1200, 780);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        window.activateWindow();
+        QTRY_VERIFY(window.isActiveWindow());
+        auto *themeCombo = window.findChild<QComboBox *>("workbenchTheme");
+        auto *navToggle = window.findChild<QToolButton *>("navigationToggle");
+        auto *settingsNavBtn = window.findChild<QPushButton *>("settingsNav");
+        QVERIFY(themeCombo && navToggle && settingsNavBtn);
+        themeCombo->setCurrentIndex(0);
+        QCoreApplication::processEvents();
+        const QImage toggleLight = navToggle->icon().pixmap(16, 16).toImage();
+        const QImage gearLight = settingsNavBtn->icon().pixmap(16, 16).toImage();
+        themeCombo->setCurrentIndex(1);
+        QCoreApplication::processEvents();
+        const QImage toggleDark = navToggle->icon().pixmap(16, 16).toImage();
+        const QImage gearDark = settingsNavBtn->icon().pixmap(16, 16).toImage();
+        QVERIFY2(toggleLight != toggleDark, "navigationToggle icon did not refresh across light/dark");
+        QVERIFY2(gearLight != gearDark, "settingsNav icon did not refresh across light/dark");
+        themeCombo->setCurrentIndex(dark ? 1 : 0);
+        QTRY_VERIFY(!window.findChild<QWidget *>("fluentCrossfadeOverlay"));
+        QCoreApplication::processEvents();
+        const QImage themeShot = window.grab().toImage();
+        const QColor bgPx = themeShot.pixelColor(qRound(10 * window.devicePixelRatioF()),
+                                                 qRound(10 * window.devicePixelRatioF()));
+        const int bgLuma = qGray(bgPx.rgb());
+        QVERIFY2(dark ? bgLuma < 80 : bgLuma > 200,
+                 qPrintable(QStringLiteral("theme=%1 bgPx=%2 luma=%3").arg(dark).arg(bgPx.name()).arg(bgLuma)));
+        auto *devices = window.findChild<QPushButton *>("maintenanceModbusEntry");
+        auto *files = window.findChild<QPushButton *>("maintenanceFilesEntry");
+        auto *flash = window.findChild<QPushButton *>("maintenanceFlasherEntry");
+        auto *back = window.findChild<QPushButton *>("maintenanceFlasherBack");
+        auto *flashPage = window.findChild<QWidget *>("maintenanceFlasherPage");
+        QVERIFY(devices && files && flash && back && flashPage);
+        QTRY_COMPARE(devices->y(), files->y());
+        QVERIFY(devices->geometry().right() < files->x());
+        window.resize(365, 480);
+        QTRY_VERIFY(devices->geometry().bottom() < files->y());
+        QCOMPARE(devices->x(), files->x());
+        QTest::mouseClick(flash, Qt::LeftButton);
+        QTRY_VERIFY(back->hasFocus());
+        QVERIFY(!back->property("keyboardFocus").toBool());
+        QTest::mouseClick(back, Qt::LeftButton);
+        QTRY_VERIFY(flash->hasFocus());
+        QTest::keyClick(flash, Qt::Key_Space);
+        QTRY_VERIFY(back->hasFocus());
+        QVERIFY(back->property("keyboardFocus").toBool());
+        auto *viewport = flashPage->findChild<QScrollArea *>();
+        auto *file = flashPage->findChild<QLabel *>("jlinkBootFileLabel");
+        auto *pick = flashPage->findChild<QPushButton *>("jlinkBootPickButton");
+        auto *go = flashPage->findChild<QPushButton *>("jlinkGoButton");
+        QVERIFY(viewport && file && pick && go);
+        QTRY_VERIFY(!window.findChild<QWidget *>("fluentTransitionOverlay"));
+        QTRY_VERIFY(pick->isEnabled());
+        QTRY_COMPARE(viewport->horizontalScrollBar()->maximum(), 0);
+        QTRY_VERIFY2([&] {
+            viewport->ensureWidgetVisible(file, 0, 12);
+            QCoreApplication::processEvents();
+            return !file->visibleRegion().isEmpty()
+                && viewport->viewport()->rect().contains(
+                       QRect(file->mapTo(viewport->viewport(), QPoint()), file->size()));
+        }(),
+                     qPrintable(QStringLiteral("file=%1 mapped=%2 vis=%3 vp=%4 vbar=%5/%6")
+                                    .arg(QDebug::toString(file->geometry()),
+                                         QDebug::toString(QRect(file->mapTo(viewport->viewport(), QPoint()), file->size())),
+                                         QDebug::toString(file->visibleRegion().boundingRect()),
+                                         QDebug::toString(viewport->viewport()->rect()))
+                                    .arg(viewport->verticalScrollBar()->value())
+                                    .arg(viewport->verticalScrollBar()->maximum())));
+        QTRY_VERIFY(file->width() >= file->fontMetrics().horizontalAdvance(file->text()));
+        QTRY_VERIFY([&] {
+            viewport->ensureWidgetVisible(go, 0, 12);
+            QCoreApplication::processEvents();
+            return viewport->viewport()->rect().contains(QRect(go->mapTo(viewport->viewport(), QPoint()), go->size()));
+        }());
+        QVERIFY(file->mapTo(flashPage, file->rect().bottomLeft()).y() < pick->mapTo(flashPage, QPoint()).y());
+        back->clearFocus();
+        QTRY_VERIFY(!back->hasFocus());
+        QCoreApplication::processEvents();
+        const QImage backBefore = back->icon().pixmap(16, 16).toImage();
+        back->setFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(back->hasFocus());
+        QCoreApplication::processEvents();
+        QVERIFY(back->property("keyboardFocus").toBool());
+        QVERIFY2(back->icon().pixmap(16, 16).toImage() != backBefore,
+                 "BackButton icon did not update to match keyboard focus ink");
+        back->click();
+        QTRY_COMPARE(window.focusWidget(), flash);
+        devices->click();
+        auto *target = window.findChild<QLabel *>("modbusMaintenanceTarget");
+        auto *connection = window.findChild<QScrollArea *>("maintenanceOverviewScroll");
+        QVERIFY(target && connection);
+        target->setText("192.168.123.100:502");
+        QTRY_VERIFY(target->contentsRect().width() >= target->fontMetrics().horizontalAdvance(target->text()));
+        QCOMPARE(connection->horizontalScrollBar()->maximum(), 0);
+        window.findChild<QPushButton *>("maintenanceModbusBack")->click();
+
+        auto *terminal = window.findChild<QPushButton *>("maintenanceTerminalEntry");
+        auto *modes = window.findChild<QTabBar *>("terminalMode");
+        auto *form = window.findChild<QWidget *>("terminalSettings");
+        auto *termHost = window.findChild<QLineEdit *>("terminalHost");
+        auto *termPort = window.findChild<QSpinBox *>("terminalTcpPort");
+        QVERIFY(terminal && modes && form && termHost && termPort);
+        terminal->click();
+        QTRY_VERIFY(form->isVisible());
+        QCoreApplication::processEvents();
+        const int serialHeight = form->height();
+        modes->setCurrentIndex(1);
+        QTRY_VERIFY(termHost->isVisible() && termPort->isVisible());
+        QVERIFY(termHost->height() > 0 && termPort->height() > 0);
+        QTRY_VERIFY(form->height() < serialHeight);
+
+        window.resize(1200, 780);
+        window.findChild<QTabWidget *>("workbenchPages")->setCurrentIndex(1);
+        window.findChild<QPushButton *>("canReceiveEntry")->click();
+        auto *last = window.findChild<QLabel *>("lblTemp_8");
+        auto *receivePage = window.findChild<QWidget *>("canReceivePage");
+        QVERIFY(last && receivePage);
+        auto *readings = receivePage->findChild<QScrollArea *>();
+        QVERIFY(readings && last->isVisible());
+        QTRY_VERIFY(readings->viewport()->rect().contains(last->mapTo(readings->viewport(), last->rect().bottomLeft())));
+        QCOMPARE(readings->verticalScrollBar()->maximum(), 0);
+    }
+
     void narrowMaintenanceAndAccessibleNames()
     {
         MainWindow window;
@@ -404,6 +544,70 @@ private slots:
         QVERIFY(!taskResult->isVisible());
         // Check clipping by the scroll viewport as well as by the window.
         QTRY_VERIFY(!error->size().isEmpty() && QRegion(error->rect()).subtracted(error->visibleRegion()).isEmpty());
+    }
+
+    void narrowSettingsFeedback()
+    {
+        MainWindow window;
+        window.resize(365, 480);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        window.findChild<QPushButton *>("settingsNav")->click();
+        auto *ip = window.findChild<QLineEdit *>("maintenanceTargetIp");
+        auto *unit = window.findChild<QComboBox *>("detectorUnitChoiceCo");
+        auto *custom = window.findChild<QLineEdit *>("detectorUnitCustomCo");
+        auto *save = window.findChild<QPushButton *>("saveSettings");
+        auto *message = window.findChild<QLabel *>("settingsSaveMessage");
+        QVERIFY(ip && unit && custom && save && message);
+        QScrollArea *scroll = nullptr;
+        for (QWidget *p = save->parentWidget(); p; p = p->parentWidget()) {
+            if (auto *area = qobject_cast<QScrollArea *>(p)) { scroll = area; break; }
+        }
+        QVERIFY(scroll);
+        const auto inView = [scroll](QWidget *widget) {
+            auto *view = scroll->viewport();
+            return widget->isVisible() && view->rect().contains(QRect(widget->mapTo(view, QPoint()), widget->size()));
+        };
+        const auto submit = [scroll, save] {
+            QCoreApplication::processEvents();
+            scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
+            save->setFocus(Qt::TabFocusReason);
+            QTest::keyClick(save, Qt::Key_Space);
+        };
+        const QString savedIpBefore = WidetempMaintenance::savedAddress().toString();
+        const auto savedUnitsBefore = DetectorReadoutStyle::saved();
+        const auto savedTheme = LocalPreferences::themeChoice();
+        const auto savedTimeout = ConfigManager::savedNetworkSettings().canTimeoutSec;
+        auto *theme = window.findChild<QComboBox *>("workbenchTheme");
+        auto *timeout = window.findChild<QLineEdit *>("localCanTimeout");
+        QVERIFY(theme && timeout);
+        theme->setCurrentIndex(savedTheme == 0 ? 1 : 0);
+        timeout->setText(QString::number(savedTimeout + 1));
+        unit->setCurrentIndex(unit->count() - 1);
+        custom->setText("ppb");
+        submit();
+        QCOMPARE(message->property("tone").toString(), "danger");
+        QVERIFY(message->text().contains(QStringLiteral("CO")));
+        QVERIFY(custom->property("invalid").toBool());
+        QTRY_VERIFY(custom->hasFocus());
+        QCOMPARE(DetectorReadoutStyle::saved()[DetectorReadoutStyle::Co].selection,
+                 savedUnitsBefore[DetectorReadoutStyle::Co].selection);
+        QCOMPARE(DetectorReadoutStyle::saved()[DetectorReadoutStyle::Co].custom,
+                 savedUnitsBefore[DetectorReadoutStyle::Co].custom);
+        QCOMPARE(LocalPreferences::themeChoice(), savedTheme);
+        QCOMPARE(ConfigManager::savedNetworkSettings().canTimeoutSec, savedTimeout);
+        QTRY_VERIFY_WITH_TIMEOUT(inView(message) && inView(custom), 1000);
+        unit->setCurrentIndex(0);
+        QVERIFY(!custom->property("invalid").toBool());
+        submit();
+        QCOMPARE(message->property("tone").toString(), "ok");
+        QTRY_VERIFY_WITH_TIMEOUT(inView(message), 1000);
+        ip->setText("192.0.2.400");
+        submit();
+        QVERIFY(ip->property("invalid").toBool());
+        QTRY_VERIFY(ip->hasFocus());
+        QCOMPARE(WidetempMaintenance::savedAddress().toString(), savedIpBefore);
+        QTRY_VERIFY_WITH_TIMEOUT(inView(message) && inView(ip), 1000);
     }
 
     void feedbackBelongsToSubmittedAddress()
@@ -490,6 +694,7 @@ private slots:
         sample.expiredMask=0;
         sample.commonConfirmed=true;
         sample.source=QStringLiteral("设备 0 · CAN0");
+        sample.packet.sysAlarmState2=2;
         for (int i=0;i<8;++i) {
             sample.packet.tempRawByProbe[i]=quint8(128+i*4);
             sample.packet.coRawByProbe[i]=quint8(20+i*5);
@@ -545,7 +750,7 @@ private slots:
         };
 
         QVector<bool> reached(7,false);
-        const QList<int> widths={window.minimumWidth(),360,480,620,800,1200};
+        const QList<int> widths={window.minimumWidth(),360,480,620,800,1024,1200};
         for (const int width : widths) {
             window.resize(width,width>=800?780:width<=360?360:435);
             QTest::qWait(20);
@@ -558,6 +763,15 @@ private slots:
                 if (live) rx->updateUi(sample);
                 else QMetaObject::invokeMethod(rx,"initCanStatusUi",Qt::DirectConnection);
                 QCoreApplication::processEvents();
+                if (live) {
+                    QCOMPARE(rx->findChild<QLabel *>("lblSysAlarmState2")->text(), QStringLiteral("2级火警"));
+                    for (const auto *id : {"lblCanSource", "lblSysAlarmState2"}) {
+                        const auto *value = rx->findChild<QLabel *>(id);
+                        QVERIFY(value && !value->wordWrap());
+                        QTRY_VERIFY2(value->width() >= value->sizeHint().width(), id);
+                    }
+                    QCOMPARE(outer->horizontalScrollBar()->maximum(), 0);
+                }
                 const int steps=bar->maximum()/stride;
                 for (int stop=0;stop<=steps;++stop) {
                     bar->setValue(stop*stride);
@@ -733,7 +947,8 @@ private slots:
                     QCOMPARE(number->lineEdit()->hasAcceptableInput(), n >= 1 && n <= 254);
                 }
             }
-            QCOMPARE(back->text(),QStringLiteral("‹ 返回 CAN 通信"));
+            QCOMPARE(back->text(),QStringLiteral("返回 CAN 通信"));
+            QVERIFY(!back->icon().isNull());
             back->click();
             QCOMPARE(stack->currentIndex(),0);
         }
@@ -776,7 +991,10 @@ private slots:
         toggle->setFocus(Qt::TabFocusReason);
         QTest::keyClick(toggle,Qt::Key_Space);
         auto *shade=window.findChild<QPushButton *>("navigationShade");
-        QVERIFY(shade);
+        auto *rail=window.findChild<QWidget *>("rail");
+        QVERIFY(shade && rail);
+        if (!FluentMotion::reducedMotion(rail))
+            QCOMPARE(rail->x(), -rail->width());
         QTRY_VERIFY(shade->isVisible());
         nav->setFocus(Qt::TabFocusReason);
         QTest::keyClick(nav,Qt::Key_Down);
@@ -785,6 +1003,9 @@ private slots:
         QTest::keyClick(nav,Qt::Key_Return);
         QTRY_COMPARE(pages->currentIndex(),nav->currentRow());
         QVERIFY(!shade->isVisible());
+        QCOMPARE(rail->x(), 0);
+        QTest::qWait(FluentMotion::ModerateMs + 30);
+        QCOMPARE(rail->x(), 0);
         window.resize(1200,780);
     }
 

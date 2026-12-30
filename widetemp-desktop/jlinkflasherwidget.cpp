@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "jlinkflasherwidget.h"
 
+#include "dialoghelper.h"
 #include "fluentui.h"
 #include "localpreferences.h"
 
@@ -35,12 +36,29 @@
 #include <QResizeEvent>
 #include <QSaveFile>
 #include <QSignalBlocker>
+#include <QStyleOptionComboBox>
 #include <QTextCursor>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <algorithm>
 
 namespace {
+
+// Keep both the location and the DLL filename identifiable at narrow widths.
+class DllComboBox final : public QComboBox
+{
+public:
+    using QComboBox::QComboBox;
+
+protected:
+    void initStyleOption(QStyleOptionComboBox *option) const override
+    {
+        QComboBox::initStyleOption(option);
+        const auto field = style()->subControlRect(QStyle::CC_ComboBox, option, QStyle::SC_ComboBoxEditField, this);
+        option->currentText = option->fontMetrics.elidedText(option->currentText, Qt::ElideMiddle,
+                                                           qMax(0, field.width() - 6));
+    }
+};
 
 constexpr std::array<const char *, 5> kStepIds = {"connect", "erase", "program", "verify", "reset"};
 
@@ -231,7 +249,7 @@ protected:
             p.setPen(onFill ? QColor(Qt::white) : pal.color(QPalette::Text));
             p.drawText(seg.adjusted(8.0, 0.0, -8.0, 0.0), Qt::AlignVCenter | Qt::AlignLeft, elided);
         };
-        drawSegLabel(blRect, blFillW, m_bl.label);
+        drawSegLabel(blRect, blFillW, blW < 92 ? tr("引导") : m_bl.label);
         drawSegLabel(appRect, appFillW, m_app.label);
 
         // Sector ticks below bar.
@@ -241,13 +259,22 @@ protected:
             p.setFont(tickFont);
             p.setPen(pal.color(QPalette::PlaceholderText));
             struct Tick { qreal start; qreal span; const char *text; };
-            const Tick ticks[] = {
-                {0.000, 0.125, "0x08000000 · S0–S3"},
+            const bool compactTicks = width() < 760;
+            const Tick fullTicks[] = {
+                {0.000, 0.125, "S0–S3 64K"},
                 {0.125, 0.125, "S4 64K"},
                 {0.250, 0.250, "0x08020000 · S5 128K"},
                 {0.500, 0.250, "0x08040000 · S6 128K"},
-                {0.750, 0.250, "S7 128K · 0x0807FFFF"},
+                {0.750, 0.250, "S7 128K"},
             };
+            const Tick shortTicks[] = {
+                {0.000, 0.125, "S0–S3"},
+                {0.125, 0.125, "S4"},
+                {0.250, 0.250, "S5 128K"},
+                {0.500, 0.250, "S6 128K"},
+                {0.750, 0.250, "S7 128K"},
+            };
+            const auto &ticks = compactTicks ? shortTicks : fullTicks;
             const qreal tickTop = bar.bottom() + 4.0;
             for (const auto &t : ticks) {
                 const qreal x = bar.left() + t.start * bar.width();
@@ -555,7 +582,13 @@ void JLinkFlasherWidget::buildUi()
     outer->setSpacing(12);
 
     auto *wrap = new QWidget(this);
-    wrap->setMaximumWidth(1160);
+    // The wide row's minimum width must not prevent the first compact resize.
+    wrap->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    wrap->setMaximumWidth(FluentUI::WidePageMaxWidth);
+    new FluentUI::ResizeObserver(this, [this, outer] {
+        const int edge = width() < 600 ? 16 : 24;
+        outer->setContentsMargins(edge, 12, edge, edge);
+    });
     auto *col = new QVBoxLayout(wrap);
     col->setContentsMargins(0, 0, 0, 0);
     col->setSpacing(12);
@@ -622,12 +655,12 @@ void JLinkFlasherWidget::buildConnectionCard(QWidget *parent)
     auto *dllLayout = new QHBoxLayout(dllRow);
     dllLayout->setContentsMargins(0, 0, 0, 0);
     dllLayout->setSpacing(8);
-    m_dllCombo = new QComboBox(dllRow);
+    m_dllCombo = new DllComboBox(dllRow);
     m_dllCombo->setObjectName(QStringLiteral("jlinkDllCombo"));
-    m_dllCombo->setMinimumWidth(180);
-    m_dllCombo->setFixedHeight(36);
+    m_dllCombo->setMinimumWidth(112);
+    m_dllCombo->setFixedHeight(FluentUI::ControlHeight);
     m_dllCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    m_dllCombo->setMinimumContentsLength(16);
+    m_dllCombo->setMinimumContentsLength(8);
     m_dllConfigBtn = new QPushButton(tr("选择"), dllRow);
     m_dllConfigBtn->setObjectName(QStringLiteral("jlinkDllConfigButton"));
     m_dllConfigBtn->setToolTip(tr("手动选择 JLink_x64.dll"));
@@ -640,8 +673,10 @@ void JLinkFlasherWidget::buildConnectionCard(QWidget *parent)
     probeLayout->setSpacing(8);
     m_probeCombo = new QComboBox(probeRow);
     m_probeCombo->setObjectName(QStringLiteral("jlinkProbeCombo"));
-    m_probeCombo->setMinimumWidth(180);
-    m_probeCombo->setFixedHeight(36);
+    m_probeCombo->setMinimumWidth(112);
+    m_probeCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_probeCombo->setMinimumContentsLength(8);
+    m_probeCombo->setFixedHeight(FluentUI::ControlHeight);
     m_refreshProbesBtn = new QPushButton(tr("刷新"), probeRow);
     m_refreshProbesBtn->setObjectName(QStringLiteral("jlinkRefreshProbesButton"));
     m_refreshProbesBtn->setToolTip(tr("刷新 J-Link 探头列表"));
@@ -650,8 +685,8 @@ void JLinkFlasherWidget::buildConnectionCard(QWidget *parent)
     probeLayout->addWidget(m_refreshProbesBtn);
 
     constexpr int sideBtnW = 76;
-    m_dllConfigBtn->setFixedSize(sideBtnW, 36);
-    m_refreshProbesBtn->setFixedSize(sideBtnW, 36);
+    m_dllConfigBtn->setFixedSize(sideBtnW, FluentUI::ControlHeight);
+    m_refreshProbesBtn->setFixedSize(sideBtnW, FluentUI::ControlHeight);
 
     FluentUI::addFormRow(form, tr("J-Link 动态库"), dllRow, m_dllCombo);
     FluentUI::addFormRow(form, tr("J-Link 探头"), probeRow, m_probeCombo);
@@ -666,7 +701,7 @@ void JLinkFlasherWidget::buildConnectionCard(QWidget *parent)
         m_speedCombo->addItem(tr("%1 kHz").arg(khz), khz);
     const int speedIdx = m_speedCombo->findData(m_target.speedKhz);
     m_speedCombo->setCurrentIndex(speedIdx >= 0 ? speedIdx : 4);
-    m_speedCombo->setFixedSize(132, 36);
+    m_speedCombo->setFixedSize(132, FluentUI::ControlHeight);
     m_connectBtn = new QPushButton(tr("连接"), speedRow);
     m_connectBtn->setObjectName(QStringLiteral("jlinkConnectButton"));
     m_connectBtn->setProperty("primary", true);
@@ -675,12 +710,24 @@ void JLinkFlasherWidget::buildConnectionCard(QWidget *parent)
     m_goBtn = new QPushButton(tr("启动"), speedRow);
     m_goBtn->setObjectName(QStringLiteral("jlinkGoButton"));
     speedLayout->addWidget(m_speedCombo);
-    speedLayout->addStretch(1);
+    auto *commands = new QHBoxLayout;
+    commands->setSpacing(8);
+    commands->addStretch(1);
     for (QPushButton *b : {m_connectBtn, m_disconnectBtn, m_goBtn}) {
-        b->setFixedSize(sideBtnW, 36);
-        speedLayout->addWidget(b);
+        b->setFixedSize(sideBtnW, FluentUI::ControlHeight);
+        commands->addWidget(b);
     }
+    speedLayout->addLayout(commands, 1);
     FluentUI::addFormRow(form, tr("SWD 速率"), speedRow, m_speedCombo);
+    new FluentUI::ResizeObserver(m_connLeft, [this, speedLayout, form, commands] {
+        const int available = m_connLeft->width() - 2 * commands->spacing();
+        const int buttonWidth = qBound(56, available / 3, 76);
+        for (auto *button : {m_connectBtn, m_disconnectBtn, m_goBtn})
+            button->setFixedWidth(buttonWidth);
+        const bool compact = m_connLeft->width() < 500;
+        form->setRowWrapPolicy(compact ? QFormLayout::WrapAllRows : QFormLayout::WrapLongRows);
+        speedLayout->setDirection(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    });
     leftLayout->addLayout(form);
 
     // Right structured 3x2 horizontal KV info card matching left 3-row height.
@@ -740,8 +787,15 @@ void JLinkFlasherWidget::buildConnectionCard(QWidget *parent)
         *v1Out = c1.second;
         *v2Out = c2.second;
         rowL->addWidget(c1.first, 1);
-        rowL->addWidget(makeDivider(false));
+        auto *divider = makeDivider(false);
+        rowL->addWidget(divider);
         rowL->addWidget(c2.first, 1);
+        new FluentUI::ResizeObserver(rowW, [rowW, rowL, divider] {
+            const bool compact = rowW->width() < 320;
+            rowL->setDirection(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+            divider->setVisible(!compact);
+            rowW->setMinimumHeight(compact ? 64 : 38);
+        });
         infoVBox->addWidget(rowW, 1);
     };
 
@@ -756,7 +810,8 @@ void JLinkFlasherWidget::buildConnectionCard(QWidget *parent)
 
     m_infoMcu->setText(QStringLiteral("STM32F407ZE"));
     m_infoMcu->setToolTip(QStringLiteral("STM32F407ZE · 512 KiB Flash / 128 KiB SRAM · SWD"));
-    styleStatusDot(m_infoTargetState, tr("未连接"), QStringLiteral("idle"));
+    m_infoTargetState->setText(QStringLiteral("—"));
+    m_infoTargetState->setProperty("tone", "muted");
     m_infoTargetState->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
 
     m_connGrid->addWidget(m_connLeft, 0, 0);
@@ -814,7 +869,9 @@ void JLinkFlasherWidget::buildFirmwareCard(QWidget *parent)
     headRow->addWidget(titleWidget);
     headRow->addStretch(1);
 
-    const auto makeLegendItem = [cardFrame, headRow](QFrame **outSwatch, const QString &text, const QString &name) {
+    auto *legend = new QHBoxLayout;
+    headRow->addLayout(legend);
+    const auto makeLegendItem = [cardFrame, legend](QFrame **outSwatch, const QString &text, const QString &name) {
         auto *item = new QHBoxLayout;
         item->setSpacing(5);
         auto *swatch = new QFrame(cardFrame);
@@ -825,7 +882,8 @@ void JLinkFlasherWidget::buildFirmwareCard(QWidget *parent)
         lbl->setProperty("tone", "muted");
         item->addWidget(swatch);
         item->addWidget(lbl);
-        headRow->addLayout(item);
+        item->addStretch();
+        legend->addLayout(item);
     };
     makeLegendItem(&m_legendBlSwatch, tr("Bootloader 128 KiB"), QStringLiteral("jlinkLegendBl"));
     makeLegendItem(&m_legendAppSwatch, tr("应用固件 384 KiB - 96 B"), QStringLiteral("jlinkLegendApp"));
@@ -887,8 +945,17 @@ void JLinkFlasherWidget::buildFirmwareCard(QWidget *parent)
         su.clearBtn->setFixedSize(64, 32);
         su.clearBtn->setEnabled(false);
         dropLayout->addWidget(su.fileLabel, 1);
-        dropLayout->addWidget(su.pickBtn);
-        dropLayout->addWidget(su.clearBtn);
+        auto *actions = new QHBoxLayout;
+        actions->setSpacing(8);
+        actions->addWidget(su.pickBtn);
+        actions->addWidget(su.clearBtn);
+        dropLayout->addLayout(actions);
+        new FluentUI::ResizeObserver(drop, [drop, dropLayout, actions] {
+            const int hint = drop->fontMetrics().horizontalAdvance(tr("拖入 .bin / .hex / .elf"));
+            const bool compact = drop->width() < hint + actions->minimumSize().width() + 32;
+            dropLayout->setDirection(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+            dropLayout->setAlignment(actions, compact ? Qt::AlignLeft : Qt::AlignRight);
+        });
         layout->addWidget(drop);
 
         su.errorLabel = new QLabel(slotCard);
@@ -908,7 +975,8 @@ void JLinkFlasherWidget::buildFirmwareCard(QWidget *parent)
             auto *v = new QLabel(QStringLiteral("—"), slotCard);
             v->setObjectName(prefix + suffix);
             v->setTextFormat(Qt::PlainText);
-            v->setWordWrap(false);
+            v->setWordWrap(true);
+            v->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
             v->setFont(monoFont());
             v->setTextInteractionFlags(Qt::TextSelectableByMouse);
             meta->addWidget(l, row, 0);
@@ -951,7 +1019,9 @@ void JLinkFlasherWidget::buildFirmwareCard(QWidget *parent)
     cardLayout->addWidget(m_actionDivider);
 
     auto *optsRow = new QHBoxLayout;
-    optsRow->setSpacing(14);
+    optsRow->setSpacing(12);
+    auto *firstPair = new QHBoxLayout;
+    auto *secondPair = new QHBoxLayout;
     m_optErase = new QCheckBox(tr("烧录前擦除目标扇区"), cardFrame);
     m_optErase->setObjectName(QStringLiteral("jlinkOptErase"));
     m_optErase->setChecked(true);
@@ -967,14 +1037,28 @@ void JLinkFlasherWidget::buildFirmwareCard(QWidget *parent)
     m_flashBtn = new QPushButton(tr("开始烧录"), cardFrame);
     m_flashBtn->setObjectName(QStringLiteral("jlinkFlashButton"));
     m_flashBtn->setProperty("primary", true);
-    m_flashBtn->setFixedSize(112, 34);
-    optsRow->addWidget(m_optErase);
-    optsRow->addWidget(m_optVerify);
-    optsRow->addWidget(m_optReset);
-    optsRow->addWidget(m_optChipErase);
+    m_flashBtn->setFixedSize(112, FluentUI::ControlHeight);
+    firstPair->addWidget(m_optErase);
+    firstPair->addWidget(m_optVerify);
+    secondPair->addWidget(m_optReset);
+    secondPair->addWidget(m_optChipErase);
+    optsRow->addLayout(firstPair);
+    optsRow->addLayout(secondPair);
     optsRow->addStretch(1);
     optsRow->addWidget(m_flashBtn);
     cardLayout->addLayout(optsRow);
+    new FluentUI::ResizeObserver(cardFrame, [=] {
+        const int space = cardFrame->width() - 32;
+        const bool compact = space < 660;
+        headRow->setDirection(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+        legend->setDirection(space < 500 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+        headRow->setSpacing(compact ? 4 : 12);
+        const auto flow = space < 336 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
+        firstPair->setDirection(flow);
+        secondPair->setDirection(flow);
+        optsRow->setDirection(space < 760 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+        optsRow->setSpacing(space < 760 ? 4 : 12);
+    });
 
     m_chipEraseWarn = new QLabel(
         tr("已勾选整片擦除，烧录开始时将同时清空 Bootloader 与应用固件全部 512 KiB。"),
@@ -1069,7 +1153,7 @@ void JLinkFlasherWidget::buildConsoleCard(QWidget *parent)
     m_logFilter->setObjectName(QStringLiteral("jlinkLogFilter"));
     m_logFilter->addItem(tr("全部"), QStringLiteral("all"));
     m_logFilter->addItem(tr("仅警告与错误"), QStringLiteral("warn"));
-    m_logFilter->setFixedHeight(36);
+    m_logFilter->setFixedHeight(FluentUI::ControlHeight);
     m_copyLogBtn = new QPushButton(tr("复制"), cardFrame);
     m_copyLogBtn->setObjectName(QStringLiteral("jlinkCopyLogButton"));
     m_exportLogBtn = new QPushButton(tr("导出"), cardFrame);
@@ -1077,11 +1161,20 @@ void JLinkFlasherWidget::buildConsoleCard(QWidget *parent)
     m_clearLogBtn = new QPushButton(tr("清空"), cardFrame);
     m_clearLogBtn->setObjectName(QStringLiteral("jlinkClearLogButton"));
     headRow->addWidget(m_logFilter);
+    auto *logActions = new QHBoxLayout;
+    logActions->setSpacing(8);
+    logActions->addStretch();
     for (QPushButton *b : {m_copyLogBtn, m_exportLogBtn, m_clearLogBtn}) {
-        b->setFixedSize(68, 36);
-        headRow->addWidget(b);
+        b->setFixedSize(68, FluentUI::ControlHeight);
+        logActions->addWidget(b);
     }
-    cardLayout->insertLayout(0, headRow);
+    auto *logHeader = new QHBoxLayout;
+    logHeader->addLayout(headRow, 1);
+    logHeader->addLayout(logActions);
+    new FluentUI::ResizeObserver(cardFrame, [cardFrame, logHeader] {
+        logHeader->setDirection(cardFrame->width()<516 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    });
+    cardLayout->insertLayout(0, logHeader);
 
     m_logView = new QPlainTextEdit(cardFrame);
     m_logView->setObjectName(QStringLiteral("jlinkLogView"));
@@ -1424,7 +1517,9 @@ void JLinkFlasherWidget::refreshConnectionUi()
         m_infoDpid->setToolTip({});
         m_infoFw->setText(QStringLiteral("—"));
         m_infoFw->setToolTip({});
-        styleStatusDot(m_infoTargetState, tr("未连接"), QStringLiteral("idle"));
+        m_infoTargetState->setText(QStringLiteral("—"));
+        m_infoTargetState->setStyleSheet({});
+        m_infoTargetState->setProperty("tone", "muted");
         m_infoTargetState->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     }
 
@@ -1593,7 +1688,7 @@ void JLinkFlasherWidget::refreshFlashMap()
     const auto blSeg = makeSeg(m_slots[0], &tipBl);
     const auto appSeg = makeSeg(m_slots[1], &tipApp);
     m_flashMap->setSegments(blSeg, appSeg);
-    m_flashMap->setToolTip(tipBl + QLatin1Char('\n') + tipApp);
+    m_flashMap->setToolTip(QStringLiteral("0x08000000 – 0x0807FFFF (512 KiB · S0–S7)\n") + tipBl + QLatin1Char('\n') + tipApp);
 }
 
 void JLinkFlasherWidget::refreshActionButtons()
@@ -1788,10 +1883,16 @@ void JLinkFlasherWidget::startFlashAction()
                                      ? tr("应用固件") : QStringLiteral("bootloader")),
                         QMessageBox::Yes | QMessageBox::Cancel, this);
         box.setTextFormat(Qt::PlainText);
-        if (auto *yes = box.button(QMessageBox::Yes)) yes->setText(tr("继续烧录"));
+        if (auto *yes = box.button(QMessageBox::Yes)) {
+            yes->setText(tr("继续烧录"));
+            yes->setProperty("destructivePrimary", true);
+            yes->style()->unpolish(yes);
+            yes->style()->polish(yes);
+        }
         if (auto *cancel = box.button(QMessageBox::Cancel)) cancel->setText(tr("取消"));
         box.setDefaultButton(QMessageBox::Cancel);
         box.setEscapeButton(QMessageBox::Cancel);
+        UiDialogs::applyDialogChrome(box, QMessageBox::Warning);
         if (box.exec() != QMessageBox::Yes)
             return;
     }
@@ -1804,7 +1905,7 @@ void JLinkFlasherWidget::startFlashAction()
 
 void JLinkFlasherWidget::applyResponsiveLayout(bool force)
 {
-    const bool narrow = width() < 920;
+    const bool narrow = width() < qMax(920, fontMetrics().height()*48);
     if (!force && narrow == m_narrowLayout)
         return;
     m_narrowLayout = narrow;

@@ -12,6 +12,7 @@
 #include <QDataStream>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QLabel>
@@ -149,6 +150,11 @@ private slots:
         QVERIFY(location && choose && choose->isEnabled());
         const auto path = temp.filePath("downloaded_logs/127.0.0.1");
         QCOMPARE(location->text(), QStringLiteral("无法创建日志目录：") + path);
+        QCOMPARE(location->toolTip(), path);
+        auto *openDir = widget.findChild<QPushButton *>("btnOpenLogDir");
+        QVERIFY(openDir);
+        openDir->click();
+        verifyDirectoryError(widget, server, path);
         choose->click();
         verifyDirectoryError(widget, server, path);
     }
@@ -185,6 +191,68 @@ private slots:
         QVERIFY(result && result->wordWrap());
         QCOMPARE(result->textFormat(), Qt::PlainText);
         stop->ensurePolished();
+
+        // Responsive two-column vs stacked transfer cards and open-folder button.
+        auto *uploadCard = widget.findChild<QPushButton *>("btnSelectFile")->parentWidget();
+        auto *downloadCard = widget.findChild<QPushButton *>("btnSelectFile_2")->parentWidget();
+        auto *openDir = widget.findChild<QPushButton *>("btnOpenLogDir");
+        QVERIFY(uploadCard && downloadCard && openDir);
+        widget.resize(960, 680);
+        QCoreApplication::processEvents();
+        QCOMPARE(uploadCard->y(), downloadCard->y());
+        QVERIFY(uploadCard->geometry().right() < downloadCard->x());
+        widget.resize(520, 680);
+        QCoreApplication::processEvents();
+        QVERIFY(downloadCard->y() > uploadCard->geometry().bottom());
+
+        // Firmware caption starts as "未选固件" and transitions to "已选文件" after picking a file.
+        QLabel *fileCaption = nullptr;
+        for (auto *lbl : uploadCard->findChildren<QLabel *>()) {
+            if (lbl->text() == QStringLiteral("未选固件")) {
+                fileCaption = lbl;
+                break;
+            }
+        }
+        QVERIFY2(fileCaption, "m_fileCaption should start as 未选固件");
+        QFile sampleRbl(temp.filePath("caption_test.rbl"));
+        QVERIFY(sampleRbl.open(QIODevice::WriteOnly));
+        sampleRbl.write("dummy");
+        sampleRbl.close();
+        const bool prevNoNative = QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+        QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, true);
+        QTimer pickTimer;
+        pickTimer.setInterval(20);
+        bool picked = false;
+        QObject::connect(&pickTimer, &QTimer::timeout, &widget, [&] {
+            auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            if (!picked) {
+                dialog->setDirectory(temp.path());
+                if (auto *edit = dialog->findChild<QLineEdit *>(QStringLiteral("fileNameEdit")))
+                    edit->setText(sampleRbl.fileName());
+                else
+                    dialog->selectFile(sampleRbl.fileName());
+                picked = true;
+            }
+            if (dialog->selectedFiles() == QStringList{sampleRbl.fileName()})
+                static_cast<QDialog *>(dialog)->accept();
+        });
+        QTimer watchdog;
+        watchdog.setSingleShot(true);
+        QObject::connect(&watchdog, &QTimer::timeout, &widget, [] {
+            if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
+                dialog->reject();
+        });
+        watchdog.start(10000);
+        pickTimer.start();
+        widget.findChild<QPushButton *>("btnSelectFile")->click();
+        pickTimer.stop();
+        watchdog.stop();
+        QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, prevNoNative);
+        QVERIFY(picked);
+        QCOMPARE(fileCaption->text(), QStringLiteral("已选文件"));
+        QCOMPARE(widget.findChild<QLabel *>("lblFilePath")->text(), sampleRbl.fileName());
     }
 
     void cancelUploadAcrossSharedControls()
@@ -971,7 +1039,7 @@ private:
         const auto error = QStringLiteral("无法创建日志目录：") + path;
         QCOMPARE(location->text(), error);
         QVERIFY(!result->isHidden());
-        QCOMPARE(result->text(), QStringLiteral("▲ ") + error);
+        QCOMPARE(result->text(), error);
         QVERIFY(log->toPlainText().contains(error));
         QVERIFY(!stop->isEnabled());
         QTest::qWait(100); // Allow the worker's 20 ms timer to send any unexpected request.
@@ -1095,6 +1163,9 @@ private:
                 return;
             }
             list->selectAll();
+            for (int i = 0; i < list->count(); ++i)
+                if (list->item(i)->flags() & Qt::ItemIsUserCheckable)
+                    assert(list->item(i)->checkState() == Qt::Checked);
             if (mode == Download::BlockDialog && !blockDirectory(dir.path())) {
                 dialog->reject();
                 QFAIL("Could not block the log directory while the picker was open");
