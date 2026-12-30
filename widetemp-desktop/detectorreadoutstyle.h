@@ -42,7 +42,7 @@ inline QString validateCustom(Metric metric,const QString &s)
                     QStringLiteral("毫克/立方米"),QStringLiteral("微克/立方米")}
     };
     return forbidden[metric].contains(unit)
-        ? error("此单位需要数值换算；本设置仅改标签，请用原生单位或其他标签。") : QString{};
+        ? error("此单位需要换算，本设置仅改显示标签，请改用其他名称。") : QString{};
 }
 inline QString label(Metric metric,const Choice &choice)
 {

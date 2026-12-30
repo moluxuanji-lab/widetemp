@@ -168,9 +168,12 @@ private slots:
 
         const QSet<int> uniqueIds(iconIds.cbegin(), iconIds.cend());
         QCOMPARE(uniqueIds.size(), iconIds.size());
+        QSet<int> checkIds = uniqueIds;
+        checkIds.insert(int(FluentUI::IconMenu));
+        checkIds.insert(int(FluentUI::IconBack));
         const QColor iconColor(QStringLiteral("#2563eb"));
         QHash<int, QImage> rendered;
-        for (const int id : uniqueIds) {
+        for (const int id : checkIds) {
             const QIcon icon = FluentUI::pageIcon(id, iconColor);
             QVERIFY(!icon.isNull());
             const QImage image = icon.pixmap(24, 24).toImage();
@@ -354,7 +357,31 @@ private slots:
         window.resize(1200, 780);
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
-        FluentUI::applyTheme(dark);
+        window.activateWindow();
+        QTRY_VERIFY(window.isActiveWindow());
+        auto *themeCombo = window.findChild<QComboBox *>("workbenchTheme");
+        auto *navToggle = window.findChild<QToolButton *>("navigationToggle");
+        auto *settingsNavBtn = window.findChild<QPushButton *>("settingsNav");
+        QVERIFY(themeCombo && navToggle && settingsNavBtn);
+        themeCombo->setCurrentIndex(0);
+        QCoreApplication::processEvents();
+        const QImage toggleLight = navToggle->icon().pixmap(16, 16).toImage();
+        const QImage gearLight = settingsNavBtn->icon().pixmap(16, 16).toImage();
+        themeCombo->setCurrentIndex(1);
+        QCoreApplication::processEvents();
+        const QImage toggleDark = navToggle->icon().pixmap(16, 16).toImage();
+        const QImage gearDark = settingsNavBtn->icon().pixmap(16, 16).toImage();
+        QVERIFY2(toggleLight != toggleDark, "navigationToggle icon did not refresh across light/dark");
+        QVERIFY2(gearLight != gearDark, "settingsNav icon did not refresh across light/dark");
+        themeCombo->setCurrentIndex(dark ? 1 : 0);
+        QTRY_VERIFY(!window.findChild<QWidget *>("fluentCrossfadeOverlay"));
+        QCoreApplication::processEvents();
+        const QImage themeShot = window.grab().toImage();
+        const QColor bgPx = themeShot.pixelColor(qRound(10 * window.devicePixelRatioF()),
+                                                 qRound(10 * window.devicePixelRatioF()));
+        const int bgLuma = qGray(bgPx.rgb());
+        QVERIFY2(dark ? bgLuma < 80 : bgLuma > 200,
+                 qPrintable(QStringLiteral("theme=%1 bgPx=%2 luma=%3").arg(dark).arg(bgPx.name()).arg(bgLuma)));
         auto *devices = window.findChild<QPushButton *>("maintenanceModbusEntry");
         auto *files = window.findChild<QPushButton *>("maintenanceFilesEntry");
         auto *flash = window.findChild<QPushButton *>("maintenanceFlasherEntry");
@@ -373,10 +400,26 @@ private slots:
         auto *go = flashPage->findChild<QPushButton *>("jlinkGoButton");
         QVERIFY(viewport && file && pick && go);
         QTRY_COMPARE(viewport->horizontalScrollBar()->maximum(), 0);
+        viewport->ensureWidgetVisible(file, 0, 12);
+        QCoreApplication::processEvents();
+        QTRY_VERIFY(!file->visibleRegion().isEmpty());
         QTRY_VERIFY(file->width() >= file->fontMetrics().horizontalAdvance(file->text()));
+        QTRY_VERIFY2(viewport->viewport()->rect().contains(
+                         QRect(file->mapTo(viewport->viewport(), QPoint()), file->size())),
+                     qPrintable(QDebug::toString(qMakePair(file->geometry(), viewport->viewport()->rect()))));
         QTRY_VERIFY2(go->parentWidget()->rect().contains(go->geometry()),
                      qPrintable(QDebug::toString(qMakePair(go->geometry(), go->parentWidget()->rect()))));
         QVERIFY(file->mapTo(flashPage, file->rect().bottomLeft()).y() < pick->mapTo(flashPage, QPoint()).y());
+        back->clearFocus();
+        QTRY_VERIFY(!back->hasFocus());
+        QCoreApplication::processEvents();
+        const QImage backBefore = back->icon().pixmap(16, 16).toImage();
+        back->setFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(back->hasFocus());
+        QCoreApplication::processEvents();
+        QVERIFY(back->property("keyboardFocus").toBool());
+        QVERIFY2(back->icon().pixmap(16, 16).toImage() != backBefore,
+                 "BackButton icon did not update to match keyboard focus ink");
         back->click();
         QTRY_COMPARE(window.focusWidget(), flash);
         devices->click();
@@ -391,12 +434,16 @@ private slots:
         auto *terminal = window.findChild<QPushButton *>("maintenanceTerminalEntry");
         auto *modes = window.findChild<QTabBar *>("terminalMode");
         auto *form = window.findChild<QWidget *>("terminalSettings");
-        QVERIFY(terminal && modes && form);
+        auto *termHost = window.findChild<QLineEdit *>("terminalHost");
+        auto *termPort = window.findChild<QSpinBox *>("terminalTcpPort");
+        QVERIFY(terminal && modes && form && termHost && termPort);
         terminal->click();
         QTRY_VERIFY(form->isVisible());
         QCoreApplication::processEvents();
         const int serialHeight = form->height();
         modes->setCurrentIndex(1);
+        QTRY_VERIFY(termHost->isVisible() && termPort->isVisible());
+        QVERIFY(termHost->height() > 0 && termPort->height() > 0);
         QTRY_VERIFY(form->height() < serialHeight);
 
         window.resize(1200, 780);
@@ -490,7 +537,10 @@ private slots:
         auto *save = window.findChild<QPushButton *>("saveSettings");
         auto *message = window.findChild<QLabel *>("settingsSaveMessage");
         QVERIFY(ip && unit && custom && save && message);
-        auto *scroll = qobject_cast<QScrollArea *>(save->parentWidget()->parentWidget()->parentWidget());
+        QScrollArea *scroll = nullptr;
+        for (QWidget *p = save->parentWidget(); p; p = p->parentWidget()) {
+            if (auto *area = qobject_cast<QScrollArea *>(p)) { scroll = area; break; }
+        }
         QVERIFY(scroll);
         const auto inView = [scroll](QWidget *widget) {
             auto *view = scroll->viewport();
@@ -502,18 +552,28 @@ private slots:
             save->setFocus(Qt::TabFocusReason);
             QTest::keyClick(save, Qt::Key_Space);
         };
+        const QString savedIpBefore = WidetempMaintenance::savedAddress().toString();
+        const auto savedUnitsBefore = DetectorReadoutStyle::saved();
         unit->setCurrentIndex(unit->count() - 1);
         custom->setText("ppb");
         submit();
         QCOMPARE(message->property("tone").toString(), "danger");
+        QVERIFY(message->text().contains(QStringLiteral("CO")));
+        QVERIFY(custom->property("invalid").toBool());
+        QTRY_VERIFY(custom->hasFocus());
+        QCOMPARE(DetectorReadoutStyle::saved()[DetectorReadoutStyle::Co].selection,
+                 savedUnitsBefore[DetectorReadoutStyle::Co].selection);
         QTRY_VERIFY_WITH_TIMEOUT(inView(message) && inView(custom), 1000);
         unit->setCurrentIndex(0);
+        QVERIFY(!custom->property("invalid").toBool());
         submit();
         QCOMPARE(message->property("tone").toString(), "ok");
         QTRY_VERIFY_WITH_TIMEOUT(inView(message), 1000);
         ip->setText("192.0.2.400");
         submit();
         QVERIFY(ip->property("invalid").toBool());
+        QTRY_VERIFY(ip->hasFocus());
+        QCOMPARE(WidetempMaintenance::savedAddress().toString(), savedIpBefore);
         QTRY_VERIFY_WITH_TIMEOUT(inView(message) && inView(ip), 1000);
     }
 

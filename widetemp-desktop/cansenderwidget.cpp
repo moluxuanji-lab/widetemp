@@ -19,14 +19,14 @@ cansenderwidget::cansenderwidget(QWidget *parent)
     , ui(new Ui::cansenderwidget)
 {
     ui->setupUi(this);
-    setMaximumWidth(984);
+    setMaximumWidth(FluentUI::NarrowPageMaxWidth);
     auto *outer = new QVBoxLayout(this);
     outer->setContentsMargins(24, 12, 24, 24);
     outer->setSpacing(12);
     outer->addWidget(FluentUI::title(tr("CAN 发送"), "page", this));
 
     auto *config = FluentUI::card(tr("温度与校时"), this);
-    config->parentWidget()->setMaximumWidth(760);
+    config->parentWidget()->setMaximumWidth(FluentUI::NarrowPageMaxWidth);
     outer->addWidget(config->parentWidget());
     config->setSpacing(12);
     presets = new QButtonGroup(this);
@@ -75,7 +75,7 @@ cansenderwidget::cansenderwidget(QWidget *parent)
     setAlarmThresholds(DeviceConfigDraft::Defaults[DeviceConfigDraft::TempWarn],
                        DeviceConfigDraft::Defaults[DeviceConfigDraft::TempAlarm]);
     auto *transport = FluentUI::card(tr("发送状态"), this);
-    transport->parentWidget()->setMaximumWidth(760);
+    transport->parentWidget()->setMaximumWidth(FluentUI::NarrowPageMaxWidth);
     outer->addWidget(transport->parentWidget());
 
     auto *buttons = new QBoxLayout(QBoxLayout::LeftToRight);
@@ -219,9 +219,9 @@ void cansenderwidget::on_btnStartSend_clicked()
     const auto revision = sendRevision;
     confirming = true;
     syncControls();
-    const bool accepted = UiDialogs::confirm(this, tr("CAN发送"),
-        tr("将持续发送温度并校时。设备阈值可配置，可能触发真实火警和喷放。"),
-        tr("开始发送"), tr("取消"), QMessageBox::Information);
+    const bool accepted = UiDialogs::confirm(this, tr("CAN 发送"),
+        tr("将持续发送温度并校时，可能触发真实火警与喷放。确认开始发送？"),
+        tr("开始发送"), tr("取消"), QMessageBox::Warning, {}, QMessageBox::Yes, true);
     confirming = false;
     syncControls();
     if (!accepted || revision != sendRevision || !bus->writable() || bus->pending()

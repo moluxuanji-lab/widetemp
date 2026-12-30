@@ -36,6 +36,7 @@ private:
     DetectorCards::Grid *m_grid;
     int m_displayCount = DetectorTelemetry::MaxDetectors;
     QLabel *m_state;
+    QLabel *m_emptyHint = nullptr;
 };
 
 #endif

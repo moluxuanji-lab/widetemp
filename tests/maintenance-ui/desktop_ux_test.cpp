@@ -4,6 +4,7 @@
 #include "cansenderwidget.h"
 #include "configmanager.h"
 #include "../can/fakedriver.h"
+#include "fluentmotion.h"
 #include "fluentui.h"
 
 #include "qtlocalization.h"
@@ -17,7 +18,9 @@
 #include <QLibraryInfo>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QProgressBar>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QSettings>
 #include <QSpinBox>
 #include <QTcpServer>
@@ -28,6 +31,7 @@
 #include <QTranslator>
 #include <QUdpSocket>
 #include <QtTest>
+#include <cmath>
 
 class DesktopUxTest : public QObject
 {
@@ -59,7 +63,7 @@ private slots:
             QVERIFY(qss.contains(QStringLiteral("arrow-up-")));
             QVERIFY(qss.contains(QStringLiteral("arrow-")));
         }
-        // Verify the spin arrow resource actually paints accent pixels in light theme.
+        // Verify the spin arrow resource paints neutral ink pixels at rest in light theme.
         FluentUI::applyTheme(false);
         QWidget spinHost;
         spinHost.resize(160, 56);
@@ -73,14 +77,123 @@ private slots:
         for (int y = 2; y < qMin(18, spinPixels.height()) && !arrowPainted; ++y) {
             for (int x = spinPixels.width() - 24; x < spinPixels.width() - 2; ++x) {
                 const QColor c = spinPixels.pixelColor(x, y);
-                if (qAbs(c.red() - 0x00) <= 6 && qAbs(c.green() - 0x5f) <= 6
-                    && qAbs(c.blue() - 0xb8) <= 6) {
+                if (qAbs(c.red() - 0x20) <= 6 && qAbs(c.green() - 0x20) <= 6
+                    && qAbs(c.blue() - 0x20) <= 6) {
                     arrowPainted = true;
                     break;
                 }
             }
         }
-        QVERIFY2(arrowPainted, "spin arrow accent glyph was not painted");
+        QVERIFY2(arrowPainted, "spin arrow neutral glyph was not painted");
+        qApp->setStyleSheet(QString());
+    }
+
+    void controlContrastStatesAndMotionCurves()
+    {
+        const auto lum = [](const QColor &c) {
+            const auto lin = [](double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+            return 0.2126 * lin(c.redF()) + 0.7152 * lin(c.greenF()) + 0.0722 * lin(c.blueF());
+        };
+        const auto cr = [&lum](const QColor &a, const QColor &b) {
+            const double la = lum(a), lb = lum(b);
+            return (qMax(la, lb) + 0.05) / (qMin(la, lb) + 0.05);
+        };
+        qApp->setStyle(new FluentUI::WidgetStyle);
+        for (bool dark : {false, true}) {
+            FluentUI::applyTheme(dark);
+            QWidget host;
+            host.resize(260, 120);
+            auto *unchecked = new QRadioButton(QStringLiteral("未选"), &host);
+            unchecked->setGeometry(10, 10, 100, 28);
+            unchecked->setChecked(false);
+            unchecked->setEnabled(false);
+            auto *checked = new QRadioButton(QStringLiteral("已选"), &host);
+            checked->setGeometry(120, 10, 100, 28);
+            checked->setChecked(true);
+            checked->setEnabled(false);
+            auto *bar = new QProgressBar(&host);
+            bar->setGeometry(10, 50, 200, 20);
+            bar->setRange(0, 100);
+            bar->setValue(50);
+            bar->setTextVisible(false);
+            host.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&host));
+            const QImage imgUnchecked = unchecked->grab().toImage().copy(0, 0, 24, 28);
+            const QImage imgChecked = checked->grab().toImage().copy(0, 0, 24, 28);
+            QVERIFY2(imgUnchecked != imgChecked, "disabled radio buttons lost checked vs unchecked difference");
+
+            const QImage barImg = bar->grab().toImage();
+            const qreal dpr = bar->devicePixelRatioF();
+            const QColor chunkColor = barImg.pixelColor(qRound(30 * dpr), qRound(10 * dpr));
+            const QColor trackColor = barImg.pixelColor(qRound(170 * dpr), qRound(10 * dpr));
+            QVERIFY2(cr(chunkColor, trackColor) >= 3.0,
+                     qPrintable(QStringLiteral("progressbar chunk %1 vs track %2 contrast %3")
+                                    .arg(chunkColor.name(), trackColor.name())
+                                    .arg(cr(chunkColor, trackColor))));
+
+            auto *textBar = new QProgressBar(&host);
+            textBar->setGeometry(10, 82, 200, 22);
+            textBar->setRange(0, 100);
+            textBar->setValue(50);
+            textBar->setTextVisible(true);
+            textBar->show();
+            QCoreApplication::processEvents();
+            const QImage textBarImg = textBar->grab().toImage();
+            const QColor accentColor = qApp->palette().color(QPalette::Highlight);
+            const QColor bgColor = qApp->palette().color(QPalette::Window);
+            const QColor fgColor = qApp->palette().color(QPalette::WindowText);
+            bool foundTextInk = false;
+            bool foundAccentInMargin = false;
+            for (int y = 0; y < textBarImg.height(); ++y) {
+                for (int x = qRound((textBar->width() - 38) * dpr); x < textBarImg.width(); ++x) {
+                    const QColor c = textBarImg.pixelColor(x, y);
+                    if (qAbs(c.red() - accentColor.red()) < 8
+                        && qAbs(c.green() - accentColor.green()) < 8
+                        && qAbs(c.blue() - accentColor.blue()) < 8)
+                        foundAccentInMargin = true;
+                    if (cr(c, bgColor) >= 4.5)
+                        foundTextInk = true;
+                }
+            }
+            QVERIFY2(!foundAccentInMargin, "progressbar chunk bled into right text margin");
+            QVERIFY2(foundTextInk,
+                     qPrintable(QStringLiteral("progressbar textVisible=true dark=%1 had no >=4.5:1 text ink in margin (fg=%2 bg=%3)")
+                                    .arg(dark).arg(fgColor.name(), bgColor.name())));
+        }
+
+        // Checked + disabled temperature preset must not stay active accent blue.
+        FluentUI::applyTheme(false);
+        cansenderwidget sender;
+        sender.resize(340, 420);
+        sender.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&sender));
+        auto *preset0 = sender.findChild<QPushButton *>(QStringLiteral("temperatureLevel0"));
+        auto *preset1 = sender.findChild<QPushButton *>(QStringLiteral("temperatureLevel1"));
+        auto *startBtn = sender.findChild<QPushButton *>(QStringLiteral("btnStartSend"));
+        auto *stopBtn = sender.findChild<QPushButton *>(QStringLiteral("btnstopsend"));
+        QVERIFY(preset0 && preset1 && startBtn && stopBtn);
+        QTRY_VERIFY(preset1->y() > preset0->geometry().bottom());
+        QTRY_VERIFY(stopBtn->y() > startBtn->geometry().bottom());
+        QVERIFY(preset0->isChecked());
+        preset0->setEnabled(false);
+        QCoreApplication::processEvents();
+        const QImage presetImg = preset0->grab().toImage();
+        const QColor borderPx = presetImg.pixelColor(2, presetImg.height() / 2);
+        QVERIFY(borderPx != QColor("#005fb8"));
+        QVERIFY(borderPx != QColor("#dcebfc"));
+
+        // Verify motion curves are bounded and monotonically increasing on [0, 1].
+        for (const auto &curve : {FluentMotion::easeOut(), FluentMotion::drawerEase()}) {
+            qreal prev = -1.0;
+            for (int i = 0; i <= 10; ++i) {
+                const qreal v = curve.valueForProgress(i / 10.0);
+                QVERIFY(v >= -0.001 && v <= 1.001);
+                QVERIFY(v >= prev - 0.001);
+                prev = v;
+            }
+            QVERIFY(qAbs(curve.valueForProgress(0.0)) < 0.01);
+            QVERIFY(qAbs(curve.valueForProgress(1.0) - 1.0) < 0.01);
+        }
         qApp->setStyleSheet(QString());
     }
 

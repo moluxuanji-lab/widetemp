@@ -29,6 +29,7 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
     delete ui->gridLayout_5;
     for(auto *old : findChildren<QWidget *>(QString(),Qt::FindDirectChildrenOnly)) old->hide();
     auto *outer=new QVBoxLayout(this);
+    setMaximumWidth(FluentUI::WidePageMaxWidth);
     outer->setContentsMargins(24,20,24,24);
     outer->setSpacing(12);
     outer->addWidget(FluentUI::title(tr("CAN 接收"),"page",this));
@@ -76,12 +77,16 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
             line->addWidget(caption);
             auto *value=entry.second;
             value->setMinimumSize(0,0);
+            value->setMinimumWidth(72);
+            value->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
             value->setProperty("canReading", true);
             value->setProperty("healthy", value != ui->lblCanSource && value != ui->label_lifesignal &&
-                               value != ui->lblSwVersion);
-            value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+                               value != ui->lblSwVersion && value != ui->lblValveStartedCommon &&
+                               value != ui->lblDiverterValve);
+            value->setAlignment(Qt::AlignCenter);
             value->setWordWrap(true);
-            line->addWidget(value,1);
+            line->addStretch(1);
+            line->addWidget(value, 0, Qt::AlignRight | Qt::AlignVCenter);
             value->show();
             group->addWidget(row);
         }
@@ -108,6 +113,11 @@ canreceiverwidget::canreceiverwidget(MainController &controller, QWidget *parent
 
     auto *detectors=FluentUI::card(tr("探测器数据"),this);
     m_detectorTitle = qobject_cast<QLabel *>(detectors->itemAt(0)->widget());
+    m_emptyHint = new QLabel(tr("尚未接收到 CAN 数据。请先在「CAN 网关」打开通道，再点击上方「开始监听」。"), this);
+    m_emptyHint->setObjectName(QStringLiteral("canEmptyHint"));
+    m_emptyHint->setProperty("emptyHint", true);
+    m_emptyHint->setWordWrap(true);
+    detectors->addWidget(m_emptyHint);
     // A second, page-level horizontal scrollbar would also move the pinned IDs.
     new FluentUI::ResizeObserver(this, [=] {
         groups->setDirection(width()>=840 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
@@ -336,6 +346,8 @@ void canreceiverwidget::initCanStatusUi()
 {
     m_reported = 0;
     updateRows();
+    if (m_emptyHint)
+        m_emptyHint->setVisible(true);
     //公共字段
     StyleHelper::setLabelTextColor(ui->lblSwVersion, "——", QString("gray"));
     StyleHelper::setLabelTextColor(ui->label_lifesignal, "——", QString("gray"));
@@ -384,6 +396,8 @@ void canreceiverwidget::initCanStatusUi()
 void canreceiverwidget::updateUi(const CanMonitorSnapshot &snapshot)
 {
     const CanProbePacket &pkt = snapshot.packet;
+    if (m_emptyHint)
+        m_emptyHint->setVisible(false);
     m_reported = 0;
     for (int i = 0; i < 8; ++i) {
         if (snapshot.hasProbe(i) && (pkt.probeFire[i] || pkt.probeOffline[i] ||

@@ -36,10 +36,10 @@ private slots:
     {
         QTest::addColumn<bool>("dark");
         QTest::addColumn<int>("width");
-        QTest::newRow("light-wide") << false << 1050;
-        QTest::newRow("dark-wide") << true << 1050;
-        QTest::newRow("light-narrow") << false << 360;
-        QTest::newRow("dark-narrow") << true << 360;
+        for (int w : {360, 599, 600, 759, 760, 895, 896, 1050}) {
+            QTest::newRow(qPrintable(QStringLiteral("light-%1").arg(w))) << false << w;
+            QTest::newRow(qPrintable(QStringLiteral("dark-%1").arg(w))) << true << w;
+        }
     }
 
     void layoutThemeAndFocus()
@@ -85,7 +85,7 @@ private slots:
         QCOMPARE(disconnectButton->mapTo(commands, QPoint()).y(), top);
         const int restartTop = restartButton->mapTo(commands, QPoint()).y();
         const int factoryTop = factoryButton->mapTo(commands, QPoint()).y();
-        if (width == 360) {
+        if (width < 520) {
             QVERIFY(restartTop > top);
             QCOMPARE(factoryTop, restartTop);
         } else {
@@ -108,8 +108,12 @@ private slots:
             QCOMPARE(page.findChild<QLabel *>(name)->text(), QStringLiteral("–"));
         auto *board = page.findChild<QLabel *>("modbusBoardStatus");
         auto *faults = page.findChild<QLabel *>("modbusBoardFaults");
-        QVERIFY(board && faults);
-        if (width >= 896) {
+        auto *innerPage = page.findChild<QWidget *>("maintenanceOverviewPage");
+        QVERIFY(board && faults && innerPage);
+        const int innerW = innerPage->width();
+        const int edge = innerW < 330 ? 6 : innerW < 600 ? 16 : innerW < 896 ? 20 : 24;
+        const bool expectWide = (innerW - 2 * edge) >= 720;
+        if (expectWide) {
             QCOMPARE(board->mapTo(&page, QPoint()).y(), faults->mapTo(&page, QPoint()).y());
         } else {
             QCOMPARE(board->mapTo(&page, QPoint()).x(), faults->mapTo(&page, QPoint()).x());
@@ -138,7 +142,7 @@ private slots:
         QVERIFY(app && boot && config);
         QVERIFY(app->isVisible() && boot->isVisible() && config->isVisible());
         QVERIFY(boot->y()>app->y());
-        if (width>=896)
+        if (expectWide)
             QVERIFY(app->x()>uptime->x());
         else
             QVERIFY(app->y()>uptime->y());
@@ -245,6 +249,13 @@ private slots:
                 QVERIFY(contrast(col.warn,col.bg)>=4.5);
                 const auto pix=card->grab();
                 QCOMPARE(pix.toImage().pixelColor(qRound(9*pix.devicePixelRatio()),qRound(66*pix.devicePixelRatio())),col.bg);
+                // P3 regression: Level-1 amber card fault marker must contrast visually against card bg.
+                if (mode==Alarm::Level1 && (bits & 4)) {
+                    const QImage fImg = coFault->grab().toImage();
+                    const QColor badgeBg = fImg.pixelColor(fImg.width() / 2, 2);
+                    QVERIFY2(badgeBg != col.bg, "Level-1 fault badge blended into card background");
+                    QVERIFY(contrast(col.warn, badgeBg) >= 4.5);
+                }
                 if (mode==Alarm::Level2&&bits==7&&!shotDir.isEmpty())
                     QVERIFY(pix.save(QDir(shotDir).filePath(QString::fromLatin1(QTest::currentDataTag())+QStringLiteral("-preview-L2.png"))));
             }
@@ -290,6 +301,8 @@ private slots:
         QCOMPARE(offline.bg,QApplication::palette().color(QPalette::AlternateBase));
         QVERIFY(offline.bg != QApplication::palette().color(QPalette::Base));
         QVERIFY(contrast(offline.alarm,offline.bg)>=4.5);
+        QVERIFY(contrast(offline.ink,offline.bg)>=4.5);
+        QVERIFY(contrast(offline.pillInk,offline.pill)>=4.5);
         const auto neutral=card->grab();
         QCOMPARE(neutral.toImage().pixelColor(qRound(9*neutral.devicePixelRatio()),qRound(66*neutral.devicePixelRatio())),offline.bg);
         if (!shotDir.isEmpty())

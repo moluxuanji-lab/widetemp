@@ -1062,15 +1062,16 @@ private slots:
 
         // Verify pixel-level height & right-edge alignment consistency across all 3 rows.
         QCoreApplication::processEvents();
-        QCOMPARE(dllCombo->height(), 36);
-        QCOMPARE(probeCombo->height(), 36);
-        QCOMPARE(speedCombo->height(), 36);
-        QCOMPARE(goBtn->height(), 36);
-        QCOMPARE(dllConfigBtn->size(), QSize(76, 36));
+        QCOMPARE(dllCombo->height(), FluentUI::ControlHeight);
+        QCOMPARE(probeCombo->height(), FluentUI::ControlHeight);
+        QCOMPARE(speedCombo->height(), FluentUI::ControlHeight);
+        QCOMPARE(goBtn->height(), FluentUI::ControlHeight);
+        QCOMPARE(dllConfigBtn->size(), QSize(76, FluentUI::ControlHeight));
         QCOMPARE(refreshProbesBtn->size(), dllConfigBtn->size());
         QCOMPARE(connectBtn->size(), dllConfigBtn->size());
         QCOMPARE(disconnectBtn->size(), dllConfigBtn->size());
         QCOMPARE(goBtn->size(), dllConfigBtn->size());
+        QCOMPARE(widget.findChild<QLabel *>(QStringLiteral("jlinkInfoState"))->text(), QStringLiteral("—"));
         const int cfgRight = dllConfigBtn->mapTo(&widget, QPoint(dllConfigBtn->width(), 0)).x();
         const int refRight = refreshProbesBtn->mapTo(&widget, QPoint(refreshProbesBtn->width(), 0)).x();
         const int goRight = goBtn->mapTo(&widget, QPoint(goBtn->width(), 0)).x();

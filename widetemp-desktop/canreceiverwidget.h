@@ -38,6 +38,7 @@ private:
     int m_reported = 0;
     int m_visibleRows = 8;
     QLabel *m_detectorTitle = nullptr;
+    QLabel *m_emptyHint = nullptr;
     int m_headerHeight = 0;
     int m_scrollSpace = 0;
     int m_rowStride = 0;

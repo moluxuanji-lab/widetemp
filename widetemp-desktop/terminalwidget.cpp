@@ -3,6 +3,7 @@
 #include "terminalconsole.h"
 #include "terminalstyle.h"
 #include "dialoghelper.h"
+#include "fluentmotion.h"
 #include "fluentui.h"
 #include "maintenanceendpoint.h"
 
@@ -52,7 +53,7 @@ protected:
 
 int controlHeight(const QWidget *widget)
 {
-    return qMax(36, widget->fontMetrics().height() + 14);
+    return qMax(FluentUI::ControlHeight, widget->fontMetrics().height() + 12);
 }
 
 void addField(QHBoxLayout *row, const QString &label, QWidget *control, int stretch = 0)
@@ -78,6 +79,7 @@ TerminalWidget::TerminalWidget(QWidget *parent) : QWidget(parent)
     layout->setSpacing(14);
     auto *heading = new QHBoxLayout;
     auto *titleRow = new QHBoxLayout;
+    m_titleRow = titleRow;
     heading->setSpacing(12);
     auto *title = FluentUI::title(tr("终端调试"), "page", this);
     title->setWordWrap(false);
@@ -209,8 +211,10 @@ TerminalWidget::TerminalWidget(QWidget *parent) : QWidget(parent)
     screen->addWidget(line);
     layout->addWidget(panel, 1);
     setStyleSheet(TerminalStyle::connectionStyle());
-    if (!FluentUI::highContrast())
-        panel->setStyleSheet(TerminalStyle::panelStyle());
+    if (!FluentUI::highContrast()) {
+        const bool dark = qGray(qApp->palette().color(QPalette::Base).rgb()) < 128;
+        panel->setStyleSheet(TerminalStyle::panelStyle(dark));
+    }
 
     new FluentUI::ResizeObserver(this, [=] {
         const bool compact = width() < qMax(660, fontMetrics().height() * 36);
@@ -286,11 +290,32 @@ void TerminalWidget::showEvent(QShowEvent *event)
         refreshPorts();
 }
 
+void TerminalWidget::insertLeadingHeaderWidget(QWidget *widget)
+{
+    if (!m_titleRow || !widget) return;
+    widget->setParent(this);
+    auto *sep = new QFrame(this);
+    sep->setFrameShape(QFrame::VLine);
+    sep->setFrameShadow(QFrame::Plain);
+    sep->setFixedSize(1, 18);
+    sep->setStyleSheet(QStringLiteral("background:palette(mid);border:0;"));
+    m_titleRow->insertWidget(0, widget, 0, Qt::AlignVCenter);
+    m_titleRow->insertWidget(1, sep, 0, Qt::AlignVCenter);
+}
+
 void TerminalWidget::changeEvent(QEvent *event)
 {
     QWidget::changeEvent(event);
-    if (event->type() == QEvent::PaletteChange && m_connect)
+    if (event->type() == QEvent::PaletteChange && m_connect) {
         updateIcons();
+        if (auto *panel = findChild<QFrame *>(QStringLiteral("terminalPanel"))) {
+            if (FluentUI::highContrast())
+                panel->setStyleSheet(QString());
+            else
+                panel->setStyleSheet(TerminalStyle::panelStyle(
+                    qGray(qApp->palette().color(QPalette::Base).rgb()) < 128));
+        }
+    }
 }
 
 TerminalWidget::~TerminalWidget()
@@ -374,9 +399,11 @@ QWidget *TerminalWidget::serialSettings()
     for (auto *combo : {m_bits, m_parity, m_stop, m_flow})
         combo->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     m_extra->hide();
-    connect(more, &QPushButton::toggled, m_extra, &QWidget::setVisible);
+    connect(more, &QPushButton::toggled, m_extra, [this](bool checked) {
+        FluentMotion::animateCollapsible(m_extra, checked, false);
+    });
     connect(m_modes, &QTabBar::currentChanged, m_extra, [=](int mode) {
-        m_extra->setVisible(mode == 0 && more->isChecked());
+        FluentMotion::animateCollapsible(m_extra, mode == 0 && more->isChecked(), true);
     });
     const auto summary = [=] {
         const QString code = m_bits->currentText() + QString("NOE").at(m_parity->currentIndex())

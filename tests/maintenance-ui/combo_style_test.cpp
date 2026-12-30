@@ -7,8 +7,19 @@
 #include <QSignalSpy>
 #include <QStyleOptionComboBox>
 #include <QTest>
+#include <cmath>
 
 namespace {
+double comboLuminance(const QColor &c)
+{
+    const auto lin = [](double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * lin(c.redF()) + 0.7152 * lin(c.greenF()) + 0.0722 * lin(c.blueF());
+}
+double comboContrast(const QColor &a, const QColor &b)
+{
+    const double la = comboLuminance(a), lb = comboLuminance(b);
+    return (qMax(la, lb) + 0.05) / (qMin(la, lb) + 0.05);
+}
 QColor pixel(const QPixmap &rendering, QPoint point)
 {
     return rendering.toImage().pixelColor((QPointF(point) * rendering.devicePixelRatio()).toPoint());
@@ -111,8 +122,9 @@ private slots:
         const QRect arrow = combo.arrowRect();
         QVERIFY(combo.rect().contains(arrow.center()));
         const auto closed = combo.grab();
-        QVERIFY(nearColorIn(closed, arrow.adjusted(3, 4, -3, -4),
-                           systemPaletteFixture ? QColor(Qt::white) : colors.accent));
+        const QColor expectedRestArrow = systemPaletteFixture ? QColor(Qt::white)
+                                         : (colors.ink.lightness() > 128 ? QColor(Qt::white) : QColor("#202020"));
+        QVERIFY(nearColorIn(closed, arrow.adjusted(3, 4, -3, -4), expectedRestArrow));
         screenshot(&window, QStringLiteral("closed"));
         if (systemPaletteFixture) {
             QTest::mouseMove(&window, QPoint(4, 4));
@@ -123,6 +135,24 @@ private slots:
             QVERIFY(nearColorIn(closedHover, arrow.adjusted(3, 4, -3, -4), QColor("#202020")));
             QVERIFY(!nearColorIn(closedHover, arrow.adjusted(3, 4, -3, -4), QColor(Qt::white)));
             screenshot(&window, QStringLiteral("closed-hover"));
+
+            // P1 regression: disabled high-contrast QComboBox must NOT reuse Highlight behind WindowText.
+            combo.setEnabled(false);
+            QCoreApplication::processEvents();
+            const auto disabledShot = combo.grab();
+            const QColor disabledBg = pixel(disabledShot, QPoint(width - 45, combo.height() / 2));
+            QVERIFY(disabledBg != colors.hover);
+            QCOMPARE(disabledBg, colors.disabledBg);
+            QVERIFY(comboContrast(colors.muted, disabledBg) >= 4.5);
+            combo.setEnabled(true);
+            QCoreApplication::processEvents();
+        } else {
+            // Normal themes keep the arrow neutral at rest and tint it accent on hover.
+            QTest::mouseMove(&window, QPoint(4, 4));
+            QTest::mouseMove(&combo, QPoint(20, 18));
+            QCoreApplication::processEvents();
+            const auto closedHover = combo.grab();
+            QVERIFY(nearColorIn(closedHover, arrow.adjusted(3, 4, -3, -4), colors.accent));
         }
 
         QTest::mouseClick(&combo, Qt::LeftButton, {}, arrow.center());

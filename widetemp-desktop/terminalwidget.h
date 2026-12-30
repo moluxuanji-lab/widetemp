@@ -6,6 +6,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QHBoxLayout;
 class QIODevice;
 class QLabel;
 class QLineEdit;
@@ -21,6 +22,7 @@ public:
     explicit TerminalWidget(QWidget *parent = nullptr);
     ~TerminalWidget() override;
     void refreshMaintenanceTarget();
+    void insertLeadingHeaderWidget(QWidget *widget);
 
 signals:
     void sessionChanged(const QString &endpoint);
@@ -52,6 +54,7 @@ private:
     QCheckBox *m_echo;
     QPushButton *m_connect = nullptr, *m_send, *m_refresh;
     QLabel *m_status, *m_error, *m_counters;
+    QHBoxLayout *m_titleRow = nullptr;
     TerminalConsole *m_console;
     QString m_defaultHost;
     QIODevice *m_device = nullptr;

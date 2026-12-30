@@ -570,7 +570,7 @@ DeviceConfigDraftWidget::DeviceConfigDraftWidget(ModbusMonitor &connection, QWid
         if (UiDialogs::confirm(
                 this, tr("恢复默认"),
                 tr("请确认是否将当前设备参数恢复为默认值？"),
-                tr("恢复默认"), tr("取消"), QMessageBox::Question)) {
+                tr("恢复默认"), tr("取消"), QMessageBox::Warning, {}, QMessageBox::Yes, true)) {
             auto defaults = DeviceConfigDraft::Defaults;
             if (*lastDeviceValues)
                 defaults[DeviceConfigDraft::DetectorCount] =

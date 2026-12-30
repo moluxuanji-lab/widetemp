@@ -33,6 +33,12 @@ DetectorPanel::DetectorPanel(QWidget *parent)
     summary->addWidget(m_state);
     layout->addLayout(summary);
 
+    m_emptyHint = new QLabel(tr("尚未连接控制器，点击上方「连接」后将自动读取八路探测器实时数据。"), this);
+    m_emptyHint->setObjectName(QStringLiteral("detectorEmptyHint"));
+    m_emptyHint->setProperty("emptyHint", true);
+    m_emptyHint->setWordWrap(true);
+    layout->addWidget(m_emptyHint);
+
     for (int i=0; i<DetectorTelemetry::MaxDetectors; ++i) {
         m_cards[i]=new DetectorCards::Card(i+1,m_grid);
         m_grid->addCard(m_cards[i]);
@@ -69,6 +75,8 @@ void DetectorPanel::resetReadoutCache()
 void DetectorPanel::updateCards(const Snapshot *snapshot, bool disconnected)
 {
     using namespace DetectorCards;
+    if (m_emptyHint)
+        m_emptyHint->setVisible(snapshot == nullptr && !disconnected);
     for (int i=0; i<DetectorTelemetry::MaxDetectors; ++i) {
         State state;
         auto &known=m_lastKnown[i];

@@ -1,91 +1,108 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "fluentmotion.h"
 #include "fluentui.h"
+#include <QEnterEvent>
+#include <QFocusEvent>
 #include <QGridLayout>
+#include <QMouseEvent>
 #include <QVariantAnimation>
 
 namespace WorkbenchUi {
 
-// An illustration of the controller and the bus, kept out of the text column.
-// All edges and terminals use logical coordinates so they remain sharp on HiDPI.
-class EquipmentArt final : public QWidget
+inline QColor lerpColor(const QColor &a, const QColor &b, qreal t)
+{
+    const qreal k = qBound<qreal>(0.0, t, 1.0);
+    return QColor::fromRgbF(a.redF() + (b.redF() - a.redF()) * k,
+                            a.greenF() + (b.greenF() - a.greenF()) * k,
+                            a.blueF() + (b.blueF() - a.blueF()) * k,
+                            a.alphaF() + (b.alphaF() - a.alphaF()) * k);
+}
+
+class BackButton final : public QPushButton
 {
 public:
-    EquipmentArt(bool bus, QWidget *parent) : QWidget(parent), m_bus(bus)
+    explicit BackButton(const QString &text, QWidget *parent = nullptr) : QPushButton(text, parent)
     {
-        setAttribute(Qt::WA_TransparentForMouseEvents);
-        setFixedSize(304, 124);
+        setProperty("navigationBack", true);
+        setIconSize(QSize(15, 15));
+        syncIcon();
     }
+
+    void syncIcon()
+    {
+        const auto pal = qApp->palette();
+        const bool contrast = FluentUI::highContrast();
+        QColor ink = contrast ? pal.color(QPalette::WindowText)
+                   : (m_keyboardFocus && hasFocus()) ? pal.color(QPalette::Highlight)
+                   : (m_hovered || m_pressed) ? pal.color(QPalette::WindowText)
+                   : pal.color(QPalette::PlaceholderText);
+        if (!isEnabled())
+            ink = pal.color(QPalette::Disabled, QPalette::ButtonText);
+        setIcon(FluentUI::pageIcon(FluentUI::IconBack, ink));
+    }
+
 protected:
-    void paintEvent(QPaintEvent *) override
+    void enterEvent(QEnterEvent *event) override
     {
-        if (FluentUI::highContrast()) return;
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        const QColor accent = palette().highlight().color();
-        const QColor paper = palette().base().color();
-        const auto tint = [accent, paper](qreal amount) {
-            return QColor::fromRgbF(paper.redF()+(accent.redF()-paper.redF())*amount,
-                                    paper.greenF()+(accent.greenF()-paper.greenF())*amount,
-                                    paper.blueF()+(accent.blueF()-paper.blueF())*amount);
-        };
-        const auto line = [&](qreal amount, qreal weight = 1.2) {
-            p.setPen(QPen(tint(amount), weight, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        };
-        p.setPen(Qt::NoPen);
-        p.setBrush(tint(.19));
-        for (int y = 14; y < 120; y += 16)
-            for (int x = 16; x < 300; x += 16)
-                p.drawEllipse(QPointF(x, y), 1, 1);
-        line(.4);
-        p.setBrush(paper);
-        for (int i = 0; i < 3; ++i) {
-            const int y = 52 + 10*i;
-            const int start = 14 + 20*i;
-            p.drawPolyline(QPolygon({{start,y+24},{66+i*12,y+24},{90+i*12,y},{144,y}}));
-            p.drawEllipse(QPoint(start,y+24),3,3);
-            p.drawPolyline(QPolygon({{212,y},{234+i*12,y},{258+i*12,y-24},{282+i*8,y-24}}));
-            p.drawEllipse(QPoint(282+i*8,y-24),3,3);
-        }
-        // Isometric enclosure, raised top, ventilation slots and connector strip.
-        const auto module = [&](int x, int y, int w, int h) {
-            p.save();
-            p.translate(x,y);
-            const int d = 26;
-            line(.8);
-            p.setBrush(tint(.19));
-            p.drawPolygon(QPolygon({{0,0},{d,-d},{w+d,-d},{w,0}}));
-            p.setBrush(tint(.45));
-            p.drawPolygon(QPolygon({{w,0},{w+d,-d},{w+d,h-d},{w,h}}));
-            p.setBrush(paper);
-            p.drawRoundedRect(QRect(0,0,w,h),3,3);
-            line(.64);
-            for (int i = 0; i < 5; ++i)
-                p.drawLine(w-30+i*5,-6,w-16+i*5,-20);
-            p.setPen(Qt::NoPen);
-            p.setBrush(accent);
-            p.drawRoundedRect(QRect(8,8,w-16,9),2,2);
-            p.setBrush(tint(.33));
-            for (int dx = 9; dx < w-10; dx += 8)
-                p.drawRoundedRect(QRect(dx,h-16,5,8),1,1);
-            if (h > 48) {
-                p.setBrush(tint(.78));
-                p.drawRoundedRect(QRect(9,25,26,14),2,2);
-                for (int dx = w-15; dx > w-46; dx -= 10)
-                    p.drawEllipse(QPoint(dx,31),2,2);
-            }
-            p.restore();
-        };
-        if (m_bus) {
-            module(93,52,58,44);
-            module(169,52,58,44);
-        } else {
-            module(110,44,108,64);
-        }
+        m_hovered = true;
+        QPushButton::enterEvent(event);
+        syncIcon();
     }
+    void leaveEvent(QEvent *event) override
+    {
+        m_hovered = false;
+        m_pressed = false;
+        QPushButton::leaveEvent(event);
+        syncIcon();
+    }
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        m_pressed = true;
+        QPushButton::mousePressEvent(event);
+        syncIcon();
+    }
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        m_pressed = false;
+        QPushButton::mouseReleaseEvent(event);
+        syncIcon();
+    }
+    void focusInEvent(QFocusEvent *event) override
+    {
+        const auto reason = event->reason();
+        m_keyboardFocus = (reason == Qt::TabFocusReason
+                           || reason == Qt::BacktabFocusReason
+                           || reason == Qt::ShortcutFocusReason);
+        setProperty("keyboardFocus", m_keyboardFocus);
+        style()->unpolish(this);
+        style()->polish(this);
+        QPushButton::focusInEvent(event);
+        syncIcon();
+    }
+    void focusOutEvent(QFocusEvent *event) override
+    {
+        m_keyboardFocus = false;
+        setProperty("keyboardFocus", false);
+        style()->unpolish(this);
+        style()->polish(this);
+        QPushButton::focusOutEvent(event);
+        syncIcon();
+    }
+    void changeEvent(QEvent *event) override
+    {
+        QPushButton::changeEvent(event);
+        if (event->type() == QEvent::PaletteChange
+            || event->type() == QEvent::StyleChange
+            || event->type() == QEvent::EnabledChange)
+            syncIcon();
+    }
+
 private:
-    bool m_bus;
+    bool m_hovered = false;
+    bool m_pressed = false;
+    bool m_keyboardFocus = false;
 };
 
 class ToolEntry final : public QPushButton
@@ -95,41 +112,174 @@ public:
     {
         setProperty("maintenanceEntry", true);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-        m_motion.setDuration(135);
-        m_motion.setEasingCurve(QEasingCurve::OutCubic);
-        m_motion.setStartValue(0.0);
-        m_motion.setEndValue(3.0);
-        connect(&m_motion, &QVariantAnimation::valueChanged, this, [this] { update(); });
+
+        m_hoverAnim.setDuration(150);
+        m_hoverAnim.setEasingCurve(FluentMotion::easeOut());
+        connect(&m_hoverAnim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
+            m_hover = v.toReal();
+            const bool wantAccent = m_hover > 0.5 && !FluentUI::highContrast();
+            if (wantAccent != m_iconAccented) {
+                m_iconAccented = wantAccent;
+                refreshIconPixmap();
+            }
+            update();
+        });
+
+        m_pressAnim.setDuration(120);
+        m_pressAnim.setEasingCurve(FluentMotion::easeOut());
+        connect(&m_pressAnim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
+            m_press = v.toReal();
+            update();
+        });
     }
+
+    void setIconBadge(QLabel *icon, int iconId)
+    {
+        m_iconLabel = icon;
+        m_iconId = iconId;
+        refreshIconPixmap();
+    }
+
+    void refreshIconPixmap()
+    {
+        if (!m_iconLabel || m_iconId < 0) return;
+        const auto pal = qApp->palette();
+        const bool accent = m_iconAccented && !FluentUI::highContrast();
+        const QColor ink = accent ? pal.color(QPalette::Highlight)
+                                  : pal.color(QPalette::WindowText);
+        m_iconLabel->setPixmap(FluentUI::pageIcon(m_iconId, ink)
+                                   .pixmap(QSize(24, 24), devicePixelRatioF()));
+    }
+
 protected:
     void enterEvent(QEnterEvent *event) override
     {
         QPushButton::enterEvent(event);
-        animate(QAbstractAnimation::Forward);
+        retarget(m_hoverAnim, m_hover, 1.0, 150);
     }
     void leaveEvent(QEvent *event) override
     {
         QPushButton::leaveEvent(event);
-        animate(QAbstractAnimation::Backward);
+        retarget(m_hoverAnim, m_hover, 0.0, 150);
+        retarget(m_pressAnim, m_press, 0.0, 120);
     }
-    void paintEvent(QPaintEvent *event) override
+    void mousePressEvent(QMouseEvent *event) override
     {
-        QPushButton::paintEvent(event);
+        QPushButton::mousePressEvent(event);
+        if (isEnabled() && event->button() == Qt::LeftButton)
+            retarget(m_pressAnim, m_press, 1.0, 120);
+    }
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        QPushButton::mouseReleaseEvent(event);
+        retarget(m_pressAnim, m_press, 0.0, 120);
+    }
+    void focusInEvent(QFocusEvent *event) override
+    {
+        const auto reason = event->reason();
+        m_keyboardFocus = (reason == Qt::TabFocusReason
+                           || reason == Qt::BacktabFocusReason
+                           || reason == Qt::ShortcutFocusReason);
+        QPushButton::focusInEvent(event);
+        update();
+    }
+    void focusOutEvent(QFocusEvent *event) override
+    {
+        m_keyboardFocus = false;
+        QPushButton::focusOutEvent(event);
+        update();
+    }
+    void changeEvent(QEvent *event) override
+    {
+        QPushButton::changeEvent(event);
+        if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange) {
+            refreshIconPixmap();
+            update();
+        }
+    }
+    void paintEvent(QPaintEvent *) override
+    {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        p.translate(width()-25 + m_motion.currentValue().toReal(),height()/2.);
-        const auto color = underMouse() ? palette().highlight() : palette().placeholderText();
-        p.setPen(QPen(color, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.drawPolyline(QPolygonF({{-2,-4},{2,0},{-2,4}}));
+        const auto pal = qApp->palette();
+        const bool contrast = FluentUI::highContrast();
+        const bool reduced = FluentMotion::reducedMotion(this);
+        const bool dark = qGray(pal.color(QPalette::Base).rgb()) < 128;
+
+        const qreal t = qBound<qreal>(0.0, m_hover, 1.0);
+        const qreal pr = reduced ? 0.0 : qBound<qreal>(0.0, m_press, 1.0);
+
+        const QColor surface = pal.color(QPalette::Base);
+        const QColor pane = pal.color(QPalette::AlternateBase);
+        const QColor border = pal.color(QPalette::Mid);
+        const QColor accent = pal.color(QPalette::Highlight);
+        const QColor muted = pal.color(QPalette::PlaceholderText);
+        const QColor selected = contrast ? surface : QColor(dark ? "#1a3c57" : "#dcebfc");
+        const QColor hoverFill = contrast ? surface : QColor(dark ? "#2c3542" : "#f7fafd");
+        const QColor pressFill = contrast ? surface : QColor(dark ? "#35414f" : "#eaf1f8");
+
+        QColor bg = lerpColor(surface, hoverFill, t);
+        if (m_press > 0.0)
+            bg = lerpColor(bg, pressFill, m_press);
+
+        const bool focused = m_keyboardFocus && hasFocus();
+        const qreal inset = 0.5 + pr;
+        const QRectF cardRect = QRectF(rect()).adjusted(inset, inset, -inset, -inset);
+        const QColor borderColor = focused ? accent
+                                 : contrast ? pal.color(QPalette::WindowText)
+                                 : lerpColor(border, accent, t * 0.75);
+        p.setPen(QPen(borderColor, focused ? 2.0 : 1.0));
+        p.setBrush(bg);
+        p.drawRoundedRect(cardRect, 8.0, 8.0);
+
+        if (m_iconLabel && m_iconLabel->isVisible()) {
+            const QRectF iconRect(m_iconLabel->mapTo(this, QPoint(0, 0)), m_iconLabel->size());
+            const QColor badgeBg = lerpColor(pane, selected, contrast ? 0.0 : t);
+            const QColor badgeBorder = contrast ? pal.color(QPalette::WindowText)
+                                     : lerpColor(border, accent, t * 0.45);
+            p.setPen(QPen(badgeBorder, contrast ? 1.0 : 0.75));
+            p.setBrush(badgeBg);
+            p.drawRoundedRect(iconRect.adjusted(0.5, 0.5, -0.5, -0.5), 8.0, 8.0);
+        }
+
+        p.save();
+        p.translate(width() - 25.0 + (reduced ? 0.0 : 3.0 * t), height() / 2.0);
+        const QColor chevron = contrast ? pal.color(QPalette::WindowText)
+                                        : lerpColor(muted, accent, t);
+        p.setPen(QPen(chevron, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawPolyline(QPolygonF({{-2, -4}, {2, 0}, {-2, 4}}));
+        p.restore();
     }
+
 private:
-    void animate(QAbstractAnimation::Direction direction)
+    void retarget(QVariantAnimation &anim, qreal &current, qreal target, int durationMs)
     {
-        if (FluentUI::highContrast() || !style()->styleHint(QStyle::SH_Widget_Animate)) return;
-        m_motion.setDirection(direction);
-        if (m_motion.state() != QAbstractAnimation::Running) m_motion.start();
+        if (!FluentMotion::animationsAllowed(this)) {
+            anim.stop();
+            current = target;
+            const bool wantAccent = m_hover > 0.5 && !FluentUI::highContrast();
+            if (wantAccent != m_iconAccented) {
+                m_iconAccented = wantAccent;
+                refreshIconPixmap();
+            }
+            update();
+            return;
+        }
+        anim.stop();
+        anim.setDuration(durationMs);
+        anim.setStartValue(current);
+        anim.setEndValue(target);
+        anim.start();
     }
-    QVariantAnimation m_motion;
+
+    QVariantAnimation m_hoverAnim;
+    QVariantAnimation m_pressAnim;
+    qreal m_hover = 0.0;
+    qreal m_press = 0.0;
+    bool m_keyboardFocus = false;
+    bool m_iconAccented = false;
+    QLabel *m_iconLabel = nullptr;
+    int m_iconId = -1;
 };
 
 class ToolGrid final : public QWidget
@@ -138,7 +288,7 @@ public:
     explicit ToolGrid(QWidget *parent) : QWidget(parent), m_grid(new QGridLayout(this))
     {
         setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Minimum);
-        m_grid->setContentsMargins(0,0,0,0);
+        m_grid->setContentsMargins(0, 0, 0, 0);
         m_grid->setSpacing(12);
     }
     void append(ToolEntry *button)
@@ -150,17 +300,17 @@ protected:
     void resizeEvent(QResizeEvent *event) override
     {
         QWidget::resizeEvent(event);
-        const int columns = width() >= qMax(700, fontMetrics().height()*24 + 240) ? 2 : 1;
+        const int columns = width() >= qMax(700, fontMetrics().height() * 24 + 240) ? 2 : 1;
         if (columns == m_columns) return;
         m_columns = columns;
         for (auto *button : m_buttons) m_grid->removeWidget(button);
-        for (int row=0; row<m_grid->rowCount(); ++row)
-            m_grid->setRowMinimumHeight(row,0);
+        for (int row = 0; row < m_grid->rowCount(); ++row)
+            m_grid->setRowMinimumHeight(row, 0);
         for (int i = 0; i < m_buttons.size(); ++i) {
             auto *button = m_buttons[i];
-            const int h = qMax(columns == 1 ? 80 : 108, 3*fontMetrics().height()+24);
-            m_grid->setRowMinimumHeight(i/columns, h);
-            m_grid->addWidget(button, i/columns, i%columns);
+            const int h = qMax(columns == 1 ? 80 : 108, 3 * fontMetrics().height() + 24);
+            m_grid->setRowMinimumHeight(i / columns, h);
+            m_grid->addWidget(button, i / columns, i % columns);
         }
     }
 private:
