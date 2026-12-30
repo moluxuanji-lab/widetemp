@@ -534,9 +534,29 @@ def validate_workflows(workflows):
         if not isinstance(rel_perms, dict) or _unquote(rel_perms.get("contents", "")).lower() != "write":
             errors.append("build-release.yml: job 'release' must declare contents: write")
         dl_idx, _ = _find_step(release.get("steps") or [], lambda _: True, action_prefix="actions/download-artifact@")
-        pub_idx, _ = _find_step(release.get("steps") or [], lambda c: _has_active_command(c, ("gh release",)))
+        pub_idx, pub_step = _find_step(release.get("steps") or [], lambda c: _has_active_command(c, ("gh release",)))
         if dl_idx is None or pub_idx is None or dl_idx >= pub_idx:
             errors.append("build-release.yml: job 'release' must download artifacts before gh release")
+        bundle_idx, bundle_step = _find_step(
+            release.get("steps") or [],
+            lambda c: (
+                _has_active_command(c, ('bundle="widetemp-all-v0.1.0.zip"',))
+                and _has_active_command(c, ("zip", '"$bundle"', '"${assets[@]}"', "SHA256SUMS.txt"))
+                and _has_active_command(c, ("sha256sum", '"${assets[@]}"', '"$bundle"', "SHA256SUMS.txt"))
+                and _has_active_command(c, ('assets+=("$bundle")',))
+            ),
+        )
+        if bundle_idx is None:
+            errors.append("build-release.yml: release must bundle all release assets before upload")
+        elif pub_idx is not None:
+            if bundle_idx > pub_idx:
+                errors.append("build-release.yml: release must create full bundle before gh release")
+            elif bundle_idx == pub_idx and bundle_step is not None:
+                cmds = _active_commands(bundle_step.get("run", ""))
+                zip_idx = next((i for i, cmd in enumerate(cmds) if "zip " in cmd and '"$bundle"' in cmd), None)
+                pub_cmd_idx = next((i for i, cmd in enumerate(cmds) if "gh release" in cmd), None)
+                if zip_idx is None or pub_cmd_idx is None or zip_idx > pub_cmd_idx:
+                    errors.append("build-release.yml: release must create full bundle before gh release")
 
     # 3. Reusable read-only CI pipeline checks.
     pipe = parsed.get("ci-pipeline.yml")

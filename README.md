@@ -20,7 +20,8 @@ git push origin v0.1.0
 | `widetemp-application-v0.1.0.rbl` | QBoot 应用 OTA 升级包，可在上位机中选择上传。 |
 | `widetemp-application-v0.1.0.elf` / `widetemp-bootloader-v0.1.0.elf` | 固件调试与符号分析。 |
 | `widetemp-windows-x64-v0.1.0.zip` | Windows x64 上位机。完整解压后运行 `Widetemp.exe`。 |
-| `SHA256SUMS.txt` | 发布附件的 SHA-256 校验值。 |
+| `widetemp-all-v0.1.0.zip` | 全量发布包，包含上述固件、上位机 ZIP 和包内文件的 `SHA256SUMS.txt`，一次下载即可取得全部发布文件。 |
+| `SHA256SUMS.txt` | 发布附件的 SHA-256 校验值（包含全量发布包）。 |
 
 ## 设备配置
 

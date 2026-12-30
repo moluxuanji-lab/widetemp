@@ -46,6 +46,10 @@ jobs:
             assets[$i]="$name"
           done
           sha256sum "${assets[@]}" > SHA256SUMS.txt
+          bundle="widetemp-all-v0.1.0.zip"
+          zip -q "$bundle" "${assets[@]}" SHA256SUMS.txt
+          sha256sum "${assets[@]}" "$bundle" > SHA256SUMS.txt
+          assets+=("$bundle")
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${assets[@]}" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
           else
