@@ -252,7 +252,10 @@ private slots:
                 // P3 regression: Level-1 amber card fault marker must contrast visually against card bg.
                 if (mode==Alarm::Level1 && (bits & 4)) {
                     const QImage fImg = coFault->grab().toImage();
-                    const QColor badgeBg = fImg.pixelColor(fImg.width() / 2, 2);
+                    const QColor badgeBg = fImg.pixelColor(fImg.width() / 2, qRound(2 * fImg.devicePixelRatio()));
+                    const QColor edge = fImg.pixelColor(fImg.width() / 2, 0);
+                    QVERIFY(contrast(edge, col.bg) >= 3.0);
+                    QVERIFY(contrast(edge, badgeBg) >= 3.0);
                     QVERIFY2(badgeBg != col.bg, "Level-1 fault badge blended into card background");
                     QVERIFY(contrast(col.warn, badgeBg) >= 4.5);
                 }
@@ -324,6 +327,19 @@ private slots:
     {
         using namespace DetectorTelemetry;
         DetectorPanel panel;
+        auto *hint = panel.findChild<QLabel *>("detectorEmptyHint");
+        QVERIFY(hint && !hint->isHidden());
+        panel.setSessionActive(true);
+        panel.resetReadoutCache();
+        QVERIFY(hint->isHidden());
+        panel.setUnavailable(QStringLiteral("当前固件未提供探测器数据"));
+        QVERIFY(hint->isHidden());
+        QCOMPARE(panel.findChild<QLabel *>("modbusDetectorState")->text(), QStringLiteral("当前固件未提供探测器数据"));
+        panel.setUnavailable(QStringLiteral("连接已断开"), true); // Automatic retry still active.
+        QVERIFY(hint->isHidden());
+        panel.setSessionActive(false);
+        QVERIFY(!hint->isHidden());
+        panel.setSessionActive(true);
         panel.resize(710,560);
         panel.show();
         auto text=[&](const char *id){ return panel.findChild<QLabel *>(id)->text(); };
@@ -335,6 +351,8 @@ private slots:
         panel.present(src);
         auto *snapshotState = panel.findChild<QLabel *>("modbusDetectorState");
         QVERIFY(snapshotState);
+        QVERIFY(hint->isHidden());
+        QCOMPARE(panel.findChild<QLabel *>("detector1Link")->accessibleDescription(), QStringLiteral("火警未知"));
         QVERIFY(QRegularExpression(QStringLiteral(R"(^快照时间（\d{2}:\d{2}:\d{2}）$)")).match(snapshotState->text()).hasMatch());
         QVERIFY(!snapshotState->wordWrap());
         QVERIFY(snapshotState->height() <= QFontMetrics(snapshotState->font()).height() + 14);

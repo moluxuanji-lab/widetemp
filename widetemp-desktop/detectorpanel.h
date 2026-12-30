@@ -21,6 +21,7 @@ public:
     void present(const DetectorTelemetry::Snapshot &snapshot);
     void setUnavailable(const QString &reason, bool disconnected = false);
     void resetReadoutCache();
+    void setSessionActive(bool active);
     void showDetectors(int count);
 
 private:
@@ -37,6 +38,7 @@ private:
     int m_displayCount = DetectorTelemetry::MaxDetectors;
     QLabel *m_state;
     QLabel *m_emptyHint = nullptr;
+    bool m_sessionActive = false;
 };
 
 #endif

@@ -1137,6 +1137,14 @@ private slots:
         QFile f1(blPath); QVERIFY(f1.open(QIODevice::WriteOnly)); f1.write(blBin); f1.close();
         QFile f2(appPath); QVERIFY(f2.open(QIODevice::WriteOnly)); f2.write(makeIntelHex(FirmwareImage::AppBase, appBin)); f2.close();
 
+        const QString longPath = m_tmp.filePath(QStringLiteral("boot-") + QString(100, 'W') + QStringLiteral("-release.bin"));
+        QVERIFY(QFile::copy(blPath, longPath));
+        QVERIFY(widget.loadFirmwareFile(FirmwareImage::Slot::Bootloader, longPath));
+        auto *bootLabel = widget.findChild<QLabel *>("jlinkBootFileLabel");
+        QVERIFY(bootLabel && bootLabel->text().contains(QChar(0x2026)));
+        QVERIFY(bootLabel->text().startsWith("boot") && bootLabel->text().endsWith(".bin"));
+        QVERIFY(bootLabel->toolTip().contains(QDir::toNativeSeparators(longPath)));
+
         QVERIFY(widget.loadFirmwareFile(FirmwareImage::Slot::Bootloader, blPath));
         QVERIFY(widget.loadFirmwareFile(FirmwareImage::Slot::Application, appPath));
         QVERIFY(flashBtn->isEnabled());

@@ -197,14 +197,14 @@ MainWindow::MainWindow(QWidget *parent)
             row->addLayout(description, 1);
             list->append(button);
             connect(button, &QPushButton::clicked, panel, [=] {
-                const bool fromKeyboard = QGuiApplication::mouseButtons() == Qt::NoButton && button->hasFocus();
+                const bool fromKeyboard = button->keyboardActivation();
                 FluentMotion::transitionStack(stack, panel, FluentMotion::TransitionKind::Enter, fromKeyboard);
-                back->setFocus(fromKeyboard ? Qt::TabFocusReason : Qt::OtherFocusReason);
+                back->focusFromNavigation(fromKeyboard);
             });
             connect(back, &QPushButton::clicked, menu, [=] {
-                const bool fromKeyboard = QGuiApplication::mouseButtons() == Qt::NoButton && back->hasFocus();
+                const bool fromKeyboard = back->keyboardActivation();
                 FluentMotion::transitionStack(stack, overview, FluentMotion::TransitionKind::Back, fromKeyboard);
-                button->setFocus(fromKeyboard ? Qt::TabFocusReason : Qt::OtherFocusReason);
+                button->focusFromNavigation(fromKeyboard);
             });
         };
         return addTool;
@@ -460,7 +460,7 @@ MainWindow::MainWindow(QWidget *parent)
     actionButtons->addWidget(resetDefaults);
     actionButtons->addStretch();
     settingsActions->addLayout(actionButtons);
-    settingsActions->addWidget(settingsMessage, 1);
+    settingsActions->addWidget(settingsMessage, 1, Qt::AlignLeft | Qt::AlignVCenter);
     settings->addLayout(settingsActions);
 
     new FluentUI::ResizeObserver(settingsPage, [=] {
@@ -555,11 +555,9 @@ MainWindow::MainWindow(QWidget *parent)
     // Only a click or an explicit keyboard activation selects a destination.
     const auto switchTopTab = [this](int index) {
         if (ui->tabWidget->currentIndex() == index) return;
-        const bool canFade = ui->tabWidget->isVisible() && !FluentMotion::reducedMotion(ui->tabWidget);
-        const QPixmap before = canFade ? ui->tabWidget->grab() : QPixmap();
+        const QPixmap before = FluentMotion::captureBeforeFade(ui->tabWidget);
         ui->tabWidget->setCurrentIndex(index);
-        if (canFade)
-            FluentMotion::crossfadeWidget(ui->tabWidget, before, 160);
+        FluentMotion::crossfadeWidget(ui->tabWidget, before, 160);
     };
     const auto selectPage = [nav, gear, settingsIndex, switchTopTab](int row) {
         if (row < 0 || row == settingsIndex) return;
@@ -588,15 +586,17 @@ MainWindow::MainWindow(QWidget *parent)
         const bool hadCompact = nav->property("compact").isValid();
         const bool wasCompact = nav->property("compact").toBool();
         const bool wideToggle = !overlay && !wasOverlay && hadCompact && wasCompact != compact;
-        const QPixmap beforeWide = (wideToggle && !FluentMotion::reducedMotion(ui->centralwidget))
-            ? ui->centralwidget->grab() : QPixmap();
+        const QPixmap beforeWide = wideToggle ? FluentMotion::captureBeforeFade(ui->centralwidget) : QPixmap();
+        const int startX = rail->x();
+        if (!overlay && wasOverlay)
+            FluentMotion::stopDrawerOpen(rail);
         const QPixmap railSnap = (!overlay && wasOverlay && !FluentMotion::reducedMotion(ui->centralwidget))
             ? rail->grab() : QPixmap();
         const int startAlpha = shade->alpha();
 
         dismiss->setEnabled(overlay);
         ui->gridLayout_5->setColumnMinimumWidth(0, compact || overlay ? 58 : 204);
-        rail->setGeometry(0, 0, compact ? 58 : 204, ui->centralwidget->height());
+        rail->setGeometry(overlay && wasOverlay ? startX : 0, 0, compact ? 58 : 204, ui->centralwidget->height());
         shade->setGeometry(ui->centralwidget->rect());
         shade->setVisible(overlay);
         if (overlay) {
@@ -609,9 +609,9 @@ MainWindow::MainWindow(QWidget *parent)
         }
         rail->raise();
         if (overlay && !wasOverlay)
-            FluentMotion::animateDrawerOpen(rail, 204, 58);
+            FluentMotion::animateDrawerOpen(rail);
         else if (!overlay && wasOverlay)
-            FluentMotion::animateDrawerClose(ui->centralwidget, railSnap, 204, 58, startAlpha);
+            FluentMotion::animateDrawerClose(ui->centralwidget, railSnap, startX, startAlpha);
         toggle->setChecked(compact);
         const bool shortRail = ui->centralwidget->height() < 390;
         const int marginX = compact ? 8 : 12;
@@ -663,8 +663,8 @@ MainWindow::MainWindow(QWidget *parent)
         FluentUI::requestNativeScheme(index);
         const bool dark = FluentUI::useDark(index);
         const bool prevDark = qGray(qApp->palette().color(QPalette::Base).rgb()) < 128;
-        const bool canFade = isVisible() && prevDark != dark && !FluentMotion::reducedMotion(this);
-        const QPixmap beforeTheme = canFade ? ui->centralwidget->grab() : QPixmap();
+        const bool canFade = prevDark != dark;
+        const QPixmap beforeTheme = canFade ? FluentMotion::captureBeforeFade(ui->centralwidget) : QPixmap();
         FluentUI::applyTheme(dark);
         FluentUI::applyNativeTitleBar(*this, dark);
         const auto color = qApp->palette().windowText().color();
@@ -714,7 +714,7 @@ MainWindow::MainWindow(QWidget *parent)
             if (settingsActions->indexOf(settingsMessage) < 0) {
                 if (settingsMessage->parentWidget() && settingsMessage->parentWidget()->layout())
                     settingsMessage->parentWidget()->layout()->removeWidget(settingsMessage);
-                settingsActions->addWidget(settingsMessage, 1);
+                settingsActions->addWidget(settingsMessage, 1, Qt::AlignLeft | Qt::AlignVCenter);
             }
         }
         if (text.isEmpty()) {

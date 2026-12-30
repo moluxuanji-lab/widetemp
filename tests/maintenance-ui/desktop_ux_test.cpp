@@ -22,6 +22,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSettings>
+#include <QScopeGuard>
 #include <QSpinBox>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -88,6 +89,32 @@ private slots:
         qApp->setStyleSheet(QString());
     }
 
+    void disabledMotionSwitchesImmediately()
+    {
+        class StaticStyle final : public QProxyStyle
+        {
+        public:
+            int styleHint(StyleHint hint, const QStyleOption *option, const QWidget *widget,
+                          QStyleHintReturn *data) const override
+            {
+                return hint == SH_Widget_Animate ? 0 : QProxyStyle::styleHint(hint, option, widget, data);
+            }
+        } style;
+        QStackedWidget stack;
+        stack.setStyle(&style);
+        stack.addWidget(new QWidget);
+        auto *target = new QWidget;
+        stack.addWidget(target);
+        stack.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&stack));
+        QVERIFY(FluentMotion::reducedMotion(&stack));
+        FluentMotion::transitionStack(&stack, target, FluentMotion::TransitionKind::Enter);
+        QCOMPARE(stack.currentWidget(), target);
+        QCOMPARE(target->x(), 0);
+        QVERIFY(!stack.findChild<QWidget *>("fluentTransitionOverlay"));
+        QVERIFY(FluentMotion::captureBeforeFade(&stack).isNull());
+    }
+
     void controlContrastStatesAndMotionCurves()
     {
         const auto lum = [](const QColor &c) {
@@ -118,12 +145,13 @@ private slots:
             bar->setTextVisible(false);
             host.show();
             QVERIFY(QTest::qWaitForWindowExposed(&host));
-            const QImage imgUnchecked = unchecked->grab().toImage().copy(0, 0, 24, 28);
-            const QImage imgChecked = checked->grab().toImage().copy(0, 0, 24, 28);
+            const qreal dpr = bar->devicePixelRatioF();
+            const QRect indicator(0, 0, qRound(24 * dpr), qRound(28 * dpr));
+            const QImage imgUnchecked = unchecked->grab().toImage().copy(indicator);
+            const QImage imgChecked = checked->grab().toImage().copy(indicator);
             QVERIFY2(imgUnchecked != imgChecked, "disabled radio buttons lost checked vs unchecked difference");
 
             const QImage barImg = bar->grab().toImage();
-            const qreal dpr = bar->devicePixelRatioF();
             const QColor chunkColor = barImg.pixelColor(qRound(30 * dpr), qRound(10 * dpr));
             const QColor trackColor = barImg.pixelColor(qRound(170 * dpr), qRound(10 * dpr));
             QVERIFY2(cr(chunkColor, trackColor) >= 3.0,
@@ -134,13 +162,13 @@ private slots:
             auto *textBar = new QProgressBar(&host);
             textBar->setGeometry(10, 82, 200, 22);
             textBar->setRange(0, 100);
-            textBar->setValue(50);
+            textBar->setValue(100);
             textBar->setTextVisible(true);
             textBar->show();
             QCoreApplication::processEvents();
             const QImage textBarImg = textBar->grab().toImage();
             const QColor accentColor = qApp->palette().color(QPalette::Highlight);
-            const QColor bgColor = qApp->palette().color(QPalette::Window);
+            const QColor bgColor = textBarImg.pixelColor(textBarImg.width() - 1, 0);
             const QColor fgColor = qApp->palette().color(QPalette::WindowText);
             bool foundTextInk = false;
             bool foundAccentInMargin = false;
@@ -178,7 +206,7 @@ private slots:
         preset0->setEnabled(false);
         QCoreApplication::processEvents();
         const QImage presetImg = preset0->grab().toImage();
-        const QColor borderPx = presetImg.pixelColor(2, presetImg.height() / 2);
+        const QColor borderPx = presetImg.pixelColor(qRound(2 * presetImg.devicePixelRatio()), presetImg.height() / 2);
         QVERIFY(borderPx != QColor("#005fb8"));
         QVERIFY(borderPx != QColor("#dcebfc"));
 
@@ -349,8 +377,13 @@ private slots:
         auto clickModal = [](QMessageBox::StandardButton btn) {
             QTimer::singleShot(10, [btn] {
                 if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
-                    if (auto *b = box->button(btn))
-                        b->click();
+                    const auto close = qScopeGuard([box] { if (box->isVisible()) box->reject(); });
+                    QVERIFY(!box->iconPixmap().isNull());
+                    QVERIFY(box->button(QMessageBox::Yes) && box->button(QMessageBox::Cancel));
+                    QVERIFY(box->button(QMessageBox::Yes)->property("destructivePrimary").toBool());
+                    QCOMPARE(box->defaultButton(), box->button(QMessageBox::Cancel));
+                    QCOMPARE(box->escapeButton(), box->button(QMessageBox::Cancel));
+                    box->button(btn)->click();
                 }
             });
         };
@@ -379,6 +412,9 @@ private slots:
         })(), 2400);
         btnStop->click();
         QVERIFY(temp->isEnabled());
+        // The fake driver records a frame before its queued completion enables
+        // the next confirmation. A click while still pending is ignored.
+        QTRY_VERIFY(!bus.pending() && btnStart->isEnabled());
         {
             QMutexLocker lock(&fake->mutex);
             for (int i = 0; i < 4; ++i)
@@ -399,6 +435,7 @@ private slots:
         btnStart->click();
         QVERIFY(!btnStop->isEnabled());
         second->click();
+        QVERIFY(btnStart->isEnabled());
         QTimer::singleShot(0, &widget, [&widget] { widget.setAlarmThresholds(75, 110); });
         clickModal(QMessageBox::Yes);
         btnStart->click();

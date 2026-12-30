@@ -150,6 +150,11 @@ private slots:
         QVERIFY(location && choose && choose->isEnabled());
         const auto path = temp.filePath("downloaded_logs/127.0.0.1");
         QCOMPARE(location->text(), QStringLiteral("无法创建日志目录：") + path);
+        QCOMPARE(location->toolTip(), path);
+        auto *openDir = widget.findChild<QPushButton *>("btnOpenLogDir");
+        QVERIFY(openDir);
+        openDir->click();
+        verifyDirectoryError(widget, server, path);
         choose->click();
         verifyDirectoryError(widget, server, path);
     }
@@ -222,17 +227,28 @@ private slots:
             auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
             if (!dialog)
                 return;
-            picked = true;
-            if (auto *edit = dialog->findChild<QLineEdit *>(QStringLiteral("fileNameEdit")))
-                edit->setText(sampleRbl.fileName());
-            else
-                dialog->selectFile(sampleRbl.fileName());
-            if (!dialog->selectedFiles().isEmpty())
+            if (!picked) {
+                dialog->setDirectory(temp.path());
+                if (auto *edit = dialog->findChild<QLineEdit *>(QStringLiteral("fileNameEdit")))
+                    edit->setText(sampleRbl.fileName());
+                else
+                    dialog->selectFile(sampleRbl.fileName());
+                picked = true;
+            }
+            if (dialog->selectedFiles() == QStringList{sampleRbl.fileName()})
                 static_cast<QDialog *>(dialog)->accept();
         });
+        QTimer watchdog;
+        watchdog.setSingleShot(true);
+        QObject::connect(&watchdog, &QTimer::timeout, &widget, [] {
+            if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
+                dialog->reject();
+        });
+        watchdog.start(10000);
         pickTimer.start();
         widget.findChild<QPushButton *>("btnSelectFile")->click();
         pickTimer.stop();
+        watchdog.stop();
         QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, prevNoNative);
         QVERIFY(picked);
         QCOMPARE(fileCaption->text(), QStringLiteral("已选文件"));
@@ -1023,7 +1039,7 @@ private:
         const auto error = QStringLiteral("无法创建日志目录：") + path;
         QCOMPARE(location->text(), error);
         QVERIFY(!result->isHidden());
-        QCOMPARE(result->text(), QStringLiteral("▲ ") + error);
+        QCOMPARE(result->text(), error);
         QVERIFY(log->toPlainText().contains(error));
         QVERIFY(!stop->isEnabled());
         QTest::qWait(100); // Allow the worker's 20 ms timer to send any unexpected request.

@@ -68,15 +68,22 @@ void DetectorPanel::resetReadoutCache()
 {
     showDetectors(DetectorTelemetry::MaxDetectors);
     m_lastKnown={};
-    m_state->setText(tr("等待读取探测器"));
+    m_state->setText(m_sessionActive ? tr("等待读取探测器") : tr("未连接"));
     updateCards(nullptr);
+}
+
+void DetectorPanel::setSessionActive(bool active)
+{
+    m_sessionActive = active;
+    m_emptyHint->setVisible(!active);
+    if (active)
+        m_state->setText(tr("等待读取探测器"));
 }
 
 void DetectorPanel::updateCards(const Snapshot *snapshot, bool disconnected)
 {
     using namespace DetectorCards;
-    if (m_emptyHint)
-        m_emptyHint->setVisible(snapshot == nullptr && !disconnected);
+
     for (int i=0; i<DetectorTelemetry::MaxDetectors; ++i) {
         State state;
         auto &known=m_lastKnown[i];
@@ -119,6 +126,7 @@ void DetectorPanel::updateCards(const Snapshot *snapshot, bool disconnected)
 
 void DetectorPanel::present(const Snapshot &snapshot)
 {
+    m_emptyHint->hide();
     m_state->setText(tr("快照时间（%1）").arg(snapshot.receivedUtc.toLocalTime().time().toString(QStringLiteral("HH:mm:ss"))));
     // The validated snapshot reports the active range, including any
     // confirmed alarm whose exclusion is deferred by the controller.
@@ -130,6 +138,7 @@ void DetectorPanel::setUnavailable(const QString &reason, bool disconnected)
 {
     if (disconnected)
         showDetectors(DetectorTelemetry::MaxDetectors);
+    m_emptyHint->setVisible(disconnected && !m_sessionActive);
     m_state->setText(reason);
     updateCards(nullptr,disconnected);
 }

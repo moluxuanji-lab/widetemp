@@ -33,6 +33,7 @@ private slots:
 
 private:
     void syncMonitorButtons();
+    void updateEmptyHint();
     void updateRows();
     int m_installed = 0;
     int m_reported = 0;

@@ -20,10 +20,71 @@ inline QColor lerpColor(const QColor &a, const QColor &b, qreal t)
                             a.alphaF() + (b.alphaF() - a.alphaF()) * k);
 }
 
-class BackButton final : public QPushButton
+// clicked() runs inside the release event, after Qt has cleared mouseButtons().
+class NavigationButton : public QPushButton
 {
 public:
-    explicit BackButton(const QString &text, QWidget *parent = nullptr) : QPushButton(text, parent)
+    using QPushButton::QPushButton;
+    bool keyboardActivation() const { return m_keyboardActivation; }
+
+    void focusFromNavigation(bool keyboard)
+    {
+        setFocus(keyboard ? Qt::TabFocusReason : Qt::OtherFocusReason);
+        // QStackedWidget can already have assigned focus during the switch.
+        // In that case setFocus() alone won't send another FocusIn event.
+        setKeyboardFocus(keyboard);
+    }
+
+protected:
+    bool m_keyboardFocus = false;
+    virtual void keyboardFocusChanged() { update(); }
+
+    void focusInEvent(QFocusEvent *event) override
+    {
+        QPushButton::focusInEvent(event);
+        const auto reason = event->reason();
+        setKeyboardFocus(reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason
+                         || reason == Qt::ShortcutFocusReason);
+    }
+
+    void focusOutEvent(QFocusEvent *event) override
+    {
+        QPushButton::focusOutEvent(event);
+        setKeyboardFocus(false);
+    }
+
+    bool event(QEvent *event) override
+    {
+        switch (event->type()) {
+        case QEvent::KeyPress:
+        case QEvent::KeyRelease:
+        case QEvent::Shortcut:
+            m_keyboardActivation = true;
+            break;
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonRelease:
+            m_keyboardActivation = false;
+            break;
+        default:
+            break;
+        }
+        return QPushButton::event(event);
+    }
+
+private:
+    void setKeyboardFocus(bool keyboard)
+    {
+        m_keyboardFocus = keyboard;
+        keyboardFocusChanged();
+    }
+
+    bool m_keyboardActivation = false;
+};
+
+class BackButton final : public NavigationButton
+{
+public:
+    explicit BackButton(const QString &text, QWidget *parent = nullptr) : NavigationButton(text, parent)
     {
         setProperty("navigationBack", true);
         setIconSize(QSize(15, 15));
@@ -69,25 +130,11 @@ protected:
         QPushButton::mouseReleaseEvent(event);
         syncIcon();
     }
-    void focusInEvent(QFocusEvent *event) override
+    void keyboardFocusChanged() override
     {
-        const auto reason = event->reason();
-        m_keyboardFocus = (reason == Qt::TabFocusReason
-                           || reason == Qt::BacktabFocusReason
-                           || reason == Qt::ShortcutFocusReason);
         setProperty("keyboardFocus", m_keyboardFocus);
         style()->unpolish(this);
         style()->polish(this);
-        QPushButton::focusInEvent(event);
-        syncIcon();
-    }
-    void focusOutEvent(QFocusEvent *event) override
-    {
-        m_keyboardFocus = false;
-        setProperty("keyboardFocus", false);
-        style()->unpolish(this);
-        style()->polish(this);
-        QPushButton::focusOutEvent(event);
         syncIcon();
     }
     void changeEvent(QEvent *event) override
@@ -102,13 +149,12 @@ protected:
 private:
     bool m_hovered = false;
     bool m_pressed = false;
-    bool m_keyboardFocus = false;
 };
 
-class ToolEntry final : public QPushButton
+class ToolEntry final : public NavigationButton
 {
 public:
-    explicit ToolEntry(QWidget *parent) : QPushButton(parent)
+    explicit ToolEntry(QWidget *parent) : NavigationButton(parent)
     {
         setProperty("maintenanceEntry", true);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -117,11 +163,7 @@ public:
         m_hoverAnim.setEasingCurve(FluentMotion::easeOut());
         connect(&m_hoverAnim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
             m_hover = v.toReal();
-            const bool wantAccent = m_hover > 0.5 && !FluentUI::highContrast();
-            if (wantAccent != m_iconAccented) {
-                m_iconAccented = wantAccent;
-                refreshIconPixmap();
-            }
+            refreshIconPixmap();
             update();
         });
 
@@ -144,9 +186,8 @@ public:
     {
         if (!m_iconLabel || m_iconId < 0) return;
         const auto pal = qApp->palette();
-        const bool accent = m_iconAccented && !FluentUI::highContrast();
-        const QColor ink = accent ? pal.color(QPalette::Highlight)
-                                  : pal.color(QPalette::WindowText);
+        const QColor ink = lerpColor(pal.color(QPalette::WindowText), pal.color(QPalette::Highlight),
+                                     FluentUI::highContrast() ? 0.0 : m_hover);
         m_iconLabel->setPixmap(FluentUI::pageIcon(m_iconId, ink)
                                    .pixmap(QSize(24, 24), devicePixelRatioF()));
     }
@@ -173,21 +214,6 @@ protected:
     {
         QPushButton::mouseReleaseEvent(event);
         retarget(m_pressAnim, m_press, 0.0, 120);
-    }
-    void focusInEvent(QFocusEvent *event) override
-    {
-        const auto reason = event->reason();
-        m_keyboardFocus = (reason == Qt::TabFocusReason
-                           || reason == Qt::BacktabFocusReason
-                           || reason == Qt::ShortcutFocusReason);
-        QPushButton::focusInEvent(event);
-        update();
-    }
-    void focusOutEvent(QFocusEvent *event) override
-    {
-        m_keyboardFocus = false;
-        QPushButton::focusOutEvent(event);
-        update();
     }
     void changeEvent(QEvent *event) override
     {
@@ -254,14 +280,10 @@ protected:
 private:
     void retarget(QVariantAnimation &anim, qreal &current, qreal target, int durationMs)
     {
-        if (!FluentMotion::animationsAllowed(this)) {
+        if (FluentMotion::reducedMotion(this)) {
             anim.stop();
             current = target;
-            const bool wantAccent = m_hover > 0.5 && !FluentUI::highContrast();
-            if (wantAccent != m_iconAccented) {
-                m_iconAccented = wantAccent;
-                refreshIconPixmap();
-            }
+            refreshIconPixmap();
             update();
             return;
         }
@@ -276,8 +298,6 @@ private:
     QVariantAnimation m_pressAnim;
     qreal m_hover = 0.0;
     qreal m_press = 0.0;
-    bool m_keyboardFocus = false;
-    bool m_iconAccented = false;
     QLabel *m_iconLabel = nullptr;
     int m_iconId = -1;
 };

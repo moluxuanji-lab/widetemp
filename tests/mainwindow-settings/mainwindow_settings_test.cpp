@@ -2,6 +2,7 @@
 #include "configmanager.h"
 #include "detectorreadoutstyle.h"
 #include "fluentui.h"
+#include "fluentmotion.h"
 #include "localpreferences.h"
 #include "mainwindow.h"
 #include "maintenanceendpoint.h"
@@ -171,6 +172,7 @@ private slots:
         QSet<int> checkIds = uniqueIds;
         checkIds.insert(int(FluentUI::IconMenu));
         checkIds.insert(int(FluentUI::IconBack));
+        QCOMPARE(checkIds.size(), iconIds.size() + 2);
         const QColor iconColor(QStringLiteral("#2563eb"));
         QHash<int, QImage> rendered;
         for (const int id : checkIds) {
@@ -393,7 +395,14 @@ private slots:
         window.resize(365, 480);
         QTRY_VERIFY(devices->geometry().bottom() < files->y());
         QCOMPARE(devices->x(), files->x());
-        flash->click();
+        QTest::mouseClick(flash, Qt::LeftButton);
+        QTRY_VERIFY(back->hasFocus());
+        QVERIFY(!back->property("keyboardFocus").toBool());
+        QTest::mouseClick(back, Qt::LeftButton);
+        QTRY_VERIFY(flash->hasFocus());
+        QTest::keyClick(flash, Qt::Key_Space);
+        QTRY_VERIFY(back->hasFocus());
+        QVERIFY(back->property("keyboardFocus").toBool());
         auto *viewport = flashPage->findChild<QScrollArea *>();
         auto *file = flashPage->findChild<QLabel *>("jlinkBootFileLabel");
         auto *pick = flashPage->findChild<QPushButton *>("jlinkBootPickButton");
@@ -417,8 +426,11 @@ private slots:
                                     .arg(viewport->verticalScrollBar()->value())
                                     .arg(viewport->verticalScrollBar()->maximum())));
         QTRY_VERIFY(file->width() >= file->fontMetrics().horizontalAdvance(file->text()));
-        QTRY_VERIFY2(go->parentWidget()->rect().contains(go->geometry()),
-                     qPrintable(QDebug::toString(qMakePair(go->geometry(), go->parentWidget()->rect()))));
+        QTRY_VERIFY([&] {
+            viewport->ensureWidgetVisible(go, 0, 12);
+            QCoreApplication::processEvents();
+            return viewport->viewport()->rect().contains(QRect(go->mapTo(viewport->viewport(), QPoint()), go->size()));
+        }());
         QVERIFY(file->mapTo(flashPage, file->rect().bottomLeft()).y() < pick->mapTo(flashPage, QPoint()).y());
         back->clearFocus();
         QTRY_VERIFY(!back->hasFocus());
@@ -564,6 +576,13 @@ private slots:
         };
         const QString savedIpBefore = WidetempMaintenance::savedAddress().toString();
         const auto savedUnitsBefore = DetectorReadoutStyle::saved();
+        const auto savedTheme = LocalPreferences::themeChoice();
+        const auto savedTimeout = ConfigManager::savedNetworkSettings().canTimeoutSec;
+        auto *theme = window.findChild<QComboBox *>("workbenchTheme");
+        auto *timeout = window.findChild<QLineEdit *>("localCanTimeout");
+        QVERIFY(theme && timeout);
+        theme->setCurrentIndex(savedTheme == 0 ? 1 : 0);
+        timeout->setText(QString::number(savedTimeout + 1));
         unit->setCurrentIndex(unit->count() - 1);
         custom->setText("ppb");
         submit();
@@ -573,6 +592,10 @@ private slots:
         QTRY_VERIFY(custom->hasFocus());
         QCOMPARE(DetectorReadoutStyle::saved()[DetectorReadoutStyle::Co].selection,
                  savedUnitsBefore[DetectorReadoutStyle::Co].selection);
+        QCOMPARE(DetectorReadoutStyle::saved()[DetectorReadoutStyle::Co].custom,
+                 savedUnitsBefore[DetectorReadoutStyle::Co].custom);
+        QCOMPARE(LocalPreferences::themeChoice(), savedTheme);
+        QCOMPARE(ConfigManager::savedNetworkSettings().canTimeoutSec, savedTimeout);
         QTRY_VERIFY_WITH_TIMEOUT(inView(message) && inView(custom), 1000);
         unit->setCurrentIndex(0);
         QVERIFY(!custom->property("invalid").toBool());
@@ -671,6 +694,7 @@ private slots:
         sample.expiredMask=0;
         sample.commonConfirmed=true;
         sample.source=QStringLiteral("设备 0 · CAN0");
+        sample.packet.sysAlarmState2=2;
         for (int i=0;i<8;++i) {
             sample.packet.tempRawByProbe[i]=quint8(128+i*4);
             sample.packet.coRawByProbe[i]=quint8(20+i*5);
@@ -726,7 +750,7 @@ private slots:
         };
 
         QVector<bool> reached(7,false);
-        const QList<int> widths={window.minimumWidth(),360,480,620,800,1200};
+        const QList<int> widths={window.minimumWidth(),360,480,620,800,1024,1200};
         for (const int width : widths) {
             window.resize(width,width>=800?780:width<=360?360:435);
             QTest::qWait(20);
@@ -739,6 +763,15 @@ private slots:
                 if (live) rx->updateUi(sample);
                 else QMetaObject::invokeMethod(rx,"initCanStatusUi",Qt::DirectConnection);
                 QCoreApplication::processEvents();
+                if (live) {
+                    QCOMPARE(rx->findChild<QLabel *>("lblSysAlarmState2")->text(), QStringLiteral("2级火警"));
+                    for (const auto *id : {"lblCanSource", "lblSysAlarmState2"}) {
+                        const auto *value = rx->findChild<QLabel *>(id);
+                        QVERIFY(value && !value->wordWrap());
+                        QTRY_VERIFY2(value->width() >= value->sizeHint().width(), id);
+                    }
+                    QCOMPARE(outer->horizontalScrollBar()->maximum(), 0);
+                }
                 const int steps=bar->maximum()/stride;
                 for (int stop=0;stop<=steps;++stop) {
                     bar->setValue(stop*stride);
@@ -958,7 +991,10 @@ private slots:
         toggle->setFocus(Qt::TabFocusReason);
         QTest::keyClick(toggle,Qt::Key_Space);
         auto *shade=window.findChild<QPushButton *>("navigationShade");
-        QVERIFY(shade);
+        auto *rail=window.findChild<QWidget *>("rail");
+        QVERIFY(shade && rail);
+        if (!FluentMotion::reducedMotion(rail))
+            QCOMPARE(rail->x(), -rail->width());
         QTRY_VERIFY(shade->isVisible());
         nav->setFocus(Qt::TabFocusReason);
         QTest::keyClick(nav,Qt::Key_Down);
@@ -967,6 +1003,9 @@ private slots:
         QTest::keyClick(nav,Qt::Key_Return);
         QTRY_COMPARE(pages->currentIndex(),nav->currentRow());
         QVERIFY(!shade->isVisible());
+        QCOMPARE(rail->x(), 0);
+        QTest::qWait(FluentMotion::ModerateMs + 30);
+        QCOMPARE(rail->x(), 0);
         window.resize(1200,780);
     }
 

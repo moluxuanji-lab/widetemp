@@ -256,11 +256,14 @@ public:
                             : state.link==Link::Offline ? tr("离线，已有读数不是实时数据") : QString{});
         m_alarm->setText(alarms.at(static_cast<int>(state.alarm)));
         m_alarm->setVisible(state.alarm!=Alarm::Unknown);
+        m_link->setAccessibleDescription(state.alarm == Alarm::Unknown ? m_alarm->text() : QString{});
         for (int i=0;i<3;++i) {
             m_readout[i]->showValue(state.values[i]);
             const bool fault=state.faults[i].has_value() && *state.faults[i];
             m_fault[i]->setText(state.faults[i].has_value() ? (*state.faults[i] ? m_faultNames[i] : QString{}) : tr("故障未知"));
             m_fault[i]->setVisible(fault);
+            m_captions[i]->setAccessibleDescription(state.faults[i].has_value()
+                ? (fault ? QString{} : tr("无故障")) : tr("故障未知"));
         }
         repaintTheme();
     }
@@ -331,7 +334,7 @@ private:
             const bool dark=qGray(col.bg.rgb()) < 128;
             const auto fill=FluentUI::statusColors(dark).warningFill;
             const QColor badgeBg = (fill == col.bg) ? QApplication::palette().color(QPalette::Base) : fill;
-            const QColor badgeBorder = (fill == col.bg) ? col.warn : QColor(dark ? "#826331" : "#d8b46c");
+            const QColor badgeBorder = col.warn;
             const QString marker = fault && !contrast
                 ? QStringLiteral("background:%1; border:1px solid %2; border-radius:4px; padding:0 2px;")
                       .arg(badgeBg.name(), badgeBorder.name())

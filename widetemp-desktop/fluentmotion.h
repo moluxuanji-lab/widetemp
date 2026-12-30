@@ -57,68 +57,6 @@ inline bool reducedMotion(const QWidget *widget)
 
 enum class TransitionKind { Enter, Back, Crossfade };
 
-class StackTransitionOverlay final : public QWidget
-{
-public:
-    StackTransitionOverlay(QWidget *parent,
-                           QPixmap before,
-                           QPixmap after,
-                           int durationMs,
-                           qreal slidePx,
-                           const QEasingCurve &curve)
-        : QWidget(parent)
-        , m_before(std::move(before))
-        , m_after(std::move(after))
-        , m_slidePx(slidePx)
-    {
-        setObjectName(QStringLiteral("fluentTransitionOverlay"));
-        setAttribute(Qt::WA_TransparentForMouseEvents);
-        setAttribute(Qt::WA_NoSystemBackground);
-        setFocusPolicy(Qt::NoFocus);
-        setGeometry(parent->rect());
-        raise();
-        show();
-
-        auto *anim = new QVariantAnimation(this);
-        anim->setDuration(durationMs);
-        anim->setEasingCurve(curve);
-        anim->setStartValue(0.0);
-        anim->setEndValue(1.0);
-        QPointer<StackTransitionOverlay> guard(this);
-        QObject::connect(anim, &QVariantAnimation::valueChanged, this, [guard](const QVariant &v) {
-            if (!guard) return;
-            guard->m_progress = v.toReal();
-            guard->update();
-        });
-        QObject::connect(anim, &QVariantAnimation::finished, this, [guard] {
-            if (guard) guard->deleteLater();
-        });
-        anim->start(QAbstractAnimation::DeleteWhenStopped);
-    }
-
-protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        QPainter p(this);
-        const qreal t = qBound<qreal>(0.0, m_progress, 1.0);
-        if (!m_before.isNull() && t < 1.0) {
-            p.setOpacity(1.0 - t);
-            p.drawPixmap(0, 0, m_before);
-        }
-        if (!m_after.isNull()) {
-            p.setOpacity(t);
-            const qreal dx = m_slidePx * (1.0 - t);
-            p.drawPixmap(QPointF(dx, 0.0), m_after);
-        }
-    }
-
-private:
-    QPixmap m_before;
-    QPixmap m_after;
-    qreal m_slidePx = 0.0;
-    qreal m_progress = 0.0;
-};
-
 inline void clearOverlays(QWidget *host, const char *objectName)
 {
     if (!host) return;
@@ -129,34 +67,6 @@ inline void clearOverlays(QWidget *host, const char *objectName)
     }
 }
 
-inline void transitionStack(QStackedWidget *stack,
-                            QWidget *target,
-                            TransitionKind kind,
-                            bool keyboardTriggered = false)
-{
-    if (!stack || !target) return;
-    clearOverlays(stack, "fluentTransitionOverlay");
-    if (stack->currentWidget() == target) return;
-
-    if (!animationsAllowed(stack) || stack->size().isEmpty()) {
-        stack->setCurrentWidget(target);
-        return;
-    }
-
-    const QPixmap before = stack->grab();
-    stack->setCurrentWidget(target);
-    if (target->size() != stack->size())
-        target->resize(stack->size());
-    const QPixmap after = stack->grab();
-
-    const bool slide = (kind == TransitionKind::Enter) && !keyboardTriggered && !reducedMotion(stack);
-    const int duration = kind == TransitionKind::Crossfade ? 160
-                       : slide ? BaseMs
-                       : FastMs;
-    const qreal slidePx = slide ? 12.0 : 0.0;
-    new StackTransitionOverlay(stack, before, after, duration, slidePx, easeOut());
-}
-
 class CrossfadeOverlay final : public QWidget
 {
 public:
@@ -164,11 +74,15 @@ public:
                      QPixmap before,
                      const QRect &region,
                      int durationMs,
-                     const QEasingCurve &curve)
+                     const QEasingCurve &curve,
+                     QWidget *slidePage = nullptr)
         : QWidget(parent)
         , m_before(std::move(before))
+        , m_slidePage(slidePage)
     {
         setObjectName(QStringLiteral("fluentCrossfadeOverlay"));
+        if (m_slidePage)
+            m_slidePage->move(12, 0);
         setAttribute(Qt::WA_TransparentForMouseEvents);
         setAttribute(Qt::WA_NoSystemBackground);
         setFocusPolicy(Qt::NoFocus);
@@ -185,6 +99,8 @@ public:
         QObject::connect(anim, &QVariantAnimation::valueChanged, this, [guard](const QVariant &v) {
             if (!guard) return;
             guard->m_opacity = v.toReal();
+            if (guard->m_slidePage)
+                guard->m_slidePage->move(qRound(12 * guard->m_opacity), 0);
             guard->update();
         });
         QObject::connect(anim, &QVariantAnimation::finished, this, [guard] {
@@ -194,6 +110,15 @@ public:
     }
 
 protected:
+    void hideEvent(QHideEvent *event) override
+    {
+        if (m_slidePage) {
+            m_slidePage->move(0, 0);
+            m_slidePage.clear();
+        }
+        QWidget::hideEvent(event);
+    }
+
     void paintEvent(QPaintEvent *) override
     {
         if (m_before.isNull() || m_opacity <= 0.0) return;
@@ -204,8 +129,38 @@ protected:
 
 private:
     QPixmap m_before;
+    QPointer<QWidget> m_slidePage;
     qreal m_opacity = 1.0;
 };
+
+inline QPixmap captureBeforeFade(QWidget *host)
+{
+    clearOverlays(host, "fluentCrossfadeOverlay");
+    return reducedMotion(host) ? QPixmap() : host->grab();
+}
+
+inline void transitionStack(QStackedWidget *stack,
+                            QWidget *target,
+                            TransitionKind kind,
+                            bool keyboardTriggered = false)
+{
+    if (!stack || !target || stack->currentWidget() == target) return;
+
+    // Fade out only the old page. Keep the incoming page live so nested
+    // resize handlers and asynchronous data can update throughout the slide.
+    clearOverlays(stack, "fluentTransitionOverlay");
+    const QPixmap before = captureBeforeFade(stack);
+    stack->setCurrentWidget(target);
+    if (before.isNull()) return;
+
+    target->ensurePolished();
+    stack->layout()->activate();
+    const bool slide = kind == TransitionKind::Enter && !keyboardTriggered;
+    const int duration = kind == TransitionKind::Crossfade ? 160 : slide ? BaseMs : FastMs;
+    auto *overlay = new CrossfadeOverlay(stack, before, stack->rect(), duration, easeOut(),
+                                         slide ? target : nullptr);
+    overlay->setObjectName(QStringLiteral("fluentTransitionOverlay"));
+}
 
 inline void crossfadeWidget(QWidget *host, const QPixmap &before, int durationMs = BaseMs)
 {
@@ -285,10 +240,10 @@ private:
 class DrawerExitOverlay final : public QWidget
 {
 public:
-    DrawerExitOverlay(QWidget *parent, QPixmap railSnap, int fullWidth, int startAlpha)
+    DrawerExitOverlay(QWidget *parent, QPixmap railSnap, int startX, int startAlpha)
         : QWidget(parent)
         , m_railSnap(std::move(railSnap))
-        , m_fullWidth(fullWidth)
+        , m_startX(startX)
         , m_startAlpha(startAlpha)
     {
         setObjectName(QStringLiteral("fluentDrawerExitOverlay"));
@@ -325,7 +280,7 @@ protected:
         if (alpha > 0)
             p.fillRect(rect(), QColor(0, 0, 0, alpha));
         if (!m_railSnap.isNull()) {
-            const qreal dx = -qreal(m_fullWidth) * t;
+            const qreal dx = m_startX * (1.0 - t) - m_railSnap.deviceIndependentSize().width() * t;
             p.setOpacity(1.0 - t * 0.25);
             p.drawPixmap(QPointF(dx, 0.0), m_railSnap);
         }
@@ -333,23 +288,27 @@ protected:
 
 private:
     QPixmap m_railSnap;
-    int m_fullWidth = 204;
+    int m_startX = 0;
     int m_startAlpha = 55;
     qreal m_progress = 0.0;
 };
 
-inline void animateDrawerOpen(QWidget *rail, int fullWidth, int compactWidth = 58)
+inline void stopDrawerOpen(QWidget *rail)
 {
     if (!rail) return;
-    if (auto *existing = rail->findChild<QVariantAnimation *>(QStringLiteral("fluentDrawerAnim"), Qt::FindDirectChildrenOnly)) {
+    for (auto *existing : rail->findChildren<QVariantAnimation *>(QStringLiteral("fluentDrawerAnim"), Qt::FindDirectChildrenOnly)) {
         existing->stop();
         existing->deleteLater();
     }
-    if (reducedMotion(rail)) {
-        rail->move(0, 0);
-        return;
-    }
-    const int startX = -(fullWidth - compactWidth);
+    rail->move(0, 0);
+}
+
+inline void animateDrawerOpen(QWidget *rail)
+{
+    stopDrawerOpen(rail);
+    if (reducedMotion(rail)) return;
+    clearOverlays(rail->parentWidget(), "fluentDrawerExitOverlay");
+    const int startX = -rail->width();
     rail->move(startX, 0);
     auto *anim = new QVariantAnimation(rail);
     anim->setObjectName(QStringLiteral("fluentDrawerAnim"));
@@ -367,11 +326,11 @@ inline void animateDrawerOpen(QWidget *rail, int fullWidth, int compactWidth = 5
     anim->start(QAbstractAnimation::DeleteWhenStopped);
 }
 
-inline void animateDrawerClose(QWidget *host, const QPixmap &railSnap, int fullWidth, int /*compactWidth*/, int startAlpha)
+inline void animateDrawerClose(QWidget *host, const QPixmap &railSnap, int startX, int startAlpha)
 {
     if (!host || reducedMotion(host)) return;
     clearOverlays(host, "fluentDrawerExitOverlay");
-    new DrawerExitOverlay(host, railSnap, fullWidth, startAlpha);
+    new DrawerExitOverlay(host, railSnap, startX, startAlpha);
 }
 
 inline void animateCollapsible(QWidget *panel, bool expand, bool immediate = false)
@@ -465,57 +424,6 @@ inline void animateCollapsible(QWidget *panel, bool expand, bool immediate = fal
     }
 }
 
-class ModalScaleOverlay final : public QWidget
-{
-public:
-    explicit ModalScaleOverlay(QDialog *dialog) : QWidget(dialog), m_dialog(dialog)
-    {
-        setObjectName(QStringLiteral("fluentModalScaleOverlay"));
-        setAttribute(Qt::WA_TransparentForMouseEvents);
-        setAttribute(Qt::WA_NoSystemBackground);
-        setFocusPolicy(Qt::NoFocus);
-        setGeometry(dialog->rect());
-        m_snapshot = dialog->grab();
-        raise();
-        show();
-
-        auto *anim = new QVariantAnimation(this);
-        anim->setDuration(200);
-        anim->setEasingCurve(easeOut());
-        anim->setStartValue(0.96);
-        anim->setEndValue(1.0);
-        QPointer<ModalScaleOverlay> guard(this);
-        QObject::connect(anim, &QVariantAnimation::valueChanged, this, [guard](const QVariant &v) {
-            if (!guard) return;
-            guard->m_scale = v.toReal();
-            guard->update();
-        });
-        QObject::connect(anim, &QVariantAnimation::finished, this, [guard] {
-            if (guard) guard->deleteLater();
-        });
-        anim->start(QAbstractAnimation::DeleteWhenStopped);
-    }
-
-protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        if (m_snapshot.isNull()) return;
-        QPainter p(this);
-        p.setRenderHint(QPainter::SmoothPixmapTransform);
-        p.fillRect(rect(), m_dialog ? m_dialog->palette().color(QPalette::Window) : palette().color(QPalette::Window));
-        const QPointF center(width() / 2.0, height() / 2.0);
-        p.translate(center);
-        p.scale(m_scale, m_scale);
-        p.translate(-center);
-        p.drawPixmap(0, 0, m_snapshot);
-    }
-
-private:
-    QPointer<QDialog> m_dialog;
-    QPixmap m_snapshot;
-    qreal m_scale = 0.96;
-};
-
 class ModalMotionFilter final : public QObject
 {
 public:
@@ -529,7 +437,7 @@ protected:
     {
         if (watched == m_dialog && event->type() == QEvent::Show && !m_played) {
             m_played = true;
-            if (!animationsAllowed(m_dialog))
+            if (reducedMotion(m_dialog))
                 return QObject::eventFilter(watched, event);
             if (QGuiApplication::platformName() == QLatin1String("offscreen"))
                 return QObject::eventFilter(watched, event);
@@ -540,8 +448,6 @@ protected:
             opacity->setStartValue(0.01);
             opacity->setEndValue(1.0);
             opacity->start(QAbstractAnimation::DeleteWhenStopped);
-            if (!FluentUI::highContrast())
-                new ModalScaleOverlay(m_dialog);
         }
         return QObject::eventFilter(watched, event);
     }

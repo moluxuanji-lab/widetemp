@@ -85,7 +85,7 @@ cansenderwidget::cansenderwidget(QWidget *parent)
     ui->btnstopsend->setMinimumSize(92, 32);
     buttons->addWidget(ui->btnStartSend);
     buttons->addWidget(ui->btnstopsend);
-    buttons->addWidget(ui->lblSendStatus, 1);
+    buttons->addWidget(ui->lblSendStatus, 1, Qt::AlignLeft | Qt::AlignVCenter);
     transport->addLayout(buttons);
     new FluentUI::ResizeObserver(this, [this, outer, row, buttons] {
         const int edge = width()<600 ? 16 : 24;
@@ -167,7 +167,7 @@ void cansenderwidget::setSender(CanSender *sender)
         if (!m_sending) { syncControls(); return; }
         if (!ok) {
             on_btnstopsend_clicked();
-            StyleHelper::setLabelTextColor(ui->lblSendStatus,tr("▲ 发送失败，已停止"),"red");
+            StyleHelper::setLabelTextColor(ui->lblSendStatus,tr("发送失败，已停止"),"red");
             ui->lblSendStatus1->setText(tr("请检查 CAN 连接与波特率"));
         } else {
             ui->lblSendStatus1->setText(pendingText);

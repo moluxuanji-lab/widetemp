@@ -827,7 +827,7 @@ QLabel#label_status[tone="danger"],QLabel#lblSendStatus[tone="danger"],QLabel#la
     color:%9; background:%22;
 }
 QLabel[emptyHint="true"] {
-    color:%5; background:%1; border:1px dashed %6; border-radius:6px; padding:10px 12px;
+    color:%5; background:%2; border:1px solid %6; border-radius:6px; padding:10px 12px;
 }
 QLabel[infoBar="true"],QLabel#settingsSaveMessage,QLabel#uploadError,QLabel#canGatewayError,QLabel#terminalError,
 QLabel#modbusBoardStatus[tone="danger"],QLabel#modbusBoardFaults[tone="danger"] {
@@ -864,7 +864,7 @@ QPushButton[destructivePrimary="true"]:enabled:pressed { background:%29; border-
 QPushButton[destructivePrimary="true"]:enabled:focus { border:2px solid %20; padding:2px 9px; }
 QPushButton:disabled,QToolButton:disabled { background:%2; color:%21; border-color:%6; }
 QMessageBox { background:%3; }
-QMessageBox QLabel#qt_msgbox_label { padding:6px 8px 6px 0; font-weight:600; }
+QMessageBox QLabel#qt_msgbox_label { padding:6px 8px 6px 0; }
 QMessageBox QLabel#qt_msgbox_informativelabel { color:%5; padding-bottom:8px; }
 QDialogButtonBox QPushButton, QMessageBox QPushButton { min-width:76px; }
 QDialogButtonBox { padding-top:8px; }

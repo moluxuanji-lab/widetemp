@@ -311,6 +311,7 @@ void ModbusUptimeWidget::bindClient()
         m_detectorPanel->showDetectors(cachedDetectorCount());
         emit detectorCountChanged(cachedDetectorCount());
     };
+    connect(&m_client, &Client::activeChanged, m_detectorPanel, &DetectorPanel::setSessionActive);
     connect(&m_client, &Client::resetDetectorCache, m_detectorPanel, &DetectorPanel::resetReadoutCache);
     connect(&m_client, &Client::resetDetectorCache, this, restoreCount);
     connect(&m_client, &Client::detectorsUpdated, m_detectorPanel, &DetectorPanel::present);

@@ -246,8 +246,15 @@ TftpClientWidget::TftpClientWidget(QWidget *parent, quint16 serverPort, const QS
     openDirBtn->setObjectName(QStringLiteral("btnOpenLogDir"));
     connect(openDirBtn, &QPushButton::clicked, this, [this] {
         const auto dir = downloadDir();
-        QDir().mkpath(dir);
-        QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+        QString error;
+        if (!QDir().mkpath(dir))
+            error = tr("无法创建日志目录：%1").arg(dir);
+        else if (!QDesktopServices::openUrl(QUrl::fromLocalFile(dir)))
+            error = tr("无法打开日志目录：%1").arg(dir);
+        if (!error.isEmpty()) {
+            onLogMessage(error);
+            showResultTip(error, false);
+        }
     });
     downActions->addWidget(openDirBtn);
     downActions->addStretch();
@@ -431,10 +438,9 @@ void TftpClientWidget::showResultTip(const QString &text, bool ok, bool cancelle
 {
     const QString prefix = cancelled ? QStringLiteral("■ ")
                          : ok ? QStringLiteral("● ")
-                              : QStringLiteral("▲ ");
+                              : QString();
     const QString display = text.startsWith(QStringLiteral("● "))
         || text.startsWith(QStringLiteral("■ "))
-        || text.startsWith(QStringLiteral("▲ "))
         ? text : (prefix + text);
     ui->label_result->setVisible(true);
     StyleHelper::setLabelTextColor(
