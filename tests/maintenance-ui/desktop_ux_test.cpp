@@ -404,7 +404,7 @@ private slots:
         QCOMPARE(temp->text(), QStringLiteral("42"));
         clickModal(QMessageBox::Yes);
         btnStart->click();
-        QVERIFY(!temp->isEnabled());
+        QVERIFY(temp->isEnabled());
         QTRY_VERIFY_WITH_TIMEOUT(status1->text().contains("42"), 1800);
         QTRY_VERIFY_WITH_TIMEOUT(([&] {
             QMutexLocker lock(&fake->mutex);
@@ -447,9 +447,58 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(status1->text().contains("110"), 1800);
         {
             QMutexLocker lock(&fake->mutex);
-            QCOMPARE(fake->outgoing.size(), 1);
+            QVERIFY(!fake->outgoing.isEmpty());
             QCOMPARE(quint8(fake->outgoing.first().second.at(3)), quint8(110 + 40));
         }
+        const auto frameCount = [&] {
+            QMutexLocker lock(&fake->mutex);
+            return fake->outgoing.size();
+        };
+        const auto sentTemperature = [&](qsizetype start, int degrees) {
+            QMutexLocker lock(&fake->mutex);
+            for (auto i = start; i < fake->outgoing.size(); ++i) {
+                const auto &frame = fake->outgoing.at(i);
+                if (frame.first == 0x10fe0000u && quint8(frame.second.at(3)) == degrees + 40)
+                    return true;
+            }
+            return false;
+        };
+        QVERIFY(temp->isEnabled() && normal->isEnabled() && first->isEnabled() && second->isEnabled());
+        auto start = frameCount();
+        temp->selectAll();
+        QTest::keyClicks(temp, "3");
+        QTRY_VERIFY_WITH_TIMEOUT(status1->text().contains("发送温度：3 ℃"), 1800);
+        QVERIFY(sentTemperature(start, 3));
+        start = frameCount();
+        QTest::keyClicks(temp, "6");
+        QTRY_VERIFY_WITH_TIMEOUT(status1->text().contains("发送温度：36 ℃"), 1800);
+        QVERIFY(sentTemperature(start, 36));
+
+        temp->selectAll();
+        QTest::keyClick(temp, Qt::Key_Backspace);
+        for (const auto &input : {QString(), QStringLiteral("201")}) {
+            if (!input.isEmpty()) QTest::keyClicks(temp, input);
+            QCOMPARE(temp->text(), input);
+            start = frameCount();
+            // Two time frames span at least one skipped temperature slot.
+            QTRY_VERIFY_WITH_TIMEOUT(frameCount() >= start + 2 && !bus.pending(), 2800);
+            QVERIFY(widget.isSending());
+            QCOMPARE(status->text(), QStringLiteral("仅校时，等待有效温度"));
+            QVERIFY(status1->text().contains("发送时间"));
+            QMutexLocker lock(&fake->mutex);
+            for (auto i = start; i < fake->outgoing.size(); ++i)
+                QCOMPARE(fake->outgoing.at(i).first, 0x10ff0000u);
+        }
+        start = frameCount();
+        normal->click();
+        QTRY_VERIFY_WITH_TIMEOUT(status1->text().contains("发送温度：25"), 1800);
+        QCOMPARE(status->text(), QStringLiteral("● 正在发送"));
+        QVERIFY(sentTemperature(start, 25));
+        first->click();
+        QTRY_VERIFY_WITH_TIMEOUT(status1->text().contains("发送温度：75"), 1800);
+        second->click();
+        QTRY_VERIFY_WITH_TIMEOUT(status1->text().contains("发送温度：110"), 1800);
+        QVERIFY(widget.isSending());
         widget.setAlarmThresholds(80, 120);
         QVERIFY(!btnStop->isEnabled());
         QVERIFY(btnStart->isEnabled());
@@ -467,7 +516,7 @@ private slots:
         QVERIFY(!btnStop->isEnabled());
         clickModal(QMessageBox::Yes);
         btnStart->click();
-        QVERIFY(!second->isEnabled());
+        QVERIFY(second->isEnabled());
         QVERIFY(!btnStart->isEnabled());
         QVERIFY(btnStop->isEnabled());
         QCOMPARE(status->text(), QStringLiteral("● 正在发送"));

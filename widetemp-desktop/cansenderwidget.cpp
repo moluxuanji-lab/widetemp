@@ -74,10 +74,6 @@ cansenderwidget::cansenderwidget(QWidget *parent)
     applyPreset(0);
     setAlarmThresholds(DeviceConfigDraft::Defaults[DeviceConfigDraft::TempWarn],
                        DeviceConfigDraft::Defaults[DeviceConfigDraft::TempAlarm]);
-    auto *transport = FluentUI::card(tr("发送状态"), this);
-    transport->parentWidget()->setMaximumWidth(FluentUI::NarrowPageMaxWidth);
-    outer->addWidget(transport->parentWidget());
-
     auto *buttons = new QBoxLayout(QBoxLayout::LeftToRight);
     buttons->setSpacing(8);
     ui->btnStartSend->setMinimumSize(92, 32);
@@ -86,7 +82,7 @@ cansenderwidget::cansenderwidget(QWidget *parent)
     buttons->addWidget(ui->btnStartSend);
     buttons->addWidget(ui->btnstopsend);
     buttons->addWidget(ui->lblSendStatus, 1, Qt::AlignLeft | Qt::AlignVCenter);
-    transport->addLayout(buttons);
+    config->addLayout(buttons);
     new FluentUI::ResizeObserver(this, [this, outer, row, buttons] {
         const int edge = width()<600 ? 16 : 24;
         outer->setContentsMargins(edge,12,edge,edge);
@@ -97,7 +93,7 @@ cansenderwidget::cansenderwidget(QWidget *parent)
     ui->lblSendStatus->setWordWrap(true);
     ui->lblSendStatus1->setWordWrap(true);
     ui->lblSendStatus1->setProperty("tone","muted");
-    transport->addWidget(ui->lblSendStatus1);
+    config->addWidget(ui->lblSendStatus1);
     outer->addStretch();
 
     // 定时刷新预览时间标签
@@ -180,25 +176,35 @@ void cansenderwidget::syncControls()
 {
     const bool ready=m_sender && m_sender->bus->writable() && !m_sender->bus->pending();
     for (auto *button : presets->buttons())
-        button->setEnabled(!m_sending && !confirming);
-    temperatureEdit->setEnabled(!m_sending && !confirming);
-    ui->btnStartSend->setEnabled(ready && !confirming && !m_sending && selectedTemperature() >= 0);
+        button->setEnabled(!confirming);
+    temperatureEdit->setEnabled(!confirming);
+    const bool valid = selectedTemperature() >= 0;
+    ui->btnStartSend->setEnabled(ready && !confirming && !m_sending && valid);
     ui->btnstopsend->setEnabled(m_sending);
+    if (m_sending) {
+        StyleHelper::setLabelTextColor(ui->lblSendStatus,
+            valid ? tr("● 正在发送") : tr("仅校时，等待有效温度"),
+            valid ? QStringLiteral("green") : QStringLiteral("orange"));
+    }
 }
 
 void cansenderwidget::sendTick()
 {
     if (!m_sending) return;
-    if (!m_sender->bus->writable() || confirmedTemperature < 0
-        || selectedTemperature() != confirmedTemperature) {
+    if (!m_sender->bus->writable()) {
         on_btnstopsend_clicked();
         return;
     }
     if (m_sender->bus->pending()) return;
     bool queued;
     if (m_sendTempFirst) {
-        pendingText=tr("发送温度：%1 ℃").arg(confirmedTemperature);
-        queued=m_sender->sendTemperature(confirmedTemperature);
+        const int temperature = selectedTemperature();
+        if (temperature < 0) {
+            m_sendTempFirst = false;
+            return;
+        }
+        pendingText=tr("发送温度：%1 ℃").arg(temperature);
+        queued=m_sender->sendTemperature(temperature);
     } else {
         const auto now=QDateTime::currentDateTime();
         const auto date=now.date();
@@ -206,7 +212,10 @@ void cansenderwidget::sendTick()
         pendingText=tr("发送时间：%1").arg(now.toString("yyyy-MM-dd HH:mm:ss"));
         queued=m_sender->sendTime(date.year(),date.month(),date.day(),time.hour(),time.minute(),time.second());
     }
-    if (!queued) on_btnstopsend_clicked();
+    if (!queued) {
+        on_btnstopsend_clicked();
+        return;
+    }
     m_sendTempFirst=!m_sendTempFirst;
 }
 
@@ -220,13 +229,12 @@ void cansenderwidget::on_btnStartSend_clicked()
     confirming = true;
     syncControls();
     const bool accepted = UiDialogs::confirm(this, tr("CAN 发送"),
-        tr("将持续发送温度并校时，可能触发真实火警与喷放。确认开始发送？"),
+        tr("将持续发送温度并校时。输入中的有效数值和预设温度会自动发送，可能触发真实火警与喷放。确认开始发送？"),
         tr("开始发送"), tr("取消"), QMessageBox::Warning, {}, QMessageBox::Yes, true);
     confirming = false;
     syncControls();
     if (!accepted || revision != sendRevision || !bus->writable() || bus->pending()
         || temperature != selectedTemperature()) return;
-    confirmedTemperature = temperature;
     m_sendTempFirst=true;
     if (!m_sendTimer) {
         m_sendTimer = new QTimer(this);
@@ -237,7 +245,6 @@ void cansenderwidget::on_btnStartSend_clicked()
     // Alternate temperature and time, one frame of each type per second.
     m_sendTimer->setTimerType(Qt::PreciseTimer);
     m_sendTimer->start(500);
-    StyleHelper::setLabelTextColor(ui->lblSendStatus, tr("● 正在发送"), QStringLiteral("green"));
     syncControls();
 }
 
@@ -248,7 +255,6 @@ void cansenderwidget::on_btnstopsend_clicked()
     if (!m_sending)
         return;
     m_sending = false;
-    confirmedTemperature = -1;
     m_sender->bus->cancelPending();
     ui->lblSendStatus1->clear();
     emit sendingChanged(false);

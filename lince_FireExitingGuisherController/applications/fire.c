@@ -69,8 +69,9 @@ typedef struct {
 } ValveHw;
 
 static const ValveHw valve_hw[FIRE_CH_NUM] = {
-    [FIRE_CH1] = {GET_PIN(E, 5), PIN_HIGH},
-    [FIRE_CH2] = {GET_PIN(E, 6), PIN_HIGH},
+    /* Harness swaps both cylinders. Keep valve and input.c feedback paired. */
+    [FIRE_CH1] = {GET_PIN(E, 6), PIN_HIGH},
+    [FIRE_CH2] = {GET_PIN(E, 5), PIN_HIGH},
 };
 
 /*===========================================================================*/
@@ -294,7 +295,7 @@ static QState Fire_top(Fire * const me, QEvt const * const e) {
             return Q_HANDLED();
        
         case SYS_RESET_SIG:
-            LOG_I("Warm reset (alm=%d ch0=%d/%02X/%d ch1=%d/%02X/%d)",
+            LOG_I("Warm reset (alm=%d CH1=%d/%02X/%d CH2=%d/%02X/%d)",
                   (int)me->alarmLevel,
                   (int)me->ch[0].state, (unsigned)me->ch[0].fault, (int)me->ch[0].valveCmd,
                   (int)me->ch[1].state, (unsigned)me->ch[1].fault, (int)me->ch[1].valveCmd);
@@ -323,7 +324,7 @@ static QState Fire_top(Fire * const me, QEvt const * const e) {
 static QState Fire_idle(Fire * const me, QEvt const * const e) {
     switch (e->sig) {
         case Q_ENTRY_SIG:
-            LOG_I("Enter idle (alm=%d ch=%d/%d)",
+            LOG_I("Enter idle (alm=%d CH1=%d CH2=%d)",
                   (int)me->alarmLevel, (int)me->ch[0].state, (int)me->ch[1].state);
             fire_softResetChannels(me);
             Fire_PublishStatus(me);
@@ -493,10 +494,10 @@ static void fire_handle10sCheckResult(Fire * const me, uint8_t idx) {
     if (!fire_logic_l1_10s_needs_backup(ch)) return;
    
     if (!ch->fb10sLowPrsOk) {
-        LOG_W("L1 CH%d: 10s no low pressure", idx);
+        LOG_W("L1 CH%d: 10s no low pressure", idx + 1);
     }
     if (!ch->fb10sFbOk) {
-        LOG_W("L1 CH%d: 10s feedback abnormal", idx);
+        LOG_W("L1 CH%d: 10s feedback abnormal", idx + 1);
     }
    
     /* 尝试切换到另一个可用气瓶 */
@@ -504,7 +505,7 @@ static void fire_handle10sCheckResult(Fire * const me, uint8_t idx) {
     FireChannel *otherCh = &me->ch[other];
    
     if (fire_isCylAvailable(otherCh) && !otherCh->valveCmd) {
-        LOG_I("L1: CH%d abnormal, switch to CH%d", idx, other);
+        LOG_I("L1: CH%d abnormal, switch to CH%d", idx + 1, other + 1);
        
         /* 记录另一气瓶动作前是否有故障 */
         otherCh->hadFaultBeforeAction = (otherCh->state == CYL_STATE_ACTION_FAULT);
@@ -512,7 +513,7 @@ static void fire_handle10sCheckResult(Fire * const me, uint8_t idx) {
         /* 不关闭当前气瓶，让它继续喷放，同时开启另一个 */
         fire_openCylinder(me, other);
     } else {
-        LOG_W("L1: CH%d abnormal, no backup available", idx);
+        LOG_W("L1: CH%d abnormal, no backup available", idx + 1);
     }
    
     /* 标记需要立即复检 */
@@ -612,7 +613,7 @@ static QState Fire_l2_act(Fire * const me, QEvt const * const e) {
                     /* 尝试开启第二个气瓶形成双气瓶模式 */
                     int8_t cylIdx = fire_selectOneCyl(me);
                     if (cylIdx >= 0) {
-                        LOG_I("L2: Open additional CH%d", cylIdx);
+                        LOG_I("L2: Open additional CH%d", cylIdx + 1);
                         fire_openCylinder(me, (uint8_t)cylIdx);
                     }
                 }
@@ -654,7 +655,7 @@ static QState Fire_l2_act(Fire * const me, QEvt const * const e) {
                     
                     /* L2模式: 10s无低压只记录，不关闭，继续喷放 */
                     if (!ch->fb10sLowPrsOk) {
-                        LOG_W("L2: CH%d no low prs after 10s, continue spray anyway", i);
+                        LOG_W("L2: CH%d no low prs after 10s, continue spray anyway", i + 1);
                         me->recheckType = RECHECK_IMMEDIATE;
                     }
                 }
@@ -852,7 +853,7 @@ static void fire_openCylinder(Fire * const me, uint8_t idx) {
     FireChannel *ch = &me->ch[idx];
    
     if (!fire_isCylAvailable(ch)) {
-        LOG_W("Open cyl %d rejected (state=%d)", (int)idx, (int)ch->state);
+        LOG_W("Open CH%d rejected (state=%d)", (int)idx + 1, (int)ch->state);
         return;
     }
    
@@ -871,8 +872,8 @@ static void fire_openCylinder(Fire * const me, uint8_t idx) {
     evt->ch = idx;
     QACTIVE_PUBLISH(&evt->super, &me->super);
     
-    LOG_I("Open cyl %d (hadFault=%d), timer=%ds", 
-         idx, ch->hadFaultBeforeAction, ch->sprayTimer);
+    LOG_I("Open CH%d (hadFault=%d), timer=%ds",
+         idx + 1, ch->hadFaultBeforeAction, ch->sprayTimer);
 }
 
 /**
@@ -889,7 +890,7 @@ static void fire_closeCylinder(Fire * const me, uint8_t idx) {
     FireValveEvt *evt = Q_NEW(FireValveEvt, FIRE_VALVE_OFF_SIG);
     evt->ch = idx;
     QACTIVE_PUBLISH(&evt->super, &me->super);
-    LOG_I("Close cyl %d", idx);
+    LOG_I("Close CH%d", idx + 1);
 }
 
 /**
@@ -909,7 +910,7 @@ static void fire_closeAllCylinders(Fire * const me) {
 */
 static inline void fire_markCylEmpty(Fire * const me, uint8_t idx) {
    me->ch[idx].state = CYL_STATE_EMPTY;
-   LOG_I("Cyl %d marked EMPTY", idx);
+   LOG_I("CH%d marked EMPTY", idx + 1);
 }
 
 /**
@@ -924,13 +925,13 @@ static void fire_checkCmdFault(Fire * const me, uint8_t idx) {
 
    if (!fire_logic_check_cmd_fault_1s(ch, &added)) return;
 
-   LOG_I("CH%d: 10s check done (fb=%d, prs=%d)", idx, ch->fb10sFbOk, ch->fb10sLowPrsOk);
+   LOG_I("CH%d: 10s check done (fb=%d, prs=%d)", idx + 1, ch->fb10sFbOk, ch->fb10sLowPrsOk);
    if (added & FAULT_CMD_NO_ACT) {
-       LOG_W("CH%d: CMD_NO_ACT fault", idx);
+       LOG_W("CH%d: CMD_NO_ACT fault", idx + 1);
    } else if (added & FAULT_ACT_SENSOR) {
-       LOG_W("CH%d: ACT_SENSOR fault", idx);
+       LOG_W("CH%d: ACT_SENSOR fault", idx + 1);
    } else if (added & FAULT_PRS_SENSOR) {
-       LOG_W("CH%d: PRS_SENSOR fault", idx);
+       LOG_W("CH%d: PRS_SENSOR fault", idx + 1);
    }
 }
 
@@ -950,25 +951,25 @@ static void fire_checkUncmdFault(Fire * const me, uint8_t idx) {
    uint8_t faultClr = oldFault & (uint8_t)~ch->fault;
 
    if (faultSet & FAULT_UNCMD_ACT_FB) {
-       LOG_W("CH%d:UNCMD_ACT_FB fault, state=%s", idx,
+       LOG_W("CH%d:UNCMD_ACT_FB fault, state=%s", idx + 1,
              ch->state == CYL_STATE_EMPTY ? "EMPTY" : "ACTION_FAULT");
    }
    if (faultSet & FAULT_UNCMD_PRS_FB) {
-       LOG_W("CH%d:UNCMD_PRS_FB fault, state=%s", idx,
+       LOG_W("CH%d:UNCMD_PRS_FB fault, state=%s", idx + 1,
              ch->state == CYL_STATE_EMPTY ? "EMPTY" : "PRS_FAULT");
    }
    if (faultClr & FAULT_UNCMD_ACT_FB) {
-       LOG_I("CH%d:Action fault cleared", idx);
+       LOG_I("CH%d:Action fault cleared", idx + 1);
    }
    if (faultClr & FAULT_UNCMD_PRS_FB) {
-       LOG_I("CH%d:Pressure fault cleared", idx);
+       LOG_I("CH%d:Pressure fault cleared", idx + 1);
    }
    if (ch->state != oldState && ch->state == CYL_STATE_NORMAL) {
-       LOG_I("CH%d:State restored to NORMAL", idx);
+       LOG_I("CH%d:State restored to NORMAL", idx + 1);
    }
    if (ch->state != oldState && ch->state == CYL_STATE_ACTION_FAULT &&
        oldState == CYL_STATE_PRS_FAULT) {
-       LOG_I("CH%d:State restored to ACTION_FAULT", idx);
+       LOG_I("CH%d:State restored to ACTION_FAULT", idx + 1);
    }
    Fire_PublishStatus(me);
 }
@@ -984,16 +985,16 @@ static RecheckType fire_evaluateRecheckType(Fire * const me) {
    if (type == RECHECK_IMMEDIATE) {
        switch (reason) {
            case FIRE_RECHECK_REASON_FAULT_BEFORE_ACTION:
-               LOG_I("Recheck:CH%d had fault before action", triggerCh);
+               LOG_I("Recheck:CH%d had fault before action", triggerCh + 1);
                break;
            case FIRE_RECHECK_REASON_FB_ABNORMAL_10S:
-               LOG_I("Recheck:CH%d feedback abnormal in 10s", triggerCh);
+               LOG_I("Recheck:CH%d feedback abnormal in 10s", triggerCh + 1);
                break;
            case FIRE_RECHECK_REASON_NO_LOW_PRS_10S:
-               LOG_I("Recheck:CH%d no low pressure in 10s", triggerCh);
+               LOG_I("Recheck:CH%d no low pressure in 10s", triggerCh + 1);
                break;
            default:
-               LOG_W("Recheck:CH%d triggered (reason=%d)", triggerCh, (int)reason);
+               LOG_W("Recheck:CH%d triggered (reason=%d)", triggerCh + 1, (int)reason);
                break;
        }
    }
@@ -1050,12 +1051,12 @@ static void fire_handleSprayTimeout(Fire * const me, uint8_t idx) {
    FireChannel *ch = &me->ch[idx];
    
    LOG_I("CH%d:30s spray done(fb10s=%d/%d)", 
-         idx, ch->fb10sLowPrsOk, ch->fb10sFbOk);
+         idx + 1, ch->fb10sLowPrsOk, ch->fb10sFbOk);
    
    fire_closeCylinder(me, idx);
    
    if (!ch->fb10sLowPrsOk) {
-       LOG_W("CH%d:No low prs after 30s", idx);
+       LOG_W("CH%d:No low prs after 30s", idx + 1);
    }
    fire_markCylEmpty(me, idx);
 }
@@ -1069,7 +1070,7 @@ static void fire_startSingleAction(Fire * const me, const char *mode) {
    int8_t cylIdx = fire_selectOneCyl(me);
    
    if (cylIdx >= 0) {
-       LOG_I("%s:Select CH%d(single mode)", mode, cylIdx);
+       LOG_I("%s:Select CH%d(single mode)", mode, cylIdx + 1);
        fire_openCylinder(me, (uint8_t)cylIdx);
    } else {
        LOG_W("%s:No available cylinder", mode);
@@ -1086,11 +1087,11 @@ static void fire_startDualAction(Fire * const me) {
    uint8_t count = fire_selectTwoCyl(me, &idx0, &idx1);
    
    if (count >= 2) {
-       LOG_I("L2:Open CH%d and CH%d(dual mode)", idx0, idx1);
+       LOG_I("L2:Open CH%d and CH%d(dual mode)", idx0 + 1, idx1 + 1);
        fire_openCylinder(me, idx0);
        fire_openCylinder(me, idx1);
    } else if (count == 1) {
-       LOG_I("L2:Only CH%d available(degraded single mode)", idx0);
+       LOG_I("L2:Only CH%d available(degraded single mode)", idx0 + 1);
        fire_openCylinder(me, idx0);
    } else {
        LOG_W("L2:No available cylinder");
@@ -1181,13 +1182,13 @@ static void fire_show_status(void) {
                me->recheckType == RECHECK_IMMEDIATE ? "IMM" : "3min");
     
     rt_kprintf("\n[Channels]\n");
-    rt_kprintf(" CH | State    | Prio     | Cmd | Spray | 10s\n");
-    rt_kprintf("----+----------+----------+-----+-------+---------\n");
+    rt_kprintf(" CH | State    | Prio      | Cmd | Spray | 10s\n");
+    rt_kprintf("----+----------+-----------+-----+-------+---------\n");
     
     FireChannel *ch = me->ch;
     for (uint8_t i = 0; i < FIRE_CH_NUM; i++, ch++) {
-        rt_kprintf(" %d  | %-8s | %-8s |  %d  | %2ds   | %d/%d/%d/%d\n",
-                   i,
+        rt_kprintf(" %d  | %-8s | %-9s |  %d  | %2ds   | %d/%d/%d/%d\n",
+                   i + 1,
                    fire_cylStateStr(ch->state),
                    fire_cylPrioStr(fire_getCylPriority(ch)),
                    ch->valveCmd,
@@ -1199,7 +1200,7 @@ static void fire_show_status(void) {
     rt_kprintf("\n[Faults]\n");
     ch = me->ch;
     for (uint8_t i = 0; i < FIRE_CH_NUM; i++, ch++) {
-        rt_kprintf("  CH%d: 0x%02X", i, ch->fault);
+        rt_kprintf("  CH%d: 0x%02X", i + 1, ch->fault);
         if (ch->fault != FAULT_NONE) {
             rt_kprintf(" [");
             if (ch->fault & FAULT_UNCMD_ACT_FB)  rt_kprintf("UNCMD_ACT ");
@@ -1213,7 +1214,7 @@ static void fire_show_status(void) {
     }
     
     rt_kprintf("\n[Valves]\n");
-    rt_kprintf("  CH0: %s  CH1: %s\n",
+    rt_kprintf("  CH1: %s  CH2: %s\n",
                hw_valve_get(0) ? "ON" : "OFF",
                hw_valve_get(1) ? "ON" : "OFF");
 }
@@ -1221,8 +1222,8 @@ static void fire_show_status(void) {
 static void fire_set_cyl_state(uint8_t ch, CylState state) {
     if (ch < FIRE_CH_NUM) {
         Fire_inst.ch[ch].state = state;
-        LOG_W("MSH set CH%d state=%s", (int)ch, fire_cylStateStr(state));
-        rt_kprintf("SET: CH%d state=%s\n", ch, fire_cylStateStr(state));
+        LOG_W("MSH set CH%d state=%s", (int)ch + 1, fire_cylStateStr(state));
+        rt_kprintf("SET: CH%d state=%s\n", ch + 1, fire_cylStateStr(state));
     }
 }
 
@@ -1230,15 +1231,24 @@ static void fire_set_feedback(uint8_t ch, uint8_t valveFb, uint8_t cylLowPrs) {
     if (ch < FIRE_CH_NUM) {
         Fire_inst.ch[ch].valveFb = valveFb;
         Fire_inst.ch[ch].cylLowPrs = cylLowPrs;
-        LOG_W("MSH set CH%d fb=%u prs=%u", (int)ch, (unsigned)valveFb, (unsigned)cylLowPrs);
+        LOG_W("MSH set CH%d fb=%u prs=%u", (int)ch + 1, (unsigned)valveFb, (unsigned)cylLowPrs);
+        rt_kprintf("SET: CH%d fb=%u prs=%u\n", ch + 1, (unsigned)valveFb, (unsigned)cylLowPrs);
     }
+}
+
+static int fire_parse_ch(const char *arg) {
+    if (arg[0] < '1' || arg[0] > '9' || arg[1] != '\0' || arg[0] - '1' >= FIRE_CH_NUM) {
+        rt_kprintf("Invalid channel (1-%d)\n", FIRE_CH_NUM);
+        return -1;
+    }
+    return arg[0] - '1';
 }
 
 static void fire_cmd_help(void) {
     rt_kprintf("\nFire Commands:\n");
     rt_kprintf("  fire              - Show status\n");
-    rt_kprintf("  fire cyl <ch> <s> - Set cyl state (s: n/a/p/e)\n");
-    rt_kprintf("  fire fb <ch> <f> <p> - Set feedback\n");
+    rt_kprintf("  fire cyl <1|2> <s> - Set cyl state (s: n/a/p/e)\n");
+    rt_kprintf("  fire fb <1|2> <f> <p> - Set feedback\n");
 }
 
 static void fire(int argc, char **argv) {
@@ -1256,14 +1266,11 @@ static void fire(int argc, char **argv) {
     
     if (rt_strcmp(cmd, "cyl") == 0) {
         if (argc < 4) {
-            rt_kprintf("Usage: fire cyl <ch> <n|a|p|e>\n");
+            rt_kprintf("Usage: fire cyl <1|2> <n|a|p|e>\n");
             return;
         }
-        int ch = atoi(argv[2]);
-        if (ch < 0 || ch >= FIRE_CH_NUM) {
-            rt_kprintf("Invalid ch: %d (0-%d)\n", ch, FIRE_CH_NUM - 1);
-            return;
-        }
+        int ch = fire_parse_ch(argv[2]);
+        if (ch < 0) return;
         char c = argv[3][0] | 0x20;
         CylState s;
         switch (c) {
@@ -1281,14 +1288,11 @@ static void fire(int argc, char **argv) {
     
     if (rt_strcmp(cmd, "fb") == 0) {
         if (argc < 5) {
-            rt_kprintf("Usage: fire fb <ch> <fb> <prs>\n");
+            rt_kprintf("Usage: fire fb <1|2> <fb> <prs>\n");
             return;
         }
-        int ch = atoi(argv[2]);
-        if (ch < 0 || ch >= FIRE_CH_NUM) {
-            rt_kprintf("Invalid ch: %d (0-%d)\n", ch, FIRE_CH_NUM - 1);
-            return;
-        }
+        int ch = fire_parse_ch(argv[2]);
+        if (ch < 0) return;
         fire_set_feedback(ch, atoi(argv[3]), atoi(argv[4]));
         return;
     }

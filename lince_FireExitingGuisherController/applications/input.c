@@ -121,10 +121,11 @@ static const Button_info btn_info_table[BUTTON_COUNT] = {
 };
 
 static const Chan_pincfg chan_cfg_table[CHAN_MAX] = {
-    [ACT1]      = {GET_PIN(E,4),   PIN_MODE_INPUT, RT_FALSE, 50},
-    [PRESSURE1] = {GET_PIN(F,7),   PIN_MODE_INPUT, RT_FALSE, 50},
-    [ACT2]      = {GET_PIN(E,3),   PIN_MODE_INPUT, RT_FALSE, 50},
-    [PRESSURE2] = {GET_PIN(F,6),   PIN_MODE_INPUT, RT_FALSE, 50},
+    /* Physical CH1 uses board group 2, CH2 uses group 1 (see fire.c). */
+    [ACT1]      = {GET_PIN(E,3),   PIN_MODE_INPUT, RT_FALSE, 50},
+    [PRESSURE1] = {GET_PIN(F,6),   PIN_MODE_INPUT, RT_FALSE, 50},
+    [ACT2]      = {GET_PIN(E,4),   PIN_MODE_INPUT, RT_FALSE, 50},
+    [PRESSURE2] = {GET_PIN(F,7),   PIN_MODE_INPUT, RT_FALSE, 50},
     [BUTTON_1]  = {GET_PIN(F,10),  PIN_MODE_INPUT, RT_FALSE, 0 },
 };
 
@@ -538,11 +539,11 @@ static void input(int argc, char **argv) {
     
     /* 默认：显示状态 */
     rt_kprintf("\n[Input] Channels\n");
-    rt_kprintf(" CH  Name  Raw  Logic  Filter\n");
-    rt_kprintf(" --  ----  ---  -----  ------\n");
+    rt_kprintf(" Name  Raw  Logic  Filter\n");
+    rt_kprintf(" ----  ---  -----  ------\n");
     for (int i = 0; i < CHAN_MAX; i++) {
-        rt_kprintf(" %2d  %-4s   %d     %d     %3u\n",
-                   i, chan_name[i],
+        rt_kprintf(" %-4s   %d     %d     %3u\n",
+                   chan_name[i],
                    rt_pin_read(chan_cfg_table[i].pin),
                    chan_read(me, i),
                    (unsigned)me->chans[i].filter_count);

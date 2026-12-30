@@ -307,7 +307,7 @@ static QState Status_active(Status *me, QEvt const * const e) {
             Status_led_ctr(ACT_LED, 1000, 0);
     
             if (old_bits == 0 && me->valve_on_bits != 0) {
-                LOG_I("Sys valve ON (ch=%u bits=0x%X)", (unsigned)evt->ch, (unsigned)me->valve_on_bits);
+                LOG_I("Sys valve ON (CH%u bits=0x%X)", (unsigned)evt->ch + 1U, (unsigned)me->valve_on_bits);
                 QEvt *sysEvt = Q_NEW(QEvt, SYS_VALVE_ON_SIG);
                 QACTIVE_PUBLISH(sysEvt, &me->super);
             }
