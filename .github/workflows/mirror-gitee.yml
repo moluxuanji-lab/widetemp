@@ -34,7 +34,7 @@ jobs:
           ref: refs/heads/main
           fetch-depth: 0
           persist-credentials: false
-      - name: Push main and tags without rewriting Gitee history
+      - name: Sync main and tags to Gitee
         shell: bash
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
@@ -64,12 +64,17 @@ jobs:
           git_http=(git -c credential.helper= -c http.version=HTTP/1.1
                         -c http.postBuffer=134217728
                         -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=60)
-          echo "Checking the Gitee push endpoint (no changes)"
           if [[ "$force" == "true" ]]; then
-            echo "Force repair push (workflow_dispatch with force=true)"
-            timeout --kill-after=10s 25m "${git_http[@]}" push --force --progress --porcelain --tags "$target" HEAD:refs/heads/main
+            # Fetch the diverged tip so Git can reuse common history for the upload.
+            # Keep Gitee tags separate from the GitHub tags we are about to push.
+            git_http+=(-c "remote.gitee.url=$target"
+                       -c 'remote.gitee.fetch=+refs/heads/main:refs/remotes/gitee/main'
+                       -c 'remote.gitee.fetch=+refs/tags/*:refs/gitee-tags/*')
+            timeout --kill-after=10s 4m "${git_http[@]}" fetch --no-tags gitee
+            echo "Repairing main and tags only if Gitee has not changed since fetch"
+            timeout --kill-after=10s 25m "${git_http[@]}" push --atomic --force-with-lease --progress --porcelain --tags gitee HEAD:refs/heads/main
           else
-            timeout --kill-after=10s 45s "${git_http[@]}" push --dry-run --porcelain --tags "$target" HEAD:refs/heads/main
-            echo "Pushing main and tags without force"
-            timeout --kill-after=10s 5m "${git_http[@]}" push --progress --porcelain --tags "$target" HEAD:refs/heads/main
+            # An existing tag conflict must not block a fast-forward of main.
+            timeout --kill-after=10s 5m "${git_http[@]}" push --progress --porcelain "$target" HEAD:refs/heads/main
+            timeout --kill-after=10s 5m "${git_http[@]}" push --progress --porcelain --tags "$target"
           fi
