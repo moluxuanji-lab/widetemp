@@ -263,13 +263,16 @@ MainWindow::MainWindow(QWidget *parent)
     auto *bus = m_controller->bus;
     const auto refreshEncoding = [=] {
         const bool writable = bus->writable();
-        encodeBusState->setText(writable ? tr("CAN 通道已就绪，可执行探测器编码。")
-                                         : tr("需先在「CAN 网关」打开可发送的通道后再执行编码。"));
+        // Name the actual reason: a "listen-only" route or a mid-flight
+        // encode is not the same as "no channel open".
+        encodeBusState->setText(!writable ? tr("需先在「CAN 网关」打开可发送的通道后再执行编码。")
+                                 : bus->busy() ? tr("CAN 通道正在切换，请稍候。")
+                                 : bus->encodeActive() ? tr("正在执行探测器编码…")
+                                 : tr("CAN 通道已就绪，可执行探测器编码。"));
         encode->setEnabled(number->lineEdit()->hasAcceptableInput() && writable
-                           && !bus->busy() && !bus->pending() && !canTxWidget->isSending());
+                           && !bus->busy() && !bus->pending());
     };
     connect(number, &QComboBox::editTextChanged, encoding, refreshEncoding);
-    connect(canTxWidget, &cansenderwidget::sendingChanged, encoding, refreshEncoding);
     connect(bus, &CanBus::changed, encoding, refreshEncoding);
     connect(encode, &QPushButton::clicked, encoding, [=] {
         if (bus->encodeDetector(number->currentText().toInt())) {
@@ -286,7 +289,9 @@ MainWindow::MainWindow(QWidget *parent)
         if (pending && !ok)
             UiDialogs::warning(encoding, tr("探测器编码"), tr("发送中断，请检查 CAN 网关。"));
     };
-    connect(bus, &CanBus::transmitted, encoding, finishEncoding);
+    connect(bus, &CanBus::transmitted, encoding, [=](CanBus::TxKind kind, bool ok) {
+        if (kind == CanBus::TxKind::Encode) finishEncoding(ok);
+    });
     connect(bus, &CanBus::changed, encoding, [=] {
         if (!bus->pending() && !number->isEnabled()) finishEncoding(false);
     });

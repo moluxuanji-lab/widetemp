@@ -2,8 +2,8 @@
 #include <QCoreApplication>
 #include <QLibrary>
 #include <QTimer>
+#include <limits>
 #include <cstring>
-#include <atomic>
 
 namespace {
 // ZLG zlgcan.h / canframe.h, Windows x64 classic CAN ABI.
@@ -112,7 +112,6 @@ public:
 
 struct CanBus::Worker : QObject {
     std::unique_ptr<CanDriver> driver;
-    std::atomic_bool cancelled{false};
     QTimer *timer = new QTimer(this);
     void stop() { timer->stop(); if (driver) driver->close(); }
 };
@@ -173,8 +172,8 @@ void CanBus::stopChannels(int mask) { configure(0,mask,{}); }
 void CanBus::clearRoute()
 {
     cancelPending();
-    ++txSession;
-    active=sending=false;
+    abortAll(false);
+    active = false;
     message.clear();
 }
 
@@ -308,15 +307,18 @@ void CanBus::shutdown(QString reason)
     });
 }
 
+// Drops every queued frame and reports each affected submission as a failed
+// transmission. Used when the route closes or the user stops a channel; the
+// encoding page also calls this to abort its own script mid-way.
 void CanBus::cancelPending()
 {
-    worker->cancelled.store(true);
+    abortAll(true);
 }
 
 bool CanBus::send(quint32 id,const QByteArray &payload)
 {
-    if (!writable() || sending || payload.size()!=8 || (id!=0x10fe0000 && id!=0x10ff0000)) return false;
-    return enqueue({{id, payload}});
+    if (!writable() || payload.size()!=8 || (id!=0x10fe0000 && id!=0x10ff0000)) return false;
+    return enqueue({{id, payload}}, TxKind::Heartbeat);
 }
 
 bool CanBus::encodeDetector(int number)
@@ -326,38 +328,105 @@ bool CanBus::encodeDetector(int number)
     data[1] = static_cast<char>(number);
     // The detector briefly goes offline after 0x4ff. At 1000 ms the
     // write was ignored on the bench; 1200 ms leaves recovery margin.
+    // The gaps are dead time between this script's own frames, not TX
+    // ownership: heartbeat frames from the sender page interleave through
+    // the same queue, so the 1.5 s BMS offline window is never starved.
     return enqueue({{0x50, QByteArray::fromHex("a55a1f"), 50},
                     {0x4ff, QByteArray::fromHex("5aff01"), 1200},
-                    {0x1a0cf500, data}});
+                    {0x1a0cf500, data}}, TxKind::Encode);
 }
 
-bool CanBus::enqueue(Frames frames)
+// Frame-level TX arbitration: each submission keeps its remaining frames and
+// a ready time; the scheduler always sends the first ready submission's next
+// frame. A gap (waitAfterMs) delays only that submission's own follow-up, so
+// an encode waiting on the detector never blocks heartbeat frames, and a
+// heartbeat in flight delays the encode by milliseconds at most.
+bool CanBus::enqueue(Frames frames, TxKind kind)
 {
-    if (!writable() || busy() || sending) return false;
-    sending=true;
-    worker->cancelled.store(false);
-    sendNext(frames, txSession);
+    if (!writable() || busy()) return false;
+    const auto submission = ++txSubmission;
+    submissions.insert(submission, {kind, int(frames.size())});
+    ++outstanding[int(kind)];
+    order.append(submission);
+    queued.insert(submission, frames);
+    if (!txClock.isValid()) txClock.start();
+    pump();
     return true;
 }
 
-void CanBus::sendNext(Frames frames, quint64 session)
+void CanBus::pump()
 {
-    if (session != txSession) return;
-    const auto frame = frames.takeFirst();
-    QMetaObject::invokeMethod(worker, [this, frame, frames, session, ch = selected()] {
-        const bool ok = !worker->cancelled.load()
-            && worker->driver->transmit(ch, frame.id, frame.data);
-        QMetaObject::invokeMethod(this, [this, ok, frames, gapMs = frame.waitAfterMs, session] {
-            if (session != txSession) return;
-            if (ok && !frames.isEmpty()) {
-                // Keep receive polling active while the detector processes each command.
-                QTimer::singleShot(gapMs, Qt::PreciseTimer, this, [this, frames, session] {
-                    sendNext(frames, session);
-                });
-                return;
+    if (transmitting) return;
+    const qint64 now = txClock.elapsed();
+    quint32 pick = 0;
+    qint64 earliest = -1;
+    for (quint32 id : order) {
+        const qint64 ready = readyAt.value(id, 0);
+        if (ready <= now) { pick = id; break; }
+        if (earliest < 0 || ready < earliest) earliest = ready;
+    }
+    if (!pick) {
+        if (!order.isEmpty())
+            schedulePump(int(qMin<qint64>(earliest - now, std::numeric_limits<int>::max())));
+        return;
+    }
+    transmitting = true;
+    const TxStep frame = queued[pick].takeFirst();
+    --submissions[pick].frames;
+    QMetaObject::invokeMethod(worker, [this, frame, pick, ch = selected()] {
+        // A cancel drops only submissions not yet handed to the driver; the
+        // in-flight frame still reports through transmitted() so no submitter
+        // hangs waiting for a result that never comes.
+        const bool ok = worker->driver->transmit(ch, frame.id, frame.data);
+        QMetaObject::invokeMethod(this, [this, ok, gapMs = frame.waitAfterMs, pick] {
+            transmitting = false;
+            if (!submissions.contains(pick)) return; // aborted while in flight
+            if (!ok) {
+                settle(pick, false);
+            } else if (submissions[pick].frames > 0) {
+                // Keep receive polling active while the detector processes
+                // each command; other submissions may run during the gap.
+                readyAt[pick] = txClock.elapsed() + gapMs;
+            } else {
+                settle(pick, true);
             }
-            sending = false;
-            emit transmitted(ok);
+            // A settle frees the slot without arming a timer of its own; the
+            // next ready submission (possibly woken up right now) must run.
+            pump();
         });
     });
+}
+
+void CanBus::schedulePump(int delayMs)
+{
+    if (pumpScheduled) return;
+    pumpScheduled = true;
+    QTimer::singleShot(qMax(0, delayMs), Qt::PreciseTimer, this, [this] {
+        pumpScheduled = false;
+        pump();
+    });
+}
+
+void CanBus::settle(quint32 submission, bool ok)
+{
+    const auto entry = submissions.take(submission);
+    order.removeOne(submission);
+    queued.remove(submission);
+    readyAt.remove(submission);
+    --outstanding[int(entry.kind)];
+    emit transmitted(entry.kind, ok);
+}
+
+void CanBus::abortAll(bool notify)
+{
+    const auto ids = order;
+    order.clear();
+    queued.clear();
+    readyAt.clear();
+    for (quint32 id : ids) {
+        const auto entry = submissions.take(id);
+        --outstanding[int(entry.kind)];
+        if (notify)
+            emit transmitted(entry.kind, false);
+    }
 }
